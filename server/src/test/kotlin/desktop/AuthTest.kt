@@ -337,6 +337,9 @@ class AuthTest {
         assertEquals(HttpStatusCode.OK, approve(declined["userCode"]!!.jsonPrimitive.content, false, approver).status)
         now += 5_000
         assertEquals(HttpStatusCode.Gone, poll(declined["deviceCode"]!!.jsonPrimitive.content).status)
+        assertEquals(HttpStatusCode.TooManyRequests, client.post("/api/auth/device") { contentType(ContentType.Application.Json); setBody("""{"deviceName":"Again"}""") }.status,
+            "a declined address waits out the cooldown")
+        now += LocalBackend.COOLDOWN_MS
 
         val expired = start()
         now += LocalBackend.TTL_MS
@@ -387,6 +390,7 @@ class AuthTest {
         now += 5_000
         assertEquals(HttpStatusCode.Gone, poll(second["deviceCode"]!!.jsonPrimitive.content).status)
         assertEquals(HttpStatusCode.Gone, confirm("""{"id":"${wrong["id"]!!.jsonPrimitive.content}","userCode":"${second["userCode"]!!.jsonPrimitive.content}"}""", approver).status, "a declined request can't be approved afterwards")
+        now += LocalBackend.COOLDOWN_MS
 
         val third = start("Laptop")
         val thirdId = jsonArray(pending(approver).bodyAsText())[0].jsonObject["id"]!!.jsonPrimitive.content
@@ -394,6 +398,35 @@ class AuthTest {
         now += 5_000
         assertEquals(HttpStatusCode.Gone, poll(third["deviceCode"]!!.jsonPrimitive.content).status)
         assertEquals(HttpStatusCode.Gone, confirm("""{"id":"unknown","decline":true}""", approver).status)
+    }
+
+    @Test fun aDeclineDropsTheAddressesOtherRequestsAndStartsACooldown() = testApplication {
+        val auth = localAuth()
+        serve(auth)
+        suspend fun start(name: String) = client.post("/api/auth/device") { contentType(ContentType.Application.Json); setBody("""{"deviceName":"$name"}""") }
+        val approver = auth.issue("Phone", 0).token
+        repeat(4) { assertEquals(HttpStatusCode.OK, start("Spam $it").status) }
+        val first = jsonArray(client.get("/api/auth/device/pending") { bearerAuth(approver) }.bodyAsText())[0].jsonObject["id"]!!.jsonPrimitive.content
+        assertEquals(HttpStatusCode.OK, client.post("/api/auth/device/confirm") { bearerAuth(approver); contentType(ContentType.Application.Json); setBody("""{"id":"$first","decline":true}""") }.status)
+        assertEquals(0, jsonArray(client.get("/api/auth/device/pending") { bearerAuth(approver) }.bodyAsText()).size, "the address's other requests are declined too")
+        assertEquals(HttpStatusCode.TooManyRequests, start("Spam again").status)
+        now += LocalBackend.COOLDOWN_MS
+        assertEquals(HttpStatusCode.OK, start("Later").status)
+    }
+
+    @Test fun declinesDoNotUseUpTheApprovalLimit() = testApplication {
+        val auth = localAuth()
+        serve(auth)
+        val approver = auth.issue("Phone", 0).token
+        repeat(12) {
+            assertEquals(HttpStatusCode.OK, client.post("/api/auth/device") { contentType(ContentType.Application.Json); setBody("""{"deviceName":"Spam"}""") }.status)
+            val id = jsonArray(client.get("/api/auth/device/pending") { bearerAuth(approver) }.bodyAsText())[0].jsonObject["id"]!!.jsonPrimitive.content
+            assertEquals(HttpStatusCode.OK, client.post("/api/auth/device/confirm") { bearerAuth(approver); contentType(ContentType.Application.Json); setBody("""{"id":"$id","decline":true}""") }.status)
+            now += LocalBackend.COOLDOWN_MS
+        }
+        val tv = json(client.post("/api/auth/device") { contentType(ContentType.Application.Json); setBody("""{"deviceName":"TV"}""") }.bodyAsText())
+        val ok = client.post("/api/auth/device/approve") { bearerAuth(approver); contentType(ContentType.Application.Json); setBody("""{"userCode":"${tv["userCode"]!!.jsonPrimitive.content}","approve":true}""") }
+        assertEquals(HttpStatusCode.OK, ok.status, "twelve declines in a row still leave the approver able to approve")
     }
 
     @Test fun pendingListsNewestFirst() = testApplication {

@@ -42,6 +42,8 @@ class LocalBackend(
     /** sha256(deviceCode) → grant. */
     private val grants = HashMap<String, Grant>()
     private var nextSeq = 0L
+    /** Requesting address → when it may ask again, after one of its requests was declined (see [decline]). */
+    private val cooldown = HashMap<String, Long>()
     private val loginPerAddress = RateLimit(10, 15 * 60_000L, "Too many attempts. Try again later.", clock)
     private val loginGlobal = RateLimit(60, 15 * 60_000L, "Too many attempts. Try again later.", clock)
 
@@ -50,10 +52,23 @@ class LocalBackend(
     @Synchronized private fun prune() {
         val now = clock()
         grants.entries.removeIf { now - it.value.createdAt >= TTL_MS }
+        cooldown.entries.removeIf { it.value <= now }
+    }
+
+    /**
+     * Declines [grant], every other pending request from the same address, and new requests from that address for
+     * [COOLDOWN_MS]. Without this, someone on the network could keep requests in front of signed-in users until a
+     * careless pick (one in three) lets them in; now each address gets one guess per cooldown.
+     */
+    private fun decline(grant: Grant) {
+        grant.state = "denied"
+        grants.values.filter { it.requester == grant.requester && it.state == "pending" }.forEach { it.state = "denied" }
+        cooldown[grant.requester] = clock() + COOLDOWN_MS
     }
 
     override suspend fun startDevice(deviceName: String, requester: String, origin: String): DeviceAuthorization = synchronized(this) {
         prune()
+        if (requester in cooldown) throw AuthFailure(429, "A sign-in from this device was just declined. Try again in a few minutes.")
         if (grants.size >= 50 || grants.values.count { it.requester == requester } >= 5)
             throw AuthFailure(429, "Too many pending sign-ins. Try again later.")
         var userCode: String
@@ -83,10 +98,10 @@ class LocalBackend(
         prune()
         val grant = grants.values.firstOrNull { it.id == id && it.state == "pending" }
             ?: throw AuthFailure(410, "Request expired or already decided. Request a new code on your device.")
-        if (decline) { grant.state = "denied"; return grant.deviceName }
+        if (decline) { decline(grant); return grant.deviceName }
         val entered = userCode?.uppercase()?.replace(Regex("[\\s-]"), "").orEmpty()
         if (!Secrets.equal(entered, grant.userCode)) {
-            grant.state = "denied"
+            decline(grant)
             throw AuthFailure(410, "That code didn't match, so the request was declined. Request a new code on that device.")
         }
         grant.state = "approved"
@@ -118,9 +133,10 @@ class LocalBackend(
     /** What the approver sees before deciding. */
     fun lookup(code: String): DeviceRequest = pending(code).let { DeviceRequest(it.deviceName, it.requester, it.createdAt) }
 
-    /** Declining consumes the request too, so a rejected code can't be approved by mistake later. */
+    /** Declining consumes the request too (and starts the address's cooldown), so a rejected code can't be approved by mistake later. */
     @Synchronized fun approve(code: String, approve: Boolean) {
-        pending(code).state = if (approve) "approved" else "denied"
+        val grant = pending(code)
+        if (approve) grant.state = "approved" else decline(grant)
     }
 
     override suspend fun login(username: String?, password: String, clientIp: String): Long {
@@ -161,6 +177,7 @@ class LocalBackend(
 
     companion object {
         const val TTL_MS = 300_000L
+        const val COOLDOWN_MS = 300_000L
         private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     }
 }

@@ -1,6 +1,5 @@
 package com.istarvin.cloudstream.data
 
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** A one-time sign-in link from the server's log: `<origin>/#claim=<64 hex>`. */
@@ -22,14 +21,13 @@ object DeviceLinks {
     }
 
     /**
-     * The user code from a scanned `/activate?code=ABC123` link, only when it points at [server] (same host and port);
-     * null for anything else, so a QR from another server or site can't pre-fill an approval.
+     * The user code from a scanned `/activate?code=ABC123` link. The host isn't compared with the paired server's: the
+     * link carries whatever address the other device used (an IP where this phone uses a hostname, or the reverse), and
+     * the code is only looked up on the paired server, whose Approve step shows who is asking.
      */
-    fun activateCode(text: String, server: String?): String? {
+    fun activateCode(text: String): String? {
         val url = text.trim().toHttpUrlOrNull() ?: return null
-        val own: HttpUrl = server?.toHttpUrlOrNull() ?: return null
         if (url.username.isNotEmpty() || url.password.isNotEmpty()) return null
-        if (url.host != own.host || url.port != own.port) return null
         if (url.encodedPath != "/activate") return null
         return url.queryParameter("code")?.takeIf { userCode.matches(it) }?.uppercase()
     }

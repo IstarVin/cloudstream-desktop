@@ -57,7 +57,8 @@ fun DeviceRequestPrompt() {
         }
     }
     // Hold the request on screen even after the server drops it from the list (a wrong pick declines it).
-    if (shown == null) shown = pending.filter { it.id !in dismissed }.minByOrNull { it.requestedAt }
+    val next by remember { derivedStateOf { pending.filter { it.id !in dismissed }.minByOrNull { it.requestedAt } } }
+    LaunchedEffect(next, shown) { if (shown == null) shown = next }
     val request = shown ?: return
 
     fun close() { dismissed.add(request.id); shown = null; failure = null; gone = false }

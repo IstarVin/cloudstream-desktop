@@ -106,7 +106,8 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     log.info("Sign-in: {}", if (auth.backend.mode == "local") "on this server" else "through the Worker at ${auth.backend.workerUrl}")
     auth.claimBase = "http://127.0.0.1:${config.bindPort}"
     // A server bound to loopback can't be reached from a phone, so only advertise the LAN address when it is listening there.
-    if (!Auth.isLoopback(config.bindHost)) auth.claimLanBase = Auth.lanOrigin(config.bindPort, config.bindHost)
+    // Inside a container the interface address is the bridge's (172.17.x.x), which a phone can't reach either.
+    if (!Auth.isLoopback(config.bindHost) && !Auth.inContainer()) auth.claimLanBase = Auth.lanOrigin(config.bindPort, config.bindHost)
     auth.announceClaim()
     embeddedServer(CIO, port = config.bindPort, host = config.bindHost) {
         install(Compression, CompressionConfig::configureCompression)

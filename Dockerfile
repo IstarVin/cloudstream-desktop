@@ -78,8 +78,10 @@ USER app
 # C.UTF-8 keeps the JVM on UTF-8 (en_US.UTF-8 isn't generated in this image); LANGUAGE sets the browser's language and
 # Accept-Language. Set TZ (and LANGUAGE if you like) to match where your IP is: a UTC browser on a non-UTC IP fails
 # Cloudflare's checks.
+# CLOUDSTREAM_CONTAINER: the server doesn't advertise the container's bridge address as a LAN sign-in link.
 ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data \
-    LANG=C.UTF-8 LANGUAGE=en_US:en
+    LANG=C.UTF-8 LANGUAGE=en_US:en \
+    CLOUDSTREAM_CONTAINER=1
 VOLUME ["/config", "/data"]
 EXPOSE 6969
 # /api/auth/status is public; all app data requires sign-in, including on localhost.

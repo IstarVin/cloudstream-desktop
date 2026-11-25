@@ -68,9 +68,9 @@ fun ApproveDevice() {
         onDismiss = { scanning = false },
         onResult = { text ->
             scanning = false
-            val scanned = DeviceLinks.activateCode(text, api.server?.baseUrl)
+            val scanned = DeviceLinks.activateCode(text)
             // A scan only pre-fills the code; the Approve/Decline step still shows who is asking.
-            if (scanned == null) error = "That QR code is for a different server." else { code = scanned; lookup(scanned) }
+            if (scanned == null) error = "That isn't a Cloudstream sign-in QR code." else { code = scanned; lookup(scanned) }
         },
     )
 

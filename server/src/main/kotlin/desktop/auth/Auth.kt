@@ -151,7 +151,9 @@ class Auth(
         val link = "${publicOrigin ?: claimBase}/#claim=$code"
         if (lan == null) log.warn("Nobody is signed in. Open this link within an hour to sign in (from another machine, use this server's address):\n\n    {}\n", link)
         else log.warn("Nobody is signed in. Open one of these links within an hour to sign in (use the second from another device):\n\n    {}\n    {}\n", link, "$lan/#claim=$code")
-        TerminalQr.render(if (lan != null) "$lan/#claim=$code" else link)?.let { log.warn("Or scan this QR code with your phone:\n\n{}\n", it) }
+        // Only a LAN or public link is worth a QR code (a phone can't open 127.0.0.1), and only on a terminal that shows colour.
+        val scannable = if (lan != null) "$lan/#claim=$code" else publicOrigin?.let { link }
+        if (scannable != null && TerminalQr.interactive) TerminalQr.render(scannable)?.let { log.warn("Or scan this QR code with your phone:\n\n{}\n", it) }
         return code
     }
 
@@ -269,7 +271,6 @@ class Auth(
         const val INTERNAL_HEADER = "X-Cloudstream-Internal"
         val INTERNAL_TOKEN: String = Secrets.random()
         private val PUBLIC_API = setOf("/api/auth/status", "/api/auth/device", "/api/auth/device/poll", "/api/auth/login", "/api/auth/claim")
-        /** `http://<ip>:<port>` for the first up, non-loopback, non-virtual site-local IPv4 interface address, or null. */
         /** Container and VM bridges a phone can't reach (docker0, br-…, virbr0, veth…, podman…). */
         private val bridgeInterface = Regex("^(docker|br-|virbr|veth|vmnet|vboxnet|podman|cni|flannel|lxc|lxd)")
         /**
@@ -285,6 +286,9 @@ class Auth(
                 .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }
                 ?.let { "http://${it.hostAddress}:$port" }
         }.getOrNull()
+        /** Docker or Podman: the image sets `CLOUDSTREAM_CONTAINER`, and the runtimes leave a marker file. */
+        fun inContainer(): Boolean =
+            !System.getenv("CLOUDSTREAM_CONTAINER").isNullOrEmpty() || java.io.File("/.dockerenv").exists() || java.io.File("/run/.containerenv").exists()
         fun isLoopback(address: String): Boolean =
             runCatching { InetAddress.getByName(address).isLoopbackAddress }.getOrDefault(false)
         fun needsToken(path: String): Boolean = (path == "/api" || path.startsWith("/api/") || path == "/proxy" || path.startsWith("/proxy/")) && path !in PUBLIC_API

@@ -98,8 +98,9 @@ fun Route.authRoutes(auth: Auth) {
         post("/device/approve") {
             val data = call.input()
             val local = call.localOnly()
-            approvals.check(auth.token(call).orEmpty())
             val approve = (data["approve"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: throw AuthFailure(400, "Choose approve or decline")
+            // Declines are free, so a flood of unwanted requests can't use up the approver's budget for their own device.
+            if (approve) approvals.check(auth.token(call).orEmpty())
             local.approve(data.field("userCode", 16), approve)
             call.respond(mapOf("ok" to true))
         }
@@ -111,8 +112,8 @@ fun Route.authRoutes(auth: Auth) {
         post("/device/confirm") {
             val data = call.input()
             val local = call.localOnly()
-            approvals.check(auth.token(call).orEmpty())
             val decline = (data["decline"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+            if (!decline) approvals.check(auth.token(call).orEmpty())
             val name = local.confirm(data.field("id", 64), if (decline) null else data.field("userCode", 16), decline)
             call.respond(buildJsonObject {
                 put("ok", JsonPrimitive(true))

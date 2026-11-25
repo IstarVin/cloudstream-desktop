@@ -11,6 +11,12 @@ object TerminalQr {
     private const val RESET = "\u001b[0m"
 
     /**
+     * Whether output reaches a terminal that renders the colour codes: a console, or a `TERM` other than `dumb` (Gradle's
+     * `run` has no console but passes the shell's `TERM`). Log files, journald and `docker logs` without `-t` get no QR code.
+     */
+    val interactive: Boolean by lazy { System.console() != null || System.getenv("TERM").let { it != null && it != "dumb" } }
+
+    /**
      * Each line is drawn black-on-white explicitly (`▀` top dark, `▄` bottom dark, `█` both, space neither), so the code is
      * dark modules on a light background whatever the terminal theme is, with a four-module quiet zone. Null if [text] can't be encoded.
      */

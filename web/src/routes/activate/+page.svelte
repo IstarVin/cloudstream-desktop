@@ -2,11 +2,20 @@
   import { api, type AuthStatus, type DeviceRequest, type PendingDevice } from "#lib/api";
   import DeviceRequestChoice from "#lib/components/DeviceRequestChoice.svelte";
   import { describeAddress as describe, formatCode, watchPending } from "#lib/device-requests";
+  import { replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount } from "svelte";
 
   let info = $state<AuthStatus | null>(null);
-  let code = $state(page.url.searchParams.get("code") ?? "");
+  /**
+   * A code from a QR link (`?code=`). It is never approved directly: anyone can send such a link, so the person
+   * still picks the code shown on the device in front of them, as for any pending request.
+   */
+  const linkCode = (page.url.searchParams.get("code") ?? "").toUpperCase().replace(/[\s-]/g, "");
+  let code = $state("");
+  /** The pending request the link's code belongs to, found on the first poll. */
+  let linked = $state<PendingDevice | null>(null);
+  let polled = $state(false);
   let request = $state<DeviceRequest | null>(null);
   let result = $state<"approved" | "declined" | null>(null);
   let busy = $state(false);
@@ -56,9 +65,22 @@
       try {
         info = await api.authStatus();
         if (info.mode !== "local") return;
-        if (!unmounted) stop = watchPending((list) => (pending = list));
-        // A code from the QR link: look it up straight away, the decision still needs a tap.
-        if (normalized.length === 6) await lookup();
+        if (unmounted) return;
+        if (linkCode) {
+          // Out of the address bar, so the code to pick isn't on screen.
+          const url = new URL(page.url.href);
+          url.searchParams.delete("code");
+          replaceState(url, {});
+        }
+        stop = watchPending((list) => {
+          pending = list;
+          if (polled) return;
+          polled = true;
+          if (linkCode.length !== 6) return;
+          linked = list.find((r) => r.choices.includes(linkCode)) ?? null;
+          if (!linked)
+            error = "That code expired or was already used. Request a new code on your device.";
+        });
       } catch (e) {
         error = e instanceof Error ? e.message : "Could not reach the server.";
       }
@@ -118,6 +140,19 @@
         <button class="btn primary" onclick={() => decide(true)} disabled={busy}>Approve</button>
         <button class="btn" onclick={() => decide(false)} disabled={busy}>Decline</button>
       </div>
+    {:else if info && linkCode.length === 6 && !polled && !error}
+      <p role="status">Loading…</p>
+    {:else if info && linked && !settled.has(linked.id)}
+      <section class="pending" aria-label="Waiting to sign in">
+        <DeviceRequestChoice
+          request={linked}
+          headingId="linked-request"
+          onfinish={() => linked && (settled = new Set([...settled, linked.id]))}
+        />
+      </section>
+      <p class="warning">
+        Only pick a code if that device is in front of you. If someone sent you this link, decline.
+      </p>
     {:else if info}
       {#each waiting as r (r.id)}
         <section class="pending" aria-label="Waiting to sign in">
