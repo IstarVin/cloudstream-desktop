@@ -21,8 +21,14 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         listeners.add(listener)
     }
 
-    private fun stored(key: String): JsonElement? =
-        db.query("SELECT value FROM settings WHERE key = ?", key) { it.getString(1) }.firstOrNull()?.let(Json::parseToJsonElement)
+    /** The saved values, loaded once; [update] is the only writer, so this never goes stale. */
+    @Volatile private var cache: Map<String, JsonElement> = buildMap {
+        db.query("SELECT key, value FROM settings") { it.getString(1) to it.getString(2) }.forEach { (key, value) ->
+            runCatching { Json.parseToJsonElement(value) }.onSuccess { put(key, it) }
+        }
+    }
+
+    private fun stored(key: String): JsonElement? = cache[key]
 
     fun bool(key: String): Boolean = (stored(key) as? JsonPrimitive)?.booleanOrNull ?: defaults[key] as Boolean
     fun long(key: String): Long = (stored(key) as? JsonPrimitive)?.longOrNull ?: (defaults[key] as Number).toLong()
@@ -65,7 +71,8 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         SOURCE_PROFILES to profileJson.encodeToJsonElement(sourceProfiles()),
     ))
 
-    /** Saves the known keys from [values], checking each against its default's type. */
+    /** Saves the known keys from [values], checking each against its default's type. All keys are written in one transaction. */
+    @Synchronized
     fun update(values: JsonObject) {
         // Validate the entire patch before writing: a malformed profile must not change the active selection.
         for ((key, v) in values) {
@@ -95,13 +102,19 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
             }
             require(ok) { "Setting $key has the wrong type or value" }
         }
-        for ((key, v) in values) {
-            val saved = if (key == PLUGIN_REPO_URLS) {
+        val saved = values.mapValues { (key, v) ->
+            if (key == PLUGIN_REPO_URLS) {
                 JsonArray((v as JsonArray).map { repoUrl((it as JsonPrimitive).content)!! }.distinct().map(::JsonPrimitive))
             } else v
-            db.update("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, saved.toString())
-            listeners.forEach { it(key) }
         }
+        db.transaction {
+            for ((key, v) in saved) {
+                db.update("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, v.toString())
+            }
+        }
+        // Only after the commit: a failed write leaves the cache, like the database, unchanged.
+        cache = cache + saved
+        for (key in saved.keys) listeners.forEach { it(key) }
     }
 
     companion object {
@@ -138,7 +151,10 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
             SKIP_SEGMENTS to setOf("prompt", "auto", "off"),
         )
 
-        /** Settings only the desktop (loopback) may change: they decide what code the server runs. (Paired devices manage the repo list.) */
-        val desktopOnly = setOf(PLUGIN_SOURCE, PLUGIN_REPO_URL)
+        /**
+         * Settings only the desktop (loopback) may change: they decide what code the server runs. mpv's command line can
+         * name scripts, hooks and output files, so it's here too. (Paired devices manage the repo list.)
+         */
+        val desktopOnly = setOf(PLUGIN_SOURCE, PLUGIN_REPO_URL, MPV_EXTRA_ARGS)
     }
 }

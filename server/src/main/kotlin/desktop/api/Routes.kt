@@ -20,11 +20,14 @@ import desktop.plugins.PluginHost
 import desktop.plugins.RepoSource
 import io.ktor.http.CacheControl
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.defaultForFilePath
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.cacheControl
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
@@ -58,6 +61,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.io.Writer
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 class Services(
     val host: PluginHost,
@@ -359,7 +364,7 @@ fun Route.apiRoutes(s: Services) {
         put("/settings") {
             val values = call.receive<JsonObject>()
             if (values.keys.any { it in Settings.desktopOnly } && !s.auth.isLoopback(call)) {
-                return@put call.respond(HttpStatusCode.Forbidden, mapOf("error" to "The plugin source mode can only be changed on the desktop"))
+                return@put call.respond(HttpStatusCode.Forbidden, mapOf("error" to "The plugin source mode and mpv options can only be changed on the desktop"))
             }
             s.settings.update(values)
             call.respond(s.settings.all())
@@ -504,6 +509,26 @@ private fun pluginSettings(s: Services, name: String): PluginSettingsDto {
     return PluginSettingsDto(files)
 }
 
+/** A web UI file held in memory with its strong ETag. */
+private class WebAsset(val bytes: ByteArray) {
+    val etag: String = '"' + MessageDigest.getInstance("SHA-256").digest(bytes).take(16).joinToString("") { "%02x".format(it) } + '"'
+}
+
+private val webAssets = ConcurrentHashMap<String, WebAsset>()
+
+/** Packaged resources never change while the server runs, so they're read once; dev `file:` resources change on rebuild. */
+private fun webAsset(key: String, res: java.net.URL): WebAsset =
+    if (res.protocol == "file") WebAsset(res.readBytes()) else webAssets.getOrPut(key) { WebAsset(res.readBytes()) }
+
+private fun etagMatches(header: String?, etag: String): Boolean =
+    header != null && header.split(',').map { it.trim().removePrefix("W/") }.any { it == etag || it == "*" }
+
+private suspend fun ApplicationCall.respondWeb(asset: WebAsset, type: ContentType) {
+    response.header(HttpHeaders.ETag, asset.etag)
+    if (etagMatches(request.header(HttpHeaders.IfNoneMatch), asset.etag)) return respond(HttpStatusCode.NotModified)
+    respondBytes(asset.bytes, type)
+}
+
 /** The built web UI from resources, falling back to index.html for client-side routes. */
 fun Route.webRoutes() {
     get("/{path...}") {
@@ -514,11 +539,11 @@ fun Route.webRoutes() {
             ?.takeIf { it.protocol != "file" || java.io.File(it.toURI()).isFile }
         if (res != null) {
             if (path.startsWith("_app/immutable/")) call.response.cacheControl(CacheControl.MaxAge(31536000))
-            return@get call.respondBytes(res.readBytes(), ContentType.defaultForFilePath(path))
+            return@get call.respondWeb(webAsset(path, res), ContentType.defaultForFilePath(path))
         }
         val index = loader.getResource("web/index.html")
             ?: return@get call.respondText("The web UI isn't built. Run `vp build` in web/ (or ./gradlew :server:run).", status = HttpStatusCode.NotFound)
         call.response.cacheControl(CacheControl.NoCache(null))
-        call.respondBytes(index.readBytes(), ContentType.Text.Html)
+        call.respondWeb(webAsset("index.html", index), ContentType.Text.Html)
     }
 }

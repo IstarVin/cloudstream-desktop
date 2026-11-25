@@ -13,6 +13,9 @@ services:
       CLOUDSTREAM_AUTH_SECRET: ${CLOUDSTREAM_AUTH_SECRET:-}
       CLOUDSTREAM_SERVER_NAME: ${CLOUDSTREAM_SERVER_NAME:-Cloudstream server}
       CLOUDSTREAM_PUBLIC_ORIGIN: ${CLOUDSTREAM_PUBLIC_ORIGIN:-}
+      # Browsers may reach the server by IP, localhost or the public origin; list any other name (LAN DNS, Tailscale, proxy).
+      # The container's own hostname is just its id. Comma-separated; `*.example.com` allows subdomains.
+      # CLOUDSTREAM_ALLOWED_HOSTS: nas.lan,*.your-tailnet.ts.net
     ports:
       - "6969:6969"
     volumes:

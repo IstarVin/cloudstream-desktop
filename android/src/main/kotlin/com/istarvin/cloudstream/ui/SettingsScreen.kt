@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
@@ -92,7 +93,6 @@ import com.istarvin.cloudstream.data.json
 import desktop.player.SourceProfile
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -230,11 +230,18 @@ fun SettingsScreen(onUnpair: () -> Unit) {
                                             }
                                         }
                                         item {
-                                            TextSettingRow(
-                                                "Extra mpv options", v.mpvExtraArgs.joinToString(" "),
-                                                help = "Applied the next time mpv starts, e.g. --profile=gpu-hq --fullscreen",
-                                                placeholder = "--fullscreen",
-                                            ) { text -> save("mpv_extra_args" to JsonArray(text.split(Regex("\\s+")).filter { it.isNotBlank() }.map(::JsonPrimitive))) }
+                                            // The server refuses this setting from every non-loopback client, so the field only shows the value.
+                                            Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text("Extra mpv options")
+                                                Text("Only editable on the server's own machine", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                                                RemoteTextField(
+                                                    v.mpvExtraArgs.joinToString(" "), {},
+                                                    enabled = false,
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
                                         }
                                     }
                                 }

@@ -5,6 +5,11 @@ import com.lagradost.cloudstream3.MainPageRequest
 import desktop.db.Store
 import desktop.plugins.PluginHost
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -22,6 +27,11 @@ class Catalog(private val host: PluginHost, private val store: Store) {
 
     private val loadCache = ConcurrentHashMap<Pair<String, String>, Cached>()
     private val LOAD_TTL = 10 * 60_000L
+
+    /** Provider `load()` calls in progress, so concurrent requests for one title share a single call. */
+    private val inFlight = ConcurrentHashMap<Pair<String, String>, Deferred<LoadResponse>>()
+    /** Owns the shared calls: one caller giving up (a closed tab) must not cancel the load the others wait on. */
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** [nsfw] is the calling client's own "show NSFW" choice; the server keeps no global one. */
     fun visibleProviders(nsfw: Boolean): List<PluginHost.Provider> = host.providers().filter { nsfw || !it.nsfw }
@@ -93,16 +103,34 @@ class Catalog(private val host: PluginHost, private val store: Store) {
         }.forEach { it.await() }
     }
 
-    /** `load()` through a 10-minute cache keyed by (provider, url); expired entries are dropped on each call. */
+    /**
+     * `load()` through a 10-minute cache keyed by (provider, url); expired entries are dropped on each call. Concurrent
+     * misses for one key share a single call; a failure is passed to everyone waiting on it and is not cached.
+     */
     suspend fun loadRaw(name: String, url: String, nsfw: Boolean): Pair<PluginHost.Provider, LoadResponse> {
         val p = provider(name, nsfw)
         val key = name to url
         val now = System.currentTimeMillis()
         loadCache.values.removeIf { now - it.at >= LOAD_TTL }
         loadCache[key]?.let { return p to it.response }
-        val r = guarded(p) { withTimeout(p.api.loadTimeoutMs ?: 30_000) { p.api.load(url) } } ?: throw NotFound("$name returned nothing for $url")
-        loadCache[key] = Cached(r, now)
-        return p to r
+        var started = false
+        val call = inFlight.computeIfAbsent(key) {
+            started = true
+            loadScope.async(start = CoroutineStart.LAZY) {
+                // A call that finished between this caller's cache check and computeIfAbsent has already cached the answer.
+                loadCache[key]?.takeIf { System.currentTimeMillis() - it.at < LOAD_TTL }?.let { return@async it.response }
+                val r = guarded(p) { withTimeout(p.api.loadTimeoutMs ?: 30_000) { p.api.load(url) } }
+                    ?: throw NotFound("$name returned nothing for $url")
+                loadCache[key] = Cached(r, System.currentTimeMillis())
+                r
+            }
+        }
+        if (started) {
+            // The cache entry is written before this runs, so a caller arriving after the removal hits the cache.
+            call.invokeOnCompletion { inFlight.remove(key, call) }
+            call.start()
+        }
+        return p to call.await()
     }
 
     /** Runs a call into [p]'s plugin, recording linkage errors, and rethrows failures as [PluginFailure]. */

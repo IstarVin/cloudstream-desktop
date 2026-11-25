@@ -24,12 +24,22 @@ import desktop.player.NoDisplayException
 import desktop.player.Playback
 import desktop.player.SkipTimes
 import desktop.plugins.PluginHost
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
+import io.ktor.server.request.uri
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.compression.condition
+import io.ktor.server.plugins.compression.deflate
+import io.ktor.server.plugins.compression.excludeContentType
+import io.ktor.server.plugins.compression.gzip
+import io.ktor.server.plugins.compression.matchContentType
+import io.ktor.server.plugins.compression.minimumSize
+import io.ktor.server.plugins.compression.CompressionConfig
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.response.respond
@@ -45,12 +55,35 @@ import org.slf4j.LoggerFactory
 import java.net.InetAddress
 import kotlin.time.Duration.Companion.seconds
 
+/**
+ * Gzip/deflate for text-like responses of 1 KB or more. Never the `/proxy/` paths (media bytes and ranges), `/api/auth/`
+ * (its responses carry tokens, so no compression side channel), server-sent events (they must reach the client
+ * unbuffered) or binary types; Ktor itself skips websocket upgrades and responses that already carry a Content-Encoding.
+ */
+internal fun CompressionConfig.configureCompression() {
+    gzip { priority = 1.0 }
+    deflate { priority = 0.5 }
+    minimumSize(1024)
+    matchContentType(
+        ContentType.Application.Json,
+        ContentType("application", "manifest+json"),
+        ContentType.Text.Html,
+        ContentType.Text.JavaScript,
+        ContentType.Application.JavaScript,
+        ContentType.Text.CSS,
+        ContentType.Image.SVG,
+        ContentType.Text.Plain,
+    )
+    excludeContentType(ContentType.Text.EventStream, ContentType.Application.OctetStream)
+    condition { !request.uri.startsWith("/proxy/") && !request.uri.startsWith("/api/auth/") }
+}
+
 fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, scope: CoroutineScope) {
     val log = LoggerFactory.getLogger("desktop.Server")
     val store = Store(db)
     val catalog = Catalog(host, store)
     val links = LinkService(scope, store, host)
-    val proxy = StreamProxy()
+    val proxy = StreamProxy(scope)
     val mpv = MpvManager(config, settings)
     val skipTimes = SkipTimes(db)
     val playback = Playback(scope, host, catalog, links, proxy, mpv, store, settings, config.bindPort, skipTimes)
@@ -74,6 +107,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     auth.claimBase = "http://127.0.0.1:${config.bindPort}"
     auth.announceClaim()
     embeddedServer(CIO, port = config.bindPort, host = config.bindHost) {
+        install(Compression, CompressionConfig::configureCompression)
         install(ContentNegotiation) {
             json(Json { encodeDefaults = true; ignoreUnknownKeys = true; explicitNulls = false })
         }

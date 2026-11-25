@@ -15,7 +15,7 @@ The server's own mpv process authenticates its loopback `/proxy/` and subtitle r
 
 ## Server API
 
-JSON requests and responses, with `Cache-Control: no-store` on authentication endpoints. Browser POST/PUT/DELETE calls require a same-origin Origin when present; cross-site fetches and WebSockets are refused. No CORS is enabled. Request bodies are limited to 4 KiB, and each address may make 60 authentication requests a minute.
+JSON requests and responses, with `Cache-Control: no-store` on authentication endpoints. Browser POST/PUT/DELETE calls require a same-origin Origin when present; cross-site fetches and WebSockets are refused. No CORS is enabled. To block DNS rebinding, browser requests (those with `Sec-Fetch-Site` or `Origin`, other than the extension's Bearer requests) to `/api/` and `/proxy/` must carry an expected `Host`: any IP literal, `localhost`/`*.localhost`, the machine host name and `<hostname>.local`, the host of `CLOUDSTREAM_PUBLIC_ORIGIN`, or an entry of `CLOUDSTREAM_ALLOWED_HOSTS` (comma-separated, port ignored, a leading `*.` matches subdomains, e.g. a Tailscale name). `X-Forwarded-Host` is ignored, since a rebinding page can set it. Behind a reverse proxy, either forward the original `Host` (nginx: `proxy_set_header Host $host;`) or list the upstream name the proxy sends (e.g. `cloudstream`). Others get 403 and one warning per host in the log. Native clients send neither header and are not checked. Request bodies are limited to 4 KiB, and each address may make 60 authentication requests a minute.
 
 | Endpoint | Authentication | Mode | Request / response |
 | --- | --- | --- | --- |

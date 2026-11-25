@@ -18,6 +18,7 @@ import java.io.File
 import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
 
 /** Every client, including loopback, has an independently revocable session. Raw tokens never reach disk. */
@@ -27,6 +28,10 @@ class Auth(
     val publicOrigin: String? = System.getenv("CLOUDSTREAM_PUBLIC_ORIGIN")?.takeIf { it.isNotBlank() }?.trimEnd('/'),
     private val clock: () -> Long = System::currentTimeMillis,
     val serverName: String = defaultServerName(),
+    /** Extra Host names browsers may use (`CLOUDSTREAM_ALLOWED_HOSTS`, comma-separated; a leading `*.` matches subdomains). */
+    extraAllowedHosts: List<String> = defaultAllowedHosts(),
+    /** The machine's own host name, which is always allowed together with `<name>.local`. */
+    machineHostname: String? = defaultHostname(),
 ) {
     @Serializable
     private data class Session(val id: String, val hash: String, val name: String, val createdAt: Long, val expiresAt: Long, val epoch: Long)
@@ -167,6 +172,52 @@ class Auth(
         return Secrets.equal(presented, INTERNAL_TOKEN)
     }
 
+    private val allowedExact: Set<String>
+    private val allowedSuffixes: List<String>
+    private val rejectedHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    init {
+        val exact = mutableSetOf("localhost")
+        val suffixes = mutableListOf(".localhost")
+        machineHostname?.let { hostName(it) }?.takeIf { it.isNotEmpty() }?.let { exact += it; exact += "$it.local" }
+        publicOrigin?.let { runCatching { java.net.URI(it).host }.getOrNull() }?.let { exact += it.lowercase() }
+        for (entry in extraAllowedHosts) {
+            val name = hostName(entry)
+            if (name.startsWith("*.")) name.removePrefix("*").takeIf { it.length > 1 }?.let { suffixes += it } else if (name.isNotEmpty()) exact += name
+        }
+        allowedExact = exact
+        allowedSuffixes = suffixes
+    }
+
+    /**
+     * DNS rebinding: a page on `evil.example` that resolves to this machine is same-origin to itself, so Origin and Host agree and
+     * same-origin GETs carry no Origin at all. The Host header is what gives it away, so browser requests must name a host we expect.
+     */
+    fun isAllowedHost(host: String): Boolean {
+        val name = hostName(host)
+        if (name in allowedExact || IPV4.matches(name) || IPV6.matches(name)) return true
+        return allowedSuffixes.any { name.endsWith(it) }
+    }
+
+    /** A browser request carries `Sec-Fetch-Site` or `Origin`; native clients and the extension (Bearer) are not checked. */
+    fun hostAllowed(call: ApplicationCall): Boolean {
+        val headers = call.request.headers
+        if (headers["Sec-Fetch-Site"] == null && headers["Origin"] == null) return true
+        if (isExtension(call)) return true
+        // Public sign-in endpoints: extension background fetches may send Sec-Fetch-Site without Origin or Bearer.
+        if (call.request.path() in EXTENSION_SIGN_IN) return true
+        // Behind a reverse proxy the Host header is often rewritten (nginx's default is the upstream name), so a request whose
+        // Origin is the configured public origin is already trusted by [sameOrigin] and needs no Host check.
+        if (publicOrigin != null && headers["Origin"] == publicOrigin) return true
+        // Only Host counts: a rebinding page is same-origin to the browser, so it can set X-Forwarded-Host freely but never Host.
+        val host = headers["Host"] ?: call.request.origin.serverHost
+        if (isAllowedHost(host)) return true
+        if (rejectedHosts.size < 256 && rejectedHosts.add(hostName(host))) {
+            log.warn("Rejected browser request for unrecognised host \"{}\" (possible DNS rebinding). To serve it under that name, set CLOUDSTREAM_ALLOWED_HOSTS={}", hostName(host), hostName(host))
+        }
+        return false
+    }
+
     fun origin(call: ApplicationCall): String = publicOrigin ?: "${call.request.origin.scheme}://${call.request.headers["Host"] ?: call.request.origin.serverHost}"
 
     /** Browser origins are checked before cookies are accepted, including WebSocket upgrades. */
@@ -193,6 +244,15 @@ class Auth(
 
     companion object {
         private val log = LoggerFactory.getLogger(Auth::class.java)
+        private val IPV4 = Regex("(\\d{1,3}\\.){3}\\d{1,3}")
+        private val IPV6 = Regex("\\[[0-9a-f:.]+]")
+        /** Host without its port, lowercased, keeping brackets on IPv6 literals. */
+        private fun hostName(value: String): String {
+            val h = value.trim().lowercase()
+            return if (h.startsWith("[")) h.substringBefore(']') + "]" else h.substringBefore(':').trimEnd('.')
+        }
+        private fun defaultAllowedHosts(): List<String> = System.getenv("CLOUDSTREAM_ALLOWED_HOSTS").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        private fun defaultHostname(): String? = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()
         private val TOKEN = Regex("[a-f0-9]{64}")
         private val EXTENSION_ORIGINS = listOf("chrome-extension://", "moz-extension://")
         private val EXTENSION_SIGN_IN = setOf("/api/auth/status", "/api/auth/device", "/api/auth/device/poll")
@@ -222,6 +282,10 @@ class Auth(
                 val path = call.request.path()
                 if (path.startsWith("/api/") || path.startsWith("/proxy/")) {
                     if (path.startsWith("/api/auth/")) call.response.headers.append("Cache-Control", "no-store")
+                    if (!auth.hostAllowed(call)) {
+                        call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Unrecognised host name. Set CLOUDSTREAM_ALLOWED_HOSTS to the name you use to reach this server (comma-separated; *.example.com allows subdomains)"))
+                        return@onCall
+                    }
                     if (!auth.sameOrigin(call)) {
                         call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Open this server directly to continue"))
                         return@onCall

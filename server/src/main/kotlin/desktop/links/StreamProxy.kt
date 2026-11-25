@@ -10,7 +10,11 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondOutputStream
 import io.ktor.server.response.respondText
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -35,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
  * hand out playlist URLs that work only once. Playlists that can't change, masters and VOD media playlists, are
  * kept per token so a repeat request never reaches the upstream.
  */
-class StreamProxy {
+class StreamProxy(scope: CoroutineScope? = null) {
     private class Target(val headers: Map<String, String>, val client: OkHttpClient, val created: Long, val key: ByteArray? = null, decryptHls: Boolean = false) {
         val hls = if (decryptHls) HlsDecryptor { url ->
             if (url.startsWith("data:", true)) dataUri(url) ?: throw IOException("Malformed HLS key")
@@ -57,6 +61,16 @@ class StreamProxy {
 
     private val targets = ConcurrentHashMap<String, Target>()
     private val random = SecureRandom()
+
+    init {
+        // [register] sweeps too, but a proxy nobody registers on would otherwise keep its expired targets forever.
+        scope?.launch {
+            while (isActive) {
+                delay(SWEEP_INTERVAL_MS)
+                expire()
+            }
+        }
+    }
 
     /** Registers [url]'s request context and returns the proxied URL path (relative to the server root). */
     fun register(url: String, headers: Map<String, String>, interceptor: Interceptor?, key: ByteArray? = null, decryptHls: Boolean = false): String {
@@ -142,6 +156,9 @@ class StreamProxy {
         if (encoded.startsWith("~")) target.aliases[encoded.drop(1)] else String(Base64.getUrlDecoder().decode(encoded))
 
     suspend fun serve(call: ApplicationCall, token: String, encoded: String) {
+        // The upstream is untrusted: whatever it sends must never run as a page on this origin.
+        call.response.header("X-Content-Type-Options", "nosniff")
+        call.response.header("Content-Security-Policy", "sandbox")
         val target = targets[token] ?: return call.respondText("Unknown proxy token", status = HttpStatusCode.NotFound)
         val source = url(target, encoded) ?: return call.respondText("Unknown proxy alias", status = HttpStatusCode.NotFound)
         var templateIndex = 0
@@ -186,7 +203,7 @@ class StreamProxy {
                     call.respondText(keep(target, token, url, bytes.decodeToString(), res.request.url.toString()), ContentType.parse("application/vnd.apple.mpegurl"))
                     return
                 }
-                call.respondBytes(bytes, runCatching { ContentType.parse(type) }.getOrDefault(ContentType.Application.OctetStream), HttpStatusCode.fromValue(res.code))
+                call.respondBytes(bytes, safeType(type), HttpStatusCode.fromValue(res.code))
                 return
             }
             if (res.isSuccessful && isManifest) {
@@ -204,7 +221,7 @@ class StreamProxy {
             val tap = if (res.isSuccessful) tap(target, url, res.header(HttpHeaders.ContentRange)) else null
             handedOff = true
             call.respondOutputStream(
-                contentType = runCatching { ContentType.parse(type) }.getOrDefault(ContentType.Application.OctetStream),
+                contentType = safeType(type),
                 status = HttpStatusCode.fromValue(res.code),
                 contentLength = length,
             ) {
@@ -433,6 +450,24 @@ class StreamProxy {
     }
 
     companion object {
+        private const val SWEEP_INTERVAL_MS = 10 * 60_000L
+        private val ACTIVE_TYPES = setOf(
+            "text/html", "application/xhtml+xml", "image/svg+xml",
+            "text/xml", "application/xml", "text/xsl", "application/xslt+xml",
+        )
+
+        /**
+         * The content type to serve an upstream [type] as: anything a browser would render as a document or run as a
+         * script (HTML, XHTML, SVG, generic XML and XSLT, which can embed XHTML scripts, JavaScript) goes out as an octet
+         * stream instead. Specific XML formats such as `application/dash+xml` keep their type.
+         */
+        internal fun safeType(type: String): ContentType {
+            val parsed = runCatching { ContentType.parse(type) }.getOrNull() ?: return ContentType.Application.OctetStream
+            val mime = "${parsed.contentType}/${parsed.contentSubtype}".lowercase()
+            val active = mime in ACTIVE_TYPES || mime.contains("javascript") || mime.contains("ecmascript")
+            return if (active) ContentType.Application.OctetStream else parsed
+        }
+
         private fun dataUri(url: String): ByteArray? {
             val (meta, data) = url.removeRange(0, 5).split(',', limit = 2).takeIf { it.size == 2 } ?: return null
             return if (meta.endsWith(";base64", true)) Base64.getMimeDecoder().decode(data) else URLDecoder.decode(data.replace("+", "%2B"), Charsets.UTF_8).toByteArray()

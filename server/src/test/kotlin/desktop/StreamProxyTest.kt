@@ -353,4 +353,51 @@ class StreamProxyTest {
             }
         }
     }
+
+    @Test
+    fun activeUpstreamTypesAreServedAsOctetStreamWithHardeningHeaders() {
+        val types = mapOf(
+            "/a.html" to "text/html; charset=utf-8", "/b.xhtml" to "application/xhtml+xml", "/c.svg" to "image/svg+xml",
+            "/d.js" to "application/javascript", "/e.js" to "text/javascript", "/f.js" to "application/x-javascript",
+        )
+        LocalServer { ex -> ex.respond(200, "<script>alert(1)</script>", types[ex.requestURI.path] ?: "video/mp4") }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                for (path in types.keys) {
+                    val res = client.get(proxy.register("${upstream.url}$path", emptyMap(), null))
+                    assertEquals("application/octet-stream", res.headers[HttpHeaders.ContentType], path)
+                    assertEquals("nosniff", res.headers["X-Content-Type-Options"], path)
+                    assertEquals("sandbox", res.headers["Content-Security-Policy"], path)
+                }
+                val video = client.get(proxy.register("${upstream.url}/clip.mp4", emptyMap(), null))
+                assertEquals("video/mp4", video.headers[HttpHeaders.ContentType])
+                assertEquals("nosniff", video.headers["X-Content-Type-Options"])
+                assertEquals("sandbox", video.headers["Content-Security-Policy"])
+            }
+        }
+    }
+
+    @Test
+    fun safeTypeKeepsPlaylistAndSubtitleTypes() {
+        for (t in listOf("application/vnd.apple.mpegurl", "application/dash+xml", "text/vtt", "application/x-subrip", "video/mp2t"))
+            assertEquals(t, StreamProxy.safeType(t).toString(), t)
+        for (t in listOf("TEXT/HTML", "text/xml; charset=utf-8", "application/xml", "application/xslt+xml", "image/svg+xml", "text/javascript"))
+            assertEquals("application/octet-stream", StreamProxy.safeType(t).toString(), t)
+        assertEquals("application/octet-stream", StreamProxy.safeType("not a type").toString())
+    }
+
+    @Test
+    fun rangedDocumentsCarryHardeningHeaders() {
+        LocalServer { ex -> ex.respond(200, "<MPD/>", "application/dash+xml") }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                val res = client.get(proxy.register("${upstream.url}/main.mpd", emptyMap(), null)) { header(HttpHeaders.Range, "bytes=0-2") }
+                assertEquals(206, res.status.value)
+                assertEquals("nosniff", res.headers["X-Content-Type-Options"])
+                assertEquals("sandbox", res.headers["Content-Security-Policy"])
+            }
+        }
+    }
 }

@@ -124,6 +124,8 @@ sites such as OnlyKDrama and GoPlay reject the background Chromium. Compose read
 from your shell (`TZ=Asia/Manila docker compose up -d --build`), or edit `docker-compose.yml`.
 `LANGUAGE` (default `en_US:en`) sets the browser's language, and `JAVA_OPTS` replaces the
 default `-Xmx1g` heap limit.
+In a container the host name is the container id, so to open the UI by a name such as `nas.lan` or a
+Tailscale name, list it in `CLOUDSTREAM_ALLOWED_HOSTS` (IP addresses and `localhost` always work).
 
 Or build the image locally with `docker compose up -d --build`.
 
@@ -165,6 +167,11 @@ network. Saving a password signs out every other device.
 Each device has a separate 30-day session, and **Settings → Account & devices** can sign out one
 device or all of them. Set `CLOUDSTREAM_PUBLIC_ORIGIN` when an HTTPS reverse proxy terminates
 TLS. Use HTTPS for a publicly reachable server; HTTP is suitable only on a trusted LAN.
+Browsers must reach the server by an IP address, `localhost`, the machine's host name or the public
+origin's host; to use another name (a reverse proxy or Tailscale name), list it in
+`CLOUDSTREAM_ALLOWED_HOSTS` (comma-separated, `*.example.com` allows subdomains). A reverse proxy
+should forward the original `Host` (nginx: `proxy_set_header Host $host;`); otherwise list the
+upstream name it sends.
 
 **Several servers, one account (optional).** To share one login and one global sign-out across
 servers, deploy the [authentication Worker](auth-worker/README.md) and set

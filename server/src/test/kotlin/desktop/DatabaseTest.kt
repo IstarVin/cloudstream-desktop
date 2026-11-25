@@ -1,0 +1,87 @@
+package desktop
+
+import desktop.config.Settings
+import desktop.db.Database
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.io.File
+import java.sql.DriverManager
+import kotlin.io.path.createTempDirectory
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class DatabaseTest {
+    private fun tempFile() = File(createTempDirectory().toFile(), "test.db")
+    private fun Database.version() = query("PRAGMA user_version") { it.getInt(1) }.single()
+    private fun Database.tables() = query("SELECT name FROM sqlite_master WHERE type = 'table'") { it.getString(1) }.toSet()
+
+    @Test
+    fun freshDatabaseEndsAtTheLatestVersion() {
+        val db = Database(tempFile())
+        assertEquals(Database.LATEST_VERSION, db.version())
+        assertTrue(db.tables().containsAll(setOf("history", "progress", "bookmarks", "link_stats", "settings", "skip_times", "intro_times")))
+    }
+
+    @Test
+    fun existingUnversionedDatabaseKeepsItsData() {
+        val file = tempFile()
+        // A database from before versioning: the tables exist, user_version is 0.
+        DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { c ->
+            c.createStatement().use { st ->
+                st.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                st.execute("INSERT INTO settings VALUES('proxy_all', 'true')")
+                st.execute(
+                    """CREATE TABLE history(
+                        provider TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, poster TEXT, type TEXT,
+                        nsfw INTEGER NOT NULL DEFAULT 0, last_watched INTEGER NOT NULL, PRIMARY KEY(provider, url))"""
+                )
+                st.execute("INSERT INTO history VALUES('P', 'u', 'Title', NULL, NULL, 0, 5)")
+            }
+        }
+        val db = Database(file)
+        assertEquals(Database.LATEST_VERSION, db.version())
+        assertEquals(listOf("Title"), db.query("SELECT title FROM history") { it.getString(1) })
+        assertEquals(listOf("true"), db.query("SELECT value FROM settings WHERE key = 'proxy_all'") { it.getString(1) })
+        assertTrue("progress" in db.tables(), "missing tables are still created")
+        // Reopening is a no-op.
+        assertEquals(Database.LATEST_VERSION, Database(file).version())
+    }
+
+    @Test
+    fun transactionRollsBackOnErrorAndCommitsOtherwise() {
+        val db = Database(tempFile())
+        assertFailsWith<IllegalStateException> {
+            db.transaction {
+                db.update("INSERT INTO settings(key, value) VALUES('a', '1')")
+                error("boom")
+            }
+        }
+        assertEquals(0, db.query("SELECT 1 FROM settings") { it.getInt(1) }.size)
+        db.transaction { db.update("INSERT INTO settings(key, value) VALUES('a', '1')") }
+        assertEquals(1, db.query("SELECT 1 FROM settings") { it.getInt(1) }.size)
+        // Autocommit is back: a plain write outside a transaction persists.
+        db.update("INSERT INTO settings(key, value) VALUES('b', '2')")
+        assertEquals(2, db.query("SELECT 1 FROM settings") { it.getInt(1) }.size)
+    }
+
+    @Test
+    fun settingsAreCachedPersistedAndNotifiedAfterTheWrite() {
+        val file = tempFile()
+        val db = Database(file)
+        val settings = Settings(db, mapOf("proxy_all" to false, "autoplay_best" to true))
+        val seen = mutableListOf<Pair<String, Boolean>>()
+        settings.onChange { key -> seen += key to settings.bool(key) }
+        settings.update(JsonObject(mapOf("proxy_all" to JsonPrimitive(true), "autoplay_best" to JsonPrimitive(false))))
+        assertEquals(setOf("proxy_all" to true, "autoplay_best" to false), seen.toSet())
+        assertEquals(true, settings.bool("proxy_all"))
+        // A new instance reads what was stored.
+        assertEquals(true, Settings(Database(file), mapOf("proxy_all" to false, "autoplay_best" to true)).bool("proxy_all"))
+        // An invalid key writes nothing.
+        assertFailsWith<IllegalArgumentException> {
+            settings.update(JsonObject(mapOf("proxy_all" to JsonPrimitive(false), "nope" to JsonPrimitive(1))))
+        }
+        assertEquals(true, settings.bool("proxy_all"))
+    }
+}

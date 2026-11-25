@@ -26,6 +26,7 @@ import okhttp3.Interceptor
 import org.slf4j.LoggerFactory
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -120,11 +121,20 @@ class LinkSet(val provider: String, val data: String) {
  * Runs `loadLinks` and keeps the results for a few minutes, keyed by (provider, data), so the sources sheet, the mpv
  * source picker and automatic fallback all see the same list. Every link and subtitle gets a short id.
  */
-class LinkService(private val scope: CoroutineScope, private val store: Store, private val host: PluginHost) {
+class LinkService(
+    private val scope: CoroutineScope,
+    private val store: Store,
+    /** Called when a provider's `loadLinks` fails; the server records linkage errors on the plugin. */
+    private val noteFailure: (PluginHost.Provider, Throwable) -> Unit,
+) {
+    constructor(scope: CoroutineScope, store: Store, host: PluginHost) : this(scope, store, host::noteFailure)
+
     private val log = LoggerFactory.getLogger(LinkService::class.java)
     private val sets = ConcurrentHashMap<Pair<String, String>, LinkSet>()
     private val links = ConcurrentHashMap<String, ResolvedLink>()
     private val subtitles = ConcurrentHashMap<String, ResolvedSubtitle>()
+    /** Sets replaced by a newer one: out of [sets] but still running; their link and subtitle ids stay resolvable until [expire] purges them once done. */
+    private val retired = ConcurrentLinkedQueue<LinkSet>()
     private val counter = AtomicInteger()
 
     private fun newId(prefix: String) = prefix + Integer.toString(counter.incrementAndGet(), 36)
@@ -143,7 +153,8 @@ class LinkService(private val scope: CoroutineScope, private val store: Store, p
             if (!fresh && !s.stale && !useless) return s
         }
         val set = LinkSet(provider.id, data)
-        sets[key] = set
+        // The replaced set keeps running: the player session and open streams may still be waiting on it.
+        sets.put(key, set)?.let(retired::add)
         set.job = scope.launch {
             try {
                 withTimeout(api.loadLinksTimeoutMs ?: 60_000) {
@@ -151,7 +162,7 @@ class LinkService(private val scope: CoroutineScope, private val store: Store, p
                 }
             } catch (e: Throwable) {
                 if (e is VirtualMachineError) throw e
-                host.noteFailure(provider, e)
+                noteFailure(provider, e)
                 if (set.links.isEmpty()) set.error = describe(e)
                 log.info("loadLinks for {} ended: {}", provider.id, e.toString())
             } finally {
@@ -190,16 +201,15 @@ class LinkService(private val scope: CoroutineScope, private val store: Store, p
             .map { it.first }
     }
 
-    private fun expire() {
-        val now = System.currentTimeMillis()
-        sets.entries.removeIf { (_, s) ->
-            (now - s.created > TTL * 3 && s.done).also { gone ->
-                if (gone) {
-                    s.links.forEach { links.remove(it.id) }
-                    s.subtitles.forEach { subtitles.remove(it.id) }
-                }
-            }
-        }
+    /** Drops finished sets, live or retired, older than three TTLs along with their link and subtitle ids. */
+    internal fun expire(now: Long = System.currentTimeMillis()) {
+        sets.entries.removeIf { (_, s) -> (now - s.created > TTL * 3 && s.done).also { gone -> if (gone) forget(s) } }
+        retired.removeIf { s -> (now - s.created > TTL * 3 && s.done).also { gone -> if (gone) forget(s) } }
+    }
+
+    private fun forget(s: LinkSet) {
+        s.links.forEach { links.remove(it.id) }
+        s.subtitles.forEach { subtitles.remove(it.id) }
     }
 
     companion object {

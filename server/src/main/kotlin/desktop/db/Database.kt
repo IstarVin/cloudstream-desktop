@@ -9,47 +9,47 @@ import java.sql.ResultSet
 class Database(file: File) {
     private val conn: Connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
 
+    private var transactionDepth = 0
+
     init {
-        conn.createStatement().use { st ->
-            st.execute("PRAGMA journal_mode=WAL")
-            st.execute(
-                """CREATE TABLE IF NOT EXISTS history(
-                    provider TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, poster TEXT, type TEXT,
-                    nsfw INTEGER NOT NULL DEFAULT 0, last_watched INTEGER NOT NULL,
-                    PRIMARY KEY(provider, url))"""
-            )
-            st.execute(
-                """CREATE TABLE IF NOT EXISTS progress(
-                    provider TEXT NOT NULL, episode_data TEXT NOT NULL, url TEXT NOT NULL, label TEXT,
-                    position REAL NOT NULL, duration REAL NOT NULL, watched INTEGER NOT NULL DEFAULT 0,
-                    updated INTEGER NOT NULL,
-                    PRIMARY KEY(provider, episode_data))"""
-            )
-            st.execute(
-                """CREATE TABLE IF NOT EXISTS bookmarks(
-                    provider TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, poster TEXT, type TEXT,
-                    nsfw INTEGER NOT NULL DEFAULT 0, list TEXT NOT NULL, added INTEGER NOT NULL,
-                    PRIMARY KEY(provider, url))"""
-            )
-            st.execute(
-                """CREATE TABLE IF NOT EXISTS link_stats(
-                    provider TEXT NOT NULL, source_name TEXT NOT NULL,
-                    successes INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY(provider, source_name))"""
-            )
-            st.execute("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            // AniSkip's answer per MyAnimeList id and episode (desktop.player.SkipTimes).
-            st.execute(
-                """CREATE TABLE IF NOT EXISTS skip_times(
-                    mal_id INTEGER NOT NULL, episode INTEGER NOT NULL, json TEXT NOT NULL, fetched INTEGER NOT NULL,
-                    PRIMARY KEY(mal_id, episode))"""
-            )
-            // IntroDB's answer per IMDb id, season and episode (desktop.player.SkipTimes).
-            st.execute(
-                """CREATE TABLE IF NOT EXISTS intro_times(
-                    imdb_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, json TEXT NOT NULL, fetched INTEGER NOT NULL,
-                    PRIMARY KEY(imdb_id, season, episode))"""
-            )
+        conn.createStatement().use { it.execute("PRAGMA journal_mode=WAL") }
+        migrate()
+    }
+
+    /** Applies the migrations past the file's `PRAGMA user_version`, each in its own transaction that also bumps the version. */
+    private fun migrate() {
+        val current = conn.createStatement().use { st -> st.executeQuery("PRAGMA user_version").use { it.next(); it.getInt(1) } }
+        check(current <= MIGRATIONS.size) { "Database is version $current, newer than this server understands (${MIGRATIONS.size})" }
+        for (version in current + 1..MIGRATIONS.size) {
+            transaction {
+                conn.createStatement().use { st ->
+                    MIGRATIONS[version - 1].forEach(st::execute)
+                    // PRAGMA can't take a bound parameter; version is our own integer.
+                    st.execute("PRAGMA user_version = $version")
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs [block] atomically: commits when it returns, rolls back when it throws. Calls from inside [block] to
+     * [update] and [query] join the transaction; a nested [transaction] simply runs as part of the outer one.
+     */
+    @Synchronized
+    fun <T> transaction(block: () -> T): T {
+        if (transactionDepth > 0) return block()
+        conn.autoCommit = false
+        transactionDepth++
+        try {
+            val result = block()
+            conn.commit()
+            return result
+        } catch (e: Throwable) {
+            runCatching { conn.rollback() }.onFailure(e::addSuppressed)
+            throw e
+        } finally {
+            transactionDepth--
+            conn.autoCommit = true
         }
     }
 
@@ -65,5 +65,46 @@ class Database(file: File) {
         ps.executeQuery().use { rs ->
             buildList { while (rs.next()) add(row(rs)) }
         }
+    }
+
+    companion object {
+        /**
+         * Schema migrations in order: the file's `PRAGMA user_version` is the number already applied. Never edit a
+         * released migration; append a new one. Migration 1 is the original schema and is idempotent, because databases
+         * created before versioning (user_version 0) already have these tables.
+         */
+        private val MIGRATIONS: List<List<String>> = listOf(
+            listOf(
+                """CREATE TABLE IF NOT EXISTS history(
+                        provider TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, poster TEXT, type TEXT,
+                        nsfw INTEGER NOT NULL DEFAULT 0, last_watched INTEGER NOT NULL,
+                        PRIMARY KEY(provider, url))""",
+                """CREATE TABLE IF NOT EXISTS progress(
+                        provider TEXT NOT NULL, episode_data TEXT NOT NULL, url TEXT NOT NULL, label TEXT,
+                        position REAL NOT NULL, duration REAL NOT NULL, watched INTEGER NOT NULL DEFAULT 0,
+                        updated INTEGER NOT NULL,
+                        PRIMARY KEY(provider, episode_data))""",
+                """CREATE TABLE IF NOT EXISTS bookmarks(
+                        provider TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, poster TEXT, type TEXT,
+                        nsfw INTEGER NOT NULL DEFAULT 0, list TEXT NOT NULL, added INTEGER NOT NULL,
+                        PRIMARY KEY(provider, url))""",
+                """CREATE TABLE IF NOT EXISTS link_stats(
+                        provider TEXT NOT NULL, source_name TEXT NOT NULL,
+                        successes INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(provider, source_name))""",
+                """CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)""",
+                // AniSkip's answer per MyAnimeList id and episode (desktop.player.SkipTimes).
+                """CREATE TABLE IF NOT EXISTS skip_times(
+                        mal_id INTEGER NOT NULL, episode INTEGER NOT NULL, json TEXT NOT NULL, fetched INTEGER NOT NULL,
+                        PRIMARY KEY(mal_id, episode))""",
+                // IntroDB's answer per IMDb id, season and episode (desktop.player.SkipTimes).
+                """CREATE TABLE IF NOT EXISTS intro_times(
+                        imdb_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, json TEXT NOT NULL, fetched INTEGER NOT NULL,
+                        PRIMARY KEY(imdb_id, season, episode))""",
+            ),
+        )
+
+        /** The schema version of a fully migrated database. */
+        val LATEST_VERSION get() = MIGRATIONS.size
     }
 }

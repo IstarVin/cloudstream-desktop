@@ -154,6 +154,45 @@ class AuthTest {
         assertEquals(HttpStatusCode.OK, client.get("/api/providers") { bearerAuth(token); header("Sec-Fetch-Site", "cross-site") }.status)
         assertEquals(HttpStatusCode.Forbidden, client.get("/api/providers") { header(HttpHeaders.Cookie, "${Auth.COOKIE}=$token"); header("Sec-Fetch-Site", "cross-site") }.status)
     }
+    @Test fun browserRequestsMustUseAnExpectedHostToBlockDnsRebinding() = testApplication {
+        val auth = Auth(file, WorkerBackend(worker), publicOrigin = "https://stream.example.org", clock = { now }, extraAllowedHosts = listOf("media.home.test", "*.lan.test"), machineHostname = "mybox")
+        application {
+            install(ContentNegotiation) { json() }
+            install(Auth.plugin(auth))
+            routing { get("/api/providers") { call.respondText("[]") }; for (p in listOf("/api/auth/status", "/api/auth/device", "/api/auth/device/poll")) get(p) { call.respondText("ok") } }
+        }
+        val token = auth.issue("Browser", 1).token
+        // Browsers authenticate with the cookie; a Bearer header without Origin is never a web page, so it counts as the extension.
+        suspend fun status(host: String, vararg browser: Pair<String, String>, bearer: Boolean = false) = client.get("/api/providers") {
+            if (bearer) bearerAuth(token) else header(HttpHeaders.Cookie, "${Auth.COOKIE}=$token")
+            header(HttpHeaders.Host, host); browser.forEach { (k, v) -> header(k, v) }
+        }.status
+        val fetch = "Sec-Fetch-Site" to "same-origin"
+        // A rebinding page is same-origin to itself, with or without an Origin header.
+        assertEquals(HttpStatusCode.Forbidden, status("evil.example:6969", fetch))
+        assertEquals(HttpStatusCode.Forbidden, status("evil.example:6969", HttpHeaders.Origin to "http://evil.example:6969"))
+        assertEquals(HttpStatusCode.Forbidden, status("localhost.evil.example", fetch))
+        assertEquals(HttpStatusCode.Forbidden, status("lan.test", fetch))
+        val body = client.get("/api/providers") { header(HttpHeaders.Cookie, "${Auth.COOKIE}=$token"); header(HttpHeaders.Host, "evil.example"); header("Sec-Fetch-Site", "same-origin") }.bodyAsText()
+        assertContains(body, "CLOUDSTREAM_ALLOWED_HOSTS")
+        for (host in listOf("127.0.0.1:6969", "192.168.1.20", "[::1]:6969", "[fe80::1]", "localhost:6969", "LOCALHOST", "app.localhost", "mybox", "MyBox.local:6969", "stream.example.org", "media.home.test:80", "a.lan.test", "x.y.LAN.test:6969")) {
+            assertEquals(HttpStatusCode.OK, status(host, fetch), host)
+        }
+        assertEquals(HttpStatusCode.OK, status("stream.example.org", HttpHeaders.Origin to "https://stream.example.org"))
+        // Behind a reverse proxy that rewrites Host, the configured public origin as Origin is enough; an unrelated Origin is not.
+        assertEquals(HttpStatusCode.OK, status("cloudstream:6969", HttpHeaders.Origin to "https://stream.example.org"))
+        assertEquals(HttpStatusCode.Forbidden, status("cloudstream:6969", HttpHeaders.Origin to "https://evil.example"))
+        // X-Forwarded-Host is settable by a rebinding page (it's same-origin to the browser), so it never stands in for Host.
+        assertEquals(HttpStatusCode.Forbidden, status("evil.example", fetch, "X-Forwarded-Host" to "localhost"))
+        // Extension sign-in endpoints are public and exempt, even with Sec-Fetch-Site and no Origin or Bearer.
+        for (path in listOf("/api/auth/status", "/api/auth/device", "/api/auth/device/poll")) {
+            assertEquals(HttpStatusCode.OK, client.get(path) { header(HttpHeaders.Host, "evil.example"); header("Sec-Fetch-Site", "none") }.status, path)
+        }
+        // Native clients send neither header, so any Host works.
+        assertEquals(HttpStatusCode.OK, status("evil.example:6969", bearer = true))
+        // The extension is checked by its Bearer token instead.
+        assertEquals(HttpStatusCode.OK, status("evil.example:6969", HttpHeaders.Origin to "chrome-extension://abcdef", "Sec-Fetch-Site" to "none", bearer = true))
+    }
     @Test fun browserGetsOnlyACookieAndAndroidGetsItsOwnBearer() = testApplication {
         val auth = auth()
         application {

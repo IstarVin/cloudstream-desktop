@@ -76,8 +76,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Build and lint the app
-        run: ./gradlew --console=plain :android:assembleDebug :android:lintDebug
+      - name: Build, test and lint the app
+        run: ./gradlew --console=plain :android:assembleDebug :android:testDebugUnitTest :android:lintDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
