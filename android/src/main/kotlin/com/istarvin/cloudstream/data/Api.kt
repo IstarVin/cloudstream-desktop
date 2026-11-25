@@ -3,6 +3,7 @@ package com.istarvin.cloudstream.data
 import desktop.api.AuthResult
 import desktop.api.DeviceAuthorization
 import desktop.api.DeviceRequest
+import desktop.api.PendingDevice
 import desktop.api.AuthStatus
 import desktop.api.Bookmark
 import desktop.api.BrowserStatusDto
@@ -225,6 +226,19 @@ class Api(initial: ServerConfig?) {
     suspend fun approveDevice(userCode: String, approve: Boolean) {
         send("POST", "/api/auth/device/approve", buildJsonObject { put("userCode", userCode); put("approve", approve) })
     }
+    /** Sign-ins waiting for someone to pick their code (local mode; a 404 means this server doesn't offer them). */
+    suspend fun pendingDevices(): List<PendingDevice> = get("/api/auth/device/pending")
+    /** Approve a pending sign-in by picking the code its screen shows; a wrong pick declines it (410). Returns the device's name. */
+    suspend fun confirmDevice(id: String, userCode: String): String {
+        val body = send("POST", "/api/auth/device/confirm", buildJsonObject { put("id", id); put("userCode", userCode) })
+        return runCatching { json.parseToJsonElement(body).jsonObject["deviceName"]?.jsonPrimitive?.content }.getOrNull().orEmpty()
+    }
+    suspend fun declineDevice(id: String) {
+        send("POST", "/api/auth/device/confirm", buildJsonObject { put("id", id); put("decline", true) })
+    }
+    /** Trade the one-time link from the server's log for a session (first sign-in, nobody else signed in yet). */
+    suspend fun claim(origin: String, code: String, deviceName: String): AuthResult =
+        authRequest(origin, "claim?client=android", mapOf("code" to code, "deviceName" to deviceName))
     suspend fun logout() { send("POST", "/api/auth/logout", emptyMap<String, String>()) }
 
     suspend fun status(): StatusDto = get("/api/status")

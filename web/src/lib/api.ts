@@ -67,6 +67,8 @@ export interface DeviceAuthorization {
   verificationUri: string;
   expiresIn: number;
   interval: number;
+  /** Local mode: this server's own /activate link with the code filled in (absent in worker mode). */
+  verificationUriComplete?: string | null;
 }
 export interface AuthSession {
   id: string;
@@ -96,6 +98,15 @@ export interface DeviceRequest {
   requestedAt: number;
 }
 
+/** A sign-in waiting on this device's approval: pick `userCode` out of `choices` (the real code plus decoys). */
+export interface PendingDevice {
+  id: string;
+  deviceName: string;
+  address: string;
+  requestedAt: number;
+  choices: string[];
+}
+
 export const api = {
   authStatus: () => get<AuthStatus>("/api/auth/status"),
   startSignIn: (deviceName: string) =>
@@ -112,6 +123,12 @@ export const api = {
   lookupDevice: (userCode: string) => post<DeviceRequest>("/api/auth/device/lookup", { userCode }),
   approveDevice: (userCode: string, approve: boolean) =>
     post("/api/auth/device/approve", { userCode, approve }),
+  /** Local mode only; 404 in worker mode. */
+  pendingDevices: () => get<PendingDevice[]>("/api/auth/device/pending"),
+  /** A wrong pick declines the request and fails with 410. */
+  confirmDevice: (id: string, userCode: string) =>
+    post<{ ok: true; deviceName: string }>("/api/auth/device/confirm", { id, userCode }),
+  declineDevice: (id: string) => post("/api/auth/device/confirm", { id, decline: true }),
   setPassword: (password: string, currentPassword?: string) =>
     put("/api/auth/password", currentPassword ? { password, currentPassword } : { password }),
   logout: () => post("/api/auth/logout"),

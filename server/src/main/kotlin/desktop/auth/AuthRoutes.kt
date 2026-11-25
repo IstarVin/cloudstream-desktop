@@ -103,6 +103,22 @@ fun Route.authRoutes(auth: Auth) {
             local.approve(data.field("userCode", 16), approve)
             call.respond(mapOf("ok" to true))
         }
+        // The approver's device lists pending requests and must pick the code shown on the requesting device (number matching).
+        get("/device/pending") {
+            val local = call.localOnly()
+            call.respond(local.pendingDevices())
+        }
+        post("/device/confirm") {
+            val data = call.input()
+            val local = call.localOnly()
+            approvals.check(auth.token(call).orEmpty())
+            val decline = (data["decline"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+            val name = local.confirm(data.field("id", 64), if (decline) null else data.field("userCode", 16), decline)
+            call.respond(buildJsonObject {
+                put("ok", JsonPrimitive(true))
+                if (!decline) put("deviceName", JsonPrimitive(name))
+            })
+        }
         // Sets or changes the owner password; other devices are signed out so a leaked password stops working everywhere.
         put("/password") {
             val data = call.input()

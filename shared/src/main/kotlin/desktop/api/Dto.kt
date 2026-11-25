@@ -312,7 +312,15 @@ data class PrefEntry(
 )
 
 @Serializable
-data class DeviceAuthorization(val userCode: String, val deviceCode: String, val verificationUri: String, val expiresIn: Int, val interval: Int)
+data class DeviceAuthorization(
+    val userCode: String,
+    val deviceCode: String,
+    val verificationUri: String,
+    val expiresIn: Int,
+    val interval: Int,
+    /** RFC 8628: [verificationUri] with the user code filled in (`…/activate?code=ABC123`), for a QR code. Local mode only. */
+    val verificationUriComplete: String? = null,
+)
 
 @Serializable
 data class AuthSession(val id: String, val name: String, val createdAt: Long, val expiresAt: Long, val current: Boolean)
@@ -354,6 +362,14 @@ data class AuthStatus(
 /** A pending device sign-in, as shown to the person approving it (local mode). */
 @Serializable
 data class DeviceRequest(val deviceName: String, val address: String, val requestedAt: Long)
+
+/**
+ * A pending device sign-in offered to signed-in devices without typing its code (local mode). The approver must pick
+ * the code the new device shows from [choices] (the real code and two decoys, shuffled, fixed per request); a wrong
+ * pick declines the request, so a stray or spoofed request can't be approved by tapping through.
+ */
+@Serializable
+data class PendingDevice(val id: String, val deviceName: String, val address: String, val requestedAt: Long, val choices: List<String>)
 
 /**
  * Marks an episode watched or not, or (with [position]) saves how far a client's own player got. Saving a position

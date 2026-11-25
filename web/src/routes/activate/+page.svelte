@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { api, type AuthStatus, type DeviceRequest } from "#lib/api";
+  import { api, type AuthStatus, type DeviceRequest, type PendingDevice } from "#lib/api";
+  import DeviceRequestChoice from "#lib/components/DeviceRequestChoice.svelte";
+  import { describeAddress as describe, formatCode, watchPending } from "#lib/device-requests";
   import { page } from "$app/state";
   import { onMount } from "svelte";
 
@@ -9,15 +11,12 @@
   let result = $state<"approved" | "declined" | null>(null);
   let busy = $state(false);
   let error = $state("");
+  let pending = $state<PendingDevice[]>([]);
+  /** Settled here, so a slow poll doesn't bring them back. */
+  let settled = $state<ReadonlySet<string>>(new Set());
+  const waiting = $derived(pending.filter((r) => !settled.has(r.id)));
 
   const normalized = $derived(code.toUpperCase().replace(/[\s-]/g, ""));
-
-  /** Loopback addresses mean the request came from the server's own machine. */
-  function describe(address: string) {
-    if (/^(127\.|::1$|0:0:0:0:0:0:0:1$|::ffff:127\.)/.test(address) || address === "localhost")
-      return "the server's own computer";
-    return address;
-  }
 
   async function lookup(event?: SubmitEvent) {
     event?.preventDefault();
@@ -50,14 +49,24 @@
     error = "";
   }
 
-  onMount(async () => {
-    try {
-      info = await api.authStatus();
-      // A code from the QR link: look it up straight away, the decision still needs a tap.
-      if (info.mode === "local" && normalized.length === 6) await lookup();
-    } catch (e) {
-      error = e instanceof Error ? e.message : "Could not reach the server.";
-    }
+  onMount(() => {
+    let stop: (() => void) | undefined;
+    let unmounted = false;
+    void (async () => {
+      try {
+        info = await api.authStatus();
+        if (info.mode !== "local") return;
+        if (!unmounted) stop = watchPending((list) => (pending = list));
+        // A code from the QR link: look it up straight away, the decision still needs a tap.
+        if (normalized.length === 6) await lookup();
+      } catch (e) {
+        error = e instanceof Error ? e.message : "Could not reach the server.";
+      }
+    })();
+    return () => {
+      unmounted = true;
+      stop?.();
+    };
   });
 </script>
 
@@ -90,7 +99,7 @@
       </p>
       <dl>
         <dt>Code</dt>
-        <dd class="code">{normalized.slice(0, 3)} {normalized.slice(3)}</dd>
+        <dd class="code">{formatCode(normalized)}</dd>
         <dt>Requested from</dt>
         <dd>{describe(request.address)}</dd>
         <dt>Requested at</dt>
@@ -110,7 +119,18 @@
         <button class="btn" onclick={() => decide(false)} disabled={busy}>Decline</button>
       </div>
     {:else if info}
-      <p>Enter the six-character code shown on your TV, phone, or browser.</p>
+      {#each waiting as r (r.id)}
+        <section class="pending" aria-label="Waiting to sign in">
+          <DeviceRequestChoice
+            request={r}
+            headingId={`pending-${r.id}`}
+            onfinish={() => (settled = new Set([...settled, r.id]))}
+          />
+        </section>
+      {/each}
+      <p>
+        {waiting.length ? "Or enter" : "Enter"} the six-character code shown on your TV, phone, or browser.
+      </p>
       <form onsubmit={lookup}>
         <label
           >Device code<input
@@ -143,6 +163,13 @@
     color: var(--muted);
     line-height: 1.6;
     margin: 0 0 20px;
+  }
+  .pending {
+    padding: 16px;
+    margin-bottom: 20px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
   }
   .device {
     color: var(--text);

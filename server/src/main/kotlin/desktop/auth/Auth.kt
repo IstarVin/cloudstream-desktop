@@ -48,6 +48,8 @@ class Auth(
     private var claim: Pair<String, Long>? = null
     /** Where the claim link points; [Server] sets it from the bind port. */
     @Volatile var claimBase: String = "http://127.0.0.1:6969"
+    /** This machine's LAN address for the claim link (a phone can't reach 127.0.0.1); [Server] sets it. */
+    @Volatile var claimLanBase: String? = null
 
     /** Present only in local mode. */
     val local: LocalBackend? get() = backend as? LocalBackend
@@ -145,8 +147,11 @@ class Auth(
         if (!claimable()) return null
         val code = Secrets.random()
         claim = Secrets.sha256(code) to clock() + CLAIM_SECONDS * 1000L
+        val lan = claimLanBase?.takeIf { publicOrigin == null && it != claimBase }
         val link = "${publicOrigin ?: claimBase}/#claim=$code"
-        log.warn("Nobody is signed in. Open this link within an hour to sign in (from another machine, use this server's address):\n\n    {}\n", link)
+        if (lan == null) log.warn("Nobody is signed in. Open this link within an hour to sign in (from another machine, use this server's address):\n\n    {}\n", link)
+        else log.warn("Nobody is signed in. Open one of these links within an hour to sign in (use the second from another device):\n\n    {}\n    {}\n", link, "$lan/#claim=$code")
+        TerminalQr.render(if (lan != null) "$lan/#claim=$code" else link)?.let { log.warn("Or scan this QR code with your phone:\n\n{}\n", it) }
         return code
     }
 
@@ -264,6 +269,22 @@ class Auth(
         const val INTERNAL_HEADER = "X-Cloudstream-Internal"
         val INTERNAL_TOKEN: String = Secrets.random()
         private val PUBLIC_API = setOf("/api/auth/status", "/api/auth/device", "/api/auth/device/poll", "/api/auth/login", "/api/auth/claim")
+        /** `http://<ip>:<port>` for the first up, non-loopback, non-virtual site-local IPv4 interface address, or null. */
+        /** Container and VM bridges a phone can't reach (docker0, br-…, virbr0, veth…, podman…). */
+        private val bridgeInterface = Regex("^(docker|br-|virbr|veth|vmnet|vboxnet|podman|cni|flannel|lxc|lxd)")
+        /**
+         * The address a phone on the LAN would use: the bind address when it is a specific IPv4 address, otherwise the
+         * first site-local IPv4 address of a physical-looking interface.
+         */
+        fun lanOrigin(port: Int, bindHost: String = "0.0.0.0"): String? = runCatching {
+            val bound = InetAddress.getByName(bindHost)
+            if (bound is java.net.Inet4Address && !bound.isAnyLocalAddress && !bound.isLoopbackAddress) return@runCatching "http://${bound.hostAddress}:$port"
+            java.net.NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback && !it.isVirtual && !it.isPointToPoint && !bridgeInterface.containsMatchIn(it.name) }
+                .flatMap { it.inetAddresses.toList() }
+                .firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }
+                ?.let { "http://${it.hostAddress}:$port" }
+        }.getOrNull()
         fun isLoopback(address: String): Boolean =
             runCatching { InetAddress.getByName(address).isLoopbackAddress }.getOrDefault(false)
         fun needsToken(path: String): Boolean = (path == "/api" || path.startsWith("/api/") || path == "/proxy" || path.startsWith("/proxy/")) && path !in PUBLIC_API

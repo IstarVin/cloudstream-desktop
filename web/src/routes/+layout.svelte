@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api } from "#lib/api";
   import { cast } from "#lib/cast.svelte";
+  import DeviceRequestPrompt from "#lib/components/DeviceRequestPrompt.svelte";
   import CastButton from "#lib/components/CastButton.svelte";
   import BrowserChecks from "#lib/components/BrowserChecks.svelte";
   import NowPlaying from "#lib/components/NowPlaying.svelte";
@@ -38,6 +39,8 @@
   bindCastDevices();
 
   let authed = $state<boolean | null>(null);
+  /** This server approves devices itself, so other devices' sign-in requests show up here. */
+  let localAuth = $state(false);
   let claimError = $state("");
 
   /**
@@ -59,6 +62,7 @@
     .then(() => api.authStatus())
     .then((s) => {
       authed = s.authed;
+      localAuth = s.mode === "local";
       if (s.authed) {
         player.start();
         void playTarget.refresh();
@@ -143,6 +147,7 @@
       </button>
     {/if}
     <SourcesSheet />
+    {#if localAuth}<DeviceRequestPrompt />{/if}
   </QueryClientProvider>
 {:else}
   <div class="app-loading" role="status">

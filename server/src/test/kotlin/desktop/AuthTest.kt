@@ -268,6 +268,7 @@ class AuthTest {
         routing { authRoutes(auth); get("/api/providers") { call.respondText("[]") } }
     }
     private fun json(body: String) = Json.parseToJsonElement(body).jsonObject
+    private fun jsonArray(body: String) = Json.parseToJsonElement(body).jsonArray
 
     @Test fun claimLinkWorksOnceAndOnlyWhileNobodyIsSignedIn() = runBlocking<Unit> {
         val auth = localAuth()
@@ -342,6 +343,73 @@ class AuthTest {
         assertEquals(HttpStatusCode.Gone, poll(expired["deviceCode"]!!.jsonPrimitive.content).status)
     }
 
+    @Test fun pendingRequestsMustBeConfirmedByPickingTheRealCode() = testApplication {
+        val auth = localAuth()
+        serve(auth)
+        suspend fun start(name: String = "Living room TV") = json(client.post("/api/auth/device") { contentType(ContentType.Application.Json); setBody("""{"deviceName":"$name"}""") }.bodyAsText())
+        suspend fun poll(code: String) = client.post("/api/auth/device/poll?client=android") { contentType(ContentType.Application.Json); setBody("""{"deviceCode":"$code"}""") }
+        suspend fun pending(token: String?) = client.get("/api/auth/device/pending") { token?.let { bearerAuth(it) } }
+        suspend fun confirm(body: String, token: String) = client.post("/api/auth/device/confirm") { bearerAuth(token); contentType(ContentType.Application.Json); setBody(body) }
+        val approver = auth.issue("Phone", 0).token
+
+        val first = start()
+        val userCode = first["userCode"]!!.jsonPrimitive.content
+        assertEquals(userCode, first["verificationUriComplete"]!!.jsonPrimitive.content.substringAfter("/activate?code="))
+        assertTrue(first["verificationUriComplete"]!!.jsonPrimitive.content.startsWith(first["verificationUri"]!!.jsonPrimitive.content))
+        assertEquals(HttpStatusCode.Unauthorized, pending(null).status)
+        val list = jsonArray(pending(approver).bodyAsText())
+        assertEquals(1, list.size)
+        val entry = list[0].jsonObject
+        val choices = entry["choices"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(3, choices.toSet().size)
+        assertContains(choices, userCode)
+        assertEquals("Living room TV", entry["deviceName"]!!.jsonPrimitive.content)
+        assertEquals(choices, jsonArray(pending(approver).bodyAsText())[0].jsonObject["choices"]!!.jsonArray.map { it.jsonPrimitive.content }, "choices are stable")
+        assertNotEquals(userCode, entry["id"]!!.jsonPrimitive.content)
+        assertEquals(HttpStatusCode.Unauthorized, client.post("/api/auth/device/confirm") { contentType(ContentType.Application.Json); setBody("{}") }.status)
+
+        val id = entry["id"]!!.jsonPrimitive.content
+        val ok = confirm("""{"id":"$id","userCode":"$userCode"}""", approver)
+        assertEquals(HttpStatusCode.OK, ok.status)
+        assertEquals("Living room TV", json(ok.bodyAsText())["deviceName"]!!.jsonPrimitive.content)
+        now += 5_000
+        val approved = poll(first["deviceCode"]!!.jsonPrimitive.content)
+        assertEquals(HttpStatusCode.OK, approved.status)
+        assertTrue(auth.isAuthorized(json(approved.bodyAsText())["token"]!!.jsonPrimitive.content))
+        assertEquals(0, jsonArray(pending(approver).bodyAsText()).size)
+
+        val second = start("Tablet")
+        val wrong = jsonArray(pending(approver).bodyAsText())[0].jsonObject
+        val decoy = wrong["choices"]!!.jsonArray.map { it.jsonPrimitive.content }.first { it != second["userCode"]!!.jsonPrimitive.content }
+        val rejected = confirm("""{"id":"${wrong["id"]!!.jsonPrimitive.content}","userCode":"$decoy"}""", approver)
+        assertEquals(HttpStatusCode.Gone, rejected.status)
+        assertContains(rejected.bodyAsText(), "didn't match")
+        now += 5_000
+        assertEquals(HttpStatusCode.Gone, poll(second["deviceCode"]!!.jsonPrimitive.content).status)
+        assertEquals(HttpStatusCode.Gone, confirm("""{"id":"${wrong["id"]!!.jsonPrimitive.content}","userCode":"${second["userCode"]!!.jsonPrimitive.content}"}""", approver).status, "a declined request can't be approved afterwards")
+
+        val third = start("Laptop")
+        val thirdId = jsonArray(pending(approver).bodyAsText())[0].jsonObject["id"]!!.jsonPrimitive.content
+        assertEquals(HttpStatusCode.OK, confirm("""{"id":"$thirdId","decline":true}""", approver).status)
+        now += 5_000
+        assertEquals(HttpStatusCode.Gone, poll(third["deviceCode"]!!.jsonPrimitive.content).status)
+        assertEquals(HttpStatusCode.Gone, confirm("""{"id":"unknown","decline":true}""", approver).status)
+    }
+
+    @Test fun pendingListsNewestFirst() = testApplication {
+        val auth = localAuth()
+        serve(auth)
+        for (name in listOf("One", "Two")) client.post("/api/auth/device") { contentType(ContentType.Application.Json); setBody("""{"deviceName":"$name"}""") }
+        val list = jsonArray(client.get("/api/auth/device/pending") { bearerAuth(auth.issue("Phone", 0).token) }.bodyAsText())
+        assertEquals(listOf("Two", "One"), list.map { it.jsonObject["deviceName"]!!.jsonPrimitive.content })
+    }
+
+    @Test fun terminalQrRendersMultipleLines() {
+        val qr = assertNotNull(desktop.auth.TerminalQr.render("http://192.168.1.2:6969/#claim=abc"))
+        assertTrue(qr.lines().size > 10)
+        assertTrue(qr.any { it == '█' || it == '▀' || it == '▄' })
+    }
+
     @Test fun passwordIsOptionalAndChangingItSignsOtherDevicesOut() = testApplication {
         val auth = localAuth()
         serve(auth)
@@ -373,6 +441,11 @@ class AuthTest {
         serve(auth)
         assertEquals(HttpStatusCode.NotFound, client.post("/api/auth/claim") { contentType(ContentType.Application.Json); setBody("""{"code":"${"a".repeat(64)}","deviceName":"x"}""") }.status)
         assertEquals("worker", json(client.get("/api/auth/status").bodyAsText())["mode"]!!.jsonPrimitive.content)
+        val token = auth.issue("Phone", 1).token
+        assertEquals(HttpStatusCode.NotFound, client.get("/api/auth/device/pending") { bearerAuth(token) }.status)
+        assertEquals(HttpStatusCode.NotFound, client.post("/api/auth/device/confirm") { bearerAuth(token); contentType(ContentType.Application.Json); setBody("""{"id":"x","decline":true}""") }.status)
+        val started = json(client.post("/api/auth/device") { contentType(ContentType.Application.Json); setBody("""{"deviceName":"TV"}""") }.bodyAsText())
+        assertTrue(started["verificationUriComplete"].let { it == null || it is JsonNull })
     }
 
     @Test fun switchingModesSignsEveryoneOut() = runBlocking<Unit> {

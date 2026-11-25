@@ -57,7 +57,9 @@
       deadline = Date.now() + next.expiresIn * 1000;
       remaining = next.expiresIn;
       // This server's own /activate page fills the code in from the link; the Worker's portal asks for it.
-      const target = local ? `${next.verificationUri}?code=${next.userCode}` : next.verificationUri;
+      const target =
+        next.verificationUriComplete ||
+        (local ? `${next.verificationUri}?code=${next.userCode}` : next.verificationUri);
       qr = await QRCode.toDataURL(target, { width: 176, margin: 2 });
       ticker = setInterval(() => {
         remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));

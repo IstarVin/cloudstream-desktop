@@ -160,6 +160,7 @@ private fun Root() {
             context.app.cast.stop()
             paired = false
         })
+        DeviceRequestPrompt()
     }
 }
 

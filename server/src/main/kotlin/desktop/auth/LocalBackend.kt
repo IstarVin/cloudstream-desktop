@@ -2,6 +2,7 @@ package desktop.auth
 
 import desktop.api.DeviceAuthorization
 import desktop.api.DeviceRequest
+import desktop.api.PendingDevice
 import desktop.auth.Secrets.hex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +29,11 @@ class LocalBackend(
     override val usesEpoch = false
 
     @Serializable private data class Owner(val salt: String, val hash: String, val n: Int, val r: Int, val p: Int)
-    private class Grant(val userCode: String, val deviceName: String, val requester: String, val createdAt: Long) {
+    /**
+     * [id] is opaque and unrelated to the codes, so the approver's device can refer to a request without learning its code.
+     * [choices] (the real code plus two decoys, shuffled once) is what the approver must pick from.
+     */
+    private class Grant(val id: String, val seq: Long, val userCode: String, val choices: List<String>, val deviceName: String, val requester: String, val createdAt: Long) {
         var state = "pending"
         var lastPoll = 0L
     }
@@ -36,6 +41,7 @@ class LocalBackend(
     @Volatile private var owner: Owner? = if (ownerFile.exists()) Json.decodeFromString(ownerFile.readText()) else null
     /** sha256(deviceCode) → grant. */
     private val grants = HashMap<String, Grant>()
+    private var nextSeq = 0L
     private val loginPerAddress = RateLimit(10, 15 * 60_000L, "Too many attempts. Try again later.", clock)
     private val loginGlobal = RateLimit(60, 15 * 60_000L, "Too many attempts. Try again later.", clock)
 
@@ -51,11 +57,40 @@ class LocalBackend(
         if (grants.size >= 50 || grants.values.count { it.requester == requester } >= 5)
             throw AuthFailure(429, "Too many pending sign-ins. Try again later.")
         var userCode: String
-        do userCode = (1..6).map { ALPHABET[Secrets.random(1).toInt(16) % ALPHABET.length] }.joinToString("")
+        do userCode = newCode()
         while (grants.values.any { it.userCode == userCode })
+        val decoys = mutableSetOf<String>()
+        while (decoys.size < 2) newCode().takeIf { it != userCode }?.let(decoys::add)
         val deviceCode = Secrets.random()
-        grants[Secrets.sha256(deviceCode)] = Grant(userCode, deviceName, requester, clock())
-        DeviceAuthorization(userCode, deviceCode, "$origin/activate", (TTL_MS / 1000).toInt(), 5)
+        grants[Secrets.sha256(deviceCode)] = Grant(Secrets.random(), nextSeq++, userCode, (decoys + userCode).shuffled(Secrets.rng), deviceName, requester, clock())
+        DeviceAuthorization(userCode, deviceCode, "$origin/activate", (TTL_MS / 1000).toInt(), 5, "$origin/activate?code=$userCode")
+    }
+
+    private fun newCode(): String = (1..6).map { ALPHABET[Secrets.random(1).toInt(16) % ALPHABET.length] }.joinToString("")
+
+    /** Requests waiting for a decision, newest first. */
+    @Synchronized fun pendingDevices(): List<PendingDevice> {
+        prune()
+        return grants.values.filter { it.state == "pending" }.sortedByDescending { it.seq }
+            .map { PendingDevice(it.id, it.deviceName, it.requester, it.createdAt, it.choices) }
+    }
+
+    /**
+     * Decides the request [id]: declines it, or approves it when [userCode] is the real code. A wrong code declines the
+     * request instead (and consumes it), so tapping through the choices or approving a spoofed request fails. Returns the device name.
+     */
+    @Synchronized fun confirm(id: String, userCode: String?, decline: Boolean): String {
+        prune()
+        val grant = grants.values.firstOrNull { it.id == id && it.state == "pending" }
+            ?: throw AuthFailure(410, "Request expired or already decided. Request a new code on your device.")
+        if (decline) { grant.state = "denied"; return grant.deviceName }
+        val entered = userCode?.uppercase()?.replace(Regex("[\\s-]"), "").orEmpty()
+        if (!Secrets.equal(entered, grant.userCode)) {
+            grant.state = "denied"
+            throw AuthFailure(410, "That code didn't match, so the request was declined. Request a new code on that device.")
+        }
+        grant.state = "approved"
+        return grant.deviceName
     }
 
     override suspend fun poll(deviceCode: String): AuthBackend.Approved? = synchronized(this) {

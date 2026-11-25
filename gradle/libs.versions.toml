@@ -47,6 +47,7 @@ okhttp = "5.5.1"
 coil = "3.6.3"
 camerax = "1.6.2"
 mlkit-barcode = "17.3.0"
+zxing = "3.5.3"
 junit = "4.13.2"
 
 [libraries]
@@ -109,6 +110,8 @@ camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "ca
 camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 mlkit-barcode = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkit-barcode" }
+# QR encoding (server log claim link, TV sign-in screen)
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 # Tests
 junit = { module = "junit:junit", version.ref = "junit" }

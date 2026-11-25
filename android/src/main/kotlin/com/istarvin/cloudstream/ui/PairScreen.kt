@@ -19,12 +19,15 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.ApiException
+import com.istarvin.cloudstream.data.ClaimLink
+import com.istarvin.cloudstream.data.DeviceLinks
 import com.istarvin.cloudstream.data.ServerConfig
 import desktop.api.DeviceAuthorization
 import kotlinx.coroutines.CancellationException
@@ -54,8 +57,13 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(message) }
     var remaining by remember { mutableIntStateOf(0) }
+    // First sign-in on a server nobody has signed in to: a one-time link in the server's log.
+    var claimHint by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    var pendingClaim by remember { mutableStateOf<ClaimLink?>(null) }
+    val canScan = remember { !tv && context.hasCamera() }
     val deviceName = remember(tv) { if (tv) "Android TV (${android.os.Build.MODEL})".take(100) else "Android (${android.os.Build.MODEL})".take(100) }
-    val passwordAllowed = (!local || passwordSet) && base?.let { url -> ServerConfig.parse(url)?.url?.let { it.isHttps || it.host in setOf("localhost", "127.0.0.1", "::1") } } ?: false
+    val passwordAllowed = passwordUsable(base, local, passwordSet)
 
     LaunchedEffect(base, passwordMode) {
         if (tv && base != null) { withFrameNanos { }; actionFocus.requestFocus() }
@@ -71,7 +79,19 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
             finally { busy = false }
         }
     }
+    fun claim(link: ClaimLink) {
+        busy = true; error = null
+        scope.launch {
+            try {
+                val result = api.claim(link.origin, link.code, deviceName)
+                onPaired(ServerConfig(link.origin, result.token ?: error("Missing session")))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = "Couldn't sign in with that link. ${e.userMessage()}" }
+            finally { busy = false }
+        }
+    }
     fun connect() {
+        DeviceLinks.parseClaimLink(address)?.let { pendingClaim = it; error = null; return }
         val config = ServerConfig.parse(address)
         if (config == null) { error = "Enter a server address, such as 192.168.1.10:6969."; return }
         busy = true; error = null
@@ -79,10 +99,17 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
             try {
                 val status = api.authStatus(config)
                 if (!status.configured) { error = "Authentication needs to be configured on this server."; return@launch }
-                if (status.claimable) { error = "Nobody is signed in to this server yet. Open the one-time sign-in link from the server's log in a browser first."; return@launch }
+                if (status.claimable) {
+                    claimHint = !tv
+                    error = if (tv) "Nobody is signed in to this server yet. Sign in on a phone or in a browser first (use the one-time link in the server's log), then approve this TV from Settings → Approve a device."
+                    else "Nobody is signed in to this server yet. Scan the QR code in the server's log, or paste the one-time sign-in link from the log into the address field."
+                    return@launch
+                }
+                claimHint = false
                 local = status.mode == "local"; passwordSet = status.passwordSet
                 serverName = status.serverName; base = config.baseUrl
-                grant = api.startSignIn(config.baseUrl, deviceName)
+                if (!tv && passwordUsable(config.baseUrl, local, passwordSet)) passwordMode = true
+                else grant = api.startSignIn(config.baseUrl, deviceName)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = "Couldn't connect. ${e.userMessage()}" }
             finally { busy = false }
@@ -126,6 +153,16 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
         grant = null; error = "This code expired. Get a new code to continue."
     }
 
+    if (scanning) QrScanner(
+        title = "Scan the QR code in the server's log",
+        onDismiss = { scanning = false },
+        onResult = { text ->
+            scanning = false
+            val link = DeviceLinks.parseClaimLink(text)
+            if (link == null) error = "That QR code isn't a Cloudstream sign-in link." else { pendingClaim = link; error = null }
+        },
+    )
+
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide = maxWidth >= 720.dp
         val intro: @Composable () -> Unit = {
@@ -137,11 +174,19 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
         }
         val form: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (base == null) {
+                val toClaim = pendingClaim
+                if (base == null && toClaim != null) {
+                    val host = toClaim.origin.substringAfter("://")
+                    Text("Sign in to $host?", style = MaterialTheme.typography.headlineSmall)
+                    Text("This one-time link comes from the server's log. Only continue if that is your server's address.", color = Palette.muted)
+                    Button(shape = MaterialTheme.shapes.small, onClick = { pendingClaim = null; claim(toClaim) }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).focusRequester(addressFocus).tvFocusIndicator()) { Text("Sign in") }
+                    OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { pendingClaim = null }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text("Cancel") }
+                } else if (base == null) {
                     RemoteTextField(address, { address = it }, label = { Text("Server address") }, placeholder = { Text("192.168.1.10:6969") },
                         enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { if (!busy) connect() }), modifier = Modifier.fillMaxWidth().focusRequester(addressFocus))
                     Button(shape = MaterialTheme.shapes.small, onClick = ::connect, enabled = !busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text(if (busy) "Connecting…" else "Continue") }
+                    if (claimHint && canScan) OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { scanning = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Scan the QR code in the server log") }
                 } else if (passwordMode) {
                     Text("Sign in", style = MaterialTheme.typography.headlineSmall)
                     val ready = (local || username.isNotBlank()) && password.isNotEmpty()
@@ -154,8 +199,14 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
                     val active = grant
                     if (active != null) {
                         Text("Sign in on another device", style = MaterialTheme.typography.headlineSmall)
-                        Text(if (local) "On a phone or computer already signed in to this server, open this address (or Settings → Approve a device) and enter the code:" else "Open this address, sign in, and enter the code:", color = Palette.muted)
-                        Text(active.verificationUri, style = MaterialTheme.typography.bodyLarge, color = Palette.accent)
+                        val qr = active.verificationUriComplete
+                        if (qr != null) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QrCode(qr, if (tv) 240.dp else 200.dp, contentDescription = "QR code to approve this device") }
+                            Text("Scan with a phone that's signed in, or open ${active.verificationUri} and enter the code.", color = Palette.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            Text(if (local) "On a phone or computer already signed in to this server, open this address (or Settings → Approve a device) and enter the code:" else "Open this address, sign in, and enter the code:", color = Palette.muted)
+                            Text(active.verificationUri, style = MaterialTheme.typography.bodyLarge, color = Palette.accent)
+                        }
                         Text(active.userCode.chunked(3).joinToString(" "), style = MaterialTheme.typography.displayMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         Text("Waiting for approval · ${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}", color = Palette.muted)
                         if (!tv) OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(active.verificationUri))) }.onFailure { error = "Open the address above in a browser." } }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Open sign-in page") }
@@ -164,7 +215,7 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
                 }
                 if (base != null) {
                     if (passwordAllowed) TextButton(shape = MaterialTheme.shapes.small, onClick = { grant = null; error = null; passwordMode = !passwordMode; password = ""; if (!passwordMode) start() }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text(if (passwordMode) "Sign in on another device" else if (local) "Use your password" else "Use username and password") }
-                    TextButton(shape = MaterialTheme.shapes.small, onClick = { grant = null; base = null; error = null; password = ""; passwordMode = false }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text("Change server") }
+                    TextButton(shape = MaterialTheme.shapes.small, onClick = { grant = null; base = null; error = null; claimHint = false; password = ""; passwordMode = false }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text("Change server") }
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = Palette.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }) }
@@ -176,3 +227,7 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(32.dp)) { intro(); form() }
     }
 }
+
+/** Password sign-in is offered once this server has one (local mode) and only over HTTPS or loopback. */
+private fun passwordUsable(base: String?, local: Boolean, passwordSet: Boolean): Boolean =
+    (!local || passwordSet) && base?.let { url -> ServerConfig.parse(url)?.url?.let { it.isHttps || it.host in setOf("localhost", "127.0.0.1", "::1") } } ?: false

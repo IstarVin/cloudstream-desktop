@@ -23,6 +23,7 @@ dependencies {
     implementation(libs.fuzzywuzzy)
     implementation(libs.gson)
     implementation(libs.bcpkix)
+    implementation(libs.zxing.core)
     implementation(libs.androidx.annotation)
 
     // Repo mode: converts a plugin's .cs3 (Android dex) into a JVM jar when the repo publishes no jar for it.
