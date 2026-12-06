@@ -15,7 +15,6 @@ import androidx.media3.exoplayer.ScrubbingModeParameters
  * while scrubbing and resumes from the exact release point.
  */
 internal class Scrubber(private val player: ExoPlayer) {
-    private var resume = false
     private var active = false
     private var lastSeek = C.TIME_UNSET
 
@@ -24,9 +23,7 @@ internal class Scrubber(private val player: ExoPlayer) {
         if (active) return true
         val duration = player.duration
         if (duration == C.TIME_UNSET || duration <= 0 || !player.isCurrentMediaItemSeekable) return false
-        resume = player.playWhenReady
-        player.playWhenReady = false
-        player.scrubbingModeParameters = KEEP_TRACKS
+        player.scrubbingModeParameters = ScrubbingModeParameters.DEFAULT
         player.isScrubbingModeEnabled = true
         lastSeek = C.TIME_UNSET
         active = true
@@ -46,11 +43,5 @@ internal class Scrubber(private val player: ExoPlayer) {
         active = false
         player.isScrubbingModeEnabled = false
         player.seekTo(positionMs)
-        player.playWhenReady = resume
-    }
-
-    private companion object {
-        // The default drops the audio track, and re-enabling it on release flushes the whole buffer. Playback is paused while scrubbing anyway.
-        val KEEP_TRACKS = ScrubbingModeParameters.Builder().setDisabledTrackTypes(emptySet()).build()
     }
 }
