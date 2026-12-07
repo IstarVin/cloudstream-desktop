@@ -272,6 +272,25 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
         _list.value = _list.value.filter { it.id != d.id }
     }
 
+    /**
+     * Removes [targets] one after another (the server deletes one download per call). Stops at the first failure, so the
+     * rest stay in the list and the same action can be retried; the result says how many went and what stopped it.
+     */
+    suspend fun removeMany(targets: List<DownloadDto>, files: Boolean): BulkResult {
+        var removed = 0
+        try {
+            for (d in targets) {
+                remove(d, files)
+                removed++
+            }
+            return BulkResult(removed, targets.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return BulkResult(removed, targets.size, e)
+        }
+    }
+
     suspend fun reorder(ids: List<Long>) = api.reorderDownloads(ids)
 
     /**

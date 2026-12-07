@@ -280,6 +280,27 @@ class Downloads {
     }
   }
 
+  /**
+   * Removes several downloads one after another, with a single summary toast. Resolves to whether all of them went;
+   * it stops at the first failure (shown as a toast), leaving the rest in the list so the action can be retried.
+   */
+  async removeMany(targets: readonly Download[], files: boolean): Promise<boolean> {
+    let removed = 0;
+    try {
+      for (const d of targets) {
+        await api.deleteDownload(d.id, files);
+        this.list = this.list.filter((x) => x.id !== d.id);
+        removed++;
+      }
+      toasts.show(`Deleted ${removed} download${removed === 1 ? "" : "s"}`);
+      return true;
+    } catch (e) {
+      if (removed) toasts.show(`Deleted ${removed} of ${targets.length} before it failed`);
+      toasts.error(e);
+      return false;
+    }
+  }
+
   async reorder(ids: number[]) {
     try {
       await api.reorderDownloads(ids);

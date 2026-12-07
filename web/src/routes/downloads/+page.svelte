@@ -74,7 +74,8 @@
    */
   type Pending =
     | { d: Download; kind: "delete" | "cancel" | "remove" }
-    | { targets: Download[]; kind: "cancelAll" | "clearAll" };
+    | { targets: Download[]; kind: "cancelAll" | "clearAll" }
+    | { targets: Download[]; kind: "deleteAll"; title: string };
   let pending = $state<Pending | null>(null);
   let working = $state(false);
   let dialog: HTMLDialogElement;
@@ -84,6 +85,10 @@
   }
   function askAll(targets: Download[], kind: "cancelAll" | "clearAll") {
     pending = { targets, kind };
+    dialog.showModal();
+  }
+  function askDeleteAll(items: Download[]) {
+    pending = { targets: items, kind: "deleteAll", title: items[0].title };
     dialog.showModal();
   }
   /** Clearing asks only when something saved would be deleted; an empty failed row can go without asking. */
@@ -104,7 +109,9 @@
     try {
       const ok =
         "targets" in p
-          ? await downloads.bulk(p.kind === "cancelAll" ? "cancel" : "clear", p.targets)
+          ? p.kind === "deleteAll"
+            ? await downloads.removeMany(p.targets, files)
+            : await downloads.bulk(p.kind === "cancelAll" ? "cancel" : "clear", p.targets)
           : p.kind === "cancel"
             ? await downloads.action(p.d, "cancel")
             : await downloads.remove(p.d, files);
@@ -254,18 +261,25 @@
     {#each finished as items (items[0].provider + items[0].url)}
       {@const head = items[0]}
       <section class="group" aria-label={head.title}>
-        <a class="group-head" href={titleHref(head.provider, head.url)}>
-          {#if head.poster}<img
-              class="art"
-              src={head.poster}
-              alt=""
-              loading="lazy"
-              referrerpolicy="no-referrer"
-            />
-          {:else}<span class="art" aria-hidden="true"></span>{/if}
-          <span class="group-title">{head.title}</span>
-          <span class="muted">{head.provider}</span>
-        </a>
+        <div class="group-bar">
+          <a class="group-head" href={titleHref(head.provider, head.url)}>
+            {#if head.poster}<img
+                class="art"
+                src={head.poster}
+                alt=""
+                loading="lazy"
+                referrerpolicy="no-referrer"
+              />
+            {:else}<span class="art" aria-hidden="true"></span>{/if}
+            <span class="group-title">{head.title}</span>
+            <span class="muted">{head.provider}</span>
+          </a>
+          {#if items.length > 1}
+            <button class="btn danger" onclick={() => askDeleteAll(items)}>
+              <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /> Delete all
+            </button>
+          {/if}
+        </div>
         <ul class="rows">
           {#each items as d (d.id)}
             <li class="row done">
@@ -320,7 +334,20 @@
   aria-labelledby="delete-title"
   onclose={() => (pending = null)}
 >
-  {#if pending?.kind === "cancelAll"}
+  {#if pending?.kind === "deleteAll"}
+    <h2 id="delete-title">Delete all {pending.targets.length} downloads of {pending.title}?</h2>
+    <p>
+      Delete the videos and their subtitles from the server, or only remove them from this list and
+      keep the files.
+    </p>
+    <div class="dialog-actions">
+      <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
+      <button class="btn" disabled={working} onclick={() => confirm(false)}>Keep files</button>
+      <button class="btn danger" disabled={working} onclick={() => confirm(true)}
+        >Delete files</button
+      >
+    </div>
+  {:else if pending?.kind === "cancelAll"}
     <h2 id="delete-title">
       Stop {pending.targets.length} download{pending.targets.length === 1 ? "" : "s"}?
     </h2>
@@ -523,11 +550,18 @@
   .group {
     margin-bottom: 24px;
   }
+  .group-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
   .group-head {
     display: flex;
     align-items: center;
     gap: 12px;
-    margin-bottom: 8px;
+    min-width: 0;
   }
   .group-head .art {
     width: 36px;

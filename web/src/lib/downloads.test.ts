@@ -159,6 +159,23 @@ describe("Downloads store", () => {
     expect(await downloads.bulk("resume", [])).toBe(true);
     expect(api.bulkDownloads).not.toHaveBeenCalled();
   });
+
+  it("deletes a series' downloads one by one and stops at the first failure", async () => {
+    const rows = [base, { ...base, id: 2 }, { ...base, id: 3 }];
+    downloads.list = rows;
+    vi.mocked(api.deleteDownload).mockClear();
+    vi.mocked(api.deleteDownload)
+      .mockResolvedValueOnce(undefined as never)
+      .mockRejectedValueOnce(new Error("no"));
+    expect(await downloads.removeMany(rows, true)).toBe(false);
+    expect(api.deleteDownload).toHaveBeenCalledTimes(2);
+    expect(api.deleteDownload).toHaveBeenCalledWith(1, true);
+    // The one that went is gone from the list; the failed one and the untouched one stay.
+    expect(downloads.list.map((d) => d.id)).toEqual([2, 3]);
+    vi.mocked(api.deleteDownload).mockResolvedValue(undefined as never);
+    expect(await downloads.removeMany(downloads.list, false)).toBe(true);
+    expect(downloads.list).toEqual([]);
+  });
 });
 
 describe("bulkTargets", () => {

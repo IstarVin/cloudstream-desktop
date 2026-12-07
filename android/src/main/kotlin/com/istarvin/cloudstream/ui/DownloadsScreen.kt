@@ -110,6 +110,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     val stoppable = queue.targets(BulkAction.Stop)
     val clearable = queue.targets(BulkAction.Clear)
     var asking by remember { mutableStateOf<Pair<DownloadDto, Ask>?>(null) }
+    var askingSeries by remember { mutableStateOf<List<DownloadDto>?>(null) }
     var askingAll by remember { mutableStateOf<AskAll?>(null) }
     var working by remember { mutableStateOf(false) }
     fun say(text: String) { scope.launch { snackbar.showSnackbar(text) } }
@@ -155,6 +156,25 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 throw e
             } catch (e: Exception) {
                 say("Couldn't open ${d.label()}: ${e.userMessage()}")
+            }
+        }
+    }
+    /** Deletes every finished download of one title; stays open when the server refuses, so it can be retried. */
+    fun deleteSeries(items: List<DownloadDto>, files: Boolean) {
+        if (working) return
+        working = true
+        scope.launch {
+            try {
+                val result = downloads.removeMany(items, files)
+                if (result.error == null) {
+                    askingSeries = null
+                    say("Deleted ${result.queued} download${if (result.queued == 1) "" else "s"}")
+                } else {
+                    if (result.queued > 0) say("Deleted ${result.queued} of ${result.wanted} before it failed: ${result.error.userMessage()}")
+                    else say(result.error.userMessage())
+                }
+            } finally {
+                working = false
             }
         }
     }
@@ -204,7 +224,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 item { SectionTitle("Downloaded", Modifier.padding(horizontal = Gutter).padding(top = 24.dp, bottom = 8.dp)) }
                 for (group in finished) {
                     val head = group.first()
-                    item(key = "g" + head.provider + head.url) { GroupHead(head) { onTitle(head.provider, head.url) } }
+                    item(key = "g" + head.provider + head.url) { GroupHead(head, onOpen = { onTitle(head.provider, head.url) }, onDeleteAll = if (group.size > 1) ({ askingSeries = group }) else null) }
                     items(group, key = { "d" + it.id }) { d -> FinishedRow(d, onPlay = { play(d) }, onDelete = { asking = d to Ask.Delete }) }
                 }
             }
@@ -218,6 +238,22 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+
+    askingSeries?.let { items ->
+        val dismiss = { if (!working) askingSeries = null }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("Delete all ${items.size} downloads of ${items.first().title}?") },
+            text = { Text("Delete the videos and their subtitles from the server, or only remove them from this list and keep the files.") },
+            confirmButton = { TextButton(onClick = { deleteSeries(items, true) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Delete files") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = dismiss, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") }
+                    TextButton(onClick = { deleteSeries(items, false) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Keep files") }
+                }
+            },
+        )
     }
 
     askingAll?.let { all ->
@@ -388,12 +424,12 @@ private fun RowAction(icon: androidx.compose.ui.graphics.vector.ImageVector, des
 }
 
 @Composable
-private fun GroupHead(head: DownloadDto, onOpen: () -> Unit) {
+private fun GroupHead(head: DownloadDto, onOpen: () -> Unit, onDeleteAll: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = Gutter - 8.dp, vertical = 4.dp).clip(MaterialTheme.shapes.medium)
             .tvFocusIndicator(MaterialTheme.shapes.medium)
             .clickable(role = Role.Button, onClickLabel = "Open ${head.title}", onClick = onOpen)
-            .padding(horizontal = 8.dp, vertical = 8.dp).heightIn(min = 48.dp),
+            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -402,6 +438,8 @@ private fun GroupHead(head: DownloadDto, onOpen: () -> Unit) {
             Text(head.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(head.provider, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (onDeleteAll != null) RowAction(Icons.Rounded.Delete, "Delete all downloads of ${head.title}", onDeleteAll)
+        else Spacer(Modifier.width(8.dp))
     }
 }
 
