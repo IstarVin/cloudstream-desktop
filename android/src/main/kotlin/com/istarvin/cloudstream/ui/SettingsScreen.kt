@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Remove
@@ -107,6 +108,7 @@ private enum class SettingsTab(val label: String, val icon: ImageVector) {
     Playback("Playback", Icons.Rounded.PlayArrow),
     Priority("Source priority", Icons.Rounded.FormatListNumbered),
     Content("Content", Icons.Rounded.Shield),
+    Downloads("Downloads", Icons.Rounded.Download),
     Browser("Browser", Icons.Rounded.Language),
     Plugins("Plugins", Icons.Rounded.Layers),
     Desktop("Connection", Icons.Rounded.Computer),
@@ -131,6 +133,7 @@ fun SettingsScreen(onUnpair: () -> Unit) {
     val desktopScroll = rememberLazyListState()
     val priorityScroll = rememberLazyListState()
     val contentScroll = rememberLazyListState()
+    val downloadsScroll = rememberLazyListState()
     val pluginsScroll = rememberLazyListState()
     val browserScroll = rememberLazyListState()
     val updatesScroll = rememberLazyListState()
@@ -177,6 +180,7 @@ fun SettingsScreen(onUnpair: () -> Unit) {
                             SettingsTab.Playback -> phoneScroll
                             SettingsTab.Priority -> priorityScroll
                             SettingsTab.Content -> contentScroll
+                            SettingsTab.Downloads -> downloadsScroll
                             SettingsTab.Desktop -> desktopScroll
                             SettingsTab.Plugins -> pluginsScroll
                             SettingsTab.Browser -> browserScroll
@@ -270,6 +274,43 @@ fun SettingsScreen(onUnpair: () -> Unit) {
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                            SettingsTab.Downloads -> {
+                                item { SettingsSectionTitle("Downloads", "Episodes and movies download on the server: yt-dlp for HLS streams, aria2c for files.") }
+                                item { DownloadTools(status) }
+                                when (val s = settings) {
+                                    Load.Loading -> item { Loading() }
+                                    is Load.Failed -> item { ErrorBox(s.message, onRetry = { reload() }) }
+                                    is Load.Ok -> {
+                                        val v = s.value
+                                        item { Header("Links", first = true) }
+                                        item {
+                                            // Like Cloudstream's Download profile; the profiles themselves are edited under Source priority.
+                                            val known = v.sourceProfiles.map { it.id }.let { if (v.downloadSourceProfile in it) it else it + v.downloadSourceProfile }
+                                            ChoiceRow("Download profile", known, v.downloadSourceProfile,
+                                                { id -> v.sourceProfiles.firstOrNull { it.id == id }?.name ?: "Unknown profile ($id)" }) { save("download_source_profile" to JsonPrimitive(it)) }
+                                        }
+                                        item { SettingsNote("The source profile that ranks links for downloads. Edit profiles under Source priority.") }
+                                        item {
+                                            SwitchRow("Save subtitles", v.downloadSubtitles, help = "Up to three subtitles in your language, saved next to the video.") {
+                                                save("download_subtitles" to JsonPrimitive(it))
+                                            }
+                                        }
+                                        item { Header("Speed") }
+                                        item {
+                                            ChoiceRow("Downloads at once", withCurrent(listOf(1, 2, 3, 4, 5), v.downloadConcurrent), v.downloadConcurrent, { "$it" }) {
+                                                save("download_concurrent" to JsonPrimitive(it))
+                                            }
+                                        }
+                                        item { SettingsNote("The rest wait in the queue.") }
+                                        item {
+                                            ChoiceRow("Connections per download", withCurrent(listOf(1, 2, 4, 6, 8, 12, 16), v.downloadConnections), v.downloadConnections, { "$it" }) {
+                                                save("download_connections" to JsonPrimitive(it))
+                                            }
+                                        }
+                                        item { SettingsNote("More can be faster, but some hosts block clients that open many.") }
                                     }
                                 }
                             }
@@ -442,6 +483,26 @@ internal fun SubtitleSize(player: PlayerPrefs, onChange: (Float) -> Unit) {
             TextButton(enabled = scale != 1f, onClick = { scale = 1f; onChange(1f) }, modifier = Modifier.tvFocusIndicator()) { Text("Reset size") }
         }
     }
+}
+
+/** The choices, plus the stored value when it isn't one of them, so the row never shows a value that isn't set. */
+private fun withCurrent(choices: List<Int>, current: Int) = if (current in choices) choices else (choices + current).sorted()
+
+/** Which download tools the server found, or why it can't download. */
+@Composable
+private fun DownloadTools(status: Load<StatusDto>) {
+    val tools = (status as? Load.Ok)?.value?.downloads ?: return
+    val missing = listOfNotNull("yt-dlp".takeIf { tools.ytDlp == null }, "aria2c".takeIf { tools.aria2c == null })
+    val text = when {
+        !tools.enabled -> "Downloads are turned off in the server's config.toml (downloads.enabled)."
+        missing.isNotEmpty() -> "Install ${missing.joinToString(" and ")} on the server to download."
+        else -> "yt-dlp ${tools.ytDlp} · aria2c ${tools.aria2c} · " + (tools.ffmpeg?.let { "ffmpeg $it" } ?: "no ffmpeg (HLS won't be remuxed to .mkv)")
+    }
+    Text(
+        text, style = MaterialTheme.typography.bodySmall,
+        color = if (!tools.enabled || missing.isNotEmpty()) Palette.danger else Palette.good,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
 }
 
 @Composable

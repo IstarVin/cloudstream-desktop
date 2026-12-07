@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +59,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,9 +99,7 @@ import desktop.api.Details
 import desktop.api.Episode
 import desktop.api.ProgressRequest
 import com.istarvin.cloudstream.app
-import com.istarvin.cloudstream.data.PlayTargets
-import com.istarvin.cloudstream.player.PlayerActivity
-import desktop.api.PlayRequest
+import com.istarvin.cloudstream.data.needsDownload
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -124,7 +126,7 @@ fun activeDub(d: Details, chosen: String?): String? {
 private const val EpisodesPerPage = 20
 
 @Composable
-fun TitleScreen(provider: String, url: String, onTitle: (String, String) -> Unit, onBack: () -> Unit) {
+fun TitleScreen(provider: String, url: String, onTitle: (String, String) -> Unit, onBack: () -> Unit, onDownloads: () -> Unit = {}) {
     val context = LocalContext.current
     val api = context.app.api
     val scope = rememberCoroutineScope()
@@ -148,22 +150,17 @@ fun TitleScreen(provider: String, url: String, onTitle: (String, String) -> Unit
         load(quiet = true)
     }
     /** Plays here, or on the device picked with the cast button, as the web UI does. */
-    fun play(d: Details, data: String) {
-        val cast = context.app.cast
-        val target = cast.effective()
-        if (target == PlayTargets.HERE) return PlayerActivity.start(context, d, data)
-        val name = cast.device(target)?.name ?: "the other device"
-        scope.launch {
-            try {
-                api.castPlay(target, PlayRequest(d.provider, d.url, data), cast.id)
-                snackbar.showSnackbar("Playing on $name")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                snackbar.showSnackbar("Couldn't play on $name: ${e.userMessage()}")
-            }
-        }
+    fun play(d: Details, data: String) = playEpisode(context, scope, d, data) { snackbar.showSnackbar(it) }
+    // Download controls follow the server's state while this page is open, and only exist when downloads are turned on.
+    val downloads = context.app.downloads
+    val tools by downloads.tools.collectAsState()
+    val downloadsOn = tools?.enabled == true
+    LaunchedEffect(Unit) { downloads.refreshTools() }
+    DisposableEffect(downloadsOn) {
+        val release = if (downloadsOn) downloads.use(scope) else null
+        onDispose { release?.invoke() }
     }
+    val downloadUi = if (downloadsOn) DownloadUi(say = { scope.launch { snackbar.showSnackbar(it) } }, openDownloads = onDownloads) else null
     LaunchedEffect(provider, url) { load() }
     // Back from the player: progress and watched marks changed.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (details is Load.Ok) load(quiet = true) }
@@ -184,6 +181,7 @@ fun TitleScreen(provider: String, url: String, onTitle: (String, String) -> Unit
                     onBack = onBack,
                     onDub = { dubChoice = it },
                     onPlay = { data -> play(d, data) },
+                    downloadUi = downloadUi,
                     onTitle = onTitle,
                     onBookmark = { list ->
                         change("update your library") { api.setBookmark(BookmarkRequest(d.provider, d.url, d.name, d.poster, d.type, list)) }
@@ -231,6 +229,7 @@ private fun TitleContent(
     onBack: () -> Unit,
     onDub: (String) -> Unit,
     onPlay: (String) -> Unit,
+    downloadUi: DownloadUi?,
     onTitle: (String, String) -> Unit,
     onBookmark: (String?) -> Unit,
     onWatched: (Episode) -> Unit,
@@ -287,7 +286,7 @@ private fun TitleContent(
     fun Render(part: Part) {
         when (part) {
             Part.Hero -> Hero(d, onBack)
-            Part.Actions -> Actions(d, episodes, next, onPlay, onBookmark)
+            Part.Actions -> Actions(d, episodes, next, onPlay, onBookmark, downloadUi)
             Part.Tags -> LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(d.tags) { t ->
                     Text(
@@ -299,7 +298,7 @@ private fun TitleContent(
             Part.Plot -> Overview(plot, d.provider + d.url)
             Part.EpisodesHeader -> Column {
                 EpisodesHeader(
-                    d, dubs, dub, seasons, season, filter, episodes,
+                    d, dubs, dub, seasons, season, filter, episodes, downloadUi,
                     canJump = next != null && episodes.size > 12,
                     onDub = onDub,
                     onSeason = { season = it },
@@ -322,7 +321,7 @@ private fun TitleContent(
                 actionLabel = if (filter.isNotBlank()) "Clear search" else null,
                 onAction = if (filter.isNotBlank()) ({ filter = "" }) else null,
             )
-            is Part.Ep -> EpisodeRow(part.episode, part.index, d, isNext = part.episode.data == next?.data, onPlay = { onPlay(part.episode.data) }, onWatched = { onWatched(part.episode) })
+            is Part.Ep -> EpisodeRow(part.episode, part.index, d, isNext = part.episode.data == next?.data, downloadUi = downloadUi, onPlay = { onPlay(part.episode.data) }, onWatched = { onWatched(part.episode) })
             Part.Cast -> Column {
                 SectionTitle("Cast", Modifier.padding(start = Gutter, top = 20.dp, bottom = 8.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -448,7 +447,7 @@ private fun Hero(d: Details, onBack: () -> Unit) {
 }
 
 @Composable
-private fun Actions(d: Details, episodes: List<Episode>, next: Episode?, onPlay: (String) -> Unit, onBookmark: (String?) -> Unit) {
+private fun Actions(d: Details, episodes: List<Episode>, next: Episode?, onPlay: (String) -> Unit, onBookmark: (String?) -> Unit, downloadUi: DownloadUi?) {
     val progress = if (episodes.isEmpty()) d.movieProgress else next?.progress
     val resuming = progress != null && !progress.watched && progress.position > 30
     Column(Modifier.padding(horizontal = Gutter, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -468,6 +467,10 @@ private fun Actions(d: Details, episodes: List<Episode>, next: Episode?, onPlay:
                     Text(if (resuming) "Resume $label" else if (p?.watched == true) "Replay $label" else "Play $label", Modifier.padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 else -> Text("No playable video available.", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            }
+            val movie = d.movieData
+            if (downloadUi != null && movie != null && episodes.isEmpty() && d.kind != "live" && d.kind != "torrent") {
+                DownloadButton(d.provider, d.url, movie, d.name, downloadUi, tonal = true)
             }
             BookmarkMenu(d.bookmarked, onBookmark)
         }
@@ -494,6 +497,7 @@ private fun EpisodesHeader(
     season: Int?,
     filter: String,
     episodes: List<Episode>,
+    downloadUi: DownloadUi?,
     canJump: Boolean,
     onDub: (String) -> Unit,
     onSeason: (Int?) -> Unit,
@@ -516,6 +520,7 @@ private fun EpisodesHeader(
             }
             if (canJump) TextButton(onClick = { focus.clearFocus(); keyboard?.hide(); onJump() }, modifier = Modifier.tvFocusIndicator()) { Text("Jump to next") }
         }
+        if (downloadUi != null) DownloadSeason(d, episodes.filter { seasons.size <= 1 || it.season == season }, seasons.size > 1, downloadUi)
         if (dubs.size > 1) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(dubs) { x ->
@@ -599,7 +604,7 @@ private fun EpisodePagination(page: Int, pageCount: Int, onPage: (Int) -> Unit) 
 }
 
 @Composable
-private fun EpisodeRow(e: Episode, index: Int, d: Details, isNext: Boolean, onPlay: () -> Unit, onWatched: () -> Unit) {
+private fun EpisodeRow(e: Episode, index: Int, d: Details, isNext: Boolean, downloadUi: DownloadUi?, onPlay: () -> Unit, onWatched: () -> Unit) {
     val p = e.progress
     val watched = p?.watched == true
     val title = episodeTitle(e, index)
@@ -638,12 +643,58 @@ private fun EpisodeRow(e: Episode, index: Int, d: Details, isNext: Boolean, onPl
                     Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (downloadUi != null) DownloadButton(d.provider, d.url, e.data, title, downloadUi)
             IconButton(onClick = onWatched, modifier = (Modifier.semantics { stateDescription = if (watched) "Watched" else "Not watched" }).tvFocusIndicator()) {
                 if (watched) Icon(Icons.Rounded.CheckCircle, "Mark $title unwatched", tint = Palette.good)
                 else Icon(Icons.Rounded.CheckCircleOutline, "Mark $title watched", tint = Palette.muted)
             }
         }
     }
+}
+
+/** "Download season" / "Download all": queues the episodes of the selected season that have no download yet, in order. */
+@Composable
+private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons: Boolean, ui: DownloadUi) {
+    val downloads = LocalContext.current.app.downloads
+    val list by downloads.list.collectAsState()
+    val tools by downloads.tools.collectAsState()
+    val busy by downloads.bulkBusy.collectAsState()
+    val coroutines = rememberCoroutineScope()
+    var confirming by remember { mutableStateOf(false) }
+    val todo = inSeason.filter { list.needsDownload(d.provider, it.data) }
+    val available = tools?.available == true
+
+    fun queue() = coroutines.launch {
+        val result = downloads.startMany(d.provider, d.url, todo.map { it.data })
+        val error = result.error
+        if (error != null) {
+            if (result.queued > 0) ui.say("Queued ${result.queued} of ${result.wanted} before it failed: ${error.userMessage()}") else ui.say(error.userMessage())
+        } else if (result.queued > 0) ui.say("Queued ${result.queued} episode${if (result.queued == 1) "" else "s"} to download on the server")
+    }
+
+    TextButton(
+        onClick = { if (todo.size > 12) confirming = true else queue() },
+        enabled = available && todo.isNotEmpty() && !busy,
+        contentPadding = PaddingValues(horizontal = 0.dp),
+        modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
+    ) {
+        Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+        Text(
+            when {
+                !available -> downloads.unavailableReason()
+                todo.isEmpty() -> "Everything here is already downloaded or queued"
+                else -> if (multipleSeasons) "Download season" else "Download all"
+            },
+            Modifier.padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text("Download ${todo.size} episodes?") },
+        text = { Text("They are saved on the server, one after the other, from ${if (multipleSeasons) "this season" else "this title"}.") },
+        confirmButton = { TextButton(onClick = { confirming = false; queue() }, modifier = Modifier.tvFocusIndicator()) { Text("Download") } },
+        dismissButton = { TextButton(onClick = { confirming = false }, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") } },
+    )
 }
 
 @Composable

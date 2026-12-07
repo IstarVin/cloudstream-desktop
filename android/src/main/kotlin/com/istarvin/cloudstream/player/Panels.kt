@@ -2,6 +2,7 @@
 
 package com.istarvin.cloudstream.player
 
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.activity.compose.BackHandler
@@ -34,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -48,6 +50,8 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +66,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,10 +76,15 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import desktop.api.LinkDto
 import desktop.api.SubtitleDto
+import desktop.player.SourceProfile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.tvFocusIndicator
 import com.istarvin.cloudstream.ui.episodeTitle
+import com.istarvin.cloudstream.ui.userMessage
 
 /** A panel over the right of the video, with a scrim that closes it. */
 @Composable
@@ -120,7 +130,7 @@ private fun PanelTitle(text: String, modifier: Modifier = Modifier, onDismiss: (
 }
 
 @Composable
-private fun Choice(title: String, detail: String? = null, selected: Boolean, badges: List<Pair<String, Color>> = emptyList(), dim: Boolean = false, onClick: () -> Unit) {
+private fun Choice(title: String, detail: String? = null, selected: Boolean, badges: List<Pair<String, Color>> = emptyList(), dim: Boolean = false, onDownload: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).tvFocusIndicator().clickable(onClick = onClick)
             .background(if (selected) Palette.accent.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(8.dp))
@@ -138,8 +148,15 @@ private fun Choice(title: String, detail: String? = null, selected: Boolean, bad
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (selected) Icon(Icons.Rounded.Check, null, tint = Palette.accent)
+        if (onDownload != null) IconButton(onClick = onDownload, modifier = Modifier.tvFocusIndicator()) {
+            Icon(Icons.Rounded.Download, "Download this link on the server: $title", tint = Palette.muted)
+        }
     }
 }
+
+/** Cloudstream's "download mirror": plain files and HLS without DRM can be downloaded on the server. */
+private fun LinkDto.downloadable() =
+    playable && !drm && source != SourceProfile.DOWNLOADED_SOURCE && (type == "VIDEO" || type == "M3U8")
 
 fun sourceRecord(l: LinkDto): String {
     val total = l.successes + l.failures
@@ -160,6 +177,26 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
     val links = if (showHidden) s.links.filter { it.playable }.sortedWith(desktop.links.LinkRanking.comparator(vm.profile)) else ranked
     val unplayable = s.links.filter { !it.playable }
     val best = ranked.firstOrNull()?.id
+    val context = LocalContext.current
+    val downloads = context.app.downloads
+    val tools by downloads.tools.collectAsState()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { if (!downloads.available) downloads.refreshTools() }
+    val item = s.item
+    fun download(l: LinkDto) {
+        val details = item?.details ?: return
+        scope.launch {
+            val text = try {
+                val d = downloads.start(details.provider, details.url, item.data, l.id)
+                if (d.status == "done") "Already downloaded" else "Downloading on the server"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.userMessage()
+            }
+            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     SidePanel(onDismiss, widthFraction = 0.8f) {
         Row(Modifier.weight(1f)) {
@@ -192,6 +229,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                             selected = l.id == link,
                             badges = badges,
                             dim = l.id in s.failed,
+                            onDownload = if (tools?.available == true && l.downloadable() && item != null) ({ download(l) }) else null,
                             onClick = { link = l.id },
                         )
                     }

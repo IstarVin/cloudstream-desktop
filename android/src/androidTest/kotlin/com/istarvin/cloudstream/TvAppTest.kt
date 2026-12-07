@@ -34,6 +34,7 @@ class TvAppTest {
                 compose.onNodeWithText("Search movies, series, anime…").assertExists()
                 compose.onNode(hasText("Search") and hasClickAction()).performKeyInput { pressKey(Key.DirectionDown) }
                 compose.onNode(hasText("Library") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+                compose.onNode(hasText("Downloads") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
                 compose.onNode(hasText("Settings") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
                 compose.onNode(hasText("Plugins") and hasClickAction()).assertExists()
                 captureTvScreen("tv-settings")

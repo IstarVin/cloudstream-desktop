@@ -8,6 +8,8 @@ import desktop.api.AuthStatus
 import desktop.api.Bookmark
 import desktop.api.BrowserStatusDto
 import desktop.api.DeviceInfo
+import desktop.api.DownloadDto
+import desktop.api.DownloadRequest
 import desktop.api.PlayRequest
 import desktop.api.PlayerCommand
 import desktop.api.BookmarkRequest
@@ -285,6 +287,17 @@ class Api(initial: ServerConfig?) {
         send("POST", "/api/bookmarks", req)
     }
 
+    // ---- downloads, which run on the server ----------------------------------------------------------------------
+
+    suspend fun downloads(): List<DownloadDto> = get("/api/downloads")
+    suspend fun download(req: DownloadRequest): DownloadDto = json.decodeFromString(send("POST", "/api/downloads", req))
+    /** [action] is pause | resume | retry | cancel. */
+    suspend fun downloadAction(id: Long, action: String) { post("/api/downloads/$id/$action") }
+    suspend fun deleteDownload(id: Long, files: Boolean) = delete("/api/downloads/$id", mapOf("files" to if (files) 1 else null))
+    suspend fun reorderDownloads(ids: List<Long>) { send("PUT", "/api/downloads/order", ids) }
+    /** Snapshots of the whole list as it changes (`downloads` events), with a `ping` now and then. */
+    fun downloadEvents(): Flow<SseEvent> = sse("/api/downloads/events", emptyMap())
+
     suspend fun settings(): ServerSettings = json.decodeFromString(call(Request.Builder().url(url("/api/settings")).build()))
 
     /** Saves some settings (`/api/settings` takes partial updates) and returns them all. */
@@ -357,5 +370,6 @@ class Api(initial: ServerConfig?) {
 fun SseEvent.link(): LinkDto = json.decodeFromString(data)
 fun SseEvent.subtitle(): SubtitleDto = json.decodeFromString(data)
 fun SseEvent.results(): SearchResults = json.decodeFromString(data)
+fun SseEvent.downloads(): List<DownloadDto> = json.decodeFromString(data)
 fun SseEvent.error(): String? = runCatching { json.parseToJsonElement(data).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
 fun SseEvent.provider(): String? = runCatching { json.parseToJsonElement(data).jsonObject["provider"]?.jsonPrimitive?.content }.getOrNull()

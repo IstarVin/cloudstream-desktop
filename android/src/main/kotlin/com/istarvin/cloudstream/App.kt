@@ -17,6 +17,7 @@ import coil3.request.crossfade
 import desktop.api.DeviceKind
 import com.istarvin.cloudstream.data.Api
 import com.istarvin.cloudstream.data.Cast
+import com.istarvin.cloudstream.data.Downloads
 import com.istarvin.cloudstream.data.Prefs
 import com.istarvin.cloudstream.player.MediaHub
 import com.istarvin.cloudstream.player.PlayerActivity
@@ -39,6 +40,8 @@ class App : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var media: MediaHub
         private set
+    lateinit var downloads: Downloads
+        private set
 
     /** For writes that must outlive the screen that started them (the last progress save of a closing player). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -55,6 +58,7 @@ class App : Application(), SingletonImageLoader.Factory {
         cast = Cast(api, prefs, scope, if (isTv()) DeviceKind.TV else DeviceKind.PHONE, castPrefs, deviceName())
         // Android won't open the player from the background, where the socket only stays up for a remote session.
         cast.onPlay = { req -> if (started > 0) PlayerActivity.startCast(this, req) }
+        downloads = Downloads(api, scope)
         media = MediaHub(this)
         media.onRemoteReleased = { if (started == 0) cast.stop() }
         media.start()
@@ -69,6 +73,7 @@ class App : Application(), SingletonImageLoader.Factory {
         override fun onActivityStarted(activity: Activity) {
             if (started++ == 0) {
                 pendingStop?.cancel()
+                downloads.setForeground(true)
                 cast.start()
             }
         }
@@ -78,6 +83,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 // Rotation and switching between screens stop one activity just before starting the next.
                 pendingStop = scope.launch {
                     delay(5000)
+                    if (started == 0) downloads.setForeground(false)
                     if (started == 0 && !media.holdsCast) cast.stop()
                 }
             }

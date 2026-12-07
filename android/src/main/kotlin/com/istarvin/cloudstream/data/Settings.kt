@@ -31,6 +31,11 @@ data class ServerSettings(
     @SerialName("mpv_extra_args") val mpvExtraArgs: List<String> = emptyList(),
     /** headless | xvfb | headed */
     @SerialName("chromium_mode") val chromiumMode: String = "headless",
+    /** The source profile that ranks links for downloads. */
+    @SerialName("download_source_profile") val downloadSourceProfile: Int = 1,
+    @SerialName("download_concurrent") val downloadConcurrent: Int = 3,
+    @SerialName("download_connections") val downloadConnections: Int = 4,
+    @SerialName("download_subtitles") val downloadSubtitles: Boolean = true,
 ) {
     val activeProfile: SourceProfile get() = sourceProfiles.firstOrNull { it.id == sourceProfile } ?: SourceProfile(sourceProfile)
 }

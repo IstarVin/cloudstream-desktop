@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -87,6 +88,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object HomeRoute
 @Serializable data class SearchRoute(val q: String = "")
 @Serializable data object LibraryRoute
+@Serializable data object DownloadsRoute
 @Serializable data object SettingsRoute
 @Serializable data class SectionRoute(val provider: String, val section: Int, val row: String, val name: String)
 @Serializable data class TitleRoute(val provider: String, val url: String)
@@ -211,6 +213,7 @@ private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, o
         Tab("Home", Icons.Rounded.Home, HomeRoute),
         Tab("Search", Icons.Rounded.Search, SearchRoute()),
         Tab("Library", Icons.Rounded.VideoLibrary, LibraryRoute),
+        Tab("Downloads", Icons.Rounded.Download, DownloadsRoute),
         Tab("Settings", Icons.Rounded.Settings, SettingsRoute),
     )
     val entry by nav.currentBackStackEntryAsState()
@@ -330,6 +333,7 @@ private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, o
                             }
                             composable<SearchRoute> { SearchScreen(initial = it.toRoute<SearchRoute>().q, onTitle = toTitle) }
                             composable<LibraryRoute> { LibraryScreen(onTitle = toTitle, onBrowse = { open(HomeRoute) }) }
+                            composable<DownloadsRoute> { DownloadsScreen(onTitle = toTitle, onBrowse = { open(HomeRoute) }) }
                             composable<SettingsRoute> { SettingsScreen(onUnpair = onUnpair) }
                             composable<SectionRoute> {
                                 val r = it.toRoute<SectionRoute>()
@@ -337,7 +341,7 @@ private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, o
                             }
                             composable<TitleRoute> {
                                 val r = it.toRoute<TitleRoute>()
-                                TitleScreen(r.provider, r.url, onTitle = toTitle, onBack = { nav.popBackStack() })
+                                TitleScreen(r.provider, r.url, onTitle = toTitle, onBack = { nav.popBackStack() }, onDownloads = { nav.navigate(DownloadsRoute) { launchSingleTop = true } })
                             }
                         }
                         // The remote for the device this one plays on, like the web UI's now-playing bar.

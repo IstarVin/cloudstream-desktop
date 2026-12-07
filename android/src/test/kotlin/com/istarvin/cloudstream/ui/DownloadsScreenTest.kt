@@ -1,0 +1,32 @@
+package com.istarvin.cloudstream.ui
+
+import desktop.api.DownloadDto
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class DownloadsScreenTest {
+    private fun d(id: Long, status: String, position: Int = 0, provider: String = "P", url: String = "u", season: Int? = null, episode: Int? = null, updated: Long = 0) =
+        DownloadDto(id = id, provider = provider, url = url, data = "d$id", title = "T", season = season, episode = episode, mode = "auto",
+            status = status, position = position, created = 0, updated = updated)
+
+    @Test fun queueListsRunningThenWaitingThenTheRestAndLeavesOutFinished() {
+        val all = listOf(
+            d(1, "pending", position = 2), d(2, "failed", position = 0), d(3, "downloading", position = 5),
+            d(4, "done"), d(5, "pending", position = 1), d(6, "paused", position = 3), d(7, "resolving", position = 4),
+        )
+        // Running and loading first (by position), then waiting, then paused and failed.
+        assertEquals(listOf(7L, 3L, 5L, 1L, 2L, 6L), downloadQueue(all).map { it.id })
+    }
+
+    @Test fun finishedAreGroupedByTitleNewestFirstAndSortedByEpisode() {
+        val all = listOf(
+            d(1, "done", url = "a", season = 1, episode = 2, updated = 10),
+            d(2, "done", url = "b", season = 1, episode = 1, updated = 50),
+            d(3, "done", url = "a", season = 1, episode = 1, updated = 20),
+            d(4, "pending", url = "a"),
+        )
+        val groups = finishedDownloads(all)
+        assertEquals(listOf("b", "a"), groups.map { it.first().url })
+        assertEquals(listOf(3L, 1L), groups[1].map { it.id })
+    }
+}
