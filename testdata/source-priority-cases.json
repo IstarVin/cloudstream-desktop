@@ -58,6 +58,26 @@
         { "id": "local", "source": "Downloaded", "quality": 400, "priority": 10000 }
       ],
       "expected": ["local", "remote"]
+    },
+    {
+      "name": "keywords prefer a release by name, ignoring case, when links share a source and quality",
+      "profile": { "keywordPriorities": { "x265": 5, "REMUX": -5, "hevc": 3 } },
+      "links": [
+        { "id": "remux", "source": "4KHDHub", "name": "4KHDHub · 1080p BluRay REMUX AVC · 8.27 GB", "quality": 1080, "priority": 2 },
+        { "id": "hevc", "source": "4KHDHub", "name": "4KHDHub · 1080p BluRay X265 · 0.96 GB", "quality": 1080, "priority": 12 },
+        { "id": "plain", "source": "4KHDHub", "name": "4KHDHub · 1080p WEB-DL", "quality": 1080, "priority": 7 }
+      ],
+      "expected": ["hevc", "plain", "remux"]
+    },
+    {
+      "name": "each keyword counts once however often it appears, is trimmed, and also matches the source label",
+      "profile": { "keywordPriorities": { "pixeldrain": 2, "  4k ": 1, "x265": 4 } },
+      "links": [
+        { "id": "both", "source": "Hub Pixeldrain", "name": "x265 x265 4K", "quality": 1080, "priority": 14 },
+        { "id": "source", "source": "Hub Pixeldrain", "name": "1080p", "quality": 1080, "priority": 9 },
+        { "id": "none", "source": "Other", "name": "1080p", "quality": 1080, "priority": 7 }
+      ],
+      "expected": ["both", "source", "none"]
     }
   ]
 }

@@ -578,6 +578,7 @@ private class ProfileDraft(settings: ServerSettings) {
     var active by mutableIntStateOf(settings.sourceProfile)
     var profiles by mutableStateOf(settings.sourceProfiles)
     var newSource by mutableStateOf("")
+    var newKeyword by mutableStateOf("")
     var expanded by mutableStateOf(false)
 }
 
@@ -587,6 +588,7 @@ private fun ProfileEditor(settings: ServerSettings, draft: ProfileDraft, onSave:
     var active by draft::active
     var profiles by draft::profiles
     var newSource by draft::newSource
+    var newKeyword by draft::newKeyword
     var expanded by draft::expanded
     val p = profiles.firstOrNull { it.id == active } ?: SourceProfile(active)
     fun edit(change: (SourceProfile) -> SourceProfile) {
@@ -624,6 +626,23 @@ private fun ProfileEditor(settings: ServerSettings, draft: ProfileDraft, onSave:
                     TextButton(enabled = newSource.isNotBlank(), onClick = {
                         edit { it.copy(sourcePriorities = it.sourcePriorities + (newSource.trim() to 1)) }
                         newSource = ""
+                    }, modifier = Modifier.tvFocusIndicator()) { Text("Add") }
+                }
+                Text("Keywords", style = MaterialTheme.typography.labelLarge)
+                Text("Added once when a link's name or source contains the keyword, ignoring case (for example x265 +5, REMUX -5).",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                p.keywordPriorities.toSortedMap().forEach { (keyword, n) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Stepper(keyword, n, Modifier.weight(1f)) { v -> edit { it.copy(keywordPriorities = it.keywordPriorities + (keyword to v)) } }
+                        IconButton(onClick = { edit { it.copy(keywordPriorities = it.keywordPriorities - keyword) } }, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.Delete, "Remove $keyword") }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RemoteTextField(newKeyword, { newKeyword = it.take(100) }, placeholder = { Text("Keyword, e.g. x265 or HEVC") }, singleLine = true, modifier = Modifier.weight(1f))
+                    TextButton(enabled = newKeyword.isNotBlank() && p.keywordPriorities.size < SourceProfile.MAX_KEYWORDS, onClick = {
+                        val k = newKeyword.trim()
+                        if (p.keywordPriorities.keys.none { it.equals(k, ignoreCase = true) }) edit { it.copy(keywordPriorities = it.keywordPriorities + (k to 1)) }
+                        newKeyword = ""
                     }, modifier = Modifier.tvFocusIndicator()) { Text("Add") }
                 }
                 SwitchRow("Hide failed sources", p.hideFailedSources) { v -> edit { it.copy(hideFailedSources = v) } }

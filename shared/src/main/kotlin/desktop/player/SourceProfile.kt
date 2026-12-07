@@ -12,16 +12,24 @@ data class SourceProfile(
     val name: String = "Profile $id",
     val sourcePriorities: Map<String, Int> = emptyMap(),
     val qualityPriorities: Map<Int, Int> = emptyMap(),
+    /** Added once per keyword found (case-insensitively) in a link's name or source, e.g. `x265` +5, `REMUX` -5. */
+    val keywordPriorities: Map<String, Int> = emptyMap(),
     val hideFailedSources: Boolean = false,
     val hideNegativeSources: Boolean = false,
 ) {
-    fun priority(source: String, quality: Int): Int {
+    fun priority(source: String, quality: Int, name: String = ""): Int {
         if (source == DOWNLOADED_SOURCE) return DOWNLOADED_PRIORITY
         val nearest = Quality.entries.minBy { abs(it.value.toLong() - quality) }
-        return (sourcePriorities[source] ?: 1) + (qualityPriorities[nearest.value] ?: nearest.defaultPriority)
+        return (sourcePriorities[source] ?: 1) + (qualityPriorities[nearest.value] ?: nearest.defaultPriority) + keywordPriority(source, name)
     }
 
-    fun priority(link: LinkDto) = priority(link.source, link.quality)
+    fun priority(link: LinkDto) = priority(link.source, link.quality, link.name)
+
+    /** The sum of the scores of the keywords that appear in the link's name or source, ignoring case. */
+    fun keywordPriority(source: String, name: String): Int {
+        if (keywordPriorities.isEmpty()) return 0
+        return keywordPriorities.entries.sumOf { (k, n) -> if (k.isNotBlank() && (name.contains(k.trim(), true) || source.contains(k.trim(), true))) n else 0 }
+    }
 
     fun visible(id: String, priority: Int, failed: Set<String>, current: String?): Boolean =
         id == current || ((!hideNegativeSources || priority >= 0) && (!hideFailedSources || id !in failed))
@@ -30,12 +38,15 @@ data class SourceProfile(
         require(id in 1..COUNT) { "Profile id must be between 1 and $COUNT" }
         require(name.trim().length in 1..80) { "Profile name must contain 1 to 80 characters" }
         require(sourcePriorities.keys.all { it.isNotBlank() && it.length <= 200 }) { "Invalid source name" }
+        require(keywordPriorities.size <= MAX_KEYWORDS) { "At most $MAX_KEYWORDS keywords" }
+        require(keywordPriorities.keys.all { it.isNotBlank() && it.length <= 100 }) { "Invalid keyword" }
         require(qualityPriorities.keys.all { q -> Quality.entries.any { it.value == q } }) { "Unknown quality" }
-        require((sourcePriorities.values + qualityPriorities.values).all { it in -1000..1000 }) { "Priority must be between -1000 and 1000" }
+        require((sourcePriorities.values + qualityPriorities.values + keywordPriorities.values).all { it in -1000..1000 }) { "Priority must be between -1000 and 1000" }
     }
 
     companion object {
         const val COUNT = 7
+        const val MAX_KEYWORDS = 50
         const val AUTO_PLAY_PRIORITY = 10
 
         /** The source of the link the server adds for an episode it has downloaded; plays from disk, not a remote host. */

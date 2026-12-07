@@ -26,6 +26,7 @@ describe("link ranking", () => {
         name: "Profile 1",
         sourcePriorities: {},
         qualityPriorities: {},
+        keywordPriorities: {},
         hideFailedSources: false,
         hideNegativeSources: false,
         ...overrides,
@@ -33,6 +34,7 @@ describe("link ranking", () => {
       const links = c.links.map((l, i) => ({
         ...link({ ...l, score: 0.5, order: i, playable: true }),
         source: l.source,
+        name: (l as { name?: string }).name ?? l.id,
       }));
       links.forEach((l, i) => expect(linkPriority(l, profile)).toBe(c.links[i].priority));
       expect(links.sort((a, b) => compareLinks(a, b, profile)).map((l) => l.id)).toEqual(
@@ -50,6 +52,7 @@ describe("link ranking", () => {
       name: "Test",
       sourcePriorities: { S: -6 },
       qualityPriorities: {},
+      keywordPriorities: {},
       hideFailedSources: true,
       hideNegativeSources: true,
     };

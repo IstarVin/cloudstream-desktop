@@ -17,6 +17,7 @@
   let saving = $state(false);
   let error = $state<string | null>(null);
   let sourceName = $state("");
+  let keywordText = $state("");
   let search = $state("");
   let addedNames = $state<string[]>([]);
   let announcement = $state("");
@@ -35,9 +36,45 @@
     ].sort(),
   );
 
-  const filteredNames = $derived(
-    names.filter((name) => name.toLowerCase().includes(search.trim().toLowerCase())),
-  );
+  /** A source is customized when this profile (saved or being edited) lists it; the rest use the default 1. */
+  const isCustom = (name: string) =>
+    shown?.sourcePriorities[name] !== undefined || active?.sourcePriorities[name] !== undefined;
+  const customCount = $derived(names.filter(isCustom).length);
+  /** The filter only earns its place when it would actually hide something. */
+  const showFilter = $derived(names.length > 5 && customCount > 0 && customCount < names.length);
+  let filterChoice = $state<"custom" | "all" | null>(null);
+  const filter = $derived(showFilter ? (filterChoice ?? "custom") : "all");
+  /**
+   * Customized sources first, best first, then the defaults A–Z. Ordering reads the saved profile, not the draft, so a
+   * row stays put while you step its value; sources you just added float to the top of their group.
+   */
+  const sourceRows = $derived.by(() => {
+    const query = search.trim().toLowerCase();
+    const rank = (name: string) => active?.sourcePriorities[name] ?? 1e6;
+    return names
+      .filter((name) => name.toLowerCase().includes(query))
+      .map((name) => ({ name, custom: isCustom(name) }))
+      .filter((row) => query || filter === "all" || row.custom)
+      .sort(
+        (a, b) =>
+          Number(b.custom) - Number(a.custom) ||
+          (a.custom ? rank(b.name) - rank(a.name) : 0) ||
+          a.name.localeCompare(b.name),
+      );
+  });
+  const sourceChanged = (name: string) =>
+    draft !== null && draft.sourcePriorities[name] !== active?.sourcePriorities[name];
+  const qualityValue = (
+    profile: SourceProfile | null | undefined,
+    value: number,
+    fallback: number,
+  ) => profile?.qualityPriorities[value] ?? fallback;
+  const qualityChanged = (q: (typeof QUALITIES)[number]) =>
+    draft !== null &&
+    qualityValue(draft, q.value, q.priority) !== qualityValue(active, q.value, q.priority);
+  const keywordChanged = (keyword: string) =>
+    draft !== null &&
+    draft.keywordPriorities[keyword] !== (active?.keywordPriorities ?? {})[keyword];
   const previewSourcePriority = $derived(shown?.sourcePriorities[previewSource] ?? 1);
   const previewQualityPriority = $derived(
     shown?.qualityPriorities[previewQuality] ??
@@ -51,8 +88,15 @@
       ...Object.keys(active.sourcePriorities),
       ...Object.keys(draft.sourcePriorities),
     ]);
+    const keywords = new Set([
+      ...Object.keys(active.keywordPriorities ?? {}),
+      ...Object.keys(draft.keywordPriorities),
+    ]);
     return (
       Number(draft.name.trim() !== active.name) +
+      [...keywords].filter(
+        (k) => draft!.keywordPriorities[k] !== (active.keywordPriorities ?? {})[k],
+      ).length +
       Number(draft.hideFailedSources !== active.hideFailedSources) +
       Number(draft.hideNegativeSources !== active.hideNegativeSources) +
       [...sources].filter((name) => draft!.sourcePriorities[name] !== active.sourcePriorities[name])
@@ -70,6 +114,7 @@
     resetBackup = structuredClone($state.snapshot(draft));
     draft.sourcePriorities = {};
     draft.qualityPriorities = {};
+    draft.keywordPriorities = {};
     draft.hideFailedSources = false;
     draft.hideNegativeSources = false;
     announcement = "Priorities and visibility reset. Save to apply, or undo the reset.";
@@ -81,11 +126,32 @@
       ...active,
       sourcePriorities: { ...active.sourcePriorities },
       qualityPriorities: { ...active.qualityPriorities },
+      keywordPriorities: { ...active.keywordPriorities },
     };
     sourceName = "";
+    keywordText = "";
     resetBackup = null;
     announcement = "";
     error = null;
+  }
+
+  function addKeyword() {
+    const keyword = keywordText.trim();
+    if (!draft || !keyword) return;
+    const existing = Object.keys(draft.keywordPriorities).find(
+      (k) => k.toLowerCase() === keyword.toLowerCase(),
+    );
+    if (existing) {
+      announcement = `${existing} is already in this profile.`;
+    } else if (Object.keys(draft.keywordPriorities).length >= 50) {
+      announcement = "A profile can have at most 50 keywords.";
+      return;
+    } else {
+      draft.keywordPriorities[keyword] = 1;
+      resetBackup = null;
+      announcement = `Added ${keyword} with priority 1.`;
+    }
+    keywordText = "";
   }
 
   async function save(patch: Partial<Settings>) {
@@ -131,7 +197,12 @@
   }
 </script>
 
-{#snippet priorityControl(label: string, value: number, update: (value: number) => void)}
+{#snippet priorityControl(
+  label: string,
+  value: number,
+  update: (value: number) => void,
+  muted = false,
+)}
   {#if draft}
     <div class="stepper">
       <button
@@ -167,8 +238,46 @@
       >
     </div>
   {:else}
-    <span class="score">{value}</span>
+    <span class={["score", { muted, negative: value < 0 }]}>{value}</span>
   {/if}
+{/snippet}
+
+{#snippet row(
+  label: string,
+  value: number,
+  update: (value: number) => void,
+  opts: {
+    changed: boolean;
+    note?: string;
+    muted?: boolean;
+    /** Keep the action's column when this row has none, so values stay aligned while editing. */
+    reserve?: boolean;
+    action?: { icon: "reset" | "remove"; label: string; title: string; run: () => void };
+  },
+)}
+  <div class={["priority-row", { changed: opts.changed }]}>
+    <div class="source-label">
+      <span>{label}</span>
+      {#if opts.note}<small class={{ pending: opts.changed }}>{opts.note}</small>{/if}
+    </div>
+    {@render priorityControl(label, value, update, opts.muted)}
+    {#if draft && opts.action !== undefined}
+      <button
+        class="icon-button"
+        type="button"
+        aria-label={opts.action.label}
+        title={opts.action.title}
+        onclick={() => {
+          opts.action?.run();
+          resetBackup = null;
+        }}
+      >
+        {#if opts.action.icon === "reset"}<RotateCcw size={15} />{:else}<X size={15} />{/if}
+      </button>
+    {:else if draft && opts.reserve}
+      <span class="icon-slot" aria-hidden="true"></span>
+    {/if}
+  </div>
 {/snippet}
 
 <div class={["profiles", { "in-sources": !showPreview }]}>
@@ -226,8 +335,14 @@
           </label>
         </div>
         <div class="preview-result" aria-live="polite">
-          <strong>{previewSourcePriority} + {previewQualityPriority} = {previewTotal}</strong>
-          <span
+          <div class="formula">
+            <span class="term"><small>Source</small><b>{previewSourcePriority}</b></span>
+            <span class="op" aria-hidden="true">+</span>
+            <span class="term"><small>Quality</small><b>{previewQualityPriority}</b></span>
+            <span class="op" aria-hidden="true">=</span>
+            <span class="term total"><small>Video priority</small><b>{previewTotal}</b></span>
+          </div>
+          <span class="outcome"
             >{previewTotal < 0 && shown.hideNegativeSources
               ? "Hidden and skipped in auto-play"
               : previewTotal >= 10
@@ -236,9 +351,8 @@
           >
         </div>
         <p class="hint">
-          A total of 10 or more starts auto-play immediately. This preview uses {draft
-            ? "your unsaved changes"
-            : "the selected profile"}.
+          A total of 10 or more starts auto-play immediately, and keyword matches add to it. This
+          preview uses {draft ? "your unsaved changes" : "the selected profile"}.
         </p>
       </details>
     {/if}
@@ -264,66 +378,78 @@
             </div>
             <p class="hint">Unlisted sources use 1. Names must match the source labels exactly.</p>
             {#if names.length > 5 || search}
-              <div class="source-search">
-                <Search size={16} />
-                <input
-                  type="search"
-                  aria-label="Find a source"
-                  placeholder="Find a source…"
-                  bind:value={search}
-                />
-                {#if search}<button
-                    type="button"
-                    class="icon-button"
-                    aria-label="Clear source search"
-                    onclick={() => {
-                      search = "";
-                    }}><X size={16} /></button
-                  >{/if}
-              </div>
-              <p class="search-count">{filteredNames.length} of {names.length} sources</p>
-            {/if}
-            <div class="priority-list">
-              {#each filteredNames as name (name)}
-                <div
-                  class={[
-                    "priority-row source-row",
-                    {
-                      changed:
-                        draft !== null &&
-                        draft.sourcePriorities[name] !== active?.sourcePriorities[name],
-                    },
-                  ]}
-                >
-                  <div class="source-label">
-                    <span>{name}</span>
-                    <small
-                      >{draft && draft.sourcePriorities[name] !== active?.sourcePriorities[name]
-                        ? "Modified"
-                        : shown.sourcePriorities[name] === undefined
-                          ? "Default · 1"
-                          : "Custom"}</small
+              <div class="source-tools">
+                <div class="source-search">
+                  <Search size={16} />
+                  <input
+                    type="search"
+                    aria-label="Find a source"
+                    placeholder="Find a source…"
+                    bind:value={search}
+                  />
+                  {#if search}<button
+                      type="button"
+                      class="icon-button"
+                      aria-label="Clear source search"
+                      onclick={() => {
+                        search = "";
+                      }}><X size={16} /></button
+                    >{/if}
+                </div>
+                {#if showFilter}
+                  <div class="segmented" role="group" aria-label="Sources to show">
+                    <button
+                      type="button"
+                      aria-pressed={filter === "custom"}
+                      onclick={() => (filterChoice = "custom")}
+                      >Customized <span>{customCount}</span></button
+                    >
+                    <button
+                      type="button"
+                      aria-pressed={filter === "all"}
+                      onclick={() => (filterChoice = "all")}>All <span>{names.length}</span></button
                     >
                   </div>
-                  {@render priorityControl(name, shown.sourcePriorities[name] ?? 1, (value) => {
+                {/if}
+              </div>
+              {#if search}
+                <p class="search-count">{sourceRows.length} of {names.length} sources</p>
+              {/if}
+            {/if}
+            <div class="priority-list">
+              {#each sourceRows as { name, custom }, i (name)}
+                {#if i > 0 && !custom && sourceRows[i - 1].custom}
+                  <p class="list-label">Default priority · 1</p>
+                {/if}
+                {@const changed = sourceChanged(name)}
+                {@render row(
+                  name,
+                  shown.sourcePriorities[name] ?? 1,
+                  (value) => {
                     if (draft) draft.sourcePriorities[name] = value;
-                  })}
-                  {#if draft}
-                    <button
-                      class="icon-button"
-                      type="button"
-                      aria-label="Reset priority for {name}"
-                      title="Reset to default (1)"
-                      disabled={draft.sourcePriorities[name] === undefined}
-                      onclick={() => {
-                        if (draft) delete draft.sourcePriorities[name];
-                        resetBackup = null;
-                      }}
-                    >
-                      <RotateCcw size={15} />
-                    </button>
-                  {/if}
-                </div>
+                  },
+                  {
+                    changed,
+                    muted: shown.sourcePriorities[name] === undefined,
+                    reserve: true,
+                    note: changed
+                      ? active?.sourcePriorities[name] === undefined
+                        ? "New"
+                        : "Modified"
+                      : undefined,
+                    action:
+                      draft?.sourcePriorities[name] === undefined
+                        ? undefined
+                        : {
+                            icon: "reset",
+                            label: `Reset priority for ${name}`,
+                            title: "Reset to default (1)",
+                            run: () => {
+                              if (draft) delete draft.sourcePriorities[name];
+                            },
+                          },
+                  },
+                )}
               {:else}
                 {#if search}
                   <div class="empty-sources">
@@ -372,42 +498,107 @@
             {/if}
           </section>
 
-          <section aria-labelledby="quality-priorities-title">
-            <div class="group-heading">
-              <h3 id="quality-priorities-title">Quality priorities</h3>
-              <span class="column-label">Higher = preferred</span>
-            </div>
-            <p class="hint">Added to the source priority for each video link.</p>
-            <div class="priority-list">
-              {#each QUALITIES as quality (quality.value)}
-                <div
-                  class={[
-                    "priority-row",
-                    {
-                      changed:
-                        draft !== null &&
-                        (draft.qualityPriorities[quality.value] ?? quality.priority) !==
-                          (active?.qualityPriorities[quality.value] ?? quality.priority),
-                    },
-                  ]}
-                >
-                  <div class="source-label">
-                    <span>{quality.label}</span>
-                    {#if draft && (draft.qualityPriorities[quality.value] ?? quality.priority) !== (active?.qualityPriorities[quality.value] ?? quality.priority)}<small
-                        >Modified</small
-                      >{/if}
-                  </div>
-                  {@render priorityControl(
+          <div class="side">
+            <section aria-labelledby="quality-priorities-title">
+              <div class="group-heading">
+                <h3 id="quality-priorities-title">Quality priorities</h3>
+              </div>
+              <p class="hint">Added to the source priority for each video link.</p>
+              <div class="priority-list">
+                {#each QUALITIES as quality (quality.value)}
+                  {@const value = qualityValue(shown, quality.value, quality.priority)}
+                  {@const changed = qualityChanged(quality)}
+                  {@render row(
                     quality.label,
-                    shown.qualityPriorities[quality.value] ?? quality.priority,
-                    (value) => {
-                      if (draft) draft.qualityPriorities[quality.value] = value;
+                    value,
+                    (next) => {
+                      if (draft) draft.qualityPriorities[quality.value] = next;
+                    },
+                    {
+                      changed,
+                      muted: value === quality.priority,
+                      note: changed
+                        ? "Modified"
+                        : value === quality.priority
+                          ? undefined
+                          : `Default ${quality.priority}`,
                     },
                   )}
+                {/each}
+              </div>
+            </section>
+
+            <section class="keywords" aria-labelledby="keyword-priorities-title">
+              <div class="group-heading">
+                <h3 id="keyword-priorities-title">Keyword priorities</h3>
+              </div>
+              <p class="hint">
+                Added once to a link's priority when its name or source contains the keyword,
+                ignoring case. Use it to tell apart links from the same source, such as <b>x265</b>
+                (+5) over <b>REMUX</b> (−5). Applies to playback and downloads.
+              </p>
+              <div class="priority-list">
+                {#each Object.keys(shown.keywordPriorities ?? {}).sort() as keyword (keyword)}
+                  {@const changed = keywordChanged(keyword)}
+                  {@render row(
+                    keyword,
+                    shown.keywordPriorities[keyword],
+                    (value) => {
+                      if (draft) draft.keywordPriorities[keyword] = value;
+                    },
+                    {
+                      changed,
+                      note: changed
+                        ? (active?.keywordPriorities ?? {})[keyword] === undefined
+                          ? "New"
+                          : "Modified"
+                        : undefined,
+                      action: {
+                        icon: "remove",
+                        label: `Remove keyword ${keyword}`,
+                        title: "Remove keyword",
+                        run: () => {
+                          if (draft) delete draft.keywordPriorities[keyword];
+                        },
+                      },
+                    },
+                  )}
+                {:else}
+                  <div class="empty-sources">
+                    <strong>No keywords</strong>
+                    <p class="hint">
+                      Links are ranked by source and quality only{draft
+                        ? "."
+                        : ". Edit the profile to add keywords."}
+                    </p>
+                  </div>
+                {/each}
+              </div>
+              {#if draft}
+                <label class="stack add-label" for="priority-keyword">Add a keyword</label>
+                <div class="add-source">
+                  <input
+                    id="priority-keyword"
+                    bind:value={keywordText}
+                    maxlength="100"
+                    placeholder="e.g. x265, HEVC, REMUX"
+                    onkeydown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addKeyword();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    class="btn"
+                    disabled={!keywordText.trim()}
+                    onclick={addKeyword}><Plus size={16} /> Add</button
+                  >
                 </div>
-              {/each}
-            </div>
-          </section>
+              {/if}
+            </section>
+          </div>
         </div>
 
         <section class="visibility" aria-labelledby="priority-visibility-title">
@@ -577,28 +768,96 @@
   .preview-result {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 8px 20px;
+    align-items: center;
+    gap: 12px 20px;
     margin-top: 16px;
-    font-size: 14px;
   }
-  .preview-result strong {
+  .formula {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .term {
+    display: grid;
+    gap: 2px;
+    min-width: 64px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--surface-3);
+  }
+  .term small {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .term b {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
+  }
+  .term.total {
+    background: var(--accent-soft);
+  }
+  .term.total b {
     color: var(--accent);
   }
-  .preview-result span {
+  .op {
+    color: var(--muted);
+  }
+  .outcome {
     color: var(--muted);
     font-size: 13px;
+  }
+  .source-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 16px;
   }
   .source-search {
     display: flex;
     align-items: center;
+    flex: 1 1 200px;
     gap: 8px;
-    margin-top: 16px;
     border: 1px solid var(--line);
     border-radius: 8px;
     padding-left: 12px;
     color: var(--muted);
+  }
+  .segmented {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface-2);
+  }
+  .segmented button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 12px;
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    transition:
+      background 0.15s,
+      color 0.15s;
+  }
+  .segmented button:hover:not([aria-pressed="true"]) {
+    color: var(--text);
+    background: var(--surface-3);
+  }
+  .segmented button[aria-pressed="true"] {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .segmented span {
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+    opacity: 0.8;
   }
   .source-search input {
     width: 0;
@@ -618,7 +877,7 @@
   .priority-row.changed .stepper {
     border-color: var(--accent);
   }
-  .priority-row.changed .source-label small {
+  .source-label small.pending {
     color: var(--accent);
   }
   .reset-area {
@@ -701,6 +960,10 @@
     .preview-controls {
       grid-template-columns: minmax(0, 1fr);
     }
+    .term {
+      min-width: 0;
+      padding-inline: 10px;
+    }
   }
   .profiles.in-sources .save-bar {
     bottom: 8px;
@@ -724,7 +987,13 @@
   .priority-columns {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
+    gap: 40px;
+  }
+  .side {
+    display: grid;
+    align-content: start;
+    gap: 40px;
+    min-width: 0;
   }
   section {
     min-width: 0;
@@ -752,9 +1021,17 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    min-height: 58px;
-    padding: 6px 0;
+    min-height: 52px;
+    padding: 4px 0;
     border-bottom: 1px solid var(--line);
+  }
+  .list-label {
+    margin: 0;
+    padding: 20px 0 8px;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
   }
   .priority-row > span:first-child,
   .source-label {
@@ -773,9 +1050,21 @@
   }
   .score {
     font-size: 14px;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
     text-align: center;
     min-width: 48px;
+  }
+  .score.muted {
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .score.negative {
+    color: var(--danger);
+  }
+  .icon-slot {
+    flex-shrink: 0;
+    width: 36px;
   }
   .stepper {
     display: flex;
@@ -784,6 +1073,7 @@
     border: 1px solid var(--line);
     border-radius: 8px;
     background: var(--surface-2);
+    transition: border-color 0.15s;
   }
   .stepper button,
   .icon-button {
@@ -954,19 +1244,25 @@
   }
   @container (min-width: 720px) {
     .priority-columns {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 32px;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: 48px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stepper,
+    .segmented button {
+      transition: none;
     }
   }
   @container (max-width: 300px) {
-    .source-row {
+    .priority-row {
       flex-wrap: wrap;
       gap: 8px;
     }
     .source-label {
       flex-basis: calc(100% - 52px);
     }
-    .source-row .stepper {
+    .priority-row .stepper {
       order: 2;
       margin-bottom: 4px;
     }

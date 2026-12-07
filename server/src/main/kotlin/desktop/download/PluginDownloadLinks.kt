@@ -62,7 +62,7 @@ class PluginDownloadLinks(
         val finished = withTimeoutOrNull(LINK_WAIT_MS) { set.version.first { set.done }; true } ?: false
         val profile = settings.downloadSourceProfile()
         val ranked = links.ranked(set, profile).filter { downloadable(it) }
-            .filter { profile.visible(it.id, profile.priority(it.link.source, it.link.quality), emptySet(), null) }
+            .filter { profile.visible(it.id, profile.priority(it.link.source, it.link.quality, it.link.name), emptySet(), null) }
         val subtitles = set.subtitles.map { sub ->
             SubtitleCandidate(sub.sub.lang) {
                 val (format, bytes) = clientStreams.subtitle(sub.id)

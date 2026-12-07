@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 
 class SourceProfileTest {
     @Serializable
-    data class CaseLink(val id: String, val source: String, val quality: Int, val priority: Int)
+    data class CaseLink(val id: String, val source: String, val quality: Int, val priority: Int, val name: String = id)
     @Serializable
     data class Case(val name: String, val profile: SourceProfile, val links: List<CaseLink>, val expected: List<String>)
     @Serializable
@@ -34,8 +34,8 @@ class SourceProfileTest {
         val cases = Json.decodeFromString<Cases>(File("../testdata/source-priority-cases.json").readText()).cases
         for (case in cases) {
             val links = case.links.mapIndexed { i, l ->
-                assertEquals(l.priority, case.profile.priority(l.source, l.quality), case.name)
-                LinkDto(l.id, l.source, l.id, l.quality, "", "M3U8", false, true, false, "", i)
+                assertEquals(l.priority, case.profile.priority(l.source, l.quality, l.name), case.name)
+                LinkDto(l.id, l.source, l.name, l.quality, "", "M3U8", false, true, false, "", i)
             }
             assertEquals(case.expected, links.sortedWith(LinkRanking.comparator(case.profile)).map { it.id }, case.name)
             val unsupported = links.first().copy(id = "drm", playable = false)
@@ -70,7 +70,8 @@ class SourceProfileTest {
         assertEquals(JsonPrimitive("Profile 1"), defaults[0].jsonObject["name"])
         assertEquals(JsonObject(emptyMap()), defaults[0].jsonObject["sourcePriorities"])
         assertEquals(JsonPrimitive(false), defaults[0].jsonObject["hideNegativeSources"])
-        val profiles = SourceProfile.defaults().map { if (it.id == 2) it.copy(name = "Low data", sourcePriorities = mapOf("A" to 15), hideNegativeSources = true) else it }
+        assertEquals(JsonObject(emptyMap()), defaults[0].jsonObject["keywordPriorities"])
+        val profiles = SourceProfile.defaults().map { if (it.id == 2) it.copy(name = "Low data", sourcePriorities = mapOf("A" to 15), keywordPriorities = mapOf("x265" to 4), hideNegativeSources = true) else it }
         settings.update(JsonObject(mapOf(
             Settings.SOURCE_PROFILES to Json.encodeToJsonElement(profiles),
             Settings.SOURCE_PROFILE to JsonPrimitive(2),
@@ -79,6 +80,15 @@ class SourceProfileTest {
         assertEquals("Low data", reloaded.activeSourceProfile().name)
         assertEquals(20, reloaded.activeSourceProfile().priority("A", 720))
         assertEquals(6, reloaded.sourceProfiles().first().priority("A", 720))
+        assertEquals(24, reloaded.activeSourceProfile().priority("A", 720, "720p BluRay x265"))
+        assertEquals(mapOf("x265" to 4), reloaded.activeSourceProfile().keywordPriorities)
+    }
+
+    @Test
+    fun profilesStoredBeforeKeywordsStillLoad() {
+        val old = Json.decodeFromString<SourceProfile>("""{"id":3,"name":"Old","sourcePriorities":{"A":2},"qualityPriorities":{},"hideFailedSources":false,"hideNegativeSources":false}""")
+        assertEquals(emptyMap(), old.keywordPriorities)
+        assertEquals(7, old.priority("A", 720, "x265"))
     }
 
     @Test
@@ -90,6 +100,9 @@ class SourceProfileTest {
             SourceProfile.defaults().map { it.copy(name = " ") },
             SourceProfile.defaults().map { it.copy(sourcePriorities = mapOf("A" to 1001)) },
             SourceProfile.defaults().map { it.copy(qualityPriorities = mapOf(999 to 2)) },
+            SourceProfile.defaults().map { it.copy(keywordPriorities = mapOf("x265" to 1001)) },
+            SourceProfile.defaults().map { it.copy(keywordPriorities = mapOf(" " to 1)) },
+            SourceProfile.defaults().map { it.copy(keywordPriorities = (1..SourceProfile.MAX_KEYWORDS + 1).associate { n -> "k$n" to 1 }) },
         )
         for (profiles in invalid) {
             assertFailsWith<IllegalArgumentException> {

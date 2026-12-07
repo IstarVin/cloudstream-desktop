@@ -189,7 +189,7 @@ class Playback(
         while (s.generation == generation && s.pickToken == token) {
             val profile = settings.activeSourceProfile()
             val candidates = ranked(s, profile).filter { it.id !in s.tried }
-            val ready = AutoPlay.ready(fallback, s.set.done, candidates.firstOrNull()?.let { profile.priority(it.link.source, it.link.quality) } ?: 0)
+            val ready = AutoPlay.ready(fallback, s.set.done, candidates.firstOrNull()?.let { profile.priority(it.link.source, it.link.quality, it.link.name) } ?: 0)
             if (ready && candidates.isNotEmpty()) {
                 playLink(s, candidates.first())
                 return
@@ -205,7 +205,7 @@ class Playback(
 
     private fun ranked(s: Session, profile: SourceProfile = settings.activeSourceProfile()): List<ResolvedLink> =
         links.ranked(s.set, profile).filter {
-            profile.visible(it.id, profile.priority(it.link.source, it.link.quality), s.failed, s.link?.id)
+            profile.visible(it.id, profile.priority(it.link.source, it.link.quality, it.link.name), s.failed, s.link?.id)
         }
 
     private suspend fun playLink(s: Session, link: ResolvedLink, startAt: Double? = s.startAt) {
@@ -588,7 +588,7 @@ class Playback(
                     val failed = if (l.id in s.failed && l != s.link) " (failed)" else ""
                     val record = stats[l.link.source]?.let { "worked ${it.successes} of ${it.successes + it.failures}" } ?: "new"
                     mapOf("id" to l.id, "label" to "${l.link.source} · $quality${sourceExtras(l.link.source, l.link.name, quality)}$failed", "current" to (l == s.link),
-                        "title" to "${l.link.source}${sourceExtras(l.link.source, l.link.name, quality)}", "hint" to "$quality$failed · priority ${profile.priority(l.link.source, l.link.quality)} · $record")
+                        "title" to "${l.link.source}${sourceExtras(l.link.source, l.link.name, quality)}", "hint" to "$quality$failed · priority ${profile.priority(l.link.source, l.link.quality, l.link.name)} · $record")
                 }
                 script("sources", mapOf("items" to list, "loading" to !s.set.done))
             }

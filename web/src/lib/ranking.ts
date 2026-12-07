@@ -21,8 +21,22 @@ export const DOWNLOADED_SOURCE = "Downloaded";
 /** Beats any profile (source priorities stop at 1000), so a downloaded copy is tried first (`SourceProfile.DOWNLOADED_PRIORITY`). */
 export const DOWNLOADED_PRIORITY = 10_000;
 
+/** The summed scores of the profile's keywords found in the link's name or source (`SourceProfile.keywordPriority`). */
+export function keywordPriority(
+  link: Pick<Link, "source"> & { name?: string },
+  profile?: SourceProfile,
+): number {
+  const text = `${link.name ?? ""}\n${link.source}`.toLowerCase();
+  let total = 0;
+  for (const [keyword, score] of Object.entries(profile?.keywordPriorities ?? {})) {
+    const k = keyword.trim().toLowerCase();
+    if (k && text.includes(k)) total += score;
+  }
+  return total;
+}
+
 export function linkPriority(
-  link: Pick<Link, "source" | "quality">,
+  link: Pick<Link, "source" | "quality"> & { name?: string },
   profile?: SourceProfile,
 ): number {
   if (link.source === DOWNLOADED_SOURCE) return DOWNLOADED_PRIORITY;
@@ -31,7 +45,8 @@ export function linkPriority(
   );
   return (
     (profile?.sourcePriorities[link.source] ?? 1) +
-    (profile?.qualityPriorities[nearest.value] ?? nearest.priority)
+    (profile?.qualityPriorities[nearest.value] ?? nearest.priority) +
+    keywordPriority(link, profile)
   );
 }
 

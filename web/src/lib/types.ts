@@ -373,6 +373,8 @@ export interface SourceProfile {
   name: string;
   sourcePriorities: Record<string, number>;
   qualityPriorities: Record<string, number>;
+  /** Added once per keyword found (case-insensitively) in a link's name or source. */
+  keywordPriorities: Record<string, number>;
   hideFailedSources: boolean;
   hideNegativeSources: boolean;
 }
