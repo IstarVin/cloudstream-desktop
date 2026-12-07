@@ -175,6 +175,43 @@ class Downloads {
     }
   }
 
+  /** True while {@link startMany} is running, so a second click doesn't queue the same episodes twice. */
+  bulkBusy = $state(false);
+
+  /** Whether an episode still needs queuing: it has no download, or its download was stopped. */
+  needsDownload(provider: string, data: string): boolean {
+    const d = this.find(provider, data);
+    return !d || d.status === "stopped";
+  }
+
+  /**
+   * Queues several episodes of one title, in order, with a single summary toast. Episodes that are already queued,
+   * running, paused, failed or done are left alone (retrying those is a choice for the Downloads page). Stops at the
+   * first error, since one failure (the title gone, the server's tools missing) would repeat for the rest.
+   */
+  async startMany(title: { provider: string; url: string }, data: string[]): Promise<void> {
+    if (this.bulkBusy) return;
+    const todo = data.filter((x) => this.needsDownload(title.provider, x));
+    if (!todo.length) {
+      toasts.show("Everything here is already downloaded or queued");
+      return;
+    }
+    this.bulkBusy = true;
+    let queued = 0;
+    try {
+      for (const x of todo) {
+        this.upsert(await api.download({ provider: title.provider, url: title.url, data: x }));
+        queued++;
+      }
+      toasts.show(`Queued ${queued} episode${queued === 1 ? "" : "s"} to download on the server`);
+    } catch (e) {
+      if (queued) toasts.show(`Queued ${queued} of ${todo.length} before it failed`);
+      toasts.error(e);
+    } finally {
+      this.bulkBusy = false;
+    }
+  }
+
   /** Resolves to whether the server accepted it (a failure is shown as a toast). */
   async action(d: Download, action: "pause" | "resume" | "retry" | "cancel"): Promise<boolean> {
     try {

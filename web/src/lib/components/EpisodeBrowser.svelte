@@ -6,6 +6,7 @@
     ChevronRight,
     CircleCheck,
     Clock3,
+    Download,
     ListVideo,
     Play,
     Search,
@@ -13,6 +14,7 @@
   } from "@lucide/svelte";
   import { tick, type Snippet } from "svelte";
   import { formatTime } from "../api";
+  import { downloads } from "../downloads.svelte";
   import type { Details, Episode } from "../types";
   import DownloadButton from "./DownloadButton.svelte";
 
@@ -102,6 +104,26 @@
       end: Math.min((i + 1) * PAGE_SIZE, filtered.length),
     })),
   );
+
+  // Episodes of the selected season still to queue; the search box narrows the list, not what "download" covers.
+  const toDownload = $derived(
+    downloadFrom
+      ? inSeason.filter(({ episode }) =>
+          downloads.needsDownload(downloadFrom.provider, episode.data),
+        )
+      : [],
+  );
+
+  async function downloadSeason() {
+    if (!downloadFrom || !toDownload.length) return;
+    const n = toDownload.length;
+    if (n > 12 && !confirm(`Download ${n} episodes of ${seasonName(activeSeason)} on the server?`))
+      return;
+    await downloads.startMany(
+      downloadFrom,
+      toDownload.map(({ episode }) => episode.data),
+    );
+  }
 
   function seasonName(n: number) {
     const season = seasons.find((s) => s.season === n);
@@ -230,11 +252,29 @@
   </div>
 
   <div class="list-heading">
-    <span aria-live="polite"
-      >{query
-        ? `${filtered.length} matching episode${filtered.length === 1 ? "" : "s"}`
-        : seasonName(activeSeason)}</span
-    >
+    <div class="list-title">
+      <span aria-live="polite"
+        >{query
+          ? `${filtered.length} matching episode${filtered.length === 1 ? "" : "s"}`
+          : seasonName(activeSeason)}</span
+      >
+      {#if downloadFrom}
+        <button
+          class="download-all"
+          onclick={downloadSeason}
+          disabled={!downloads.available || !toDownload.length || downloads.bulkBusy}
+          aria-busy={downloads.bulkBusy}
+          title={!downloads.available
+            ? downloads.unavailableReason
+            : toDownload.length
+              ? `Download ${toDownload.length} episode${toDownload.length === 1 ? "" : "s"} on the server`
+              : "Everything here is already downloaded or queued"}
+        >
+          <Download size={15} strokeWidth={1.8} aria-hidden="true" />
+          {seasonNumbers.length > 1 ? "Download season" : "Download all"}
+        </button>
+      {/if}
+    </div>
     {#if filtered.length > PAGE_SIZE}{@render pagination()}{/if}
   </div>
 
@@ -439,6 +479,30 @@
     min-height: 66px;
     color: var(--muted);
     font-size: 13px;
+  }
+  .list-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    min-width: 0;
+  }
+  .download-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 4px;
+    color: var(--accent);
+    font-size: 13px;
+  }
+  .download-all:hover:not(:disabled) {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .download-all:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .pagination {
     gap: 8px;
