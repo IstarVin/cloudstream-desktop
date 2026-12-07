@@ -215,6 +215,10 @@ class DownloadManager(
 
     fun row(id: Long): DownloadRow? = store.get(id)
 
+    /** The finished download of an episode (or movie) whose file is still on disk: what playback uses in place of remote links. */
+    fun finished(provider: String, data: String): DownloadRow? =
+        store.find(provider, data)?.takeIf { it.status == DownloadRow.DONE && file(it.id) != null }
+
     /** Stops running downloads so they resume next start; for the JVM shutdown hook. */
     fun shutdown() = runBlocking {
         stopping = true

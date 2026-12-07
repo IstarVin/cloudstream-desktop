@@ -243,6 +243,28 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun finishedIsOnlyADoneDownloadWhoseFileIsStillThere() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("hang")))
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), engine)
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.DOWNLOADING }
+        assertNull(m.finished("Prov", "ep2"), "still downloading")
+        runBlocking { m.cancel(d.id) }
+        m.await(d.id) { it.status == DownloadRow.STOPPED }
+        assertNull(m.finished("Prov", "ep2"), "stopped")
+
+        val ok = ScriptedEngine(emptyMap())
+        val (m2, store2) = manager(FakeLinks(listOf(link("A"))), ok)
+        val e = m2.enqueueBlocking("ep3")
+        m2.await(e.id) { it.status == DownloadRow.DONE }
+        assertEquals(e.id, m2.finished("Prov", "ep3")?.id)
+        assertNull(m2.finished("Prov", "other"))
+        assertNull(m2.finished("Elsewhere", "ep3"))
+        File(store2.get(e.id)!!.filePath!!).delete()
+        assertNull(m2.finished("Prov", "ep3"), "the file was removed from disk")
+    }
+
+    @Test
     fun savesPreferredSubtitlesAndDeletesEverythingOnRequest() {
         val links = FakeLinks(listOf(link("A")))
         links.subtitles = listOf(

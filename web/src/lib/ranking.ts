@@ -16,10 +16,16 @@ export const QUALITIES = [
   { value: 2160, label: "2160p / 4K", priority: 8 },
 ];
 
+/** The source of the link the server adds for a downloaded episode (`SourceProfile.DOWNLOADED_SOURCE`). */
+export const DOWNLOADED_SOURCE = "Downloaded";
+/** Beats any profile (source priorities stop at 1000), so a downloaded copy is tried first (`SourceProfile.DOWNLOADED_PRIORITY`). */
+export const DOWNLOADED_PRIORITY = 10_000;
+
 export function linkPriority(
   link: Pick<Link, "source" | "quality">,
   profile?: SourceProfile,
 ): number {
+  if (link.source === DOWNLOADED_SOURCE) return DOWNLOADED_PRIORITY;
   const nearest = QUALITIES.reduce((best, q) =>
     Math.abs(q.value - link.quality) < Math.abs(best.value - link.quality) ? q : best,
   );
@@ -50,13 +56,14 @@ export function groupLinks(links: Link[]) {
 
 /**
  * The server's link order (`LinkRanking` in LinkService.kt), so the sheet lists links in the order auto-play tries
- * them: playable first, then profile priority, quality ("Auto" just under 1080p), source success history, then
+ * them: playable first, a downloaded copy, then profile priority, quality ("Auto" just under 1080p), source success history, then
  * arrival order. `testdata/ranking-cases.json` keeps the two in step.
  */
 export function compareLinks(a: Link, b: Link, profile?: SourceProfile): number {
   const q = (l: Link) => (l.quality === AUTO_QUALITY ? 1079 : l.quality);
   return (
     Number(b.playable) - Number(a.playable) ||
+    Number(b.source === DOWNLOADED_SOURCE) - Number(a.source === DOWNLOADED_SOURCE) ||
     (profile ? linkPriority(b, profile) - linkPriority(a, profile) : 0) ||
     q(b) - q(a) ||
     b.score - a.score ||

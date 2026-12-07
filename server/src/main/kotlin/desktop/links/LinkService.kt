@@ -30,6 +30,9 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
+/** A copy of an episode on this server's disk, offered as a link of its own; [url] is served by this server. */
+class LocalMedia(val url: String, val quality: Int, val headers: Map<String, String>)
+
 class ResolvedLink(
     val id: String,
     val provider: String,
@@ -137,6 +140,12 @@ class LinkService(
     private val retired = ConcurrentLinkedQueue<LinkSet>()
     private val counter = AtomicInteger()
 
+    /**
+     * Looks up a downloaded copy of (provider, data). Set once the download manager exists (it needs this service to
+     * resolve links, so it can't be a constructor argument).
+     */
+    @Volatile var local: (provider: String, data: String) -> LocalMedia? = { _, _ -> null }
+
     private fun newId(prefix: String) = prefix + Integer.toString(counter.incrementAndGet(), 36)
 
     fun link(id: String) = links[id]
@@ -150,11 +159,16 @@ class LinkService(
         val key = provider.id to data
         sets[key]?.let { s ->
             val useless = s.done && s.links.none { it.playable }
-            if (!fresh && !s.stale && !useless) return s
+            if (!fresh && !s.stale && !useless) {
+                addLocal(s) // a download that finished since the set was made
+                return s
+            }
         }
         val set = LinkSet(provider.id, data)
         // The replaced set keeps running: the player session and open streams may still be waiting on it.
         sets.put(key, set)?.let(retired::add)
+        // First, so it is link 0 and a client sees it before anything the plugin has to fetch.
+        addLocal(set)
         set.job = scope.launch {
             try {
                 withTimeout(api.loadLinksTimeoutMs ?: 60_000) {
@@ -171,6 +185,21 @@ class LinkService(
             }
         }
         return set
+    }
+
+    /** Adds the downloaded copy of the set's episode, once, when there is one. The remote links still load as the fallback. */
+    private fun addLocal(set: LinkSet) {
+        synchronized(set) {
+            if (set.links.any { it.link.source == SourceProfile.DOWNLOADED_SOURCE }) return
+            val media = runCatching { local(set.provider, set.data) }.getOrNull() ?: return
+            val link = ExtractorLink(
+                SourceProfile.DOWNLOADED_SOURCE, "Downloaded copy", media.url, "", media.quality, media.headers, null, ExtractorLinkType.VIDEO, emptyList(),
+            )
+            val r = ResolvedLink(newId("l"), set.provider, link, null, set.links.size)
+            links[r.id] = r
+            set.links.add(r)
+            set.bump()
+        }
     }
 
     private fun addLink(provider: PluginHost.Provider, set: LinkSet, link: ExtractorLink) {

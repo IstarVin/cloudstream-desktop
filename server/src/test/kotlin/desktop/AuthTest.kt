@@ -130,11 +130,19 @@ class AuthTest {
                 get("/proxy/t/x") { call.respondText("stream") }
                 get("/api/cast") { call.respondText("socket") }
                 get("/api/subtitle") { call.respondText("sub") }
+                get("/api/downloads/{id}/file") { call.respondText("video") }
+                get("/api/downloads") { call.respondText("list") }
             }
         }
         // mpv's own loopback requests carry a per-process secret, and only for the paths mpv actually fetches.
         assertEquals(HttpStatusCode.OK, client.get("/proxy/t/x") { header(Auth.INTERNAL_HEADER, Auth.INTERNAL_TOKEN) }.status)
         assertEquals(HttpStatusCode.OK, client.get("/api/subtitle?id=1&internal=${Auth.INTERNAL_TOKEN}").status)
+        // ... and a finished download's file, which the server's own player is handed as a link.
+        assertEquals(HttpStatusCode.OK, client.get("/api/downloads/7/file") { header(Auth.INTERNAL_HEADER, Auth.INTERNAL_TOKEN) }.status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/downloads/7/file") { header(Auth.INTERNAL_HEADER, "wrong") }.status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/downloads/7/file").status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/downloads") { header(Auth.INTERNAL_HEADER, Auth.INTERNAL_TOKEN) }.status)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/api/downloads/7/file?x=/api/downloads/1/file/") { header(Auth.INTERNAL_HEADER, "") }.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/proxy/t/x") { header(Auth.INTERNAL_HEADER, "wrong") }.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/providers") { header(Auth.INTERNAL_HEADER, Auth.INTERNAL_TOKEN) }.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/providers?internal=${Auth.INTERNAL_TOKEN}").status)

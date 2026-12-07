@@ -168,12 +168,14 @@ class Auth(
 
     /**
      * The server's own mpv process fetches `/proxy/…` and subtitle URLs over loopback and holds no user session, so it
-     * presents a per-process secret instead. It is never sent anywhere but 127.0.0.1 and is not valid elsewhere.
+     * presents a per-process secret instead; so does a link to a downloaded file (`/api/downloads/{id}/file`), which
+     * mpv plays directly and the proxy fetches for the other clients. It is never sent anywhere but 127.0.0.1 and is
+     * not valid elsewhere.
      */
     fun isInternal(call: ApplicationCall): Boolean {
         if (!isLoopback(call)) return false
         val path = call.request.path()
-        val presented = call.request.headers[INTERNAL_HEADER]?.takeIf { path.startsWith("/proxy/") }
+        val presented = call.request.headers[INTERNAL_HEADER]?.takeIf { path.startsWith("/proxy/") || DOWNLOAD_FILE.matches(path) }
             ?: call.request.queryParameters["internal"]?.takeIf { path == "/api/subtitle" }
             ?: return false
         return Secrets.equal(presented, INTERNAL_TOKEN)
@@ -268,6 +270,7 @@ class Auth(
         const val CLAIM_SECONDS = 3600
         /** How long the last verified Worker epoch is trusted while the Worker is unreachable. */
         const val OUTAGE_GRACE_SECONDS = 24 * 3600
+        private val DOWNLOAD_FILE = Regex("/api/downloads/\\d+/file")
         const val INTERNAL_HEADER = "X-Cloudstream-Internal"
         val INTERNAL_TOKEN: String = Secrets.random()
         private val PUBLIC_API = setOf("/api/auth/status", "/api/auth/device", "/api/auth/device/poll", "/api/auth/login", "/api/auth/claim")

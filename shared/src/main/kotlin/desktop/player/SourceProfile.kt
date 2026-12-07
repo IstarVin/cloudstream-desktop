@@ -16,6 +16,7 @@ data class SourceProfile(
     val hideNegativeSources: Boolean = false,
 ) {
     fun priority(source: String, quality: Int): Int {
+        if (source == DOWNLOADED_SOURCE) return DOWNLOADED_PRIORITY
         val nearest = Quality.entries.minBy { abs(it.value.toLong() - quality) }
         return (sourcePriorities[source] ?: 1) + (qualityPriorities[nearest.value] ?: nearest.defaultPriority)
     }
@@ -36,6 +37,12 @@ data class SourceProfile(
     companion object {
         const val COUNT = 7
         const val AUTO_PLAY_PRIORITY = 10
+
+        /** The source of the link the server adds for an episode it has downloaded; plays from disk, not a remote host. */
+        const val DOWNLOADED_SOURCE = "Downloaded"
+
+        /** Beats any profile (source priorities stop at 1000), so a downloaded copy is tried first and auto-play takes it at once. */
+        const val DOWNLOADED_PRIORITY = 10_000
         fun defaults() = (1..COUNT).map { SourceProfile(id = it) }
     }
 }

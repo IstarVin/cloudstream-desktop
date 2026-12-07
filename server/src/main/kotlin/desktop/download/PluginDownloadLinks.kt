@@ -11,6 +11,7 @@ import desktop.links.LinkService
 import desktop.links.ResolvedLink
 import desktop.links.StreamProxy
 import desktop.plugins.PluginHost
+import desktop.player.SourceProfile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetAddress
@@ -74,7 +75,8 @@ class PluginDownloadLinks(
 
     private fun downloadable(link: ResolvedLink): Boolean {
         val l = link.link
-        return l !is DrmExtractorLink && l.url.startsWith("http") && l.type in setOf(ExtractorLinkType.VIDEO, ExtractorLinkType.M3U8)
+        // The "Downloaded" link is a finished download of this very episode: nothing to fetch again.
+        return l !is DrmExtractorLink && l.source != SourceProfile.DOWNLOADED_SOURCE && l.url.startsWith("http") && l.type in setOf(ExtractorLinkType.VIDEO, ExtractorLinkType.M3U8)
     }
 
     private fun candidate(provider: PluginHost.Provider, link: ResolvedLink): Candidate {

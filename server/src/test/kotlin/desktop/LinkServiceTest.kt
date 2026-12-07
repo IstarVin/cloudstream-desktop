@@ -8,6 +8,8 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import desktop.db.Database
 import desktop.db.Store
 import desktop.links.LinkService
+import desktop.links.LocalMedia
+import desktop.player.SourceProfile
 import desktop.plugins.ModuleInfo
 import desktop.plugins.PluginHost
 import kotlinx.coroutines.CompletableDeferred
@@ -68,6 +70,41 @@ class LinkServiceTest {
             while (v == null) { kotlinx.coroutines.delay(10); v = block() }
             v
         }
+    }
+
+    @Test
+    fun downloadedCopyIsTheFirstLinkAndAppearsInASetMadeBeforeTheDownloadFinished() {
+        val api = GatedApi()
+        val p = provider(api)
+        var media: LocalMedia? = null
+        service.local = { provider, data -> media.takeIf { provider == p.id && data == "ep1" } }
+
+        val before = service.resolve(p, "ep1")
+        runBlocking { withTimeout(5_000) { api.started.await() } }
+        assertTrue(before.links.none { it.link.source == SourceProfile.DOWNLOADED_SOURCE })
+
+        // The download finishes while the five-minute set is still cached: asking again picks it up, once.
+        media = LocalMedia("http://127.0.0.1:1/api/downloads/7/file", 1080, mapOf("X-Test" to "1"))
+        assertSame(before, service.resolve(p, "ep1"))
+        assertSame(before, service.resolve(p, "ep1"))
+        val local = before.links.single { it.link.source == SourceProfile.DOWNLOADED_SOURCE }
+        assertTrue(local.playable)
+        assertFalse(local.proxied)
+        assertEquals("http://127.0.0.1:1/api/downloads/7/file", local.link.url)
+        assertEquals(1080, local.link.quality)
+        assertEquals("1", local.link.headers["X-Test"])
+        assertSame(local, service.link(local.id))
+
+        // Whatever the profile says about the plugin's sources, the downloaded copy ranks first, then the remote links.
+        val picky = SourceProfile(sourcePriorities = mapOf("S" to 500))
+        assertEquals(local.id, service.ranked(before, picky).first().id)
+        assertEquals(local.id, service.ranked(before).first().id)
+
+        // A set made after the download finished has it as link 0, before anything the plugin returns.
+        val fresh = service.resolve(p, "ep1", fresh = true)
+        assertSame(local.link.url, fresh.links.first().link.url)
+        assertEquals(0, fresh.links.first().order)
+        assertNull(service.resolve(p, "ep2").links.firstOrNull { it.link.source == SourceProfile.DOWNLOADED_SOURCE })
     }
 
     @Test

@@ -608,7 +608,8 @@ private fun Route.downloadRoutes(s: Services) = route("/downloads") {
     // Rows hidden from the caller (NSFW) look like they don't exist, for actions as for the list.
     fun ApplicationCall.visibleDownload(): DownloadRow {
         val id = parameters["id"]?.toLongOrNull() ?: throw IllegalArgumentException("Bad download id")
-        return s.downloads.row(id)?.takeIf { !it.nsfw || showNsfw(s) } ?: throw NotFound("No download $id")
+        // The server's own player fetching a downloaded file holds no session; it asked for the link, which was already checked.
+        return s.downloads.row(id)?.takeIf { !it.nsfw || showNsfw(s) || s.auth.isInternal(this) } ?: throw NotFound("No download $id")
     }
     put("/order") {
         val show = call.showNsfw(s)

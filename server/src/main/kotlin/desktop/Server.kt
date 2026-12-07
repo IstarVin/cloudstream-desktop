@@ -2,6 +2,7 @@ package desktop
 
 import desktop.api.Catalog
 import desktop.api.PlayRequest
+import desktop.api.Quality
 import desktop.api.PlayerCommand
 import desktop.api.NotFound
 import desktop.api.PluginFailure
@@ -24,6 +25,7 @@ import desktop.download.PluginDownloadLinks
 import desktop.download.YtDlpEngine
 import desktop.links.ClientStreams
 import desktop.links.LinkService
+import desktop.links.LocalMedia
 import desktop.links.StreamProxy
 import desktop.player.MpvManager
 import desktop.player.MpvUnavailableException
@@ -129,6 +131,16 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
             }
         },
     )
+    // An episode that has been downloaded plays from disk: its file is offered as the first link (see LinkService.addLocal).
+    links.local = { provider, data ->
+        downloads.finished(provider, data)?.let { row ->
+            LocalMedia(
+                "http://127.0.0.1:${config.bindPort}/api/downloads/${row.id}/file",
+                row.linkQuality ?: row.pinnedQuality ?: Quality.Unknown.value,
+                mapOf(desktop.auth.Auth.INTERNAL_HEADER to desktop.auth.Auth.INTERNAL_TOKEN),
+            )
+        }
+    }
     val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort, config.devPath,
         clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) })
     scope.launch {

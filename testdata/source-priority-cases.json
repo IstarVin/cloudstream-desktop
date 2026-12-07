@@ -49,6 +49,15 @@
         { "id": "other", "source": "B", "quality": 720, "priority": 6 }
       ],
       "expected": ["other", "upper", "lower"]
+    },
+    {
+      "name": "a downloaded copy outranks every profile, even one that favours another source and quality",
+      "profile": { "sourcePriorities": { "Preferred": 900, "Downloaded": -50 }, "qualityPriorities": { "2160": 100 } },
+      "links": [
+        { "id": "remote", "source": "Preferred", "quality": 2160, "priority": 1000 },
+        { "id": "local", "source": "Downloaded", "quality": 400, "priority": 10000 }
+      ],
+      "expected": ["local", "remote"]
     }
   ]
 }

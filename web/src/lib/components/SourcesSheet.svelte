@@ -9,6 +9,7 @@
   import { orderSubtitles } from "../player/rules";
   import {
     AUTO_QUALITY,
+    DOWNLOADED_SOURCE,
     compareLinks,
     groupLinks,
     linkPriority,
@@ -62,7 +63,10 @@
   // Cloudstream's "download mirror": these links can be downloaded on the server (plain files and HLS, no DRM).
   $effect(() => (sources.open ? untrack(() => downloads.use()) : undefined));
   const downloadable = (l: (typeof sources.links)[number]) =>
-    l.playable && !l.drm && (l.type === "VIDEO" || l.type === "M3U8");
+    l.playable &&
+    !l.drm &&
+    l.source !== DOWNLOADED_SOURCE &&
+    (l.type === "VIDEO" || l.type === "M3U8");
 
   // Follow the remote player (mpv or a cast device) while the sheet is open: when it moves on to another episode
   // (next/previous, auto-advance, played from elsewhere) show that episode's links. The browser player reloads
