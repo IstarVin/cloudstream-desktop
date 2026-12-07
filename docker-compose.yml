@@ -21,8 +21,11 @@ services:
     volumes:
       - config:/config
       - data:/data
+      # Server-side downloads; point it at a host folder to reach the files outside the container.
+      - downloads:/downloads
     restart: unless-stopped
 
 volumes:
   config:
   data:
+  downloads:

@@ -32,3 +32,13 @@ chromium.idle_minutes = 10       # stop it after this long unused
 
 # At most this many parallel requests to one host from the plugins (OkHttp deadlocks around 5 with Cloudflare).
 network.max_requests_per_host = 2
+
+# Downloads run on this server: yt-dlp for HLS streams, aria2c for plain files (ffmpeg remuxes HLS into .mkv).
+downloads.enabled = true
+# downloads.path = "~/Downloads/Cloudstream"   # default: your XDG download folder + /Cloudstream
+# downloads.yt_dlp_path = "yt-dlp"
+# downloads.aria2c_path = "aria2c"
+# downloads.ffmpeg_path = "ffmpeg"
+downloads.concurrent = 3         # (UI) downloads at once
+downloads.connections = 4        # (UI) connections per download (aria2c -x, yt-dlp -N); hosts often ban many more
+downloads.subtitles = true       # (UI) save preferred-language subtitles next to the video

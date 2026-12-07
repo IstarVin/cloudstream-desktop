@@ -342,6 +342,8 @@ data class StatusDto(
     val mpvAvailable: Boolean = false,
     val authed: Boolean,
     val loopback: Boolean,
+    /** What the server can download with; older servers omit it. */
+    val downloads: DownloadToolsDto = DownloadToolsDto(),
 )
 
 @Serializable
@@ -438,3 +440,64 @@ data class EmbeddedSubsDto(
     val tracks: List<EmbeddedTrackDto>? = null,
     val cues: List<EmbeddedCueDto> = emptyList(),
 )
+
+/**
+ * A download on the server, the way Cloudstream's downloader tracks one: a queued episode or movie, found again by
+ * (provider, data). [status] is pending | resolving | downloading | paused | done | failed | stopped.
+ */
+@Serializable
+data class DownloadDto(
+    val id: Long,
+    val provider: String,
+    /** The title's url, for opening its page. */
+    val url: String,
+    /** The episode's (or movie's) `data`. */
+    val data: String,
+    val title: String,
+    val poster: String? = null,
+    /** The provider's TvType name. */
+    val type: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeName: String? = null,
+    /** auto (the download profile picks the link) | mirror (the user picked one). */
+    val mode: String,
+    val status: String,
+    /** The link being (or last) downloaded. */
+    val source: String? = null,
+    val quality: String? = null,
+    val bytesDone: Long = 0,
+    /** 0 while unknown; an estimate for HLS. */
+    val bytesTotal: Long = 0,
+    /** Bytes a second, while downloading. */
+    val speed: Long = 0,
+    /** Seconds left, when known. */
+    val eta: Long? = null,
+    val error: String? = null,
+    /** The finished file's name, once done. */
+    val fileName: String? = null,
+    val position: Int = 0,
+    val created: Long,
+    val updated: Long,
+)
+
+/** Starts a download of one episode or movie. With [linkId] (from /api/links) that link is downloaded, as Cloudstream's "download mirror". */
+@Serializable
+data class DownloadRequest(
+    val provider: String,
+    val url: String,
+    val data: String,
+    val linkId: String? = null,
+)
+
+/** Whether this server can download, and with what (version strings of the tools found; null when missing). */
+@Serializable
+data class DownloadToolsDto(
+    val enabled: Boolean = false,
+    val ytDlp: String? = null,
+    val aria2c: String? = null,
+    val ffmpeg: String? = null,
+) {
+    /** Both downloaders are needed: aria2c for files, yt-dlp for HLS. */
+    val available get() = enabled && ytDlp != null && aria2c != null
+}

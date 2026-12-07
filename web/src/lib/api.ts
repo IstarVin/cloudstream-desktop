@@ -4,6 +4,7 @@ import type {
   CastFrame,
   ContinueEntry,
   Details,
+  Download,
   DeviceInfo,
   HistoryEntry,
   HomePage,
@@ -203,6 +204,18 @@ export const api = {
     list: string | null;
   }) => post("/api/bookmarks", b),
 
+  downloads: () => get<Download[]>(`/api/downloads?${withNsfw({})}`),
+  /** With a link id (from the sources sheet) that link is downloaded; otherwise the download profile picks. */
+  download: (body: { provider: string; url: string; data: string; linkId?: string }) =>
+    post<Download>("/api/downloads", body),
+  downloadAction: (id: number, action: "pause" | "resume" | "retry" | "cancel") =>
+    post(`/api/downloads/${id}/${action}`),
+  deleteDownload: (id: number, files: boolean) =>
+    request("DELETE", `/api/downloads/${id}${files ? "?files=1" : ""}`),
+  reorderDownloads: (ids: number[]) => put("/api/downloads/order", ids),
+  downloadFileUrl: (id: number, attachment = false) =>
+    `/api/downloads/${id}/file${attachment ? "?download=1" : ""}`,
+
   settings: () => get<Settings>("/api/settings"),
   saveSettings: (s: Partial<Settings>) => put<Settings>("/api/settings", s),
   plugins: () => get<PluginInfo[]>("/api/plugins"),
@@ -302,6 +315,50 @@ export function streamLinks(
     handlers.done();
   });
   return () => es.close();
+}
+
+/**
+ * Snapshots of the server's download list as it changes. EventSource retries on its own after a network drop, but gives
+ * up (readyState CLOSED) on an HTTP error or a restarting server; then this reconnects with a growing delay (capped at
+ * 15 s). `onConnected` reports whether the stream is currently up. Returns a stop function.
+ */
+export function streamDownloads(
+  onList: (list: Download[]) => void,
+  onConnected?: (connected: boolean) => void,
+): () => void {
+  let es: EventSource | null = null;
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  const connect = () => {
+    const src = new EventSource(`/api/downloads/events?${withNsfw({})}`);
+    es = src;
+    src.onopen = () => {
+      delay = 1000;
+      onConnected?.(true);
+    };
+    src.addEventListener("downloads", (e) => {
+      try {
+        onList(JSON.parse((e as MessageEvent).data));
+      } catch {
+        // A malformed frame; the next snapshot replaces it.
+      }
+    });
+    src.onerror = () => {
+      if (stopped) return;
+      onConnected?.(false);
+      if (src.readyState !== EventSource.CLOSED) return; // the browser is already retrying
+      src.close();
+      retry = setTimeout(connect, delay);
+      delay = Math.min(delay * 2, 15_000);
+    };
+  };
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    es?.close();
+  };
 }
 
 /**

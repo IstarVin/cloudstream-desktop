@@ -24,6 +24,10 @@ and watch progress together across desktop, phone, tablet, and Android TV.
 - **Choose better sources.** Seven named priority profiles rank sources and video quality.
   Auto-play selects a suitable link while others keep resolving; automatic fallback tries
   another source after a failure. Pick a source manually or hide failed and negative-priority links.
+- **Download on the server.** Download an episode or movie, or one particular source, to the server's disk,
+  as Cloudstream does: a separate download profile ranks the links, and a failed link hands over to the next.
+  yt-dlp fetches HLS streams and aria2c fetches files; subtitles in your language are saved next to the video.
+  Downloads queue, pause, resume across restarts, and show on the **Downloads** page.
 - **Control playback across devices.** Send playback to the desktop, an open browser tab,
   or another connected Android phone/TV. Use the now-playing remote or continue an episode
   on another device from the player's cast button.
@@ -115,8 +119,14 @@ with `--build-arg BROWSER=chromium` to use Debian's Chromium instead.
 
 ```bash
 docker run -d --name cloudstream -p 6969:6969 --env-file .env \
-  -v cs-config:/config -v cs-data:/data ghcr.io/istarvin/cloudstream-desktop:latest
+  -v cs-config:/config -v cs-data:/data -v ~/Downloads/Cloudstream:/downloads \
+  ghcr.io/istarvin/cloudstream-desktop:latest
 ```
+
+The image includes yt-dlp, aria2c and ffmpeg for downloads, which are saved in `/downloads`. The image sets `CLOUDSTREAM_DOWNLOAD_DIR=/downloads`, which is the
+default for `downloads.path` (so an existing `/config` volume uses it too), and the container warns at
+start when that folder isn't writable. For a host folder, make it writable for uid 1000
+(`chown 1000 ~/Downloads/Cloudstream`).
 
 Set `TZ` in `.env` to your own timezone (for example, `Asia/Manila`). Cloudflare compares the
 browser's timezone with your IP's location, and a container defaults to UTC, which makes
@@ -240,6 +250,9 @@ and [Docker defaults](docker/config.toml).
 | `chromium.mode` | `"headless"` | `headless`, `xvfb` (requires Xvfb), or `headed` (requires a display) |
 | `chromium.idle_minutes` | `10` | Stop Chromium after this many unused minutes |
 | `network.max_requests_per_host` | `2` | Limit concurrent plugin requests to each host |
+| `downloads.enabled` | `true` | Allow downloads on the server (needs `yt-dlp` and `aria2c`; `ffmpeg` to remux HLS) |
+| `downloads.path` | `$CLOUDSTREAM_DOWNLOAD_DIR`, else XDG download folder + `/Cloudstream` | Where downloads are saved |
+| `downloads.yt_dlp_path`, `downloads.aria2c_path`, `downloads.ffmpeg_path` | `"yt-dlp"`, `"aria2c"`, `"ffmpeg"` | Executable names or full paths |
 
 Settings marked `(UI)` in the config can also be changed in **Settings**. Values saved
 through the UI are stored in SQLite and take precedence over config file defaults,
@@ -252,6 +265,7 @@ from the server computer.
 | --- | --- | --- |
 | Configuration | `~/.config/cloudstream-desktop/config.toml` | `/config/cloudstream-desktop/config.toml` |
 | Database, plugins, browser profile, hashed sessions | `~/.local/share/cloudstream-desktop/` | `/data/cloudstream-desktop/` |
+| Downloads | `~/Downloads/Cloudstream/` (`downloads.path`) | `/downloads/` |
 
 Desktop paths respect `XDG_CONFIG_HOME` and `XDG_DATA_HOME` when set. The SQLite database
 is `cloudstream.db` in the data directory. Stop the server before copying configuration
@@ -265,6 +279,10 @@ With auto-play enabled, a playable link with priority **10 or higher** starts im
 while the rest keep loading. Otherwise, playback starts with the best link when resolution
 finishes. Profiles can hide failed or negative-priority links, and failed links are not
 retried automatically within the same playback session.
+
+Downloads rank links with their own profile, chosen in **Settings → Downloads** (Cloudstream's
+Download profile type), and only download plain video files and HLS without DRM. Use the download
+button on a link in the **Sources** sheet to download that link instead.
 
 See [Source profiles](docs/SOURCE_PROFILES.md) for scoring and configuration details.
 Playback settings also control next-episode auto-play, stream proxying, and AniSkip behavior.

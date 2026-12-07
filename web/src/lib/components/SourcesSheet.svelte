@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Captions, Check, RefreshCw, TriangleAlert, X } from "@lucide/svelte";
+  import { Captions, Check, Download, RefreshCw, TriangleAlert, X } from "@lucide/svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
   import { api } from "../api";
@@ -15,6 +15,7 @@
     linkVisible,
     sourceRecord,
   } from "../ranking";
+  import { downloads } from "../downloads.svelte";
   import { sources } from "../sources.svelte";
   import { webPlayer } from "../web-player.svelte";
   import SourceProfiles from "./SourceProfiles.svelte";
@@ -58,6 +59,10 @@
   const groups = $derived(groupLinks(visible));
   const best = $derived(visible.find((l) => l.playable && !failed.has(l.id))?.id);
   let subsOpen = $state(false);
+  // Cloudstream's "download mirror": these links can be downloaded on the server (plain files and HLS, no DRM).
+  $effect(() => (sources.open ? untrack(() => downloads.use()) : undefined));
+  const downloadable = (l: (typeof sources.links)[number]) =>
+    l.playable && !l.drm && (l.type === "VIDEO" || l.type === "M3U8");
 
   // Follow the remote player (mpv or a cast device) while the sheet is open: when it moves on to another episode
   // (next/previous, auto-advance, played from elsewhere) show that episode's links. The browser player reloads
@@ -229,6 +234,16 @@
                   >
                 </span>
               </button>
+              {#if t && downloads.available && downloadable(l)}
+                <button
+                  class="link-download"
+                  onclick={() => downloads.start(t, l.id)}
+                  aria-label="Download this link on the server: {l.source} {l.qualityLabel}"
+                  title="Download this link on the server"
+                >
+                  <Download size={18} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              {/if}
             </div>
           {/each}
         </div>
@@ -434,6 +449,22 @@
   }
   .link-row .link {
     margin-bottom: 0;
+  }
+  .link-download {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--muted);
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+  .link-download:hover {
+    background: var(--surface-3);
+    color: var(--text);
   }
   .link {
     width: 100%;

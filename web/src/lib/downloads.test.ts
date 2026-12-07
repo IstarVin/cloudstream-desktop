@@ -1,0 +1,142 @@
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { api } from "./api";
+import {
+  downloadFraction,
+  downloadLabel,
+  downloads,
+  downloadStatusText,
+  formatBytes,
+  formatEta,
+} from "./downloads.svelte";
+import type { Download } from "./types";
+
+vi.mock("./api", () => ({
+  api: { download: vi.fn(), downloadAction: vi.fn(), deleteDownload: vi.fn(), status: vi.fn() },
+  streamDownloads: vi.fn(() => () => {}),
+}));
+vi.mock("./toast.svelte", () => ({ toasts: { show: vi.fn(), error: vi.fn() } }));
+
+const base: Download = {
+  id: 1,
+  provider: "P",
+  url: "u",
+  data: "d",
+  title: "Show",
+  mode: "auto",
+  status: "downloading",
+  bytesDone: 512 * 1024 * 1024,
+  bytesTotal: 2 * 1024 * 1024 * 1024,
+  speed: 5 * 1024 * 1024,
+  eta: 300,
+  season: 1,
+  episode: 2,
+  episodeName: "Pilot",
+  position: 0,
+  created: 0,
+  updated: 0,
+};
+
+describe("downloads", () => {
+  it("formats sizes", () => {
+    expect(formatBytes(900)).toBe("900 B");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(300 * 1024 * 1024)).toBe("300 MB");
+  });
+
+  it("labels episodes and movies", () => {
+    expect(downloadLabel(base)).toBe("S1 E2 · Pilot");
+    expect(downloadLabel({ ...base, season: null, episodeName: null })).toBe("E2");
+    expect(downloadLabel({ ...base, episode: null, episodeName: null })).toBe("Show");
+  });
+
+  it("describes progress", () => {
+    expect(downloadStatusText(base)).toBe("512 MB of 2.0 GB · 5.0 MB/s · 5 min left");
+    expect(downloadFraction(base)).toBe(0.25);
+    expect(downloadFraction({ ...base, bytesTotal: 0 })).toBeNull();
+    expect(downloadFraction({ ...base, status: "done" })).toBe(1);
+    expect(downloadStatusText({ ...base, status: "failed", error: "No links" })).toBe(
+      "Failed: No links",
+    );
+  });
+
+  it("carries rounding into the next unit", () => {
+    expect(formatBytes(1048575)).toBe("1.0 MB");
+    expect(formatBytes(1024)).toBe("1.0 KB");
+    expect(formatBytes(1023)).toBe("1023 B");
+    expect(formatBytes(1024 * 1024 * 1024 - 1)).toBe("1.0 GB");
+    expect(formatBytes(102349)).toBe("100 KB");
+  });
+
+  it("formats time left without carrying to 60", () => {
+    expect(formatEta(5)).toBe("5s");
+    expect(formatEta(59)).toBe("59s");
+    expect(formatEta(60)).toBe("1 min");
+    expect(formatEta(90)).toBe("2 min");
+    expect(formatEta(3599)).toBe("1 h");
+    expect(formatEta(3600)).toBe("1 h");
+    expect(formatEta(7199)).toBe("2 h");
+    expect(formatEta(5400)).toBe("1 h 30 min");
+    expect(formatEta(59.6)).toBe("1 min");
+  });
+
+  it("describes every status", () => {
+    const at = (over: Partial<Download>) => downloadStatusText({ ...base, ...over });
+    expect(at({ status: "pending" })).toBe("Queued");
+    expect(at({ status: "resolving" })).toBe("Loading links…");
+    expect(at({ status: "downloading", bytesTotal: 0, speed: 0, eta: null })).toBe("512 MB");
+    expect(at({ status: "downloading", eta: 7199 })).toBe("512 MB of 2.0 GB · 5.0 MB/s · 2 h left");
+    expect(at({ status: "paused" })).toBe("Paused · 512 MB");
+    expect(at({ status: "paused", bytesDone: 0 })).toBe("Paused");
+    expect(at({ status: "done" })).toBe("Downloaded · 512 MB");
+    expect(at({ status: "done", bytesDone: 0 })).toBe("Downloaded");
+    expect(at({ status: "failed" })).toBe("Failed");
+    expect(at({ status: "failed", error: "No links" })).toBe("Failed: No links");
+    expect(at({ status: "stopped" })).toBe("Stopped");
+  });
+});
+
+describe("Downloads store", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.download).mockResolvedValue({ ...base, status: "pending" });
+  });
+
+  it("sends only the identifying fields, not the whole target", async () => {
+    const target = {
+      provider: "P",
+      url: "u",
+      data: "d",
+      details: { episodes: [{ data: "e1" }, { data: "e2" }] },
+      title: "Show",
+    };
+    await downloads.start(target);
+    expect(api.download).toHaveBeenCalledWith({ provider: "P", url: "u", data: "d" });
+  });
+
+  it("adds the link id when one is chosen", async () => {
+    const target = { provider: "P", url: "u", data: "d", extra: 1 };
+    await downloads.start(target, "link-1");
+    expect(api.download).toHaveBeenCalledWith({
+      provider: "P",
+      url: "u",
+      data: "d",
+      linkId: "link-1",
+    });
+  });
+
+  it("keeps tools unknown when the status request fails, and retries", async () => {
+    vi.mocked(api.status).mockRejectedValueOnce(new Error("offline"));
+    await downloads.refreshTools();
+    expect(downloads.tools).toBeNull();
+    vi.mocked(api.status).mockResolvedValueOnce({ downloads: { enabled: true } } as never);
+    await downloads.refreshTools();
+    expect(downloads.tools).toEqual({ enabled: true });
+  });
+
+  it("reports whether an action went through", async () => {
+    vi.mocked(api.downloadAction).mockResolvedValueOnce(undefined as never);
+    expect(await downloads.action(base, "pause")).toBe(true);
+    vi.mocked(api.downloadAction).mockRejectedValueOnce(new Error("no"));
+    expect(await downloads.action(base, "pause")).toBe(false);
+  });
+});

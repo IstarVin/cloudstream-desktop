@@ -58,6 +58,12 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         return sourceProfiles().first { it.id == id }
     }
 
+    /** The profile that ranks links for downloads: Cloudstream's profile of the Download type. */
+    fun downloadSourceProfile(): SourceProfile {
+        val id = (stored(DOWNLOAD_SOURCE_PROFILE) as? JsonPrimitive)?.longOrNull?.toInt() ?: 1
+        return sourceProfiles().first { it.id == id }
+    }
+
     /** Every setting as JSON, for the Settings page. */
     fun all(): JsonObject = JsonObject(defaults.keys.associateWith { key ->
         when (val d = defaults[key]) {
@@ -68,6 +74,7 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         }
     } + mapOf(
         SOURCE_PROFILE to JsonPrimitive(activeSourceProfile().id),
+        DOWNLOAD_SOURCE_PROFILE to JsonPrimitive(downloadSourceProfile().id),
         SOURCE_PROFILES to profileJson.encodeToJsonElement(sourceProfiles()),
     ))
 
@@ -76,7 +83,7 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
     fun update(values: JsonObject) {
         // Validate the entire patch before writing: a malformed profile must not change the active selection.
         for ((key, v) in values) {
-            if (key == SOURCE_PROFILE) {
+            if (key == SOURCE_PROFILE || key == DOWNLOAD_SOURCE_PROFILE) {
                 require(v is JsonPrimitive && !v.isString && v.longOrNull in 1L..SourceProfile.COUNT.toLong()) { "Unknown source profile" }
                 continue
             }
@@ -101,6 +108,7 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
                 else -> v is JsonPrimitive && v.isString && choices[key].let { it == null || v.content in it }
             }
             require(ok) { "Setting $key has the wrong type or value" }
+            ranges[key]?.let { range -> require((v as JsonPrimitive).longOrNull in range) { "Setting $key must be between ${range.first} and ${range.last}" } }
         }
         val saved = values.mapValues { (key, v) ->
             if (key == PLUGIN_REPO_URLS) {
@@ -130,6 +138,14 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         const val MPV_EXTRA_ARGS = "mpv_extra_args"
         const val SOURCE_PROFILE = "source_profile"
         const val SOURCE_PROFILES = "source_profiles"
+        /** The id of the profile downloads rank links with (Cloudstream's "Download" profile type). */
+        const val DOWNLOAD_SOURCE_PROFILE = "download_source_profile"
+        /** How many downloads run at once. */
+        const val DOWNLOAD_CONCURRENT = "download_concurrent"
+        /** Connections per download: aria2c's `-x`/`-s`, yt-dlp's `-N`. */
+        const val DOWNLOAD_CONNECTIONS = "download_connections"
+        /** Save subtitles in the preferred language next to downloaded videos. */
+        const val DOWNLOAD_SUBTITLES = "download_subtitles"
         const val AUTOPLAY_BEST = "autoplay_best"
         const val AUTOPLAY_NEXT = "autoplay_next"
         const val SHOW_NSFW = "show_nsfw"
@@ -143,6 +159,12 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         const val PLUGIN_REPO_URLS = "plugin_repo_urls"
         /** Pre-list setting; still read when [PLUGIN_REPO_URLS] was never saved. */
         const val PLUGIN_REPO_URL = "plugin_repo_url"
+
+        /** The allowed range of number settings that have one. */
+        val ranges = mapOf(
+            DOWNLOAD_CONCURRENT to 1L..5L,
+            DOWNLOAD_CONNECTIONS to 1L..16L,
+        )
 
         /** The allowed values of string settings that have a fixed set. */
         val choices = mapOf(

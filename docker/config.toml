@@ -24,3 +24,10 @@ chromium.mode = "headless"       # (UI) headless | xvfb; "headed" needs a displa
 chromium.idle_minutes = 10
 
 network.max_requests_per_host = 2
+
+# Downloads run in the container: mount a host folder at /downloads to keep them.
+downloads.enabled = true
+downloads.path = "/downloads"
+downloads.concurrent = 3         # (UI)
+downloads.connections = 4        # (UI)
+downloads.subtitles = true       # (UI)

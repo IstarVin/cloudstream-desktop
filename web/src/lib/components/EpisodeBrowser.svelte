@@ -14,6 +14,7 @@
   import { tick, type Snippet } from "svelte";
   import { formatTime } from "../api";
   import type { Details, Episode } from "../types";
+  import DownloadButton from "./DownloadButton.svelte";
 
   let {
     episodes,
@@ -23,6 +24,7 @@
     onwatched,
     isPlaying,
     audio,
+    downloadFrom,
   }: {
     episodes: Episode[];
     seasons: Details["seasons"];
@@ -31,6 +33,8 @@
     onwatched: (episode: Episode) => void;
     isPlaying: (data: string) => boolean;
     audio?: Snippet<[resetFilters: () => void]>;
+    /** The title to download episodes from, when the server can download; no download buttons without it. */
+    downloadFrom?: { provider: string; url: string };
   } = $props();
 
   const PAGE_SIZE = 20;
@@ -291,6 +295,14 @@
               {#if e.description}<span class="episode-description">{e.description}</span>{/if}
             </span>
           </button>
+          {#if downloadFrom}
+            <DownloadButton
+              provider={downloadFrom.provider}
+              url={downloadFrom.url}
+              data={e.data}
+              label={e.name ?? `Episode ${e.episode ?? index + 1}`}
+            />
+          {/if}
           <button
             class="mark"
             onclick={() => onwatched(e)}

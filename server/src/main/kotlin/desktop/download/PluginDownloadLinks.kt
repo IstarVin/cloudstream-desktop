@@ -1,0 +1,106 @@
+package desktop.download
+
+import com.lagradost.cloudstream3.utils.DrmExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import desktop.api.Catalog
+import desktop.auth.Auth
+import desktop.config.Settings
+import desktop.links.ClientStreams
+import desktop.links.LinkHeaders
+import desktop.links.LinkService
+import desktop.links.ResolvedLink
+import desktop.links.StreamProxy
+import desktop.plugins.PluginHost
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.InetAddress
+import java.net.URI
+
+/**
+ * [DownloadLinks] over the plugins: metadata from `load`, links from [LinkService] (shared with playback, so a mirror
+ * picked in the sources sheet is the same link), ranked with the download profile and limited to what Cloudstream
+ * downloads (`LOADTYPE_INAPP_DOWNLOAD`: plain files and HLS, no DRM).
+ *
+ * HLS always goes through the server's own proxy: it applies the provider's interceptor and headers, keeps
+ * single-use playlists for the second fetch yt-dlp makes, and decrypts SAMPLE-AES. Plain files go straight to the
+ * host unless the link needs the proxy (an interceptor, or a host only this machine can reach).
+ */
+class PluginDownloadLinks(
+    private val host: PluginHost,
+    private val catalog: Catalog,
+    private val links: LinkService,
+    private val proxy: StreamProxy,
+    private val clientStreams: ClientStreams,
+    private val settings: Settings,
+    private val port: Int,
+) : DownloadLinks {
+    override suspend fun ready() = host.ready.await()
+
+    override suspend fun describe(provider: String, url: String, data: String, showNsfw: Boolean): DownloadRow {
+        val details = catalog.details(provider, url, showNsfw)
+        val base = DownloadRow(provider = details.provider, url = details.url, data = data, title = details.name, poster = details.poster,
+            type = details.type, nsfw = details.nsfw)
+        if (details.movieData == data) return base
+        val ep = details.episodes.firstOrNull { it.data == data }
+            ?: throw IllegalArgumentException("That episode isn't in ${details.name} any more; reload the title")
+        return base.copy(season = ep.season, episode = ep.episode, episodeName = ep.name, poster = details.poster ?: ep.poster)
+    }
+
+    override fun pinned(linkId: String): Triple<String, String, Int> {
+        val link = links.link(linkId) ?: throw ClientStreams.Gone("Those links have expired; load them again")
+        require(downloadable(link)) { "This link can't be downloaded (only plain video files and HLS without DRM can)" }
+        return Triple(link.link.source, link.link.name, link.link.quality)
+    }
+
+    override suspend fun resolve(row: DownloadRow): Resolved {
+        val provider = runCatching { catalog.provider(row.provider, true) }.getOrNull()
+            ?: throw IllegalStateException("The provider ${row.provider} isn't loaded; enable its plugin and retry")
+        val set = links.resolve(provider, row.data)
+        // Like Cloudstream's downloadEpisodeWithoutLinks: wait for every link before ranking, but not forever: a hung
+        // provider ends the wait and the download goes on with whatever has resolved by then.
+        val finished = withTimeoutOrNull(LINK_WAIT_MS) { set.version.first { set.done }; true } ?: false
+        val profile = settings.downloadSourceProfile()
+        val ranked = links.ranked(set, profile).filter { downloadable(it) }
+            .filter { profile.visible(it.id, profile.priority(it.link.source, it.link.quality), emptySet(), null) }
+        val subtitles = set.subtitles.map { sub ->
+            SubtitleCandidate(sub.sub.lang) {
+                val (format, bytes) = clientStreams.subtitle(sub.id)
+                format.extension to bytes
+            }
+        }
+        val error = set.error ?: "Timed out waiting for ${row.provider} to return links".takeIf { !finished && ranked.isEmpty() }
+        return Resolved(ranked.map { candidate(provider, it) }, subtitles, error)
+    }
+
+    private fun downloadable(link: ResolvedLink): Boolean {
+        val l = link.link
+        return l !is DrmExtractorLink && l.url.startsWith("http") && l.type in setOf(ExtractorLinkType.VIDEO, ExtractorLinkType.M3U8)
+    }
+
+    private fun candidate(provider: PluginHost.Provider, link: ResolvedLink): Candidate {
+        val l = link.link
+        return Candidate(
+            source = l.source, name = l.name, quality = l.quality, type = l.type.name,
+            prepare = {
+                val headers = LinkHeaders.of(l)
+                if (l.type == ExtractorLinkType.M3U8 || needsProxy(link)) {
+                    val hls = l.type == ExtractorLinkType.M3U8
+                    val path = proxy.register(l.url, headers.all, link.interceptor, decryptHls = hls, decryptAes128 = hls)
+                    "http://127.0.0.1:$port$path" to mapOf(Auth.INTERNAL_HEADER to Auth.INTERNAL_TOKEN)
+                } else l.url to headers.all
+            },
+            verifier = l.extractorData?.let { extra -> { provider.api.extractorVerifierJob(extra) } },
+        )
+    }
+
+    private companion object {
+        /** How long [resolve] waits for a provider to finish listing its links. */
+        const val LINK_WAIT_MS = 60_000L
+    }
+
+    private fun needsProxy(link: ResolvedLink): Boolean {
+        if (link.proxied || link.link.headers.values.any { '\n' in it || '\r' in it }) return true
+        val h = runCatching { URI(link.link.url).host }.getOrNull() ?: return true
+        return h == "localhost" || runCatching { InetAddress.getByName(h).isLoopbackAddress }.getOrDefault(false)
+    }
+}

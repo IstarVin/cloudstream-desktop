@@ -15,6 +15,13 @@ import desktop.config.Config
 import desktop.config.Settings
 import desktop.db.Database
 import desktop.db.Store
+import desktop.api.DownloadToolsDto
+import desktop.download.Aria2cEngine
+import desktop.download.DownloadManager
+import desktop.download.DownloadStore
+import desktop.download.DownloadTools
+import desktop.download.PluginDownloadLinks
+import desktop.download.YtDlpEngine
 import desktop.links.ClientStreams
 import desktop.links.LinkService
 import desktop.links.StreamProxy
@@ -27,6 +34,7 @@ import desktop.plugins.PluginHost
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.install
 import io.ktor.server.request.uri
 import io.ktor.server.cio.CIO
@@ -95,12 +103,45 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
         override suspend fun play(req: PlayRequest) = playback.play(req)
         override suspend fun command(cmd: String, body: PlayerCommand) = playback.command(cmd, body)
     })
+    val clientStreams = ClientStreams(links, proxy)
+    val downloadTools = java.util.concurrent.atomic.AtomicReference<DownloadToolsDto?>(null)
+    val downloads = DownloadManager(
+        scope, DownloadStore(db), PluginDownloadLinks(host, catalog, links, proxy, clientStreams, settings, config.bindPort), config.downloads.dir,
+        engine = { type ->
+            val tools = downloadTools.get()
+            when (type) {
+                "VIDEO" -> Aria2cEngine(config.downloads.aria2cPath)
+                "M3U8" -> YtDlpEngine(config.downloads.ytDlpPath, config.downloads.ffmpegPath.takeIf { tools?.ffmpeg != null })
+                else -> null
+            }
+        },
+        concurrent = { settings.long(Settings.DOWNLOAD_CONCURRENT).toInt() },
+        connections = { settings.long(Settings.DOWNLOAD_CONNECTIONS).toInt() },
+        saveSubtitles = { settings.bool(Settings.DOWNLOAD_SUBTITLES) },
+        unavailable = {
+            val tools = downloadTools.get()
+            when {
+                !config.downloads.enabled -> "Downloads are turned off in config.toml"
+                tools == null -> "Still looking for yt-dlp and aria2c"
+                !tools.available -> "Downloads need yt-dlp and aria2c on the server (missing: " +
+                    listOfNotNull("yt-dlp".takeIf { tools.ytDlp == null }, "aria2c".takeIf { tools.aria2c == null }).joinToString() + ")"
+                else -> null
+            }
+        },
+    )
     val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort, config.devPath,
-        ClientStreams(links, proxy), skipTimes, cast)
+        clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) })
+    scope.launch {
+        downloadTools.set(DownloadTools.detect(config.downloads))
+        downloads.refresh()
+    }
+    downloads.start()
+    settings.onChange { key -> if (key == Settings.DOWNLOAD_CONCURRENT) downloads.refresh() }
 
     // Plugins build and load in the background; the UI shows progress through /api/status.
     scope.launch { host.start(scope) }
     Runtime.getRuntime().addShutdownHook(Thread { mpv.stop() })
+    Runtime.getRuntime().addShutdownHook(Thread { downloads.shutdown() })
 
     log.info("Listening on http://{}:{}", config.bindHost, config.bindPort)
     log.info("Sign-in: {}", if (auth.backend.mode == "local") "on this server" else "through the Worker at ${auth.backend.workerUrl}")
@@ -110,6 +151,8 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     if (!Auth.isLoopback(config.bindHost) && !Auth.inContainer()) auth.claimLanBase = Auth.lanOrigin(config.bindPort, config.bindHost)
     auth.announceClaim()
     embeddedServer(CIO, port = config.bindPort, host = config.bindHost) {
+        // Before the proxy stops (JVM shutdown hooks run in no set order): downloads going through it would fail.
+        monitor.subscribe(ApplicationStopPreparing) { downloads.shutdown() }
         install(Compression, CompressionConfig::configureCompression)
         install(ContentNegotiation) {
             json(Json { encodeDefaults = true; ignoreUnknownKeys = true; explicitNulls = false })

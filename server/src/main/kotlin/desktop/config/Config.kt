@@ -18,6 +18,7 @@ data class Config(
     val maxRequestsPerHost: Int,
     /** Defaults for the UI-editable settings, by [Settings] key. */
     val settingDefaults: Map<String, Any>,
+    val downloads: DownloadConfig = DownloadConfig(),
 ) {
     companion object {
         const val DEFAULT_REPO_URL = "https://raw.githubusercontent.com/NropVox/cloudstream-extensions-nropvox/builds/repo.json"
@@ -51,6 +52,9 @@ data class Config(
                 Settings.PLUGIN_REPO_URLS to ((t["plugins.repo_urls"] as? List<*>)?.map { it.toString() }?.takeIf { it.isNotEmpty() }
                     ?: listOf(str("plugins.repo_url") ?: DEFAULT_REPO_URL)),
                 Settings.CHROMIUM_MODE to (str("chromium.mode")?.takeIf { it in Settings.choices.getValue(Settings.CHROMIUM_MODE) } ?: "headless"),
+                Settings.DOWNLOAD_CONCURRENT to (long("downloads.concurrent") ?: 3L).coerceIn(Settings.ranges.getValue(Settings.DOWNLOAD_CONCURRENT)),
+                Settings.DOWNLOAD_CONNECTIONS to (long("downloads.connections") ?: 4L).coerceIn(Settings.ranges.getValue(Settings.DOWNLOAD_CONNECTIONS)),
+                Settings.DOWNLOAD_SUBTITLES to (bool("downloads.subtitles") ?: true),
             )
             return Config(
                 bindHost = host,
@@ -64,10 +68,26 @@ data class Config(
                 chromiumIdleMinutes = long("chromium.idle_minutes") ?: 10L,
                 maxRequestsPerHost = (long("network.max_requests_per_host") ?: 2L).toInt().coerceAtLeast(1),
                 settingDefaults = defaults,
+                downloads = DownloadConfig(
+                    enabled = bool("downloads.enabled") ?: true,
+                    dir = str("downloads.path")?.takeIf { it.isNotBlank() }?.let { File(it.replaceFirst(Regex("^~(?=/|$)"), System.getProperty("user.home"))) }
+                        ?: Paths.defaultDownloadDir,
+                    ytDlpPath = str("downloads.yt_dlp_path") ?: "yt-dlp",
+                    aria2cPath = str("downloads.aria2c_path") ?: "aria2c",
+                    ffmpegPath = str("downloads.ffmpeg_path") ?: "ffmpeg",
+                ),
             )
         }
     }
 }
+/** Where downloads go and the tools that fetch them. Paths of programs to run stay out of the UI on purpose. */
+data class DownloadConfig(
+    val enabled: Boolean = true,
+    val dir: File = Paths.defaultDownloadDir,
+    val ytDlpPath: String = "yt-dlp",
+    val aria2cPath: String = "aria2c",
+    val ffmpegPath: String = "ffmpeg",
+)
 
 object Paths {
     private val home = System.getProperty("user.home")
@@ -76,5 +96,20 @@ object Paths {
     val configDir = File(xdg("XDG_CONFIG_HOME", ".config"), "cloudstream-desktop")
     val configFile = File(configDir, "config.toml")
     val dataDir = File(xdg("XDG_DATA_HOME", ".local/share"), "cloudstream-desktop").apply { mkdirs() }
+    /**
+     * `$CLOUDSTREAM_DOWNLOAD_DIR` as is (the Docker image sets `/downloads`), else `$XDG_DOWNLOAD_DIR/Cloudstream`
+     * (from user-dirs.dirs when the variable isn't set), else `~/Downloads/Cloudstream`.
+     */
+    val defaultDownloadDir: File get() {
+        System.getenv("CLOUDSTREAM_DOWNLOAD_DIR")?.takeIf { it.isNotBlank() }?.let { return File(it) }
+        val fromEnv = System.getenv("XDG_DOWNLOAD_DIR")?.takeIf { it.isNotBlank() }
+        val fromFile = fromEnv ?: runCatching {
+            File(configHome, "user-dirs.dirs").readLines().firstNotNullOfOrNull { line ->
+                Regex("""^XDG_DOWNLOAD_DIR="(.+)"$""").find(line.trim())?.groupValues?.get(1)
+            }?.replace("\$HOME", home)
+        }.getOrNull()
+        return File(fromFile ?: "$home/Downloads", "Cloudstream")
+    }
+    private val configHome = xdg("XDG_CONFIG_HOME", ".config")
     val runtimeDir = File(System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() } ?: System.getProperty("java.io.tmpdir"))
 }

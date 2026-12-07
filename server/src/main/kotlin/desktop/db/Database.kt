@@ -102,6 +102,20 @@ class Database(file: File) {
                         imdb_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL, json TEXT NOT NULL, fetched INTEGER NOT NULL,
                         PRIMARY KEY(imdb_id, season, episode))""",
             ),
+            // Server-side downloads (desktop.download): one row per queued episode or movie, Cloudstream's queue item,
+            // resume package and download info in one. link_signature names the link the partial files came from.
+            listOf(
+                """CREATE TABLE downloads(
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        provider TEXT NOT NULL, url TEXT NOT NULL, episode_data TEXT NOT NULL,
+                        title TEXT NOT NULL, poster TEXT, type TEXT, nsfw INTEGER NOT NULL DEFAULT 0,
+                        season INTEGER, episode INTEGER, episode_name TEXT,
+                        mode TEXT NOT NULL, pinned_source TEXT, pinned_name TEXT, pinned_quality INTEGER,
+                        status TEXT NOT NULL, link_index INTEGER, link_source TEXT, link_quality INTEGER, link_signature TEXT,
+                        file_path TEXT, bytes_done INTEGER NOT NULL DEFAULT 0, bytes_total INTEGER NOT NULL DEFAULT 0,
+                        error TEXT, position INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+                        UNIQUE(provider, episode_data))""",
+            ),
         )
 
         /** The schema version of a fully migrated database. */

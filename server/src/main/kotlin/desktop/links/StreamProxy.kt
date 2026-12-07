@@ -40,8 +40,8 @@ import java.util.concurrent.ConcurrentHashMap
  * kept per token so a repeat request never reaches the upstream.
  */
 class StreamProxy(scope: CoroutineScope? = null) {
-    private class Target(val headers: Map<String, String>, val client: OkHttpClient, val created: Long, val key: ByteArray? = null, decryptHls: Boolean = false) {
-        val hls = if (decryptHls) HlsDecryptor { url ->
+    private class Target(val headers: Map<String, String>, val client: OkHttpClient, val created: Long, val key: ByteArray? = null, decryptHls: Boolean = false, aes128: Boolean = false) {
+        val hls = if (decryptHls || aes128) HlsDecryptor(aes128) { url ->
             if (url.startsWith("data:", true)) dataUri(url) ?: throw IOException("Malformed HLS key")
             else client.newCall(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use {
                 if (!it.isSuccessful) throw IOException("The media host answered ${it.code}")
@@ -72,12 +72,16 @@ class StreamProxy(scope: CoroutineScope? = null) {
         }
     }
 
-    /** Registers [url]'s request context and returns the proxied URL path (relative to the server root). */
-    fun register(url: String, headers: Map<String, String>, interceptor: Interceptor?, key: ByteArray? = null, decryptHls: Boolean = false): String {
+    /**
+     * Registers [url]'s request context and returns the proxied URL path (relative to the server root). [decryptHls]
+     * serves SAMPLE-AES fMP4 clear; [decryptAes128] does the same for AES-128 segments (downloads).
+     */
+    fun register(url: String, headers: Map<String, String>, interceptor: Interceptor?, key: ByteArray? = null, decryptHls: Boolean = false,
+                 decryptAes128: Boolean = false): String {
         expire()
         val token = ByteArray(12).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
         val client = interceptor?.let { app.baseClient.newBuilder().addInterceptor(it).build() } ?: app.baseClient
-        targets[token] = Target(headers, client, System.currentTimeMillis(), key, decryptHls)
+        targets[token] = Target(headers, client, System.currentTimeMillis(), key, decryptHls, decryptAes128)
         return path(token, url)
     }
 

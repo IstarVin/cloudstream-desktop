@@ -1,0 +1,162 @@
+package desktop
+
+import desktop.download.Aria2cEngine
+import desktop.download.EngineRequest
+import desktop.download.Outcome
+import desktop.download.ToolProgress
+import desktop.download.YtDlpEngine
+import desktop.download.aria2Command
+import desktop.download.aria2HeaderConfig
+import desktop.download.runTool
+import desktop.download.ytDlpCommand
+import desktop.download.ytDlpHeaderConfig
+import desktop.download.ytDlpOutputTemplate
+import desktop.download.ytDlpStem
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.io.path.createTempDirectory
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/** The engines against the real aria2c, yt-dlp and ffmpeg (skipped when one isn't installed) and a local server. */
+class DownloadEnginesTest {
+    private fun has(tool: String, flag: String = "--version") = runCatching { runBlocking { runTool(listOf(tool, flag)).exit == 0 } }.getOrDefault(false)
+
+    private val seen = CopyOnWriteArrayList<String>()
+
+    @Test
+    fun aria2cDownloadsAFileWithTheLinkHeaders() {
+        assumeTrue(has("aria2c"), "aria2c isn't installed")
+        val body = ByteArray(300_000) { (it % 251).toByte() }
+        LocalServer { ex ->
+            seen += "${ex.requestURI} ${ex.requestHeaders.getFirst("Referer")} ${ex.requestHeaders.getFirst("X-Token")}"
+            when (ex.requestURI.path) {
+                "/video.mp4" -> ex.respond(200, body, "video/mp4")
+                // A small but real MP4 (an `ftyp` box) is kept; a small HTML error page served as a video is not.
+                "/small.mp4" -> ex.respond(200, ByteArray(4) + "ftypisom".toByteArray() + ByteArray(2000), "video/mp4")
+                "/page.mp4" -> ex.respond(200, "<html><body>Forbidden</body></html>".toByteArray(), "text/html")
+                else -> ex.respond(404, "")
+            }
+        }.use { server ->
+            val dir = createTempDirectory().toFile()
+            val engine = Aria2cEngine("aria2c", minimumBytes = 1000)
+            val headers = mapOf("Referer" to "https://site.example/", "X-Token" to "abc", "User-Agent" to "Test/1")
+            val ok = runBlocking { engine.download(EngineRequest("${server.url}/video.mp4", headers, dir, "Movie 100%", 2)) {} }
+            assertIs<Outcome.Success>(ok)
+            assertEquals("Movie 100%.mp4", ok.file.name)
+            assertContentEquals(body, ok.file.readBytes())
+            assertTrue(seen.all { it.endsWith("https://site.example/ abc") }, seen.toString())
+
+            val missing = runBlocking { engine.download(EngineRequest("${server.url}/gone.mp4", emptyMap(), dir, "Gone", 1)) {} }
+            assertTrue(missing.tryNext, missing.toString())
+
+            // Not a known container and under the floor: an error page, not a video.
+            val tiny = runBlocking { Aria2cEngine("aria2c", minimumBytes = 1_000_000).download(EngineRequest("${server.url}/video.mp4", emptyMap(), dir, "Tiny", 1)) {} }
+            assertIs<Outcome.Invalid>(tiny)
+            assertTrue(!File(dir, "Tiny.mp4").exists())
+
+            val html = runBlocking { Aria2cEngine("aria2c").download(EngineRequest("${server.url}/page.mp4", emptyMap(), dir, "Page", 1)) {} }
+            assertIs<Outcome.Invalid>(html)
+
+            val small = runBlocking { Aria2cEngine("aria2c").download(EngineRequest("${server.url}/small.mp4", emptyMap(), dir, "Small", 1)) {} }
+            assertIs<Outcome.Success>(small, small.toString())
+        }
+    }
+
+    @Test
+    fun ytDlpDownloadsHlsWithoutAnExtensionAndRemuxes() {
+        assumeTrue(has("yt-dlp") && has("ffmpeg", "-version"), "yt-dlp or ffmpeg isn't installed")
+        val media = createTempDirectory().toFile()
+        val made = runBlocking {
+            runTool(listOf("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=25", "-t", "6",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "hls", "-hls_time", "2", "-hls_list_size", "0",
+                "-hls_segment_filename", "${media.absolutePath}/seg%d.ts", "${media.absolutePath}/index.m3u8"))
+        }
+        assumeTrue(made.exit == 0, "ffmpeg couldn't make test HLS: ${made.lines}")
+        LocalServer { ex ->
+            seen += "${ex.requestURI} ${ex.requestHeaders.getFirst("X-Cloudstream-Internal")}"
+            val name = ex.requestURI.path.removePrefix("/")
+            // The playlist is served without an extension, as proxy paths often are; yt-dlp has to sniff it.
+            val file = File(media, if (name == "playlist") "index.m3u8" else name)
+            if (file.isFile) ex.respond(200, file.readBytes(), "application/octet-stream") else ex.respond(404, "")
+        }.use { server ->
+            val dir = createTempDirectory().toFile()
+            val progress = CopyOnWriteArrayList<ToolProgress>()
+            val engine = YtDlpEngine("yt-dlp", "ffmpeg")
+            val result = runBlocking {
+                engine.download(EngineRequest("${server.url}/playlist", mapOf("X-Cloudstream-Internal" to "secret"), dir, "Show 50% S1", 2)) { progress += it }
+            }
+            assertIs<Outcome.Success>(result, result.toString())
+            assertEquals("Show 50% S1.mkv", result.file.name)
+            assertTrue(result.file.length() > 1000)
+            assertTrue(progress.isNotEmpty())
+            // The internal header reaches the playlist and every segment, as the server's proxy requires.
+            assertTrue(seen.size >= 4 && seen.all { it.endsWith(" secret") }, seen.toString())
+
+            val missing = runBlocking { engine.download(EngineRequest("${server.url}/nope.m3u8", emptyMap(), dir, "Nope", 1)) {} }
+            assertTrue(missing.tryNext, missing.toString())
+        }
+    }
+
+    private fun request(headers: Map<String, String> = emptyMap(), base: String = "Movie", dir: File = File("/tmp/a %(title)s \$HOME")) =
+        EngineRequest("http://127.0.0.1:1/x", headers, dir, base, 2)
+
+    @Test
+    fun ytDlpOutputTemplateEscapesPercentAndNeverCarriesTheDirectory() {
+        assertEquals("100%% Wolf %%(title)s.%(ext)s", ytDlpOutputTemplate("100% Wolf %(title)s"))
+        val command = ytDlpCommand("yt-dlp", null, request(base = "100% Wolf"), "100% Wolf", null)
+        assertEquals("100%% Wolf.%(ext)s", command[command.indexOf("-o") + 1])
+        assertTrue(command.none { "%HOME" in it || "/tmp/a" in it }, command.toString())
+        // `$VAR` and a leading `~` are expanded by yt-dlp and can't be escaped, so they get a stable hash stem.
+        assertEquals("Plain 100%", ytDlpStem("Plain 100%"))
+        val stem = ytDlpStem("Cost \$HOME")
+        assertTrue(stem.startsWith("cs-") && '\$' !in stem, stem)
+        assertEquals(stem, ytDlpStem("Cost \$HOME"))
+        assertTrue(ytDlpStem("~root").startsWith("cs-"))
+    }
+
+    @Test
+    fun headersStayOutOfTheCommandLine() {
+        val headers = mapOf("X-Cloudstream-Internal" to "s3cret-token", "Cookie" to "sid=abc", "Referer" to "https://r.example/", "User-Agent" to "UA/1")
+        val config = File("/tmp/h.conf")
+        val aria = aria2Command("aria2c", request(headers), "Movie.mp4", config)
+        val yt = ytDlpCommand("yt-dlp", "/usr/bin/ffmpeg", request(headers), "Movie", config)
+        for (secret in listOf("s3cret-token", "sid=abc", "r.example", "UA/1")) {
+            assertTrue(aria.none { secret in it } && yt.none { secret in it }, "$secret leaked into $aria / $yt")
+        }
+        assertTrue("--conf-path=/tmp/h.conf" in aria)
+        assertEquals("/tmp/h.conf", yt[yt.indexOf("--config-locations") + 1])
+        assertTrue("--socket-timeout" in yt)
+
+        val aria2Conf = aria2HeaderConfig(headers).lines()
+        assertTrue("header=X-Cloudstream-Internal: s3cret-token" in aria2Conf && "referer=https://r.example/" in aria2Conf && "user-agent=UA/1" in aria2Conf, aria2Conf.toString())
+        val ytConf = ytDlpHeaderConfig(headers).lines()
+        assertTrue("--add-header \"Cookie:sid=abc\"" in ytConf, ytConf.toString())
+    }
+
+    @Test
+    fun headerValuesCannotInjectConfigLines() {
+        val evil = mapOf("X-A" to "v\r\n--exec \"touch /tmp/pwn\"", "Bad Name" to "x", "X-B" to "say \"hi\" \\ #c\nheader=Y: z")
+        val aria = aria2HeaderConfig(evil).trimEnd().lines()
+        assertTrue(aria.all { it.startsWith("header=X-") } && aria.size == 2, aria.toString())
+        val yt = ytDlpHeaderConfig(evil).trimEnd().lines()
+        assertTrue(yt.all { it.startsWith("--add-header \"X-") && it.endsWith("\"") } && yt.size == 2, yt.toString())
+        assertEquals("--add-header \"X-B:say \\\"hi\\\" \\\\ #cheader=Y: z\"", yt[1])
+    }
+
+    @Test
+    fun aMissingToolIsABadConfigNotACrash() {
+        val req = EngineRequest("http://127.0.0.1:1/x", mapOf("X" to "y"), createTempDirectory().toFile(), "Movie", 1)
+        val aria = runBlocking { Aria2cEngine("/nonexistent/aria2c").download(req) {} }
+        assertIs<Outcome.BadConfig>(aria)
+        assertTrue("aria2c not found or not executable: /nonexistent/aria2c" in aria.message, aria.message)
+        val yt = runBlocking { YtDlpEngine("/nonexistent/yt-dlp", null).download(req) {} }
+        assertIs<Outcome.BadConfig>(yt)
+        assertTrue("yt-dlp not found or not executable" in yt.message, yt.message)
+    }
+}

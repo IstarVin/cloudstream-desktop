@@ -361,6 +361,11 @@ export interface Settings {
   chromium_mode: BrowserMode;
   plugin_source: PluginSourceMode;
   plugin_repo_urls: string[];
+  /** The profile that ranks links for downloads (Cloudstream's "Download" profile). */
+  download_source_profile: number;
+  download_concurrent: number;
+  download_connections: number;
+  download_subtitles: boolean;
 }
 
 export interface SourceProfile {
@@ -414,6 +419,52 @@ export interface Status {
   mpvAvailable: boolean;
   authed: boolean;
   loopback: boolean;
+  /** What the server downloads with; missing on older servers. */
+  downloads?: DownloadTools;
+}
+
+/** See `DownloadToolsDto`: version strings of the tools found, null when missing. */
+export interface DownloadTools {
+  enabled: boolean;
+  ytDlp?: string | null;
+  aria2c?: string | null;
+  ffmpeg?: string | null;
+}
+
+export type DownloadStatus =
+  | "pending"
+  | "resolving"
+  | "downloading"
+  | "paused"
+  | "done"
+  | "failed"
+  | "stopped";
+
+/** A download on the server (see `DownloadDto`). */
+export interface Download {
+  id: number;
+  provider: string;
+  url: string;
+  data: string;
+  title: string;
+  poster?: string | null;
+  type?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  episodeName?: string | null;
+  mode: "auto" | "mirror";
+  status: DownloadStatus;
+  source?: string | null;
+  quality?: string | null;
+  bytesDone: number;
+  bytesTotal: number;
+  speed: number;
+  eta?: number | null;
+  error?: string | null;
+  fileName?: string | null;
+  position: number;
+  created: number;
+  updated: number;
 }
 
 export const BOOKMARK_LISTS = ["watching", "planned", "completed", "dropped"] as const;

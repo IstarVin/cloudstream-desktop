@@ -4,12 +4,22 @@
   import BrowserSection from "#lib/components/settings/BrowserSection.svelte";
   import ContentSection from "#lib/components/settings/ContentSection.svelte";
   import DevicesSection from "#lib/components/settings/DevicesSection.svelte";
+  import DownloadsSection from "#lib/components/settings/DownloadsSection.svelte";
   import PlaybackSection from "#lib/components/settings/PlaybackSection.svelte";
   import PluginsSection from "#lib/components/settings/PluginsSection.svelte";
   import PrioritySection from "#lib/components/settings/PrioritySection.svelte";
   import { toasts } from "#lib/toast.svelte";
   import type { Settings } from "#lib/types";
-  import { Check, Globe, Layers, ListOrdered, Play, Shield, Smartphone } from "@lucide/svelte";
+  import {
+    Check,
+    Download,
+    Globe,
+    Layers,
+    ListOrdered,
+    Play,
+    Shield,
+    Smartphone,
+  } from "@lucide/svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
 
   const client = useQueryClient();
@@ -31,6 +41,7 @@
     { id: "playback", label: "Playback", icon: Play },
     { id: "priority", label: "Source priority", icon: ListOrdered },
     { id: "content", label: "Content", icon: Shield },
+    { id: "downloads", label: "Downloads", icon: Download },
     { id: "browser", label: "Browser", icon: Globe },
     { id: "plugins", label: "Plugins", icon: Layers },
     { id: "devices", label: "Account & devices", icon: Smartphone },
@@ -119,6 +130,12 @@
         />
         <PrioritySection settings={settings.data} hidden={activeCategory !== "priority"} />
         <ContentSection settings={settings.data} hidden={activeCategory !== "content"} />
+        <DownloadsSection
+          settings={settings.data}
+          hidden={activeCategory !== "downloads"}
+          {save}
+          tools={status.data?.downloads}
+        />
       {/if}
 
       {#if activeCategory === "browser" && browser.isPending}

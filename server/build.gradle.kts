@@ -35,6 +35,7 @@ dependencies {
     implementation(libs.ktor.server.compression)
     implementation(libs.ktor.server.websockets)
     implementation(libs.ktor.server.status.pages)
+    implementation(libs.ktor.server.partial.content)
     implementation(libs.ktor.serialization.json)
     implementation(libs.sqlite.jdbc)
     implementation(libs.logback)

@@ -140,7 +140,18 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         return records.values.filter { isEnabled(it, enabled) }.map { it.id }
     }
 
+    /** Completes once [start] has loaded the plugins for the first time (whether or not all of them loaded). */
+    val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+
     suspend fun start(scope: CoroutineScope) {
+        try {
+            startLoading(scope)
+        } finally {
+            ready.complete(Unit)
+        }
+    }
+
+    private suspend fun startLoading(scope: CoroutineScope) {
         discover()
         source.error?.let { log.warn("Plugin source: {}", it) }
         when (val src = source) {

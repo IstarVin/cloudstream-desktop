@@ -9,6 +9,7 @@ import desktop.compat.DesktopContext
 import desktop.compat.PrefsCodec
 import desktop.config.Settings
 import desktop.db.Store
+import desktop.download.DownloadRow
 import desktop.links.ClientStreams
 import desktop.links.LinkService
 import desktop.links.StreamProxy
@@ -24,6 +25,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.defaultForFilePath
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.install
+import io.ktor.server.http.content.LocalFileContent
+import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.cacheControl
@@ -79,6 +83,8 @@ class Services(
     val clientStreams: ClientStreams,
     val skipTimes: SkipTimes,
     val cast: DeviceHub,
+    val downloads: desktop.download.DownloadManager,
+    val downloadTools: () -> DownloadToolsDto = { DownloadToolsDto() },
 )
 
 @Serializable
@@ -151,6 +157,7 @@ fun Route.apiRoutes(s: Services) {
                 mpvAvailable = s.playback.mpvAvailable,
                 authed = true,
                 loopback = s.auth.isLoopback(call),
+                downloads = s.downloadTools(),
             ))
         }
 
@@ -258,6 +265,8 @@ fun Route.apiRoutes(s: Services) {
                 call.respond(mapOf("ok" to true))
             }
         }
+
+        downloadRoutes(s)
 
         get("/history") { call.respond(s.store.history()) }
         delete("/history") {
@@ -545,5 +554,95 @@ fun Route.webRoutes() {
             ?: return@get call.respondText("The web UI isn't built. Run `vp build` in web/ (or ./gradlew :server:run).", status = HttpStatusCode.NotFound)
         call.response.cacheControl(CacheControl.NoCache(null))
         call.respondWeb(webAsset("index.html", index), ContentType.Text.Html)
+    }
+}
+
+/** Extensions a finished download is served as; the `.ts` entry is explicit because MIME tables often say TypeScript. */
+private val DOWNLOAD_TYPES: Map<String, ContentType> = mapOf(
+    "mp4" to ContentType("video", "mp4"), "m4v" to ContentType("video", "mp4"),
+    "mkv" to ContentType("video", "x-matroska"), "webm" to ContentType("video", "webm"),
+    "mov" to ContentType("video", "quicktime"), "avi" to ContentType("video", "x-msvideo"),
+    "ts" to ContentType("video", "mp2t"), "m2ts" to ContentType("video", "mp2t"),
+    "mp3" to ContentType("audio", "mpeg"), "m4a" to ContentType("audio", "mp4"),
+)
+
+/** `Content-Disposition` with an ASCII `filename` fallback and the real name as RFC 5987 `filename*`. */
+private fun contentDisposition(kind: String, name: String): String {
+    val ascii = buildString {
+        for (c in name) append(if (c.code in 0x20..0x7e && c != '"' && c != '\\' && c != '%') c else '_')
+    }
+    val encoded = buildString {
+        for (b in name.toByteArray(Charsets.UTF_8)) {
+            val c = (b.toInt() and 0xff).toChar()
+            if (c.isLetterOrDigit() && c.code < 0x80 || c in "!#$&+-.^_`|~") append(c)
+            else append('%').append("%02X".format(b.toInt() and 0xff))
+        }
+    }
+    return "$kind; filename=\"$ascii\"; filename*=UTF-8''$encoded"
+}
+
+/** Server-side downloads (desktop.download): the queue, its live state, and finished files. */
+private fun Route.downloadRoutes(s: Services) = route("/downloads") {
+    get { call.respond(s.downloads.list(call.showNsfw(s))) }
+    // Snapshots of the whole list whenever it changes (at most once a second while downloads report progress).
+    get("/events") {
+        val nsfw = call.showNsfw(s)
+        call.sse { emit ->
+            var last: List<DownloadDto>? = null
+            while (true) {
+                // Read the version before the snapshot: an update published in between then still differs from it.
+                val current = s.downloads.items.value
+                val now = s.downloads.list(nsfw)
+                if (now != last) {
+                    emit("downloads", sseJson.encodeToString(now))
+                    last = now
+                }
+                withTimeoutOrNull(15_000) { s.downloads.items.first { it !== current } } ?: emit("ping", "{}")
+            }
+        }
+    }
+    post {
+        val req = call.receive<DownloadRequest>()
+        call.respond(s.downloads.enqueue(req.provider, req.url, req.data, req.linkId, call.showNsfw(s)))
+    }
+    // Rows hidden from the caller (NSFW) look like they don't exist, for actions as for the list.
+    fun ApplicationCall.visibleDownload(): DownloadRow {
+        val id = parameters["id"]?.toLongOrNull() ?: throw IllegalArgumentException("Bad download id")
+        return s.downloads.row(id)?.takeIf { !it.nsfw || showNsfw(s) } ?: throw NotFound("No download $id")
+    }
+    put("/order") {
+        val show = call.showNsfw(s)
+        val ids = call.receive<List<Long>>().filter { id -> s.downloads.row(id)?.let { !it.nsfw || show } == true }
+        s.downloads.reorder(ids)
+        call.respond(mapOf("ok" to true))
+    }
+    post("/{id}/{action}") {
+        val id = call.visibleDownload().id
+        when (call.parameters["action"]) {
+            "pause" -> s.downloads.pause(id)
+            "resume", "retry" -> s.downloads.resume(id)
+            "cancel" -> s.downloads.cancel(id)
+            else -> throw NotFound("Unknown action")
+        }
+        call.respond(mapOf("ok" to true))
+    }
+    delete("/{id}") {
+        val id = call.visibleDownload().id
+        s.downloads.delete(id, files = call.request.queryParameters["files"] == "1")
+        call.respond(mapOf("ok" to true))
+    }
+    route("/{id}/file") {
+        install(PartialContent)
+        get {
+            val row = call.visibleDownload()
+            val file = s.downloads.file(row.id) ?: throw NotFound("That download hasn't finished or its file is gone")
+            // Only known video/audio types are served as themselves; anything else (a plugin-chosen extension, say .html)
+            // can't be rendered by the browser from this origin.
+            val type = DOWNLOAD_TYPES[file.extension.lowercase()] ?: ContentType.Application.OctetStream
+            val disposition = if (call.request.queryParameters["download"] == "1") "attachment" else "inline"
+            call.response.header("X-Content-Type-Options", "nosniff")
+            call.response.header(HttpHeaders.ContentDisposition, contentDisposition(disposition, file.name))
+            call.respond(LocalFileContent(file, type))
+        }
     }
 }

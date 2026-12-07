@@ -1,6 +1,8 @@
 <script lang="ts">
   import { api, episodeLabel, formatTime } from "#lib/api";
+  import DownloadButton from "#lib/components/DownloadButton.svelte";
   import EpisodeBrowser from "#lib/components/EpisodeBrowser.svelte";
+  import { downloads } from "#lib/downloads.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import Poster from "#lib/components/Poster.svelte";
   import { defaultDub, nextUp } from "#lib/next-up";
@@ -22,10 +24,17 @@
     Volume2,
   } from "@lucide/svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { onMount, untrack } from "svelte";
 
   const provider = $derived(page.url.searchParams.get("provider") ?? "");
   const url = $derived(page.url.searchParams.get("url") ?? "");
   const client = useQueryClient();
+
+  // Download buttons show each episode's state on the server as it changes. The buttons only exist when downloads are
+  // turned on, so the live stream is only opened then; the tools check below says which.
+  onMount(() => void downloads.refreshTools());
+  const downloadsEnabled = $derived(downloads.tools?.enabled === true);
+  $effect(() => (downloadsEnabled ? untrack(() => downloads.use()) : undefined));
 
   const details = createQuery(() => ({
     queryKey: ["details", provider, url],
@@ -181,6 +190,9 @@
                   ? "Watch live"
                   : "Play"}
             </button>
+            {#if d.kind !== "live" && downloads.tools?.enabled}
+              <DownloadButton provider={d.provider} url={d.url} data={d.movieData} label={d.name} />
+            {/if}
           {:else if resumeEp}
             {@const i = byDub.indexOf(resumeEp)}
             <button
@@ -274,6 +286,7 @@
           onplay={(episode, index) => play(d, episode.data, episodeLabel(episode, index))}
           onwatched={toggleWatched}
           isPlaying={playing}
+          downloadFrom={downloads.tools?.enabled ? { provider: d.provider, url: d.url } : undefined}
         >
           {#snippet audio(resetFilters: () => void)}
             {#if dubs.length > 1}
