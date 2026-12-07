@@ -2,6 +2,7 @@
   import { api, titleHref } from "#lib/api";
   import {
     ACTIVE,
+    bulkTargets,
     downloadFraction,
     downloadLabel,
     downloads,
@@ -29,6 +30,12 @@
       .sort((a, b) => rank(a) - rank(b) || a.position - b.position),
   );
   const pendingIds = $derived(queue.filter((d) => d.status === "pending").map((d) => d.id));
+  /** What each "all" control would act on; a control shows only while it has something to do. */
+  const pausable = $derived(bulkTargets(queue, "pause"));
+  const resumable = $derived(bulkTargets(queue, "resume"));
+  const retryable = $derived(bulkTargets(queue, "retry"));
+  const stoppable = $derived(bulkTargets(queue, "cancel"));
+  const clearable = $derived(bulkTargets(queue, "clear"));
   /** Finished, by title, newest title first. */
   const finished = $derived.by(() => {
     const groups = new Map<string, Download[]>();
@@ -61,14 +68,28 @@
     void downloads.reorder([d.id, ...pendingIds.filter((id) => id !== d.id)]);
   }
 
-  /** What the dialog is asking about: delete a finished one, stop and delete a running one, or remove a failed one. */
-  type Pending = { d: Download; kind: "delete" | "cancel" | "remove" };
+  /**
+   * What the dialog is asking about: delete a finished one, stop and delete a running one, remove a failed one, or the
+   * same for every download in `targets` (stop them all, or clear the failed and stopped ones).
+   */
+  type Pending =
+    | { d: Download; kind: "delete" | "cancel" | "remove" }
+    | { targets: Download[]; kind: "cancelAll" | "clearAll" };
   let pending = $state<Pending | null>(null);
   let working = $state(false);
   let dialog: HTMLDialogElement;
-  function ask(d: Download, kind: Pending["kind"]) {
+  function ask(d: Download, kind: "delete" | "cancel" | "remove") {
     pending = { d, kind };
     dialog.showModal();
+  }
+  function askAll(targets: Download[], kind: "cancelAll" | "clearAll") {
+    pending = { targets, kind };
+    dialog.showModal();
+  }
+  /** Clearing asks only when something saved would be deleted; an empty failed row can go without asking. */
+  function clearFailed() {
+    if (clearable.some((d) => d.bytesDone > 0)) askAll(clearable, "clearAll");
+    else void downloads.bulk("clear", clearable);
   }
   /** A failed or stopped row with nothing on disk can go without asking. */
   function removeRow(d: Download) {
@@ -78,11 +99,15 @@
   /** Stays open and can be retried when the server refuses; ignores clicks while one is in flight. */
   async function confirm(files: boolean) {
     if (!pending || working) return;
-    const { d, kind } = pending;
+    const p = pending;
     working = true;
     try {
       const ok =
-        kind === "cancel" ? await downloads.action(d, "cancel") : await downloads.remove(d, files);
+        "targets" in p
+          ? await downloads.bulk(p.kind === "cancelAll" ? "cancel" : "clear", p.targets)
+          : p.kind === "cancel"
+            ? await downloads.action(p.d, "cancel")
+            : await downloads.remove(p.d, files);
       if (ok) dialog.close();
     } finally {
       working = false;
@@ -111,7 +136,36 @@
   {/if}
 
   {#if queue.length}
-    <h2 class="section-title">In progress <span class="muted">{queue.length}</span></h2>
+    <div class="section-head">
+      <h2 class="section-title">In progress <span class="muted">{queue.length}</span></h2>
+      <div class="toolbar" role="group" aria-label="All downloads in progress">
+        {#if pausable.length}
+          <button class="btn" onclick={() => downloads.bulk("pause", pausable)}>
+            <Pause size={18} strokeWidth={1.8} aria-hidden="true" /> Pause all
+          </button>
+        {/if}
+        {#if resumable.length}
+          <button class="btn" onclick={() => downloads.bulk("resume", resumable)}>
+            <Play size={18} strokeWidth={1.8} aria-hidden="true" /> Resume all
+          </button>
+        {/if}
+        {#if retryable.length}
+          <button class="btn" onclick={() => downloads.bulk("retry", retryable)}>
+            <RotateCw size={18} strokeWidth={1.8} aria-hidden="true" /> Retry failed
+          </button>
+        {/if}
+        {#if clearable.length}
+          <button class="btn" onclick={clearFailed}>
+            <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /> Clear failed
+          </button>
+        {/if}
+        {#if stoppable.length}
+          <button class="btn danger" onclick={() => askAll(stoppable, "cancelAll")}>
+            <X size={18} strokeWidth={1.8} aria-hidden="true" /> Stop all
+          </button>
+        {/if}
+      </div>
+    </div>
     <ul class="rows">
       {#each queue as d (d.id)}
         {@const fraction = downloadFraction(d)}
@@ -266,7 +320,35 @@
   aria-labelledby="delete-title"
   onclose={() => (pending = null)}
 >
-  {#if pending?.kind === "cancel"}
+  {#if pending?.kind === "cancelAll"}
+    <h2 id="delete-title">
+      Stop {pending.targets.length} download{pending.targets.length === 1 ? "" : "s"}?
+    </h2>
+    <p>
+      Everything that is running, waiting or paused stops, and what it has saved so far is deleted
+      from the server. Finished downloads are not touched.
+    </p>
+    <div class="dialog-actions">
+      <button class="btn" disabled={working} onclick={() => dialog.close()}>Keep downloading</button
+      >
+      <button class="btn danger" disabled={working} onclick={() => confirm(true)}
+        >Stop all and delete</button
+      >
+    </div>
+  {:else if pending?.kind === "clearAll"}
+    <h2 id="delete-title">
+      Remove {pending.targets.length} failed or stopped download{pending.targets.length === 1
+        ? ""
+        : "s"}?
+    </h2>
+    <p>
+      They are removed from this list and the parts that were saved are deleted from the server.
+    </p>
+    <div class="dialog-actions">
+      <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
+      <button class="btn danger" disabled={working} onclick={() => confirm(true)}>Remove</button>
+    </div>
+  {:else if pending?.kind === "cancel"}
     <h2 id="delete-title">Stop {downloadLabel(pending.d)}?</h2>
     <p>The download stops and what it has saved so far is deleted from the server.</p>
     <div class="dialog-actions">
@@ -284,7 +366,9 @@
       <button class="btn danger" disabled={working} onclick={() => confirm(true)}>Remove</button>
     </div>
   {:else}
-    <h2 id="delete-title">Delete {pending ? downloadLabel(pending.d) : "download"}?</h2>
+    <h2 id="delete-title">
+      Delete {pending && "d" in pending ? downloadLabel(pending.d) : "download"}?
+    </h2>
     <p>
       Delete the video and its subtitles from the server, or only remove it from this list and keep
       the files.
@@ -309,6 +393,22 @@
     background: var(--surface-2);
     color: var(--muted);
     font-size: 14px;
+  }
+  .section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin: 32px 0 16px;
+  }
+  .section-head .section-title {
+    margin: 0;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .rows {
     list-style: none;

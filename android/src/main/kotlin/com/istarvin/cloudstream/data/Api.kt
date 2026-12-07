@@ -8,6 +8,8 @@ import desktop.api.AuthStatus
 import desktop.api.Bookmark
 import desktop.api.BrowserStatusDto
 import desktop.api.DeviceInfo
+import desktop.api.DownloadBulkRequest
+import desktop.api.DownloadBulkResult
 import desktop.api.DownloadDto
 import desktop.api.DownloadRequest
 import desktop.api.PlayRequest
@@ -295,6 +297,8 @@ class Api(initial: ServerConfig?) {
     suspend fun downloadAction(id: Long, action: String) { post("/api/downloads/$id/$action") }
     suspend fun deleteDownload(id: Long, files: Boolean) = delete("/api/downloads/$id", mapOf("files" to if (files) 1 else null))
     suspend fun reorderDownloads(ids: List<Long>) { send("PUT", "/api/downloads/order", ids) }
+    /** [action] is pause | resume | retry | cancel | clear; returns how many downloads it changed. */
+    suspend fun bulkDownloads(action: String, ids: List<Long>): Int = json.decodeFromString<DownloadBulkResult>(send("POST", "/api/downloads/bulk", DownloadBulkRequest(action, ids))).changed
     /** Snapshots of the whole list as it changes (`downloads` events), with a `ping` now and then. */
     fun downloadEvents(): Flow<SseEvent> = sse("/api/downloads/events", emptyMap())
 

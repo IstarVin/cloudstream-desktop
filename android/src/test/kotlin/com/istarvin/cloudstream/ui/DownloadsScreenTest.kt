@@ -1,6 +1,8 @@
 package com.istarvin.cloudstream.ui
 
 import desktop.api.DownloadDto
+import com.istarvin.cloudstream.data.BulkAction
+import com.istarvin.cloudstream.data.targets
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -16,6 +18,16 @@ class DownloadsScreenTest {
         )
         // Running and loading first (by position), then waiting, then paused and failed.
         assertEquals(listOf(7L, 3L, 5L, 1L, 2L, 6L), downloadQueue(all).map { it.id })
+    }
+
+    @Test fun eachAllControlActsOnItsOwnStatuses() {
+        val all = listOf("pending", "resolving", "downloading", "paused", "failed", "stopped", "done").mapIndexed { i, s -> d(i + 1L, s) }
+        fun ids(a: BulkAction) = all.targets(a).map { it.status }
+        assertEquals(listOf("pending", "resolving", "downloading"), ids(BulkAction.Pause))
+        assertEquals(listOf("paused"), ids(BulkAction.Resume))
+        assertEquals(listOf("failed", "stopped"), ids(BulkAction.Retry))
+        assertEquals(listOf("pending", "resolving", "downloading", "paused"), ids(BulkAction.Stop))
+        assertEquals(listOf("failed", "stopped"), ids(BulkAction.Clear))
     }
 
     @Test fun finishedAreGroupedByTitleNewestFirstAndSortedByEpisode() {

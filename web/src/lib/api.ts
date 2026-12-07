@@ -5,6 +5,7 @@ import type {
   ContinueEntry,
   Details,
   Download,
+  DownloadBulkAction,
   DeviceInfo,
   HistoryEntry,
   HomePage,
@@ -213,6 +214,9 @@ export const api = {
   deleteDownload: (id: number, files: boolean) =>
     request("DELETE", `/api/downloads/${id}${files ? "?files=1" : ""}`),
   reorderDownloads: (ids: number[]) => put("/api/downloads/order", ids),
+  /** One action on several downloads at once; resolves to how many it changed. */
+  bulkDownloads: (action: DownloadBulkAction, ids: number[]) =>
+    post<{ changed: number }>("/api/downloads/bulk", { action, ids }),
   downloadFileUrl: (id: number, attachment = false) =>
     `/api/downloads/${id}/file${attachment ? "?download=1" : ""}`,
 

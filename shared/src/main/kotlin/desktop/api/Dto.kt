@@ -490,6 +490,17 @@ data class DownloadRequest(
     val linkId: String? = null,
 )
 
+/**
+ * One action on several downloads at once (`POST /api/downloads/bulk`): `pause`, `resume`, `retry`, `cancel` (stop and delete
+ * what each has) or `clear` (remove failed and stopped rows with their partial files). Rows the action doesn't apply to are skipped.
+ */
+@Serializable
+data class DownloadBulkRequest(val action: String, val ids: List<Long>)
+
+/** How many rows a bulk action changed. */
+@Serializable
+data class DownloadBulkResult(val changed: Int)
+
 /** Whether this server can download, and with what (version strings of the tools found; null when missing). */
 @Serializable
 data class DownloadToolsDto(

@@ -284,6 +284,72 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun pausingEverythingNeverLetsAWaitingDownloadTakeTheFreedSlot() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("hang")))
+        val (m, _) = manager(FakeLinks(listOf(link("A"))), engine, concurrent = 1)
+        val ids = listOf("ep1", "ep2", "ep3").map { m.enqueueBlocking(it).id }
+        m.await(ids[0]) { it.status == DownloadRow.DOWNLOADING }
+        assertEquals(3, runBlocking { m.bulk(DownloadManager.PAUSE, ids) })
+        ids.forEach { id -> m.await(id) { it.status == DownloadRow.PAUSED } }
+        // Pausing the running one freed its slot, but the waiting two were paused in the same step: nothing else started.
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.delay(300) }
+        assertEquals(listOf("A"), engine.attempts)
+        ids.forEach { id -> assertEquals(DownloadRow.PAUSED, m.items.value.first { it.id == id }.status) }
+        // Resuming puts every paused row back in the queue, and they all finish.
+        assertEquals(3, runBlocking { m.bulk(DownloadManager.RESUME, ids) })
+        ids.forEach { id -> m.await(id) { it.status == DownloadRow.DONE } }
+    }
+
+    @Test
+    fun stoppingEverythingDeletesPartialFilesWithoutStartingTheRest() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("hang")))
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), engine, concurrent = 1)
+        val ids = listOf("ep1", "ep2").map { m.enqueueBlocking(it).id }
+        m.await(ids[0]) { it.status == DownloadRow.DOWNLOADING }
+        val dir = File(root, "TVSeries/Show")
+        assertTrue(dir.listFiles()!!.any { it.name.endsWith(".part") })
+        assertEquals(2, runBlocking { m.bulk(DownloadManager.CANCEL, ids) })
+        ids.forEach { id -> m.await(id) { it.status == DownloadRow.STOPPED } }
+        assertEquals(listOf("A"), engine.attempts)
+        assertTrue(dir.listFiles().orEmpty().none { it.name.endsWith(".part") }, "partial files are gone")
+        ids.forEach { id -> assertEquals(0, store.get(id)!!.bytesDone) }
+    }
+
+    @Test
+    fun bulkActionsOnlyTouchRowsTheyApplyTo() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("ok"), "B" to listOf("fail")))
+        val ok = FakeLinks(listOf(link("A")))
+        val (m, store) = manager(ok, engine)
+        val done = m.enqueueBlocking("done").id
+        m.await(done) { it.status == DownloadRow.DONE }
+        ok.candidates = listOf(link("B"))
+        val failed = m.enqueueBlocking("failed").id
+        m.await(failed) { it.status == DownloadRow.FAILED }
+        val all = listOf(done, failed, 9999L)
+        // A finished download is never paused, stopped, retried or cleared, and a missing id is skipped.
+        assertEquals(0, runBlocking { m.bulk(DownloadManager.PAUSE, all) })
+        assertEquals(0, runBlocking { m.bulk(DownloadManager.CANCEL, all) })
+        assertEquals(0, runBlocking { m.bulk(DownloadManager.RESUME, all) })
+        assertEquals(DownloadRow.DONE, store.get(done)!!.status)
+        assertEquals(1, runBlocking { m.bulk(DownloadManager.CLEAR, all) })
+        assertNull(store.get(failed))
+        assertEquals(DownloadRow.DONE, store.get(done)!!.status)
+        assertTrue(runCatching { runBlocking { m.bulk("explode", all) } }.isFailure)
+    }
+
+    @Test
+    fun retryingEverythingRequeuesFailedAndStoppedRows() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("fail", "hang")))
+        val (m, _) = manager(FakeLinks(listOf(link("A"))), engine)
+        val failed = m.enqueueBlocking("failed").id
+        m.await(failed) { it.status == DownloadRow.FAILED }
+        assertEquals(1, runBlocking { m.bulk(DownloadManager.RETRY, listOf(failed)) })
+        m.await(failed) { it.status == DownloadRow.DOWNLOADING }
+        // Running now, so retry has nothing left to do.
+        assertEquals(0, runBlocking { m.bulk(DownloadManager.RETRY, listOf(failed)) })
+    }
+
+    @Test
     fun stoppingRightAfterSchedulingNeverLeaksAJobOrItsSlot() {
         val hang = AtomicBoolean(true)
         val engine = DownloadEngine { req, _ ->

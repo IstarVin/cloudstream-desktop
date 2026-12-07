@@ -442,6 +442,9 @@ export type DownloadStatus =
   | "failed"
   | "stopped";
 
+/** What the Downloads page's "all" controls ask the server to do (see `DownloadBulkRequest`). */
+export type DownloadBulkAction = "pause" | "resume" | "retry" | "cancel" | "clear";
+
 /** A download on the server (see `DownloadDto`). */
 export interface Download {
   id: number;

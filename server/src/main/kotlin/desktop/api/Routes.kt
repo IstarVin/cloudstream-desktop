@@ -617,6 +617,13 @@ private fun Route.downloadRoutes(s: Services) = route("/downloads") {
         s.downloads.reorder(ids)
         call.respond(mapOf("ok" to true))
     }
+    // One action on the rows the client was showing; hidden (NSFW) rows are left out as for /order.
+    post("/bulk") {
+        val req = call.receive<DownloadBulkRequest>()
+        val show = call.showNsfw(s)
+        val ids = req.ids.filter { id -> s.downloads.row(id)?.let { !it.nsfw || show } == true }
+        call.respond(DownloadBulkResult(s.downloads.bulk(req.action, ids)))
+    }
     post("/{id}/{action}") {
         val id = call.visibleDownload().id
         when (call.parameters["action"]) {

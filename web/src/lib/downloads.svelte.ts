@@ -1,10 +1,32 @@
 import { api, streamDownloads } from "./api";
 import { content } from "./nsfw.svelte";
 import { toasts } from "./toast.svelte";
-import type { Download, DownloadStatus, DownloadTools } from "./types";
+import type { Download, DownloadBulkAction, DownloadStatus, DownloadTools } from "./types";
 
 /** Statuses where the download is still going (or waiting its turn). */
 export const ACTIVE: ReadonlySet<DownloadStatus> = new Set(["pending", "resolving", "downloading"]);
+
+/** The statuses each "all" control acts on; the server skips the rest the same way. */
+const BULK_STATUSES: Record<DownloadBulkAction, ReadonlySet<DownloadStatus>> = {
+  pause: ACTIVE,
+  resume: new Set(["paused"]),
+  retry: new Set(["failed", "stopped"]),
+  cancel: new Set([...ACTIVE, "paused"]),
+  clear: new Set(["failed", "stopped"]),
+};
+
+/** The downloads an "all" control would change. */
+export function bulkTargets(list: readonly Download[], action: DownloadBulkAction): Download[] {
+  return list.filter((d) => BULK_STATUSES[action].has(d.status));
+}
+
+const BULK_DONE: Record<DownloadBulkAction, string> = {
+  pause: "Paused",
+  resume: "Resumed",
+  retry: "Retrying",
+  cancel: "Stopped",
+  clear: "Removed",
+};
 
 /** Bytes as KB/MB/GB. */
 export function formatBytes(n: number): string {
@@ -216,6 +238,29 @@ class Downloads {
   async action(d: Download, action: "pause" | "resume" | "retry" | "cancel"): Promise<boolean> {
     try {
       await api.downloadAction(d.id, action);
+      return true;
+    } catch (e) {
+      toasts.error(e);
+      return false;
+    }
+  }
+
+  /**
+   * Applies [action] to [targets] on the server in one step (so a slot freed by pausing can't start one about to be
+   * paused). Resolves to whether the server accepted it; a failure is shown as a toast, a success as a summary.
+   */
+  async bulk(action: DownloadBulkAction, targets: readonly Download[]): Promise<boolean> {
+    if (!targets.length) return true;
+    try {
+      const { changed } = await api.bulkDownloads(
+        action,
+        targets.map((d) => d.id),
+      );
+      if (action === "clear") {
+        const gone = new Set(targets.map((d) => d.id));
+        this.list = this.list.filter((d) => !gone.has(d.id));
+      }
+      toasts.show(`${BULK_DONE[action]} ${changed} download${changed === 1 ? "" : "s"}`);
       return true;
     } catch (e) {
       toasts.error(e);

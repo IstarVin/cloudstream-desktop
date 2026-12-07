@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,10 +28,12 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -54,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.ActiveDownloadStatuses
+import com.istarvin.cloudstream.data.BulkAction
+import com.istarvin.cloudstream.data.targets
 import com.istarvin.cloudstream.data.fraction
 import com.istarvin.cloudstream.data.label
 import com.istarvin.cloudstream.data.statusText
@@ -75,6 +82,9 @@ internal fun finishedDownloads(all: List<DownloadDto>): List<List<DownloadDto>> 
 
 private enum class Ask { Delete, Cancel, Remove }
 
+/** A question about every download in [targets]: stop them all, or clear the failed and stopped ones. */
+private class AskAll(val action: BulkAction, val targets: List<DownloadDto>)
+
 @Composable
 fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     val context = LocalContext.current
@@ -94,7 +104,13 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     val queue = downloadQueue(list)
     val pendingIds = queue.filter { it.status == "pending" }.map { it.id }
     val finished = finishedDownloads(list)
+    val pausable = queue.targets(BulkAction.Pause)
+    val resumable = queue.targets(BulkAction.Resume)
+    val retryable = queue.targets(BulkAction.Retry)
+    val stoppable = queue.targets(BulkAction.Stop)
+    val clearable = queue.targets(BulkAction.Clear)
     var asking by remember { mutableStateOf<Pair<DownloadDto, Ask>?>(null) }
+    var askingAll by remember { mutableStateOf<AskAll?>(null) }
     var working by remember { mutableStateOf(false) }
     fun say(text: String) { scope.launch { snackbar.showSnackbar(text) } }
 
@@ -111,6 +127,23 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     fun act(d: DownloadDto, action: String) { scope.launch { attempt { downloads.action(d, action) } } }
     /** A failed or stopped row with nothing on disk can go without asking. */
     fun removeRow(d: DownloadDto) { if (d.bytesDone > 0) asking = d to Ask.Remove else scope.launch { attempt { downloads.remove(d, true) } } }
+    fun bulk(action: BulkAction, targets: List<DownloadDto>, then: () -> Unit = {}) {
+        if (working) return
+        working = true
+        scope.launch {
+            try {
+                var changed = 0
+                if (attempt { changed = downloads.bulk(action, targets) }) {
+                    then()
+                    say("${action.done} $changed download${if (changed == 1) "" else "s"}")
+                }
+            } finally {
+                working = false
+            }
+        }
+    }
+    /** Clearing asks only when something saved would be deleted; an empty failed row can go without asking. */
+    fun clearFailed() { if (clearable.any { it.bytesDone > 0 }) askingAll = AskAll(BulkAction.Clear, clearable) else bulk(BulkAction.Clear, clearable) }
     fun first(d: DownloadDto) { scope.launch { attempt { downloads.reorder(listOf(d.id) + pendingIds.filter { it != d.id }) } } }
     /** Plays the finished copy: the server puts its "Downloaded" link first, so this is the same as playing the episode. */
     fun play(d: DownloadDto) {
@@ -146,6 +179,17 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
 
             if (queue.isNotEmpty()) {
                 item { SectionTitle("In progress · ${queue.size}", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) }
+                item {
+                    BulkControls(
+                        working = working,
+                        pausable = pausable.size, resumable = resumable.size, retryable = retryable.size, clearable = clearable.size, stoppable = stoppable.size,
+                        onPause = { bulk(BulkAction.Pause, pausable) },
+                        onResume = { bulk(BulkAction.Resume, resumable) },
+                        onRetry = { bulk(BulkAction.Retry, retryable) },
+                        onClear = ::clearFailed,
+                        onStop = { askingAll = AskAll(BulkAction.Stop, stoppable) },
+                    )
+                }
                 items(queue, key = { "q" + it.id }) { d ->
                     QueueRow(
                         d, canMoveFirst = d.status == "pending" && pendingIds.firstOrNull() != d.id,
@@ -174,6 +218,29 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+
+    askingAll?.let { all ->
+        val n = all.targets.size
+        val noun = "$n download${if (n == 1) "" else "s"}"
+        val dismiss = { if (!working) askingAll = null }
+        val stop = all.action == BulkAction.Stop
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(if (stop) "Stop $noun?" else "Remove $n failed or stopped download${if (n == 1) "" else "s"}?") },
+            text = {
+                Text(
+                    if (stop) "Everything that is running, waiting or paused stops, and what it has saved so far is deleted from the server. Finished downloads are not touched."
+                    else "They are removed from this list and the parts that were saved are deleted from the server.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { bulk(all.action, all.targets) { askingAll = null } }, enabled = !working, modifier = Modifier.tvFocusIndicator()) {
+                    Text(if (stop) "Stop all and delete" else "Remove")
+                }
+            },
+            dismissButton = { TextButton(onClick = dismiss, modifier = Modifier.tvFocusIndicator()) { Text(if (stop) "Keep downloading" else "Cancel") } },
+        )
     }
 
     asking?.let { (d, kind) ->
@@ -207,6 +274,38 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 },
             )
         }
+    }
+}
+
+/** The "all" controls above the queue; each shows only while it has something to act on. */
+@Composable
+private fun BulkControls(
+    working: Boolean,
+    pausable: Int, resumable: Int, retryable: Int, clearable: Int, stoppable: Int,
+    onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onClear: () -> Unit, onStop: () -> Unit,
+) {
+    @Composable
+    fun Control(show: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, danger: Boolean = false, onClick: () -> Unit) {
+        if (!show) return
+        val color = if (danger) Palette.danger else MaterialTheme.colorScheme.onSurface
+        OutlinedButton(
+            onClick = onClick, enabled = !working, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
+        ) {
+            Icon(icon, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(text)
+        }
+    }
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Control(pausable > 0, Icons.Rounded.Pause, "Pause all", onClick = onPause)
+        Control(resumable > 0, Icons.Rounded.PlayArrow, "Resume all", onClick = onResume)
+        Control(retryable > 0, Icons.Rounded.Refresh, "Retry failed", onClick = onRetry)
+        Control(clearable > 0, Icons.Rounded.Delete, "Clear failed", onClick = onClear)
+        Control(stoppable > 0, Icons.Rounded.Close, "Stop all", danger = true, onClick = onStop)
     }
 }
 

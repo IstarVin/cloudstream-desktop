@@ -195,6 +195,57 @@ class DownloadManager(
         publish(force = true)
     }
 
+    /**
+     * One action on many rows ([PAUSE], [RESUME], [RETRY], [CANCEL] or [CLEAR]); returns how many it changed. Rows the action
+     * doesn't apply to, or that are gone, are skipped. All rows are marked under one hold of the lock, so the slots that
+     * pausing or stopping running downloads free can't start a waiting row that is about to be paused or stopped too.
+     */
+    suspend fun bulk(action: String, ids: List<Long>): Int {
+        require(action in BULK_ACTIONS) { "Unknown action" }
+        var changed = 0
+        val running = mutableListOf<Job>()
+        val leftovers = mutableListOf<DownloadRow>()
+        mutex.withLock {
+            for (id in ids.distinct()) {
+                val row = store.get(id) ?: continue
+                val job = jobs[id]
+                val did = when (action) {
+                    PAUSE -> when {
+                        job != null -> { stopAs[id] = DownloadRow.PAUSED; job.cancel(); true }
+                        row.status == DownloadRow.PENDING -> store.modify(id) { it.copy(status = DownloadRow.PAUSED) } != null
+                        else -> false
+                    }
+                    RESUME -> job == null && row.status == DownloadRow.PAUSED &&
+                        store.modify(id) { it.copy(status = DownloadRow.PENDING, error = null) } != null
+                    RETRY -> job == null && row.status in setOf(DownloadRow.FAILED, DownloadRow.STOPPED) &&
+                        store.modify(id) { it.copy(status = DownloadRow.PENDING, error = null) } != null
+                    CANCEL -> when {
+                        job != null -> { stopAs[id] = DownloadRow.STOPPED; job.cancel(); running += job; true }
+                        row.status in setOf(DownloadRow.PENDING, DownloadRow.PAUSED) -> {
+                            store.modify(id) { it.copy(status = DownloadRow.STOPPED, bytesDone = 0, linkSignature = null) }
+                            leftovers += row
+                            true
+                        }
+                        else -> false
+                    }
+                    CLEAR -> if (job == null && row.status in setOf(DownloadRow.FAILED, DownloadRow.STOPPED)) {
+                        store.delete(id)
+                        leftovers += row
+                        true
+                    } else false
+                    else -> false
+                }
+                if (did) changed++
+            }
+        }
+        // A stopped job deletes its own files as it ends, and takes the lock to do so, so it is awaited outside the lock.
+        running.joinAll()
+        leftovers.forEach(::deleteFiles)
+        publish(force = true)
+        wake.trySend(Unit)
+        return changed
+    }
+
     /** Looks at the queue again (the tools were found, a setting changed). */
     fun refresh() {
         publish(force = true)
@@ -512,5 +563,11 @@ class DownloadManager(
     companion object {
         const val MAX_SUBTITLES = 3
         private const val GONE = "gone"
+        const val PAUSE = "pause"
+        const val RESUME = "resume"
+        const val RETRY = "retry"
+        const val CANCEL = "cancel"
+        const val CLEAR = "clear"
+        private val BULK_ACTIONS = setOf(PAUSE, RESUME, RETRY, CANCEL, CLEAR)
     }
 }

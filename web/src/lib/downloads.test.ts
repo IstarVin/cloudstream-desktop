@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "./api";
 import {
+  bulkTargets,
   downloadFraction,
   downloadLabel,
   downloads,
@@ -11,7 +12,13 @@ import {
 import type { Download } from "./types";
 
 vi.mock("./api", () => ({
-  api: { download: vi.fn(), downloadAction: vi.fn(), deleteDownload: vi.fn(), status: vi.fn() },
+  api: {
+    download: vi.fn(),
+    downloadAction: vi.fn(),
+    deleteDownload: vi.fn(),
+    bulkDownloads: vi.fn(),
+    status: vi.fn(),
+  },
   streamDownloads: vi.fn(() => () => {}),
 }));
 vi.mock("./toast.svelte", () => ({ toasts: { show: vi.fn(), error: vi.fn() } }));
@@ -138,5 +145,33 @@ describe("Downloads store", () => {
     expect(await downloads.action(base, "pause")).toBe(true);
     vi.mocked(api.downloadAction).mockRejectedValueOnce(new Error("no"));
     expect(await downloads.action(base, "pause")).toBe(false);
+  });
+
+  it("sends the ids of the rows an all-control acts on, and reports the outcome", async () => {
+    vi.mocked(api.bulkDownloads).mockResolvedValueOnce({ changed: 2 });
+    const rows = [base, { ...base, id: 2 }];
+    expect(await downloads.bulk("pause", rows)).toBe(true);
+    expect(api.bulkDownloads).toHaveBeenCalledWith("pause", [1, 2]);
+    vi.mocked(api.bulkDownloads).mockRejectedValueOnce(new Error("no"));
+    expect(await downloads.bulk("cancel", rows)).toBe(false);
+    // Nothing to act on is not a request.
+    vi.mocked(api.bulkDownloads).mockClear();
+    expect(await downloads.bulk("resume", [])).toBe(true);
+    expect(api.bulkDownloads).not.toHaveBeenCalled();
+  });
+});
+
+describe("bulkTargets", () => {
+  const rows = (
+    ["pending", "resolving", "downloading", "paused", "failed", "stopped", "done"] as const
+  ).map((status, i) => ({ ...base, id: i + 1, status }));
+  const ids = (a: Parameters<typeof bulkTargets>[1]) => bulkTargets(rows, a).map((d) => d.status);
+
+  it("picks the statuses each control applies to", () => {
+    expect(ids("pause")).toEqual(["pending", "resolving", "downloading"]);
+    expect(ids("resume")).toEqual(["paused"]);
+    expect(ids("retry")).toEqual(["failed", "stopped"]);
+    expect(ids("cancel")).toEqual(["pending", "resolving", "downloading", "paused"]);
+    expect(ids("clear")).toEqual(["failed", "stopped"]);
   });
 });

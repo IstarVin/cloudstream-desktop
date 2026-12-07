@@ -89,6 +89,18 @@ fun List<DownloadDto>.needsDownload(provider: String, data: String): Boolean {
 
 fun List<DownloadDto>.find(provider: String, data: String): DownloadDto? = firstOrNull { it.provider == provider && it.data == data }
 
+/** What each "all" control on the Downloads screen acts on: the server skips rows in any other status the same way. */
+enum class BulkAction(val wire: String, val statuses: Set<String>, val done: String) {
+    Pause("pause", setOf("pending", "resolving", "downloading"), "Paused"),
+    Resume("resume", setOf("paused"), "Resumed"),
+    Retry("retry", setOf("failed", "stopped"), "Retrying"),
+    Stop("cancel", setOf("pending", "resolving", "downloading", "paused"), "Stopped"),
+    Clear("clear", setOf("failed", "stopped"), "Removed"),
+}
+
+/** The downloads an "all" control would change. */
+fun List<DownloadDto>.targets(action: BulkAction): List<DownloadDto> = filter { it.status in action.statuses }
+
 /** How a bulk queue ended: how many went in, of how many wanted, and the error that stopped it, if any. */
 data class BulkResult(val queued: Int, val wanted: Int, val error: Throwable? = null)
 
@@ -261,6 +273,20 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
     }
 
     suspend fun reorder(ids: List<Long>) = api.reorderDownloads(ids)
+
+    /**
+     * Applies [action] to [targets] on the server in one step, so a slot freed by pausing can't start a download that is
+     * about to be paused too. Returns how many it changed.
+     */
+    suspend fun bulk(action: BulkAction, targets: List<DownloadDto>): Int {
+        if (targets.isEmpty()) return 0
+        val changed = api.bulkDownloads(action.wire, targets.map { it.id })
+        if (action == BulkAction.Clear) {
+            val gone = targets.mapTo(HashSet()) { it.id }
+            _list.value = _list.value.filter { it.id !in gone }
+        }
+        return changed
+    }
 
     private fun upsert(d: DownloadDto) {
         val now = _list.value
