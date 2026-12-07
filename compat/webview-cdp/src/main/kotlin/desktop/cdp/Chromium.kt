@@ -1,5 +1,6 @@
 package desktop.cdp
 
+import com.lagradost.cloudstream3.USER_AGENT
 import com.lagradost.cloudstream3.network.WebViewResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -8,6 +9,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,6 +76,8 @@ object Chromium {
         val solveTimeoutMs: Long = 45_000L,
         /** How long a request then waits for someone to pass the check by hand. */
         val manualWaitMs: Long = 120_000L,
+        /** Click the checkbox of a Cloudflare check that stays unsolved (see [ChallengeAssist]). */
+        val autoClick: Boolean = true,
     )
 
     /** A check the background browser couldn't pass. [kind] is `cloudflare` or `page` (a WebViewResolver page). */
@@ -221,6 +225,9 @@ object Chromium {
         b.tabs[sessionId] = tab
         tab.send("Page.enable")
         tab.send("Network.enable")
+        // Only the foreground tab of a window is focused; a check running in another tab would see a page that
+        // never has focus, which a real visitor's doesn't. This changes no property a page can read beyond focus.
+        runCatching { tab.send("Emulation.setFocusEmulationEnabled", buildJsonObject { put("enabled", true) }) }
         return tab
     }
 
@@ -283,6 +290,10 @@ object Chromium {
             "--disable-blink-features=AutomationControlled",
             "--disable-features=Translate,MediaRouter",
             "--mute-audio",
+            // Without a GPU (a container, Xvfb) Chrome drops WebGL entirely, which real browsers never lack and
+            // bot checks look for. This lets it fall back to the software renderer, and changes nothing where a
+            // GPU is present (checked: the real GPU is still reported).
+            "--enable-unsafe-swiftshader",
             // No --user-agent: the full browser already reports [ua] in every mode, and overriding it empties
             // navigator.userAgentData's brands and the Sec-CH-UA headers, which real Chrome never does.
             "--window-size=1100,850",
@@ -494,7 +505,11 @@ object Chromium {
         timeoutMs: Long,
         callback: (Request) -> Boolean,
     ): Pair<Request?, List<Request>> = withTab { tab ->
-        userAgent?.let { tab.send("Network.setUserAgentOverride", buildJsonObject { put("userAgent", it) }) }
+        // WebViewResolver's default user agent is the library's fixed Windows/Chrome 149 string. Sent from this browser
+        // it contradicts navigator.platform and the real version, and (without client hints) empties
+        // navigator.userAgentData, so Turnstile fails and the clearance wouldn't match the one replayed over HTTP.
+        // A plugin's own choice is still honoured.
+        userAgent?.takeIf { it != USER_AGENT }?.let { tab.send("Network.setUserAgentOverride", buildJsonObject { put("userAgent", it) }) }
         val skip = setOf("user-agent", "cookie", "referer", "host")
         val extra = request.headers.filter { it.first.lowercase() !in skip }
         if (extra.isNotEmpty()) tab.send("Network.setExtraHTTPHeaders", buildJsonObject {
@@ -514,29 +529,33 @@ object Chromium {
         val seen = mutableListOf<Request>()
         var done = false
         val deadline = System.currentTimeMillis() + timeoutMs
-        while (!done) {
-            val e = tab.next(deadline - System.currentTimeMillis()) ?: break
-            when (e.method) {
-                Tab.CLOSED.method -> break
-                "Network.requestWillBeSent" -> {
-                    val r = e.params["request"]?.jsonObject?.let(::toRequest) ?: continue
-                    val url = r.url.toString()
-                    if (interceptUrl.containsMatchIn(url)) {
-                        fixed = r
-                        runCatching { callback(r) }
-                        done = true
+        coroutineScope {
+            val assist = if (options.autoClick) launch { ChallengeAssist.assist(tab, timeoutMs) { done } } else null
+            while (!done) {
+                val e = tab.next(deadline - System.currentTimeMillis()) ?: break
+                when (e.method) {
+                    Tab.CLOSED.method -> break
+                    "Network.requestWillBeSent" -> {
+                        val r = e.params["request"]?.jsonObject?.let(::toRequest) ?: continue
+                        val url = r.url.toString()
+                        if (interceptUrl.containsMatchIn(url)) {
+                            fixed = r
+                            runCatching { callback(r) }
+                            done = true
+                        }
+                        if (additionalUrls.any { it.containsMatchIn(url) }) {
+                            seen += r
+                            if (runCatching { callback(r) }.getOrDefault(false)) done = true
+                        }
                     }
-                    if (additionalUrls.any { it.containsMatchIn(url) }) {
-                        seen += r
-                        if (runCatching { callback(r) }.getOrDefault(false)) done = true
+                    "Page.loadEventFired" -> if (script != null) {
+                        val value = runCatching { tab.evaluate(script) }.getOrNull()
+                        runCatching { scriptCallback?.invoke(value?.toString() ?: "null") }
                     }
                 }
-                "Page.loadEventFired" -> if (script != null) {
-                    val value = runCatching { tab.evaluate(script) }.getOrNull()
-                    runCatching { scriptCallback?.invoke(value?.toString() ?: "null") }
-                }
+                if (System.currentTimeMillis() >= deadline) break
             }
-            if (System.currentTimeMillis() >= deadline) break
+            assist?.cancel()
         }
         if (!done && options.mode != Mode.HEADED) addChallenge("page", request.url.toString())
         fixed to seen
@@ -594,8 +613,13 @@ object Chromium {
                     put("name", CLEARANCE)
                     put("url", url)
                 })
+                if (options.mode != Mode.HEADED) runCatching { tab.send("Page.bringToFront") }
                 tab.navigate(url)
-                poll(options.solveTimeoutMs, { false }) { cookies(url).takeIf { CLEARANCE in it } }
+                var earned: Map<String, String>? = null
+                suspend fun check() = cookies(url).takeIf { CLEARANCE in it }.also { earned = it } != null
+                if (options.autoClick) ChallengeAssist.assist(tab, options.solveTimeoutMs, ::check)
+                else poll(options.solveTimeoutMs, { false }) { if (check()) earned else null }
+                earned
             }
         } catch (e: ChromiumUnavailableException) {
             log.warning("Can't solve the Cloudflare check for $host: ${e.message}")

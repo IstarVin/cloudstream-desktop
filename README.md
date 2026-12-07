@@ -249,6 +249,7 @@ and [Docker defaults](docker/config.toml).
 | `chromium.path` | `"chromium"` | Browser executable for providers that need it |
 | `chromium.mode` | `"headless"` | `headless`, `xvfb` (requires Xvfb), or `headed` (requires a display) |
 | `chromium.idle_minutes` | `10` | Stop Chromium after this many unused minutes |
+| `chromium.auto_click` | `true` | Click the "Verify you are human" checkbox of a Cloudflare check that stays unsolved for a few seconds |
 | `network.max_requests_per_host` | `2` | Limit concurrent plugin requests to each host |
 | `downloads.enabled` | `true` | Allow downloads on the server (needs `yt-dlp` and `aria2c`; `ffmpeg` to remux HLS) |
 | `downloads.path` | `$CLOUDSTREAM_DOWNLOAD_DIR`, else XDG download folder + `/Cloudstream` | Where downloads are saved |

@@ -14,6 +14,7 @@ data class Config(
     val androidSdk: File?,
     val chromiumPath: String,
     val chromiumIdleMinutes: Long,
+    val chromiumAutoClick: Boolean,
     /** OkHttp's per-host limit for the plugins' shared client (the extensions repo's rule is 2). */
     val maxRequestsPerHost: Int,
     /** Defaults for the UI-editable settings, by [Settings] key. */
@@ -66,6 +67,7 @@ data class Config(
                 androidSdk = str("android.sdk_path")?.let(::File),
                 chromiumPath = str("chromium.path") ?: "chromium",
                 chromiumIdleMinutes = long("chromium.idle_minutes") ?: 10L,
+                chromiumAutoClick = bool("chromium.auto_click") ?: true,
                 maxRequestsPerHost = (long("network.max_requests_per_host") ?: 2L).toInt().coerceAtLeast(1),
                 settingDefaults = defaults,
                 downloads = DownloadConfig(

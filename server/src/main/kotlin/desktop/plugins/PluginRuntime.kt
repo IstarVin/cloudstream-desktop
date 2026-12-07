@@ -29,6 +29,7 @@ object PluginRuntime {
                 mode = Chromium.Mode.parse(settings.string(Settings.CHROMIUM_MODE)),
                 dataDir = File(Paths.dataDir, "chromium"),
                 idleMs = config.chromiumIdleMinutes * 60_000,
+                autoClick = config.chromiumAutoClick,
             ),
         )
         settings.onChange { key ->

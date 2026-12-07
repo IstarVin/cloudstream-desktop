@@ -96,6 +96,24 @@ video/audio output. Phase 10 (v1.3) is implemented; its StreamCorner check is st
   - *MkvDrama is broken upstream:* mkvdrama.net now answers with a JSON API that needs a key. Plain curl gets the
     same 401.
 - *Untested:* `xvfb` mode (Xvfb isn't installed here).
+- *Turnstile hardening, 8 December 2026* (`ChallengeAssist`, `Chromium`): measured against a local page and Cloudflare's
+  documented test site keys, with the fingerprint compared per mode.
+  - An interactive Turnstile (test key `3x00000000000000000000FF`) never passes in the background without a click
+    (not solved after 20 s). A click on its checkbox through `DOM` (`pierce`, as the widget sits in a closed shadow root)
+    and `Input.dispatchMouseEvent` passes it in about 5 s. `ChallengeAssist` clicks only a widget that stayed unsolved
+    for 4 s, at most 3 times, in both the Cloudflare solve and `WebViewResolver` pages (`chromium.auto_click`).
+  - With no GPU (a container, Xvfb) Chromium exposes no WebGL at all, which real browsers never lack. Checked with
+    `--disable-gpu` and under Xvfb. `--enable-unsafe-swiftshader` restores a software renderer, and on this host (a real
+    GPU) the real GPU is still the one reported.
+  - `WebViewResolver`'s default `userAgent` is the library's Windows/Chrome 149 string. Applied with
+    `Network.setUserAgentOverride` it contradicted `navigator.platform` and the real version, and emptied
+    `userAgentData.brands`. It's no longer applied (a plugin's own choice still is).
+  - Tabs get focus emulation, so a check in a background tab sees a focused page.
+  - mkvbase.site's check passes headless in about 4 s here both before and after (a real GPU, a home IP), so the
+    Phase 8 failure didn't reproduce on this host; the site's origin was answering 522. `LIVE_MKVBASE=1` runs it.
+  - *Still open:* a clearance replayed over OkHttp can be refused where Cloudflare binds it to the browser's TLS
+    fingerprint; a fallback that fetches through the browser would cover it. `xvfb` as an automatic second attempt before
+    a manual check needs a way to restart Chromium without killing other requests' tabs.
 
 **Phase 9 results (v1.2, repo mode)**
 

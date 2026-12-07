@@ -62,6 +62,49 @@ class ChromiumTest {
         }
     }
 
+    /** The library's default user agent is a Windows/Chrome 149 string; sent from this browser it contradicts the page's own platform. */
+    @Test
+    fun theLibrariesDefaultUserAgentIsNotForcedOntoThePage() {
+        val userAgents = CopyOnWriteArrayList<String>()
+        LocalServer { ex ->
+            userAgents += ex.requestHeaders.getFirst("User-Agent")
+            ex.respond(200, "<p>hi</p>")
+        }.use { server ->
+            runBlocking { WebViewResolver(Regex("/never"), timeout = 3_000).resolveUsingWebView("${server.url}/") }
+            assertFalse(userAgents.isEmpty())
+            assertEquals(WebViewResolver.webViewUserAgent, userAgents.first())
+            assertFalse("Windows" in userAgents.first(), "the page got the library's Windows user agent: $userAgents")
+        }
+    }
+
+    /**
+     * Cloudflare's documented test site key that always shows the checkbox (`3x00000000000000000000FF`). Without a
+     * click it never passes. Needs the network (challenges.cloudflare.com); skipped without it.
+     */
+    @Test
+    fun anInteractiveTurnstileCheckboxIsClicked() {
+        assumeTrue(
+            runCatching { java.net.URI("https://challenges.cloudflare.com/turnstile/v0/api.js").toURL().openConnection().apply { connectTimeout = 3000 }.connect() }.isSuccess,
+            "needs challenges.cloudflare.com",
+        )
+        LocalServer { ex ->
+            when (ex.requestURI.path) {
+                "/" -> ex.respond(200, """
+                    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+                    <div style="height:120px"></div>
+                    <div class="cf-turnstile" data-sitekey="3x00000000000000000000FF" data-callback="ok"></div>
+                    <script>function ok(t) { fetch("/solved?t=" + encodeURIComponent(t)) }</script>
+                """.trimIndent())
+                else -> ex.respond(200, "{}", "application/json")
+            }
+        }.use { server ->
+            val (solved, _) = runBlocking {
+                WebViewResolver(Regex("/solved"), userAgent = null, timeout = 40_000).resolveUsingWebView("${server.url}/")
+            }
+            assertNotNull(solved, "the widget's callback ran, so its checkbox was clicked")
+        }
+    }
+
     @Test
     fun aPageThatNeverFinishesIsOfferedAsAManualCheck() {
         LocalServer { ex -> ex.respond(200, "<p>waiting for a human</p>") }.use { server ->
@@ -187,5 +230,14 @@ class ChromiumTest {
         assertContains(cookies, "d=", message = "GoPlay's session cookie after ${System.currentTimeMillis() - started} ms")
         val page = runBlocking { app.get("$origin/", headers = mapOf("User-Agent" to WebViewResolver.webViewUserAgent!!), cookies = CloudflareKiller.parseCookieMap(cookies)) }
         assertFalse("form-ts" in page.text || "Generating Access Token" in page.text, "plain HTTP with the cookies gets past the gate")
+    }
+
+    /** A site whose Cloudflare check PLAN.md (Phase 8) recorded as failing in headless Chromium, through CloudflareKiller. Opt in with LIVE_MKVBASE=1. */
+    @Test
+    fun mkvbaseCloudflareCheckPassesInTheBackground() {
+        assumeTrue(System.getenv("LIVE_MKVBASE") == "1", "live test; set LIVE_MKVBASE=1")
+        // The status is the origin's business (it has answered 522 while its check still passed); the clearance is ours.
+        runBlocking { app.get("https://mkvbase.site/", interceptor = CloudflareKiller(), timeout = 90) }
+        assertContains(Clearances.hosts["mkvbase.site"].orEmpty().keys, "cf_clearance", "the check passed without anyone's help")
     }
 }

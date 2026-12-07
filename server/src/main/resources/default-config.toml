@@ -29,6 +29,7 @@ ui.show_nsfw = false
 chromium.path = "chromium"       # or a full path; google-chrome also works
 chromium.mode = "headless"       # (UI) headless | xvfb (needs Xvfb) | headed (a visible window)
 chromium.idle_minutes = 10       # stop it after this long unused
+chromium.auto_click = true       # click the checkbox of a Cloudflare check that doesn't pass by itself
 
 # At most this many parallel requests to one host from the plugins (OkHttp deadlocks around 5 with Cloudflare).
 network.max_requests_per_host = 2
