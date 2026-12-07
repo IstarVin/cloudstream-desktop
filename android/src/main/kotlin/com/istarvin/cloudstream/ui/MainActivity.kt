@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
@@ -79,6 +80,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.PlayTargets
+import com.istarvin.cloudstream.data.SharedLinks
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -90,15 +92,36 @@ import kotlinx.serialization.Serializable
 @Serializable data class TitleRoute(val provider: String, val url: String)
 
 class MainActivity : ComponentActivity() {
+    /** A link shared to the app, waiting to be opened once the app is paired. */
+    private var sharedLink by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A recreated activity (rotation) gets the same intent again; only a fresh launch carries a new share.
+        if (savedInstanceState == null) takeSharedLink(intent)
         // The app is always dark: light status and navigation bar icons.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         setContent {
             AppTheme {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Root() }
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Root(sharedLink, onSharedLinkHandled = { sharedLink = null })
+                }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        takeSharedLink(intent)
+    }
+
+    private fun takeSharedLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        // Reopening from Recents replays the original share; it was already handled.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val link = SharedLinks.extractUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
+        if (link == null) Toast.makeText(this, "No web link in what was shared", Toast.LENGTH_SHORT).show() else sharedLink = link
     }
 
     private var volumeToast: Toast? = null
@@ -126,7 +149,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Root() {
+private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
     val context = LocalContext.current
     val api = context.app.api
     val scope = rememberCoroutineScope()
@@ -150,7 +173,7 @@ private fun Root() {
             paired = true
         }
     } else {
-        MainScaffold(onUnpair = {
+        MainScaffold(sharedLink, onSharedLinkHandled, onUnpair = {
             val previous = api.server
             scope.launch {
                 if (previous != null) runCatching { com.istarvin.cloudstream.data.Api(previous).logout() }
@@ -167,8 +190,23 @@ private fun Root() {
 private data class Tab(val label: String, val icon: ImageVector, val route: Any)
 
 @Composable
-private fun MainScaffold(onUnpair: () -> Unit) {
+private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, onUnpair: () -> Unit) {
     val nav = rememberNavController()
+    val context = LocalContext.current
+    // A shared page link opens that title through the provider whose site it is on.
+    LaunchedEffect(sharedLink) {
+        val link = sharedLink ?: return@LaunchedEffect
+        try {
+            val provider = SharedLinks.findProvider(context.app.api.providers(), link)
+            if (provider != null) nav.navigate(TitleRoute(provider.name, link))
+            else Toast.makeText(context, "No installed provider matches ${SharedLinks.hostOf(link) ?: "that link"}", Toast.LENGTH_LONG).show()
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Toast.makeText(context, "Couldn't open the shared link: ${e.userMessage()}", Toast.LENGTH_LONG).show()
+        }
+        onSharedLinkHandled()
+    }
     val tabs = listOf(
         Tab("Home", Icons.Rounded.Home, HomeRoute),
         Tab("Search", Icons.Rounded.Search, SearchRoute()),
