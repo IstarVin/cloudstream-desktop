@@ -68,6 +68,15 @@ describe("subtitles", () => {
     expect(orderSubtitles(subs, l, false).map((s) => s.id)).toEqual(["2"]);
     expect(orderSubtitles(subs, l, true).map((s) => s.id)).toEqual(["2", "1"]);
   });
+
+  it("puts English first, then the link's own subtitles within each group", () => {
+    const subs = [
+      { id: "1", lang: "French (Foo)", url: "" },
+      { id: "2", lang: "English (Bar)", url: "" },
+      { id: "3", lang: "English (Foo)", url: "" },
+    ];
+    expect(orderSubtitles(subs, link("Foo", 720), true).map((s) => s.id)).toEqual(["3", "2", "1"]);
+  });
 });
 
 describe("currentSkip", () => {

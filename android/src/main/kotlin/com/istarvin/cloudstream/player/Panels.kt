@@ -77,6 +77,7 @@ import androidx.media3.common.Tracks
 import desktop.api.LinkDto
 import desktop.api.SubtitleDto
 import desktop.player.SourceProfile
+import desktop.player.SubtitlePreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import com.istarvin.cloudstream.app
@@ -287,26 +288,47 @@ private fun applySubtitle(vm: PlayerViewModel, s: Session, choice: String?) {
     }
 }
 
-/** "Off", the stream's own text tracks, then the provider's subtitle files (this link's source first). */
+@Composable
+private fun SectionHeader(text: String) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 2.dp))
+}
+
+/**
+ * "Off", the stream's own text tracks, then the provider's subtitle files by language (English first, other
+ * languages by name), each with this link's source first, as the web player orders them.
+ */
 private fun LazyListScope.subtitleChoices(vm: PlayerViewModel, s: Session, selected: String?, onPick: (String) -> Unit) {
     item { Choice("Off", selected = selected == OFF, onClick = { onPick(OFF) }) }
-    val groups = vm.player.currentTracks.groups
-    groups.forEachIndexed { g, group ->
-        if (group.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
-        for (i in 0 until group.length) {
-            val f = group.getTrackFormat(i)
-            if (f.id?.contains("cs-sub-") == true) continue
-            val key = "$EMBEDDED$g:$i"
+    val embedded = buildList {
+        vm.player.currentTracks.groups.forEachIndexed { g, group ->
+            if (group.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
+            for (i in 0 until group.length) {
+                val f = group.getTrackFormat(i)
+                if (f.id?.contains("cs-sub-") == true) continue
+                add(Triple("$EMBEDDED$g:$i", f, group.isTrackSelected(i)))
+            }
+        }
+    }
+    if (embedded.isNotEmpty()) {
+        item(key = "h-embedded") { SectionHeader("In the stream") }
+        embedded.forEachIndexed { n, (key, f, active) ->
             item(key = key) {
-                Choice(f.label ?: f.language ?: "Track ${i + 1}", detail = "in the stream · ${f.sampleMimeType?.substringAfter('/') ?: ""}",
-                    selected = selected == key || (selected == null && group.isTrackSelected(i)), onClick = { onPick(key) })
+                Choice(f.label ?: f.language ?: "Track ${n + 1}", detail = f.sampleMimeType?.substringAfter('/'),
+                    selected = selected == key || (selected == null && active), onClick = { onPick(key) })
             }
         }
     }
     val current = s.current
-    val ordered = if (current != null) desktop.player.SubtitlePreference.order(s.subtitles, current.source, current.name, true) { it.lang } else s.subtitles
-    items(ordered, key = { it.id }) { sub: SubtitleDto ->
-        Choice(sub.lang, detail = sub.format?.uppercase(), selected = selected == sub.id, onClick = { onPick(sub.id) })
+    val sections = SubtitlePreference.sections(s.subtitles, current?.source.orEmpty(), current?.name.orEmpty()) { it.lang }
+    listOf("English" to sections.preferred, "Other languages" to sections.other).forEach { (title, subs) ->
+        if (subs.isEmpty()) return@forEach
+        item(key = "h-$title") { SectionHeader(title) }
+        items(subs, key = { it.id }) { sub: SubtitleDto ->
+            val (language, label) = SubtitlePreference.split(sub.lang)
+            val here = current != null && SubtitlePreference.matchesSource(sub.lang, current.source, current.name)
+            Choice(language, detail = listOfNotNull(label, sub.format?.uppercase()).joinToString(" · ").ifEmpty { null },
+                selected = selected == sub.id, badges = if (here) listOf("this source" to Palette.good) else emptyList(), onClick = { onPick(sub.id) })
+        }
     }
     if (!s.linksDone) item { Text("More may arrive while links resolve…", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp)) }
 }

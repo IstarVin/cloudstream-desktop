@@ -23,10 +23,31 @@ object SubtitlePreference {
         }
     }
 
-    /** Subtitles labelled for this link's source first; the rest only once the links are [done]. */
+    /** "English (Reanime)" as "English" and "Reanime"; the source is null when the label has no such suffix. */
+    fun split(language: String): Pair<String, String?> {
+        val match = sourceLabel.find(language) ?: return language to null
+        val label = match.groupValues[1].trim().takeIf { it.isNotEmpty() } ?: return language to null
+        return (language.substring(0, match.range.first).trim().ifEmpty { language }) to label
+    }
+
+    /**
+     * English first, then this link's source within each language group; other sources only once [done].
+     * web/src/lib/player/rules.ts (orderSubtitles) repeats this rule; keep them in step.
+     */
     fun <T> order(subtitles: List<T>, source: String, name: String, done: Boolean, lang: (T) -> String): List<T> {
         val matching = subtitles.filter { matchesSource(lang(it), source, name) }
-        return if (done) matching + subtitles.filterNot { it in matching } else matching
+        val ordered = if (done) matching + subtitles.filterNot { it in matching } else matching
+        return ordered.sortedBy { if (preferredLanguage(lang(it))) 0 else 1 }
+    }
+
+    /** Subtitles split for a picker: the preferred language, then every other language by name. */
+    data class Sections<T>(val preferred: List<T>, val other: List<T>)
+
+    /** Within each section this link's source comes first, then the order the provider gave (others by language). */
+    fun <T> sections(subtitles: List<T>, source: String, name: String, lang: (T) -> String): Sections<T> {
+        val (preferred, other) = order(subtitles, source, name, true, lang).partition { preferredLanguage(lang(it)) }
+        return Sections(preferred, other.sortedBy { split(lang(it)).first.lowercase() }
+            .sortedBy { if (matchesSource(lang(it), source, name)) 0 else 1 })
     }
 
     private val preferred = listOf("en", "eng", "english")
