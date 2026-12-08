@@ -5,6 +5,8 @@ package com.istarvin.cloudstream.player
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -23,18 +25,24 @@ import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.ui.SubtitleView
 import desktop.api.ClearKeyDto
 import desktop.api.StreamDto
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
-import io.github.peerless2012.ass.media.kt.withAssMkvSupport
+import io.github.peerless2012.ass.media.extractor.AssMatroskaExtractor
 import io.github.peerless2012.ass.media.kt.withAssSupport
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
 import io.github.peerless2012.ass.media.type.AssRenderType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 /**
@@ -44,12 +52,20 @@ import java.util.UUID
  * ASS renders in an OpenGL overlay on top of the [SubtitleView] ([attach]), at the viewport's resolution, so styles,
  * positions and animations come out as in mpv. Other formats render as ordinary cues in the same view.
  */
-class Engine(context: Context, http: OkHttpClient) {
+class Engine(context: Context, private val http: OkHttpClient) {
     private val httpFactory = OkHttpDataSource.Factory(http)
-    private val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, httpFactory)
+    private val dataSourceFactory: DataSource.Factory =
+        SequentialRouter.Factory(DefaultDataSource.Factory(context, httpFactory)) { sequential }
 
     /** The ClearKey key of the link being prepared; the DRM provider reads it when ExoPlayer asks. */
     @Volatile private var clearKey: ClearKeyDto? = null
+
+    /** Flags for the next Matroska extractor; [item] sets them from whether the link's host honours `Range`. */
+    @Volatile private var matroskaFlags = 0
+
+    /** The front-to-back download of the current link when its host ignores `Range` and the file is Matroska. */
+    @Volatile private var sequential: SequentialSession? = null
+    private val sequentialDir = File(context.cacheDir, "sequential").apply { deleteRecursively() }
 
     val ass = AssHandler(AssRenderType.OVERLAY_OPEN_GL, AssHandlerConfig())
 
@@ -57,7 +73,16 @@ class Engine(context: Context, http: OkHttpClient) {
 
     init {
         val parsers = AssSubtitleParserFactory(ass)
-        val sources = DefaultMediaSourceFactory(dataSourceFactory, DefaultExtractorsFactory().withAssMkvSupport(parsers, ass))
+        // The library's own wrapper would drop the flags, so the libass-aware Matroska extractor is swapped in here.
+        val extractors = ExtractorsFactory {
+            val session = sequential
+            DefaultExtractorsFactory().createExtractors().map {
+                if (it is MatroskaExtractor) AssMatroskaExtractor(parsers, ass, matroskaFlags).let { mkv ->
+                    if (session != null) SequentialSeekExtractor(mkv, session) else mkv
+                } else it
+            }.toTypedArray()
+        }
+        val sources = DefaultMediaSourceFactory(dataSourceFactory, extractors)
             .setSubtitleParserFactory(parsers)
             .setDrmSessionManagerProvider { item ->
                 val key = clearKey
@@ -105,12 +130,51 @@ class Engine(context: Context, http: OkHttpClient) {
         ass.renderCallback = { it?.setFontScale(scale) }
     }
 
+    /** How the host serves a progressive file: [RANGES] if it honours `Range`, otherwise front to back only. */
+    enum class Access { RANGES, SEQUENTIAL, SEQUENTIAL_MKV }
+
+    /**
+     * Asks the host at [url] for one byte. A `206` means ranges work. A `200` means the file can only be read from the
+     * start; its first bytes then say whether it's Matroska, which [item] can play with seeking. The answer is
+     * [Access.RANGES] when [stream] isn't a plain file or the probe is inconclusive, so playback goes as it always did.
+     */
+    suspend fun probe(stream: StreamDto, url: String): Access {
+        if (stream.type != "VIDEO") return Access.RANGES
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder().url(url).header("Range", "bytes=0-0")
+                    .apply { if (!stream.proxied) stream.headers.forEach { (k, v) -> header(k, v) } }.build()
+                http.newCall(request).execute().use {
+                    when {
+                        it.code != 200 -> Access.RANGES
+                        it.peekBody(4).bytes().contentEquals(EBML_MAGIC) -> Access.SEQUENTIAL_MKV
+                        else -> Access.SEQUENTIAL
+                    }
+                }
+            }.getOrDefault(Access.RANGES)
+        }
+    }
+
     /**
      * The media item for [stream] at [url] (already resolved against the server), with the side-loaded [subtitles] and
      * the [metadata] the notification shows. Direct links carry their own headers; proxied ones only need the token the client adds.
+     * With an [access] other than [Access.RANGES] the host ignores `Range`. A Matroska file then plays from one download
+     * kept on disk, seekable as far as it has arrived (the extractor would otherwise request the cues at the file's tail,
+     * get the whole file back and read through all of it first, and every seek would restart it from byte 0).
      */
-    fun item(stream: StreamDto, url: String, subtitles: List<MediaItem.SubtitleConfiguration>, metadata: androidx.media3.common.MediaMetadata): MediaItem {
+    fun item(
+        stream: StreamDto,
+        url: String,
+        subtitles: List<MediaItem.SubtitleConfiguration>,
+        metadata: androidx.media3.common.MediaMetadata,
+        access: Access = Access.RANGES,
+    ): MediaItem {
         clearKey = stream.clearKey
+        matroskaFlags = if (access == Access.RANGES) 0 else MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES
+        retire(sequential)
+        sequential = if (access == Access.SEQUENTIAL_MKV) {
+            SequentialSession(url, http, if (stream.proxied) emptyMap() else stream.headers, File(sequentialDir, UUID.randomUUID().toString()))
+        } else null
         httpFactory.setDefaultRequestProperties(if (stream.proxied) emptyMap() else stream.headers)
         return MediaItem.Builder()
             .setUri(url)
@@ -127,8 +191,21 @@ class Engine(context: Context, http: OkHttpClient) {
             .build()
     }
 
+    /** Closes a finished download a moment later: the player may still be reading it while the next item is set. */
+    private fun retire(session: SequentialSession?) {
+        session ?: return
+        Handler(Looper.getMainLooper()).postDelayed(session::close, 3_000)
+    }
+
     fun release() {
         player.release()
+        sequential?.close()
+        sequential = null
+    }
+
+    private companion object {
+        /** The first four bytes of every Matroska and WebM file. */
+        val EBML_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
     }
 }
 

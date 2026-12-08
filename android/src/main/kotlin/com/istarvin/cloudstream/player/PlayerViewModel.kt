@@ -344,7 +344,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                     .setArtist(item.displayLabel)
                     .setArtworkUri((item.episode?.poster ?: item.details.poster)?.let { runCatching { Uri.parse(api.resolve(it)) }.getOrNull() })
                     .build()
-                val media = engine.item(stream, api.resolve(stream.url), subs, metadata)
+                val url = api.resolve(stream.url)
+                val media = engine.item(stream, url, subs, metadata, engine.probe(stream, url))
                 player.setMediaItem(media, ((at ?: 0.0) * 1000).toLong().coerceAtLeast(0))
                 player.prepare()
                 player.playWhenReady = true
