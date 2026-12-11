@@ -361,6 +361,8 @@ export interface Settings {
   chromium_mode: BrowserMode;
   plugin_source: PluginSourceMode;
   plugin_repo_urls: string[];
+  /** Install newer versions of installed plugins on their own (repo mode). */
+  auto_update_plugins: boolean;
   /** The profile that ranks links for downloads (Cloudstream's "Download" profile). */
   download_source_profile: number;
   download_concurrent: number;

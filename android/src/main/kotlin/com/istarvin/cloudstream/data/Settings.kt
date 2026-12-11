@@ -36,6 +36,8 @@ data class ServerSettings(
     @SerialName("download_concurrent") val downloadConcurrent: Int = 3,
     @SerialName("download_connections") val downloadConnections: Int = 4,
     @SerialName("download_subtitles") val downloadSubtitles: Boolean = true,
+    /** Install newer versions of installed plugins on their own (repo mode). */
+    @SerialName("auto_update_plugins") val autoUpdatePlugins: Boolean = true,
 ) {
     val activeProfile: SourceProfile get() = sourceProfiles.firstOrNull { it.id == sourceProfile } ?: SourceProfile(sourceProfile)
 }

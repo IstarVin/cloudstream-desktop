@@ -131,8 +131,9 @@ video/audio output. Phase 10 (v1.3) is implemented; its StreamCorner check is st
   - Converted jars record a converter version and are converted again when it goes up.
 - `RepoSource` reads a `repo.json` (its `pluginLists`) or a `plugins.json` and checks every download against the
   repo's size and hash. It keeps the last two versions per plugin for rollback, and saves the index and the installs
-  so plugins load offline. Each repo URL gets its own folder. New plugins install on their own; updates wait for the
-  UI (Check for updates, Update, Update all, Roll back). The index is re-read every 6 hours.
+  so plugins load offline. Each repo URL gets its own folder. New plugins install on their own, and so do updates while `plugins.auto_update` (default on; the "Update plugins
+  automatically" switch) is set; with it off they wait for the UI (Check for updates, Update, Update all, Roll back).
+  The index is re-read at startup and every 6 hours, and the auto-update runs after each read.
 - The source (`plugins.source`: dev or repo, default dev only when `plugins.dev_path` holds a checkout) and
   `plugins.repo_url` are settings that switch live. Only loopback may change them: a paired phone that could point the
   server at another repo could run any code on the desktop.

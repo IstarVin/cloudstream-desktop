@@ -190,7 +190,9 @@
       {status}
       {working}
       {locked}
+      autoUpdate={settings.auto_update_plugins ?? true}
       onsource={setSource}
+      onautoupdate={(on) => save({ auto_update_plugins: on })}
       onaction={repoAction}
     />
   {/if}

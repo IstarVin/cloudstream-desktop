@@ -52,6 +52,7 @@ data class Config(
                     ?: if (File(devPath, "settings.gradle.kts").exists()) "dev" else "repo"),
                 Settings.PLUGIN_REPO_URLS to ((t["plugins.repo_urls"] as? List<*>)?.map { it.toString() }?.takeIf { it.isNotEmpty() }
                     ?: listOf(str("plugins.repo_url") ?: DEFAULT_REPO_URL)),
+                Settings.AUTO_UPDATE_PLUGINS to (bool("plugins.auto_update") ?: true),
                 Settings.CHROMIUM_MODE to (str("chromium.mode")?.takeIf { it in Settings.choices.getValue(Settings.CHROMIUM_MODE) } ?: "headless"),
                 Settings.DOWNLOAD_CONCURRENT to (long("downloads.concurrent") ?: 3L).coerceIn(Settings.ranges.getValue(Settings.DOWNLOAD_CONCURRENT)),
                 Settings.DOWNLOAD_CONNECTIONS to (long("downloads.connections") ?: 4L).coerceIn(Settings.ranges.getValue(Settings.DOWNLOAD_CONNECTIONS)),

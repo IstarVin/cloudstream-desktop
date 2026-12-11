@@ -9,7 +9,9 @@
     status,
     working,
     locked,
+    autoUpdate,
     onsource,
+    onautoupdate,
     onaction,
   }: {
     src: PluginSource;
@@ -17,7 +19,10 @@
     working: string | null;
     /** A plugin operation or build is running. */
     locked: boolean;
+    /** Whether newer plugin versions install on their own. */
+    autoUpdate: boolean;
     onsource: (patch: Partial<Settings>) => void;
+    onautoupdate: (on: boolean) => void;
     onaction: RepoAction;
   } = $props();
 
@@ -90,6 +95,21 @@
       {#if log !== null}<pre class="log">{log || "No build has run yet."}</pre>{/if}
     {/if}
   </details>
+  {#if repo}
+    <label class="toggle">
+      <span
+        ><b>Update plugins automatically</b><small
+          >Checks the repo at startup and every few hours, and installs newer versions.</small
+        ></span
+      >
+      <input
+        type="checkbox"
+        role="switch"
+        checked={autoUpdate}
+        onchange={(e) => onautoupdate(e.currentTarget.checked)}
+      />
+    </label>
+  {/if}
   {#if src.updates.length}
     <button
       class="btn start primary"
@@ -109,6 +129,50 @@
 <style>
   .small {
     font-size: 13.5px;
+  }
+  .toggle {
+    display: flex;
+    min-height: 44px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    cursor: pointer;
+  }
+  .toggle span {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  input[type="checkbox"] {
+    appearance: none;
+    width: 46px;
+    height: 28px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    position: relative;
+    flex-shrink: 0;
+    cursor: pointer;
+    padding: 0;
+    border: 1px solid var(--muted);
+    transition: background 0.15s;
+  }
+  input[type="checkbox"]::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.15s;
+  }
+  input[type="checkbox"]:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  input[type="checkbox"]:checked::after {
+    transform: translateX(18px);
   }
   b {
     font-weight: 550;

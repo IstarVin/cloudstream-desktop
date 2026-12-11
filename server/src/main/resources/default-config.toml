@@ -7,6 +7,7 @@ bind = "0.0.0.0:6969"            # LAN remote is a v1 goal; use 127.0.0.1 to kee
 # jars listed by repo_urls (each a repo.json or plugins.json; the earlier one wins when two publish the same plugin).
 # Defaults to dev when dev_path holds a checkout, else repo.
 plugins.source = "repo"
+plugins.auto_update = true        # (UI) repo mode: install newer plugin versions at startup and every few hours
 plugins.build_on_start = false    # dev mode: run gradlew for enabled modules at startup
 # Plugins start disabled. Enable the plugins you want from Settings; the selection persists across restarts.
 

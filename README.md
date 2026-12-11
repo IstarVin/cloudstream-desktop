@@ -34,8 +34,8 @@ and watch progress together across desktop, phone, tablet, and Android TV.
 - **Subtitles and episode controls.** Styled ASS subtitles, audio/subtitle selection,
   automatic next-episode playback, and AniSkip opening/ending prompts or automatic skips
   where timing data is available. The mpv script adds on-screen pickers and optional uosc integration.
-- **Manage Cloudstream plugins.** Load a published repository, check for updates, update
-  or roll back plugins, and edit plugin settings. For extension development, build a local
+- **Manage Cloudstream plugins.** Load a published repository, update
+  plugins automatically (or by hand, with rollback), and edit plugin settings. For extension development, build a local
   checkout and hot-reload its plugin jars.
 - **Browser extension.** On a provider's own site, open the page or right-click a title link to open it in
   Cloudstream, or start it on mpv, a TV or a phone. See [`extension/`](extension/).

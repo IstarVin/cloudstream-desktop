@@ -157,6 +157,8 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         const val CHROMIUM_MODE = "chromium_mode"
         const val PLUGIN_SOURCE = "plugin_source"
         const val PLUGIN_REPO_URLS = "plugin_repo_urls"
+        /** Install newer versions of installed plugins on their own (repo mode). */
+        const val AUTO_UPDATE_PLUGINS = "auto_update_plugins"
         /** Pre-list setting; still read when [PLUGIN_REPO_URLS] was never saved. */
         const val PLUGIN_REPO_URL = "plugin_repo_url"
 

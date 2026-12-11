@@ -167,6 +167,7 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         scope.launch { watch() }
         settings.onChange { key ->
             when (key) {
+                Settings.AUTO_UPDATE_PLUGINS -> if (settings.bool(key)) scope.launch { autoUpdate(refresh = true) }
                 Settings.ENABLED_PLUGINS -> scope.launch {
                     (source as? RepoSource)?.let { installEnabled(it) }
                     mutex.withLock { syncAll() }
@@ -221,6 +222,27 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         runCatching { repo.refresh() }.onFailure { log.warn("Plugin repos {}: {}", repo.urls, it.message) }
         mutex.withLock { discover() }
         installEnabled(repo)
+        autoUpdate(refresh = false)
+    }
+
+    /**
+     * Installs the repo's newer versions of installed plugins when the "update plugins automatically" setting is on
+     * (repo mode only). [refresh] fetches the repo's index first; a failure is logged and retried at the next check.
+     */
+    private suspend fun autoUpdate(refresh: Boolean) {
+        val repo = source as? RepoSource ?: return
+        if (!settings.bool(Settings.AUTO_UPDATE_PLUGINS)) return
+        try {
+            if (refresh) checkUpdates()
+            val pending = repo.updates()
+            if (pending.isEmpty()) return
+            log.info("Updating plugins: {}", pending.joinToString())
+            update(pending).forEach { (name, e) -> log.warn("Couldn't update {}: {}", name, e) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("Automatic plugin update failed: {}", e.message)
+        }
     }
 
     private suspend fun installEnabled(repo: RepoSource) {
@@ -389,7 +411,7 @@ class PluginHost(private val config: Config, private val settings: Settings) {
 
     /**
      * Dev mode: polls the jars every 2 s and reloads the ones gradle rewrote (`./gradlew :Name:make` or a UI rebuild).
-     * Repo mode: looks for plugins that are new to the repo every few hours.
+     * Repo mode: every few hours looks for plugins that are new to the repo and, with auto-update on, installs updates.
      */
     private suspend fun watch() {
         val mtimes = HashMap<String, Long>()

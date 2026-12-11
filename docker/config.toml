@@ -7,6 +7,7 @@ bind = "0.0.0.0:6969"
 plugins.source = "repo"
 plugins.repo_urls = ["https://raw.githubusercontent.com/NropVox/cloudstream-extensions-nropvox/builds/repo.json"]   # (UI)
 plugins.disabled = ["Fetcharr"]   # (UI)
+plugins.auto_update = true        # (UI) install newer plugin versions at startup and every few hours
 
 # No display or audio in a container; play on a client (the Android app).
 mpv.enabled = false

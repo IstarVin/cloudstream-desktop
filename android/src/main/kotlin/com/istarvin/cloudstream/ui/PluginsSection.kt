@@ -131,12 +131,20 @@ class PluginsController(private val api: Api, private val scope: CoroutineScope,
     var building by mutableStateOf(false)
     /** The last gradle build's output, while shown. */
     var buildLog by mutableStateOf<String?>(null)
+    /** The desktop installs plugin updates on its own. */
+    var autoUpdate by mutableStateOf(true)
 
     suspend fun load() {
         if (plugins is Load.Failed) plugins = Load.Loading
         plugins = runCatching { Load.Ok(api.plugins()) }.getOrElse { Load.Failed(it.userMessage()) }
         source = runCatching { api.pluginSource() }.getOrNull()
         building = runCatching { api.status().building }.getOrDefault(building)
+        runCatching { api.settings().autoUpdatePlugins }.onSuccess { autoUpdate = it }
+    }
+
+    fun setAutoUpdate(on: Boolean) = run("Couldn't save the setting") {
+        api.updateSettings(kotlinx.serialization.json.JsonObject(mapOf("auto_update_plugins" to kotlinx.serialization.json.JsonPrimitive(on))))
+        autoUpdate = on
     }
 
     /** Dev mode: rebuilds the local extensions repo with gradle, then reloads the list once the desktop is done. */
@@ -400,6 +408,7 @@ private fun PluginSource(c: PluginsController, onRefresh: () -> Unit) {
             else Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
             Text(if (repo) "Check for updates" else "Refresh", Modifier.padding(start = 10.dp))
         }
+        if (repo) SwitchRow("Update plugins automatically", c.autoUpdate, help = "The desktop checks at startup and every few hours, and installs newer versions.") { c.setAutoUpdate(it) }
         if (source != null && !repo) OutlinedButton(shape = MaterialTheme.shapes.small,
             onClick = { c.rebuild() },
             enabled = !c.busy && !c.building && source.devAvailable,
