@@ -34,7 +34,7 @@
   // turned on, so the live stream is only opened then; the tools check below says which.
   onMount(() => void downloads.refreshTools());
   const downloadsEnabled = $derived(downloads.tools?.enabled === true);
-  $effect(() => (downloadsEnabled ? untrack(() => downloads.use()) : undefined));
+  $effect(() => (downloadsEnabled ? untrack(() => downloads.useWhileVisible()) : undefined));
 
   const details = createQuery(() => ({
     queryKey: ["details", provider, url],

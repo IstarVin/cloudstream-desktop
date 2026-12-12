@@ -114,6 +114,16 @@
       : [],
   );
 
+  /** "2 failed and 1 paused" when the episodes not queued are stuck rather than done. */
+  const held = $derived(
+    downloadFrom
+      ? downloads.heldText(
+          downloadFrom.provider,
+          inSeason.map(({ episode }) => episode.data),
+        )
+      : "",
+  );
+
   async function downloadSeason() {
     if (!downloadFrom || !toDownload.length) return;
     const n = toDownload.length;
@@ -268,10 +278,16 @@
             ? downloads.unavailableReason
             : toDownload.length
               ? `Download ${toDownload.length} episode${toDownload.length === 1 ? "" : "s"} on the server`
-              : "Everything here is already downloaded or queued"}
+              : held
+                ? `Nothing new to queue: ${held}. Retry or resume them in Downloads`
+                : "Everything here is already downloaded or queued"}
         >
           <Download size={15} strokeWidth={1.8} aria-hidden="true" />
-          {seasonNumbers.length > 1 ? "Download season" : "Download all"}
+          {#if downloads.progress}
+            Queuing {downloads.progress.done}/{downloads.progress.total}…
+          {:else}
+            {seasonNumbers.length > 1 ? "Download season" : "Download all"}
+          {/if}
         </button>
       {/if}
     </div>

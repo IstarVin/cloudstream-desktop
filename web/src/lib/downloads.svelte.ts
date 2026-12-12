@@ -1,7 +1,17 @@
+import { SvelteSet } from "svelte/reactivity";
 import { api, streamDownloads } from "./api";
 import { content } from "./nsfw.svelte";
-import { toasts } from "./toast.svelte";
+import { toasts, type ToastAction } from "./toast.svelte";
 import type { Download, DownloadBulkAction, DownloadStatus, DownloadTools } from "./types";
+
+/** The key a download is found by: one per provider and item. */
+const keyOf = (provider: string, data: string) => `${provider}\n${data}`;
+
+/** Whether two snapshots of a row say the same thing, so the earlier object can stay. */
+function sameRow(a: Download, b: Download): boolean {
+  const keys = Object.keys(b) as (keyof Download)[];
+  return keys.length === Object.keys(a).length && keys.every((k) => a[k] === b[k]);
+}
 
 /** Statuses where the download is still going (or waiting its turn). */
 export const ACTIVE: ReadonlySet<DownloadStatus> = new Set(["pending", "resolving", "downloading"]);
@@ -27,6 +37,12 @@ const BULK_DONE: Record<DownloadBulkAction, string> = {
   cancel: "Stopped",
   clear: "Removed",
 };
+
+/** A "View" link to the Downloads page for a toast, or none when that page is already open. */
+function viewAction(): ToastAction | undefined {
+  const here = typeof location !== "undefined" && location.pathname.startsWith("/downloads");
+  return here ? undefined : { label: "View", href: "/downloads" };
+}
 
 /** Bytes as KB/MB/GB. */
 export function formatBytes(n: number): string {
@@ -100,12 +116,29 @@ export function formatEta(seconds: number): string {
  * on the server, so closing the page doesn't stop them.
  */
 class Downloads {
-  list = $state<Download[]>([]);
-  /** Set by the first snapshot from the server, so a screen can tell "still loading" from "nothing yet". */
+  /** Replaced, never changed in place: a row whose content is unchanged keeps its object (see {@link commit}). */
+  list = $state.raw<Download[]>([]);
+  /** Set by the first snapshot (or fetch) from the server, so a screen can tell "still loading" from "nothing yet". */
   loaded = $state(false);
   /** Whether the live stream is up; false while it is reconnecting. */
   connected = $state(true);
   tools = $state<DownloadTools | null>(null);
+  /** Provider and item of the starts in flight, so a double click doesn't start the same download twice. */
+  private starting = new SvelteSet<string>();
+  /** How far {@link startMany} is, while it runs. */
+  progress = $state<{ done: number; total: number } | null>(null);
+  /** Bumped to reopen the stream (and its reconnect delay) after a failed first connection. */
+  private epoch = $state(0);
+  /** Counts every change to the list, so a fetch that started before a newer one can tell it is out of date. */
+  private version = 0;
+  private index = $derived.by(() => {
+    const m = new Map<string, Download>();
+    for (const d of this.list) {
+      const k = keyOf(d.provider, d.data);
+      if (!m.has(k)) m.set(k, d);
+    }
+    return m;
+  });
   private stop: (() => void) | null = null;
   private users = 0;
   private fetchingTools = false;
@@ -139,6 +172,43 @@ class Downloads {
     }
   }
 
+  /** Makes `next` the list, keeping the earlier object of every row that hasn't changed. */
+  private commit(next: Download[]) {
+    this.version++;
+    const prev = new Map(this.list.map((d) => [d.id, d]));
+    let changed = next.length !== this.list.length;
+    const merged = next.map((d, i) => {
+      const p = prev.get(d.id);
+      const row = p && sameRow(p, d) ? p : d;
+      if (row !== this.list[i]) changed = true;
+      return row;
+    });
+    if (changed) this.list = merged;
+  }
+
+  /**
+   * Fetches the list and replaces it: the stream only pushes changes, so this catches up after an action or a dropped
+   * connection. Ignored when a newer change arrived while the request was out. A failure is left to the stream.
+   */
+  async refresh(): Promise<void> {
+    const version = this.version;
+    try {
+      const list = await api.downloads();
+      if (version !== this.version) return;
+      this.commit(list);
+      this.loaded = true;
+    } catch {
+      // Offline or signed out: the stream reports it.
+    }
+  }
+
+  /** Reopens the stream and refetches, for when the first connection never came up. */
+  reconnect() {
+    this.connected = true;
+    this.epoch++;
+    void this.refresh();
+  }
+
   /**
    * Starts following the list; call the returned function when the screen goes away. Also re-checks the server's
    * tools whenever downloading isn't available yet, so installing one doesn't need a reload.
@@ -147,16 +217,23 @@ class Downloads {
     this.users++;
     if (!this.available) void this.refreshTools();
     if (!this.stop) {
+      // A drop noticed during an earlier visit says nothing about this one.
+      this.connected = true;
       // The effect reopens the stream when this device's NSFW choice changes, since the list is filtered by it.
       this.stop = $effect.root(() => {
         $effect(() => {
           void content.flag;
+          void this.epoch;
           return streamDownloads(
             (list) => {
-              this.list = list;
+              this.commit(list);
               this.loaded = true;
             },
-            (up) => (this.connected = up),
+            (up) => {
+              const was = this.connected;
+              this.connected = up;
+              if (up && !was) void this.refresh();
+            },
           );
         });
       });
@@ -173,12 +250,55 @@ class Downloads {
     };
   }
 
-  find(provider: string, data: string): Download | undefined {
-    return this.list.find((d) => d.provider === provider && d.data === data);
+  /**
+   * Like {@link use}, but only while the page is visible: the stream is released when the tab goes to the background
+   * (a browser allows few connections per host) and reopened when it returns. Call the returned function to stop.
+   */
+  useWhileVisible(): () => void {
+    let release: (() => void) | null = null;
+    const sync = () => {
+      if (document.visibilityState === "visible") release ??= this.use();
+      else {
+        release?.();
+        release = null;
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      release?.();
+      release = null;
+    };
   }
 
-  /** Starts downloading; only the identifying fields are sent, not the episode list a target may carry along. */
+  /** How many downloads are running or waiting. */
+  get activeCount(): number {
+    let n = 0;
+    for (const d of this.list) if (ACTIVE.has(d.status)) n++;
+    return n;
+  }
+
+  find(provider: string, data: string): Download | undefined {
+    return this.index.get(keyOf(provider, data));
+  }
+
+  /** Whether a start for this item is in flight. */
+  isStarting(provider: string, data: string): boolean {
+    return this.starting.has(keyOf(provider, data));
+  }
+
+  /**
+   * Starts downloading; only the identifying fields are sent, not the episode list a target may carry along. A second
+   * call for the same item while one is in flight is ignored, and an item the server already has is reported as such.
+   */
   async start(t: { provider: string; url: string; data: string }, linkId?: string) {
+    const k = keyOf(t.provider, t.data);
+    if (this.starting.has(k)) return;
+    this.starting.add(k);
+    const before = this.find(t.provider, t.data);
+    // Enqueueing a paused or failed row restarts it, so only a running or waiting one was "already queued".
+    const existed = !!before && ACTIVE.has(before.status);
     try {
       const d = await api.download({
         provider: t.provider,
@@ -190,10 +310,17 @@ class Downloads {
       toasts.show(
         d.status === "done"
           ? "Already downloaded"
-          : `Downloading ${downloadLabel(d)} on the server`,
+          : existed
+            ? "Already queued"
+            : `Downloading ${downloadLabel(d)} on the server`,
+        false,
+        viewAction(),
       );
+      void this.refresh();
     } catch (e) {
       toasts.error(e);
+    } finally {
+      this.starting.delete(k);
     }
   }
 
@@ -206,6 +333,20 @@ class Downloads {
     return !d || d.status === "stopped";
   }
 
+  /** "2 failed and 1 paused" for the episodes among `data` that are stuck and need a decision, or "". */
+  heldText(provider: string, data: readonly string[]): string {
+    let failed = 0;
+    let paused = 0;
+    for (const x of data) {
+      const s = this.find(provider, x)?.status;
+      if (s === "failed") failed++;
+      else if (s === "paused") paused++;
+    }
+    return [failed && `${failed} failed`, paused && `${paused} paused`]
+      .filter(Boolean)
+      .join(" and ");
+  }
+
   /**
    * Queues several episodes of one title, in order, with a single summary toast. Episodes that are already queued,
    * running, paused, failed or done are left alone (retrying those is a choice for the Downloads page). Stops at the
@@ -215,22 +356,39 @@ class Downloads {
     if (this.bulkBusy) return;
     const todo = data.filter((x) => this.needsDownload(title.provider, x));
     if (!todo.length) {
-      toasts.show("Everything here is already downloaded or queued");
+      const held = this.heldText(title.provider, data);
+      toasts.show(
+        held
+          ? `Nothing new to queue: ${held}. Retry or resume them in Downloads`
+          : "Everything here is already downloaded or queued",
+      );
       return;
     }
     this.bulkBusy = true;
+    this.progress = { done: 0, total: todo.length };
+    const keys = todo.map((x) => keyOf(title.provider, x));
+    for (const k of keys) this.starting.add(k);
     let queued = 0;
     try {
-      for (const x of todo) {
+      for (const [i, x] of todo.entries()) {
         this.upsert(await api.download({ provider: title.provider, url: title.url, data: x }));
+        this.starting.delete(keys[i]);
         queued++;
+        this.progress = { done: queued, total: todo.length };
       }
-      toasts.show(`Queued ${queued} episode${queued === 1 ? "" : "s"} to download on the server`);
+      toasts.show(
+        `Queued ${queued} episode${queued === 1 ? "" : "s"} to download on the server`,
+        false,
+        viewAction(),
+      );
     } catch (e) {
       if (queued) toasts.show(`Queued ${queued} of ${todo.length} before it failed`);
       toasts.error(e);
     } finally {
+      for (const k of keys) this.starting.delete(k);
+      this.progress = null;
       this.bulkBusy = false;
+      void this.refresh();
     }
   }
 
@@ -238,6 +396,7 @@ class Downloads {
   async action(d: Download, action: "pause" | "resume" | "retry" | "cancel"): Promise<boolean> {
     try {
       await api.downloadAction(d.id, action);
+      void this.refresh();
       return true;
     } catch (e) {
       toasts.error(e);
@@ -258,9 +417,10 @@ class Downloads {
       );
       if (action === "clear") {
         const gone = new Set(targets.map((d) => d.id));
-        this.list = this.list.filter((d) => !gone.has(d.id));
+        this.commit(this.list.filter((d) => !gone.has(d.id)));
       }
       toasts.show(`${BULK_DONE[action]} ${changed} download${changed === 1 ? "" : "s"}`);
+      void this.refresh();
       return true;
     } catch (e) {
       toasts.error(e);
@@ -272,7 +432,8 @@ class Downloads {
   async remove(d: Download, files: boolean): Promise<boolean> {
     try {
       await api.deleteDownload(d.id, files);
-      this.list = this.list.filter((x) => x.id !== d.id);
+      this.commit(this.list.filter((x) => x.id !== d.id));
+      void this.refresh();
       return true;
     } catch (e) {
       toasts.error(e);
@@ -289,7 +450,7 @@ class Downloads {
     try {
       for (const d of targets) {
         await api.deleteDownload(d.id, files);
-        this.list = this.list.filter((x) => x.id !== d.id);
+        this.commit(this.list.filter((x) => x.id !== d.id));
         removed++;
       }
       toasts.show(`Deleted ${removed} download${removed === 1 ? "" : "s"}`);
@@ -298,12 +459,15 @@ class Downloads {
       if (removed) toasts.show(`Deleted ${removed} of ${targets.length} before it failed`);
       toasts.error(e);
       return false;
+    } finally {
+      if (removed) void this.refresh();
     }
   }
 
   async reorder(ids: number[]) {
     try {
       await api.reorderDownloads(ids);
+      void this.refresh();
     } catch (e) {
       toasts.error(e);
     }
@@ -311,8 +475,7 @@ class Downloads {
 
   private upsert(d: Download) {
     const i = this.list.findIndex((x) => x.id === d.id);
-    if (i === -1) this.list = [...this.list, d];
-    else this.list[i] = d;
+    this.commit(i === -1 ? [...this.list, d] : this.list.with(i, d));
   }
 }
 

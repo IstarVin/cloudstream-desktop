@@ -5,7 +5,7 @@
 
   /**
    * Downloads one episode or movie on the server, and shows how that is going: a progress ring while it downloads,
-   * a check once it's done. Clicking pauses, resumes or retries; a finished one opens the Downloads page.
+   * a check once it's done. Clicking pauses, resumes or retries; a queued, resolving or finished one opens the Downloads page.
    */
   let {
     provider,
@@ -20,29 +20,45 @@
   const R = 9;
   const C = 2 * Math.PI * R;
 
-  /** What the button does or shows now, without the episode name. */
-  const text = $derived(
-    !downloads.available && (!d || d.status === "stopped")
-      ? downloads.unavailableReason
-      : !d || d.status === "stopped"
-        ? "Download"
-        : d.status === "downloading"
-          ? `${downloadStatusText(d)} (click to pause)`
-          : d.status === "paused"
-            ? `${downloadStatusText(d)} (click to resume)`
-            : d.status === "failed"
-              ? `${downloadStatusText(d)} (click to retry)`
-              : d.status === "done"
-                ? `${downloadStatusText(d)} (opens Downloads)`
-                : downloadStatusText(d),
+  /** The status in a word, for a label that doesn't change as bytes and speed do. */
+  const WORD: Record<string, string> = {
+    pending: "Queued",
+    resolving: "Loading links",
+    downloading: "Downloading",
+    paused: "Paused",
+    done: "Downloaded",
+    failed: "Failed",
+  };
+  const idle = $derived(!d || d.status === "stopped");
+  const unavailable = $derived(!downloads.available && idle);
+  /** What a click does. */
+  const hint = $derived(
+    !d
+      ? ""
+      : d.status === "downloading"
+        ? "click to pause"
+        : d.status === "paused"
+          ? "click to resume"
+          : d.status === "failed"
+            ? "click to retry"
+            : "opens Downloads",
   );
-  const title = $derived(`${label}: ${text}`);
+  /** Stable while it downloads: no bytes, speed or time left, which would be re-announced on every update. */
+  const name = $derived(
+    unavailable ? downloads.unavailableReason : idle ? "Download" : `${WORD[d!.status]} (${hint})`,
+  );
+  const ariaLabel = $derived(`${label}: ${name}`);
+  /** The tooltip carries the live progress. */
+  const title = $derived(
+    idle || unavailable ? ariaLabel : `${label}: ${downloadStatusText(d!)} (${hint})`,
+  );
 
   /** True while a request is in flight, so a double tap doesn't send it twice. */
   let busy = $state(false);
+  const working = $derived(busy || downloads.isStarting(provider, data));
 
   async function click() {
-    if (busy) return;
+    if (working) return;
     busy = true;
     try {
       if (!d || d.status === "stopped") await downloads.start({ provider, url, data });
@@ -59,9 +75,9 @@
 <button
   class={["download", d?.status]}
   onclick={click}
-  disabled={!downloads.available && (!d || d.status === "stopped")}
-  aria-label={title}
-  aria-busy={busy}
+  disabled={unavailable}
+  aria-label={ariaLabel}
+  aria-busy={working}
   {title}
 >
   {#if !d || d.status === "stopped"}

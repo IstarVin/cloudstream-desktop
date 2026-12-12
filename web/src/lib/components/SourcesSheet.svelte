@@ -61,7 +61,19 @@
   const best = $derived(visible.find((l) => l.playable && !failed.has(l.id))?.id);
   let subsOpen = $state(false);
   // Cloudstream's "download mirror": these links can be downloaded on the server (plain files and HLS, no DRM).
-  $effect(() => (sources.open ? untrack(() => downloads.use()) : undefined));
+  $effect(() => (sources.open ? untrack(() => downloads.useWhileVisible()) : undefined));
+  /** Downloads one link; when the item is already downloaded, replaces the file only after asking. */
+  async function downloadLink(t: NonNullable<typeof sources.target>, linkId: string) {
+    const done = downloads.find(t.provider, t.data);
+    if (done?.status === "done") {
+      if (
+        !confirm("Replace the downloaded file with this source? The current file is deleted first.")
+      )
+        return;
+      if (!(await downloads.remove(done, true))) return;
+    }
+    await downloads.start(t, linkId);
+  }
   const downloadable = (l: (typeof sources.links)[number]) =>
     l.playable &&
     !l.drm &&
@@ -241,7 +253,8 @@
               {#if t && downloads.available && downloadable(l)}
                 <button
                   class="link-download"
-                  onclick={() => downloads.start(t, l.id)}
+                  onclick={() => downloadLink(t, l.id)}
+                  aria-busy={downloads.isStarting(t.provider, t.data)}
                   aria-label="Download this link on the server: {l.source} {l.qualityLabel}"
                   title="Download this link on the server"
                 >

@@ -18,6 +18,7 @@ vi.mock("./api", () => ({
     deleteDownload: vi.fn(),
     bulkDownloads: vi.fn(),
     status: vi.fn(),
+    downloads: vi.fn(() => Promise.reject(new Error("offline"))),
   },
   streamDownloads: vi.fn(() => () => {}),
 }));

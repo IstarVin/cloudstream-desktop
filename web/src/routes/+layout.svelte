@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { api } from "#lib/api";
   import { cast } from "#lib/cast.svelte";
   import DeviceRequestPrompt from "#lib/components/DeviceRequestPrompt.svelte";
@@ -7,6 +7,7 @@
   import BrowserChecks from "#lib/components/BrowserChecks.svelte";
   import NowPlaying from "#lib/components/NowPlaying.svelte";
   import Pairing from "#lib/components/Pairing.svelte";
+  import { downloads } from "#lib/downloads.svelte";
   import SourcesSheet from "#lib/components/SourcesSheet.svelte";
   import WebPlayer from "#lib/components/player/WebPlayer.svelte";
   import { bindCastDevices, playTarget } from "#lib/play-target.svelte";
@@ -79,6 +80,10 @@
     return () => window.removeEventListener("auth-expired", expired);
   });
 
+  // The nav badge counts active downloads. Following them holds an event stream, so only a visible tab does.
+  $effect(() => (authed ? untrack(() => downloads.useWhileVisible()) : undefined));
+  const activeDownloads = $derived(downloads.activeCount);
+
   const nav = [
     { href: "/", label: "Home", icon: House },
     { href: "/search", label: "Search", icon: Search },
@@ -124,8 +129,16 @@
             href={isActive(n.href) ? n.href : tabUrl(n.href)}
             aria-current={isActive(n.href) ? "page" : undefined}
           >
-            <span class="nav-icon"><n.icon size={22} strokeWidth={1.8} aria-hidden="true" /></span>
+            <span class="nav-icon"
+              ><n.icon size={22} strokeWidth={1.8} aria-hidden="true" />
+              {#if n.href === "/downloads" && activeDownloads > 0}
+                <span class="nav-badge" aria-hidden="true">{activeDownloads}</span>
+              {/if}
+            </span>
             <span>{n.label}</span>
+            {#if n.href === "/downloads" && activeDownloads > 0}
+              <span class="sr-only">, {activeDownloads} active</span>
+            {/if}
             <span class="nav-indicator" aria-hidden="true"></span>
           </a>
         {/each}
@@ -165,6 +178,22 @@
         {#if t.error}<CircleAlert size={20} />{:else}<CircleCheck size={20} />{/if}
       </span>
       <p>{t.text}</p>
+      {#if t.action}
+        {@const action = t.action}
+        {#if "href" in action}
+          <a class="toast-action" href={action.href} onclick={() => toasts.dismiss(t.id)}
+            >{action.label}</a
+          >
+        {:else}
+          <button
+            class="toast-action"
+            onclick={() => {
+              action.onclick();
+              toasts.dismiss(t.id);
+            }}>{action.label}</button
+          >
+        {/if}
+      {/if}
       <button
         class="toast-dismiss"
         aria-label="Dismiss notification"
@@ -263,6 +292,25 @@
   .nav-link.active .nav-icon {
     background: var(--accent-soft);
   }
+  .nav-icon {
+    position: relative;
+  }
+  .nav-badge {
+    position: absolute;
+    top: -3px;
+    right: -2px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
   .nav-link:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -4px;
@@ -360,6 +408,29 @@
     font-weight: 500;
     line-height: 20px;
     overflow-wrap: anywhere;
+  }
+  .toast-action {
+    display: grid;
+    flex: none;
+    place-items: center;
+    min-width: 44px;
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .toast-action:hover {
+    background: var(--accent-soft);
+  }
+  .toast-action:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .toast-dismiss {
     display: grid;

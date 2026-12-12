@@ -8,20 +8,61 @@
     downloads,
     downloadStatusText,
   } from "#lib/downloads.svelte";
+  import { player } from "#lib/player.svelte";
+  import { sources } from "#lib/sources.svelte";
   import type { Download } from "#lib/types";
   import {
     ArrowUp,
     CircleAlert,
     Download as DownloadIcon,
+    ListChecks,
     Pause,
     Play,
     RotateCw,
     Trash2,
     X,
   } from "@lucide/svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
 
-  onMount(() => downloads.use());
+  onMount(() => downloads.useWhileVisible());
+
+  /** Actions can't reach the server while the stream is down; they would only fail or act on a stale list. */
+  const offline = $derived(!downloads.connected);
+  /** What has a request in flight (a row's id or "bulk"), so a double click doesn't send it twice. */
+  const inflight = new SvelteSet<string>();
+  async function guard(key: string, run: () => unknown) {
+    if (inflight.has(key)) return;
+    inflight.add(key);
+    try {
+      await run();
+    } finally {
+      inflight.delete(key);
+    }
+  }
+  const rowKey = (d: Download) => `row:${d.id}`;
+
+  /** Plays a saved download where Play plays everywhere else: this browser, mpv or the chosen cast device. */
+  function play(d: Download) {
+    void guard(rowKey(d), () =>
+      sources.play({
+        provider: d.provider,
+        url: d.url,
+        data: d.data,
+        title: d.title,
+        label: d.episode != null ? downloadLabel(d) : null,
+      }),
+    );
+  }
+  const bulk = (action: Parameters<typeof downloads.bulk>[0], targets: Download[]) =>
+    guard("bulk", () => downloads.bulk(action, targets));
+
+  /** The button that pauses, resumes or retries a row, depending on its state. */
+  function primary(d: Download) {
+    if (ACTIVE.has(d.status)) return { action: "pause", label: "Pause", Icon: Pause } as const;
+    if (d.status === "paused") return { action: "resume", label: "Resume", Icon: Play } as const;
+    return { action: "retry", label: "Retry", Icon: RotateCw } as const;
+  }
 
   /** Still to finish, in queue order: running and waiting first, then paused, failed and stopped. */
   const queue = $derived(
@@ -30,7 +71,7 @@
       .sort((a, b) => rank(a) - rank(b) || a.position - b.position),
   );
   const pendingIds = $derived(queue.filter((d) => d.status === "pending").map((d) => d.id));
-  /** What each "all" control would act on; a control shows only while it has something to do. */
+  /** What each "all" control would act on; a control is disabled while it has nothing to do. */
   const pausable = $derived(bulkTargets(queue, "pause"));
   const resumable = $derived(bulkTargets(queue, "resume"));
   const retryable = $derived(bulkTargets(queue, "retry"));
@@ -65,7 +106,49 @@
 
   /** Moves a waiting download to the front of the queue. */
   function first(d: Download) {
-    void downloads.reorder([d.id, ...pendingIds.filter((id) => id !== d.id)]);
+    void guard(rowKey(d), () =>
+      downloads.reorder([d.id, ...pendingIds.filter((id) => id !== d.id)]),
+    );
+  }
+
+  /** Selection mode: rows get checkboxes and a bar offers actions on the ticked ones. */
+  let selecting = $state(false);
+  const selected = new SvelteSet<number>();
+  const all = $derived([...queue, ...finished.flat()]);
+  const chosen = $derived(all.filter((d) => selected.has(d.id)));
+  const chosenDone = $derived(chosen.filter((d) => d.status === "done"));
+  const chosenPausable = $derived(bulkTargets(chosen, "pause"));
+  const chosenResumable = $derived(bulkTargets(chosen, "resume"));
+  const chosenRetryable = $derived(bulkTargets(chosen, "retry"));
+  const chosenStoppable = $derived(bulkTargets(chosen, "cancel"));
+  const chosenClearable = $derived(bulkTargets(chosen, "clear"));
+
+  // Rows that disappear (finished elsewhere, removed, cleared) drop out of the selection.
+  $effect(() => {
+    const ids = new Set(all.map((d) => d.id));
+    for (const id of selected) if (!ids.has(id)) selected.delete(id);
+  });
+  function toggleSelecting() {
+    selecting = !selecting;
+    selected.clear();
+  }
+  function pick(d: Download, on: boolean) {
+    if (on) selected.add(d.id);
+    else selected.delete(d.id);
+  }
+  function selectAll() {
+    for (const d of all) selected.add(d.id);
+  }
+  /** Includes the title, which a bare "S1 E2" doesn't say. */
+  const pickLabel = (d: Download) =>
+    d.episode != null ? `${d.title}, ${downloadLabel(d)}` : downloadLabel(d);
+  /** Clearing asks only when something saved would be deleted, like "Clear failed". */
+  function clearChosen() {
+    if (chosenClearable.some((d) => d.bytesDone > 0)) askAll(chosenClearable, "clearAll", true);
+    else void bulk("clear", chosenClearable);
+  }
+  function onKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape" && selecting && !pending && !e.defaultPrevented) toggleSelecting();
   }
 
   /**
@@ -74,32 +157,37 @@
    */
   type Pending =
     | { d: Download; kind: "delete" | "cancel" | "remove" }
-    | { targets: Download[]; kind: "cancelAll" | "clearAll" }
-    | { targets: Download[]; kind: "deleteAll"; title: string };
+    | { targets: Download[]; kind: "cancelAll" | "clearAll"; selection?: boolean }
+    | { targets: Download[]; kind: "deleteAll"; title?: string };
   let pending = $state<Pending | null>(null);
   let working = $state(false);
+  const busy = $derived(offline || inflight.has("bulk") || working);
   let dialog: HTMLDialogElement;
+  /** Renders the question before opening, so the focus doesn't land on a node that is then replaced; starts on Cancel. */
+  async function open(p: Pending) {
+    pending = p;
+    await tick();
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>(".dialog-actions .btn")?.focus();
+  }
   function ask(d: Download, kind: "delete" | "cancel" | "remove") {
-    pending = { d, kind };
-    dialog.showModal();
+    void open({ d, kind });
   }
-  function askAll(targets: Download[], kind: "cancelAll" | "clearAll") {
-    pending = { targets, kind };
-    dialog.showModal();
+  function askAll(targets: Download[], kind: "cancelAll" | "clearAll", selection = false) {
+    void open({ targets, kind, selection });
   }
-  function askDeleteAll(items: Download[]) {
-    pending = { targets: items, kind: "deleteAll", title: items[0].title };
-    dialog.showModal();
+  function askDeleteAll(items: Download[], title: string | undefined = items[0].title) {
+    void open({ targets: items, kind: "deleteAll", title });
   }
   /** Clearing asks only when something saved would be deleted; an empty failed row can go without asking. */
   function clearFailed() {
     if (clearable.some((d) => d.bytesDone > 0)) askAll(clearable, "clearAll");
-    else void downloads.bulk("clear", clearable);
+    else void bulk("clear", clearable);
   }
   /** A failed or stopped row with nothing on disk can go without asking. */
   function removeRow(d: Download) {
     if (d.bytesDone > 0) ask(d, "remove");
-    else void downloads.remove(d, true);
+    else void guard(rowKey(d), () => downloads.remove(d, true));
   }
   /** Stays open and can be retried when the server refuses; ignores clicks while one is in flight. */
   async function confirm(files: boolean) {
@@ -128,7 +216,7 @@
     <p>Episodes and movies saved on the server. They keep downloading when you close this page.</p>
   </div>
 
-  {#if !downloads.connected}
+  {#if offline && downloads.loaded}
     <div class="notice" role="status">
       <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
       <span>Lost the connection to the server. Reconnecting…</span>
@@ -139,6 +227,16 @@
     <div class="notice" role="status">
       <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
       <span>{downloads.unavailableReason}</span>
+      <button class="btn" onclick={() => downloads.refreshTools()}>Re-check</button>
+    </div>
+  {/if}
+
+  {#if queue.length || finished.length}
+    <div class="page-tools">
+      <button class="btn" aria-pressed={selecting} onclick={toggleSelecting}>
+        <ListChecks size={18} strokeWidth={1.8} aria-hidden="true" />
+        {selecting ? "Done selecting" : "Select"}
+      </button>
     </div>
   {/if}
 
@@ -146,37 +244,55 @@
     <div class="section-head">
       <h2 class="section-title">In progress <span class="muted">{queue.length}</span></h2>
       <div class="toolbar" role="group" aria-label="All downloads in progress">
-        {#if pausable.length}
-          <button class="btn" onclick={() => downloads.bulk("pause", pausable)}>
-            <Pause size={18} strokeWidth={1.8} aria-hidden="true" /> Pause all
-          </button>
-        {/if}
-        {#if resumable.length}
-          <button class="btn" onclick={() => downloads.bulk("resume", resumable)}>
-            <Play size={18} strokeWidth={1.8} aria-hidden="true" /> Resume all
-          </button>
-        {/if}
-        {#if retryable.length}
-          <button class="btn" onclick={() => downloads.bulk("retry", retryable)}>
-            <RotateCw size={18} strokeWidth={1.8} aria-hidden="true" /> Retry failed
-          </button>
-        {/if}
-        {#if clearable.length}
-          <button class="btn" onclick={clearFailed}>
-            <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /> Clear failed
-          </button>
-        {/if}
-        {#if stoppable.length}
-          <button class="btn danger" onclick={() => askAll(stoppable, "cancelAll")}>
-            <X size={18} strokeWidth={1.8} aria-hidden="true" /> Stop all
-          </button>
-        {/if}
+        <button
+          class="btn"
+          disabled={offline || !pausable.length}
+          onclick={() => bulk("pause", pausable)}
+        >
+          <Pause size={18} strokeWidth={1.8} aria-hidden="true" /> Pause all
+        </button>
+        <button
+          class="btn"
+          disabled={offline || !resumable.length}
+          onclick={() => bulk("resume", resumable)}
+        >
+          <Play size={18} strokeWidth={1.8} aria-hidden="true" /> Resume all
+        </button>
+        <button
+          class="btn"
+          disabled={offline || !retryable.length}
+          onclick={() => bulk("retry", retryable)}
+        >
+          <RotateCw size={18} strokeWidth={1.8} aria-hidden="true" /> Retry failed
+        </button>
+        <button class="btn" disabled={offline || !clearable.length} onclick={clearFailed}>
+          <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /> Clear failed
+        </button>
+        <button
+          class="btn danger"
+          disabled={offline || !stoppable.length}
+          onclick={() => askAll(stoppable, "cancelAll")}
+        >
+          <X size={18} strokeWidth={1.8} aria-hidden="true" /> Stop all
+        </button>
       </div>
     </div>
     <ul class="rows">
       {#each queue as d (d.id)}
         {@const fraction = downloadFraction(d)}
-        <li class={["row", d.status]}>
+        {@const main = primary(d)}
+        {@const removable = d.status === "stopped" || d.status === "failed"}
+        <li class={["row", d.status, { picked: selecting && selected.has(d.id) }]}>
+          {#if selecting}
+            <label class="pick">
+              <input
+                type="checkbox"
+                checked={selected.has(d.id)}
+                onchange={(e) => pick(d, e.currentTarget.checked)}
+                aria-label={pickLabel(d)}
+              />
+            </label>
+          {/if}
           {#if d.poster}<img
               class="art"
               src={d.poster}
@@ -188,7 +304,9 @@
           <div class="text">
             <a class="title" href={titleHref(d.provider, d.url)}>{d.title}</a>
             <span class="label">{downloadLabel(d)}</span>
-            <span class="status">{statusLine(d)}</span>
+            <span class="status" title={d.status === "failed" ? statusLine(d) : undefined}
+              >{statusLine(d)}</span
+            >
             {#if d.status === "downloading" || d.status === "paused" || d.status === "resolving"}
               <span
                 class={["bar", { indeterminate: fraction == null && d.status !== "paused" }]}
@@ -203,54 +321,36 @@
               >
             {/if}
           </div>
-          <div class="actions">
-            {#if d.status === "pending" && pendingIds[0] !== d.id}
+          {#if !selecting}<div class="actions">
+              {#if d.status === "pending" && pendingIds[0] !== d.id}
+                <button
+                  class="icon"
+                  disabled={offline}
+                  onclick={() => first(d)}
+                  aria-label="Download {downloadLabel(d)} next"
+                  title="Download next"
+                  ><ArrowUp size={18} strokeWidth={1.8} aria-hidden="true" /></button
+                >
+              {/if}
               <button
                 class="icon"
-                onclick={() => first(d)}
-                aria-label="Download {downloadLabel(d)} next"
-                title="Download next"
-                ><ArrowUp size={18} strokeWidth={1.8} aria-hidden="true" /></button
+                disabled={offline}
+                onclick={() => guard(rowKey(d), () => downloads.action(d, main.action))}
+                aria-label="{main.label} {downloadLabel(d)}"
+                title={main.label}
+                ><main.Icon size={18} strokeWidth={1.8} aria-hidden="true" /></button
               >
-            {/if}
-            {#if ACTIVE.has(d.status)}
               <button
                 class="icon"
-                onclick={() => downloads.action(d, "pause")}
-                aria-label="Pause {downloadLabel(d)}"
-                title="Pause"><Pause size={18} strokeWidth={1.8} aria-hidden="true" /></button
+                disabled={offline}
+                onclick={() => (removable ? removeRow(d) : ask(d, "cancel"))}
+                aria-label={removable
+                  ? `Remove ${downloadLabel(d)}`
+                  : `Stop ${downloadLabel(d)} and delete what it has`}
+                title={removable ? "Remove" : "Stop and delete"}
+                ><X size={18} strokeWidth={1.8} aria-hidden="true" /></button
               >
-            {:else if d.status === "paused"}
-              <button
-                class="icon"
-                onclick={() => downloads.action(d, "resume")}
-                aria-label="Resume {downloadLabel(d)}"
-                title="Resume"><Play size={18} strokeWidth={1.8} aria-hidden="true" /></button
-              >
-            {:else}
-              <button
-                class="icon"
-                onclick={() => downloads.action(d, "retry")}
-                aria-label="Retry {downloadLabel(d)}"
-                title="Retry"><RotateCw size={18} strokeWidth={1.8} aria-hidden="true" /></button
-              >
-            {/if}
-            {#if d.status === "stopped" || d.status === "failed"}
-              <button
-                class="icon"
-                onclick={() => removeRow(d)}
-                aria-label="Remove {downloadLabel(d)}"
-                title="Remove"><X size={18} strokeWidth={1.8} aria-hidden="true" /></button
-              >
-            {:else}
-              <button
-                class="icon"
-                onclick={() => ask(d, "cancel")}
-                aria-label="Stop {downloadLabel(d)} and delete what it has"
-                title="Stop and delete"><X size={18} strokeWidth={1.8} aria-hidden="true" /></button
-              >
-            {/if}
-          </div>
+            </div>{/if}
         </li>
       {/each}
     </ul>
@@ -274,38 +374,56 @@
             <span class="group-title">{head.title}</span>
             <span class="muted">{head.provider}</span>
           </a>
-          {#if items.length > 1}
-            <button class="btn danger" onclick={() => askDeleteAll(items)}>
+          {#if items.length > 1 && !selecting}
+            <button class="btn danger" disabled={offline} onclick={() => askDeleteAll(items)}>
               <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /> Delete all
             </button>
           {/if}
         </div>
         <ul class="rows">
           {#each items as d (d.id)}
-            <li class="row done">
+            <li class={["row", "done", { picked: selecting && selected.has(d.id) }]}>
+              {#if selecting}
+                <label class="pick">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(d.id)}
+                    onchange={(e) => pick(d, e.currentTarget.checked)}
+                    aria-label={pickLabel(d)}
+                  />
+                </label>
+              {/if}
               <div class="text">
                 <span class="label strong">{downloadLabel(d)}</span>
                 <span class="status"
                   >{downloadStatusText(d)}{d.fileName ? ` · ${d.fileName}` : ""}</span
                 >
               </div>
-              <div class="actions">
-                <a
-                  class="icon"
-                  href={api.downloadFileUrl(d.id, true)}
-                  download
-                  data-sveltekit-reload
-                  aria-label="Save {downloadLabel(d)} to this device"
-                  title="Save to this device"
-                  ><DownloadIcon size={18} strokeWidth={1.8} aria-hidden="true" /></a
-                >
-                <button
-                  class="icon"
-                  onclick={() => ask(d, "delete")}
-                  aria-label="Delete {downloadLabel(d)}"
-                  title="Delete"><Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /></button
-                >
-              </div>
+              {#if !selecting}<div class="actions">
+                  <button
+                    class="icon"
+                    disabled={offline}
+                    onclick={() => play(d)}
+                    aria-label="Play {downloadLabel(d)}"
+                    title="Play"><Play size={18} strokeWidth={1.8} aria-hidden="true" /></button
+                  >
+                  <a
+                    class="icon"
+                    href={api.downloadFileUrl(d.id, true)}
+                    download
+                    data-sveltekit-reload
+                    aria-label="Save {downloadLabel(d)} to this device"
+                    title="Save to this device"
+                    ><DownloadIcon size={18} strokeWidth={1.8} aria-hidden="true" /></a
+                  >
+                  <button
+                    class="icon"
+                    disabled={offline}
+                    onclick={() => ask(d, "delete")}
+                    aria-label="Delete {downloadLabel(d)}"
+                    title="Delete"><Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /></button
+                  >
+                </div>{/if}
             </li>
           {/each}
         </ul>
@@ -314,7 +432,15 @@
   {/if}
 
   {#if !downloads.loaded && !queue.length && !finished.length}
-    <p class="muted loading" role="status">Loading downloads…</p>
+    {#if offline}
+      <div class="notice loading" role="alert">
+        <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
+        <span>Couldn't reach the server to load downloads.</span>
+        <button class="btn" onclick={() => downloads.reconnect()}>Retry</button>
+      </div>
+    {:else}
+      <p class="muted loading" role="status">Loading downloads…</p>
+    {/if}
   {:else if !queue.length && !finished.length}
     <div class="empty downloads-empty">
       <DownloadIcon size={32} strokeWidth={1.8} aria-hidden="true" />
@@ -326,7 +452,65 @@
       <a class="btn" href="/">Browse titles</a>
     </div>
   {/if}
+
+  {#if selecting}
+    <div
+      class={["select-bar", { "with-bar": player.active }]}
+      role="toolbar"
+      aria-label="Selected downloads"
+    >
+      <span class="count" role="status">{chosen.length} selected</span>
+      <div class="bar-actions">
+        <button class="btn" disabled={chosen.length === all.length} onclick={selectAll}>
+          Select all
+        </button>
+        <button class="btn" disabled={!chosen.length} onclick={() => selected.clear()}>
+          Clear selection
+        </button>
+        {#if chosenPausable.length}
+          <button class="btn" disabled={busy} onclick={() => bulk("pause", chosenPausable)}>
+            <Pause size={18} strokeWidth={1.8} aria-hidden="true" /> Pause
+          </button>
+        {/if}
+        {#if chosenResumable.length}
+          <button class="btn" disabled={busy} onclick={() => bulk("resume", chosenResumable)}>
+            <Play size={18} strokeWidth={1.8} aria-hidden="true" /> Resume
+          </button>
+        {/if}
+        {#if chosenRetryable.length}
+          <button class="btn" disabled={busy} onclick={() => bulk("retry", chosenRetryable)}>
+            <RotateCw size={18} strokeWidth={1.8} aria-hidden="true" /> Retry
+          </button>
+        {/if}
+        {#if chosenClearable.length}
+          <button class="btn" disabled={busy} onclick={clearChosen}>
+            <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /> Remove
+          </button>
+        {/if}
+        {#if chosenStoppable.length}
+          <button
+            class="btn danger"
+            disabled={busy}
+            onclick={() => askAll(chosenStoppable, "cancelAll", true)}
+          >
+            <X size={18} strokeWidth={1.8} aria-hidden="true" /> Stop
+          </button>
+        {/if}
+        {#if chosenDone.length}
+          <button
+            class="btn danger"
+            disabled={busy}
+            onclick={() => askDeleteAll(chosenDone, undefined)}
+          >
+            <Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /> Delete
+          </button>
+        {/if}
+      </div>
+    </div>
+  {/if}
 </div>
+
+<svelte:window onkeydown={onKeydown} />
 
 <dialog
   bind:this={dialog}
@@ -335,7 +519,10 @@
   onclose={() => (pending = null)}
 >
   {#if pending?.kind === "deleteAll"}
-    <h2 id="delete-title">Delete all {pending.targets.length} downloads of {pending.title}?</h2>
+    <h2 id="delete-title">
+      {#if pending.title}Delete all {pending.targets.length} downloads of {pending.title}?{:else}Delete
+        {pending.targets.length} download{pending.targets.length === 1 ? "" : "s"}?{/if}
+    </h2>
     <p>
       Delete the videos and their subtitles from the server, or only remove them from this list and
       keep the files.
@@ -352,14 +539,16 @@
       Stop {pending.targets.length} download{pending.targets.length === 1 ? "" : "s"}?
     </h2>
     <p>
-      Everything that is running, waiting or paused stops, and what it has saved so far is deleted
-      from the server. Finished downloads are not touched.
+      {pending.selection
+        ? "The selected downloads that are running, waiting or paused stop"
+        : "Everything that is running, waiting or paused stops"}, and what it has saved so far is
+      deleted from the server. Finished downloads are not touched.
     </p>
     <div class="dialog-actions">
       <button class="btn" disabled={working} onclick={() => dialog.close()}>Keep downloading</button
       >
       <button class="btn danger" disabled={working} onclick={() => confirm(true)}
-        >Stop all and delete</button
+        >{pending.selection ? "Stop and delete" : "Stop all and delete"}</button
       >
     </div>
   {:else if pending?.kind === "clearAll"}
@@ -421,6 +610,21 @@
     color: var(--muted);
     font-size: 14px;
   }
+  .notice .btn {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .page-tools {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 24px;
+  }
+  .page-tools + .section-head {
+    margin-top: 8px;
+  }
+  .page-tools + .section-title {
+    margin-top: 8px;
+  }
   .section-head {
     display: flex;
     flex-wrap: wrap;
@@ -454,6 +658,11 @@
   }
   .row.failed .status {
     color: var(--danger);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
   .art {
     flex-shrink: 0;
@@ -546,6 +755,62 @@
   .icon:hover {
     background: var(--surface-2);
     color: var(--text);
+  }
+  .row.picked {
+    background: var(--surface-2);
+  }
+  .pick {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+    margin: -6px 0 -6px -8px;
+    cursor: pointer;
+  }
+  .pick input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .select-bar {
+    position: sticky;
+    bottom: calc(var(--nav-h) + var(--safe-b) + 8px);
+    z-index: 35;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    margin-top: 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  }
+  .select-bar.with-bar {
+    bottom: calc(var(--nav-h) + var(--bar-h) + var(--safe-b) + 16px);
+  }
+  .select-bar .count {
+    font-size: 14px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .bar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+  }
+  @media (min-width: 900px) {
+    .select-bar {
+      bottom: 16px;
+    }
+    .select-bar.with-bar {
+      bottom: calc(var(--bar-h) + 24px);
+    }
   }
   .group {
     margin-bottom: 24px;
