@@ -83,7 +83,8 @@ object DownloadNames {
     // or a partial: yt-dlp's `.part`/`.ytdl`/fragments and `.fNNN.<ext>` streams, aria2c's control file.
     private val OWN_VIDEO = Regex("""(?:$VIDEO)""", IC)
     private val OWN_SUBTITLE = Regex("""[^.]+\.(?:$SUBTITLE)""", IC)
-    private val OWN_PARTIAL = Regex("""(?:(?:$VIDEO)$MARKER+|f\d+\.\w+(?:$MARKER)*)""", IC)
+    // `temp.<ext>` is yt-dlp's remux target while it merges/remuxes (`X.temp.mkv`), before it moves it to `X.mkv`.
+    private val OWN_PARTIAL = Regex("""(?:(?:$VIDEO)$MARKER+|temp\.(?:$VIDEO)(?:$MARKER)*|f\d+\.\w+(?:$MARKER)*)""", IC)
 
     private fun ownFiles(dir: File, base: String): List<File> {
         val prefix = "$base."

@@ -186,9 +186,12 @@ fun Route.apiRoutes(s: Services) {
         }
 
         get("/links") {
-            val provider = call.param("provider").let { s.catalog.provider(it, call.showNsfwFor(s, it)) }
+            val name = call.param("provider")
             val data = call.param("data")
-            val set = s.links.resolve(provider, data, fresh = call.request.queryParameters["fresh"] == "1")
+            val nsfw = call.showNsfwFor(s, name)
+            // A downloaded episode plays without its plugin: with the provider gone, offer just the local file.
+            val local = if (!s.catalog.isLoaded(name) && s.catalog.offlineRow(name, data, nsfw) != null) s.links.resolveLocal(name, data) else null
+            val set = local ?: s.links.resolve(s.catalog.provider(name, nsfw), data, fresh = call.request.queryParameters["fresh"] == "1")
             call.sse { emit ->
                 var sentLinks = 0
                 var sentSubs = 0
@@ -206,7 +209,7 @@ fun Route.apiRoutes(s: Services) {
 
         post("/play") {
             val req = call.receive<PlayRequest>()
-            s.catalog.provider(req.provider, call.showNsfw(s)) // NSFW/visibility check
+            s.catalog.checkPlayable(req.provider, req.url, call.showNsfw(s)) // NSFW/visibility check
             s.playback.play(req)
             call.respond(mapOf("ok" to true))
         }
@@ -255,8 +258,8 @@ fun Route.apiRoutes(s: Services) {
             get("/{device}/state") { call.respond(s.cast.state(call.parameters["device"]!!)) }
             post("/{device}/play") {
                 val req = call.receive<PlayRequest>()
-                val p = s.catalog.provider(req.provider, call.showNsfw(s)) // NSFW/visibility check
-                s.cast.play(call.parameters["device"]!!, req, call.request.queryParameters["from"], nsfw = p.nsfw)
+                val nsfw = s.catalog.checkPlayable(req.provider, req.url, call.showNsfw(s)) // NSFW/visibility check
+                s.cast.play(call.parameters["device"]!!, req, call.request.queryParameters["from"], nsfw = nsfw)
                 call.respond(mapOf("ok" to true))
             }
             post("/{device}/{cmd}") {
@@ -346,8 +349,14 @@ fun Route.apiRoutes(s: Services) {
         get("/bookmarks") { call.respond(s.store.bookmarks(call.showNsfw(s))) }
         post("/bookmarks") {
             val req = call.receive<BookmarkRequest>()
-            val p = s.catalog.provider(req.provider, call.showNsfwFor(s, req.provider))
-            s.store.setBookmark(req.provider, req.url, req.title, req.poster, req.type, p.nsfw || req.type == "NSFW", req.list)
+            val show = call.showNsfwFor(s, req.provider)
+            // An unloaded provider (plugin removed or off) still works from its downloads; removing a bookmark needs no provider at all.
+            val nsfw = when {
+                s.catalog.isLoaded(req.provider) -> s.catalog.provider(req.provider, show).nsfw
+                else -> s.catalog.offlineDetails(req.provider, req.url, show)?.nsfw
+                    ?: if (req.list == null) false else throw NotFound("No provider ${req.provider}")
+            }
+            s.store.setBookmark(req.provider, req.url, req.title, req.poster, req.type, nsfw || req.type == "NSFW", req.list)
             call.respond(mapOf("ok" to true))
         }
 
@@ -586,13 +595,13 @@ private fun Route.downloadRoutes(s: Services) = route("/downloads") {
     get { call.respond(s.downloads.list(call.showNsfw(s))) }
     // Snapshots of the whole list whenever it changes (at most once a second while downloads report progress).
     get("/events") {
-        val nsfw = call.showNsfw(s)
         call.sse { emit ->
             var last: List<DownloadDto>? = null
             while (true) {
                 // Read the version before the snapshot: an update published in between then still differs from it.
                 val current = s.downloads.items.value
-                val now = s.downloads.list(nsfw)
+                // Read per emit, so turning NSFW off takes effect on streams already open.
+                val now = s.downloads.list(call.showNsfw(s))
                 if (now != last) {
                     emit("downloads", sseJson.encodeToString(now))
                     last = now

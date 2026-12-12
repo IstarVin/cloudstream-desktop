@@ -187,6 +187,22 @@ class LinkService(
         return set
     }
 
+    /**
+     * A finished set holding only the downloaded copy of (provider, data), for when the provider isn't loaded; null when
+     * there is none. Not registered under its key (a later [resolve] with the plugin back starts a normal set), but its
+     * link id stays resolvable until [expire] purges it.
+     */
+    fun resolveLocal(provider: String, data: String): LinkSet? {
+        expire()
+        val set = LinkSet(provider, data)
+        addLocal(set)
+        if (set.links.isEmpty()) return null
+        set.done = true
+        set.bump()
+        retired.add(set)
+        return set
+    }
+
     /** Adds the downloaded copy of the set's episode, once, when there is one. The remote links still load as the fallback. */
     private fun addLocal(set: LinkSet) {
         synchronized(set) {

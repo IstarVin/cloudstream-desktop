@@ -2,6 +2,8 @@ package desktop
 
 import desktop.config.Settings
 import desktop.db.Database
+import desktop.download.DownloadRow
+import desktop.download.DownloadStore
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
@@ -10,6 +12,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DatabaseTest {
@@ -47,6 +50,73 @@ class DatabaseTest {
         assertTrue("progress" in db.tables(), "missing tables are still created")
         // Reopening is a no-op.
         assertEquals(Database.LATEST_VERSION, Database(file).version())
+    }
+
+    @Test
+    fun downloadsRowsSurviveTheTargetColumnsMigration() {
+        val file = tempFile()
+        // A database at version 2: the downloads table as released, with a row in it.
+        DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { c ->
+            c.createStatement().use { st ->
+                st.execute(
+                    """CREATE TABLE downloads(
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        provider TEXT NOT NULL, url TEXT NOT NULL, episode_data TEXT NOT NULL,
+                        title TEXT NOT NULL, poster TEXT, type TEXT, nsfw INTEGER NOT NULL DEFAULT 0,
+                        season INTEGER, episode INTEGER, episode_name TEXT,
+                        mode TEXT NOT NULL, pinned_source TEXT, pinned_name TEXT, pinned_quality INTEGER,
+                        status TEXT NOT NULL, link_index INTEGER, link_source TEXT, link_quality INTEGER, link_signature TEXT,
+                        file_path TEXT, bytes_done INTEGER NOT NULL DEFAULT 0, bytes_total INTEGER NOT NULL DEFAULT 0,
+                        error TEXT, position INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+                        UNIQUE(provider, episode_data))"""
+                )
+                st.execute("INSERT INTO downloads(provider, url, episode_data, title, mode, status, position, created, updated) VALUES('P', 'u', 'd', 'Show', 'auto', 'paused', 0, 1, 1)")
+                st.execute("PRAGMA user_version = 2")
+            }
+        }
+        val db = Database(file)
+        assertEquals(Database.LATEST_VERSION, db.version())
+        val row = DownloadStore(db).all().single()
+        assertEquals("Show", row.title)
+        assertEquals(DownloadRow.PAUSED, row.status)
+        assertNull(row.folder)
+        assertNull(row.fileBase)
+        // The new columns are written and read back.
+        DownloadStore(db).save(row.copy(folder = "TV Series/Show", fileBase = "Season 1 Episode 1"))
+        assertEquals("Season 1 Episode 1", DownloadStore(Database(file)).get(row.id)!!.fileBase)
+    }
+
+    @Test
+    fun downloadsRowsSurviveTheDubColumnMigration() {
+        val file = tempFile()
+        // A database at version 3: the downloads table with the target columns, and a row in it.
+        DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { c ->
+            c.createStatement().use { st ->
+                st.execute(
+                    """CREATE TABLE downloads(
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        provider TEXT NOT NULL, url TEXT NOT NULL, episode_data TEXT NOT NULL,
+                        title TEXT NOT NULL, poster TEXT, type TEXT, nsfw INTEGER NOT NULL DEFAULT 0,
+                        season INTEGER, episode INTEGER, episode_name TEXT,
+                        mode TEXT NOT NULL, pinned_source TEXT, pinned_name TEXT, pinned_quality INTEGER,
+                        status TEXT NOT NULL, link_index INTEGER, link_source TEXT, link_quality INTEGER, link_signature TEXT,
+                        file_path TEXT, bytes_done INTEGER NOT NULL DEFAULT 0, bytes_total INTEGER NOT NULL DEFAULT 0,
+                        error TEXT, position INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+                        folder TEXT, file_base TEXT,
+                        UNIQUE(provider, episode_data))"""
+                )
+                st.execute("INSERT INTO downloads(provider, url, episode_data, title, mode, status, position, created, updated, folder, file_base) VALUES('P', 'u', 'd', 'Show', 'auto', 'done', 0, 1, 1, 'TV/Show', 'E1')")
+                st.execute("PRAGMA user_version = 3")
+            }
+        }
+        val db = Database(file)
+        assertEquals(Database.LATEST_VERSION, db.version())
+        val row = DownloadStore(db).all().single()
+        assertEquals("Show", row.title)
+        assertEquals("E1", row.fileBase)
+        assertNull(row.dub)
+        DownloadStore(db).save(row.copy(dub = "Dubbed"))
+        assertEquals("Dubbed", DownloadStore(Database(file)).get(row.id)!!.dub)
     }
 
     @Test

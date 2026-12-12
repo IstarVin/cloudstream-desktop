@@ -40,7 +40,7 @@ import java.util.concurrent.ConcurrentHashMap
  * kept per token so a repeat request never reaches the upstream.
  */
 class StreamProxy(scope: CoroutineScope? = null) {
-    private class Target(val headers: Map<String, String>, val client: OkHttpClient, val created: Long, val key: ByteArray? = null, decryptHls: Boolean = false, aes128: Boolean = false) {
+    private class Target(val headers: Map<String, String>, val client: OkHttpClient, created: Long, val key: ByteArray? = null, decryptHls: Boolean = false, aes128: Boolean = false) {
         val hls = if (decryptHls || aes128) HlsDecryptor(aes128) { url ->
             if (url.startsWith("data:", true)) dataUri(url) ?: throw IOException("Malformed HLS key")
             else client.newCall(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use {
@@ -48,6 +48,8 @@ class StreamProxy(scope: CoroutineScope? = null) {
                 it.body.bytes()
             }
         } else null
+        /** Last registration or successful lookup: expiry slides, so a download or playback running past [TTL_MS] keeps its token. */
+        @Volatile var lastUsed = created
         /** The decryptor of each media file fetched here with a [key]; empty for a file that isn't an MP4. */
         val cenc = ConcurrentHashMap<String, java.util.Optional<CencFile>>()
         val playlists = ConcurrentHashMap<String, String>()
@@ -93,7 +95,7 @@ class StreamProxy(scope: CoroutineScope? = null) {
     suspend fun registerDecrypted(url: String, headers: Map<String, String>, interceptor: Interceptor?, key: ByteArray): String? {
         val path = register(url, headers, interceptor, key)
         val token = path.removePrefix("/proxy/").substringBefore('/')
-        val target = targets.getValue(token)
+        val target = used(token) ?: throw NoSuchElementException(token)
         val rewritten = runCatching {
             withContext(Dispatchers.IO) {
                 val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
@@ -148,7 +150,7 @@ class StreamProxy(scope: CoroutineScope? = null) {
     private fun path(token: String, url: String, compact: Boolean = false): String {
         val name = runCatching { URI(url).path }.getOrNull().orEmpty().substringAfterLast('/').takeIf { it.contains('.') }?.let { "/" + it.take(60) } ?: ""
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(url.toByteArray())
-        val target = targets[token]
+        val target = used(token)
         if ((!compact && encoded.length <= MAX_ENCODED) || target == null) return "/proxy/$token/$encoded$name"
         val alias = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
             .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it).take(22) }
@@ -163,7 +165,7 @@ class StreamProxy(scope: CoroutineScope? = null) {
         // The upstream is untrusted: whatever it sends must never run as a page on this origin.
         call.response.header("X-Content-Type-Options", "nosniff")
         call.response.header("Content-Security-Policy", "sandbox")
-        val target = targets[token] ?: return call.respondText("Unknown proxy token", status = HttpStatusCode.NotFound)
+        val target = used(token) ?: return call.respondText("Unknown proxy token", status = HttpStatusCode.NotFound)
         val source = url(target, encoded) ?: return call.respondText("Unknown proxy alias", status = HttpStatusCode.NotFound)
         var templateIndex = 0
         var invalidTemplate = false
@@ -278,7 +280,7 @@ class StreamProxy(scope: CoroutineScope? = null) {
      */
     fun embeddedSubtitles(path: String): MkvSubtitles? {
         val (token, encoded) = path.substringAfter("/proxy/").split('/').takeIf { it.size >= 2 } ?: return NOT_MATROSKA
-        val target = targets[token] ?: return NOT_MATROSKA
+        val target = used(token) ?: return NOT_MATROSKA
         val url = runCatching { url(target, encoded) }.getOrNull() ?: return NOT_MATROSKA
         return target.matroska[url] ?: if (url in target.notMatroska) NOT_MATROSKA else null
     }
@@ -366,7 +368,7 @@ class StreamProxy(scope: CoroutineScope? = null) {
      */
     suspend fun periodPaths(path: String): List<String>? = withContext(Dispatchers.IO) {
         val (token, encoded) = path.removePrefix("/proxy/").split('/').takeIf { it.size >= 2 } ?: return@withContext null
-        val target = targets[token] ?: return@withContext null
+        val target = used(token) ?: return@withContext null
         val url = url(target, encoded) ?: return@withContext null
         val request = Request.Builder().url(url).apply { target.headers.forEach { (k, v) -> header(k, v) } }.build()
         val mpd = target.client.newCall(request).execute().use { res ->
@@ -385,7 +387,7 @@ class StreamProxy(scope: CoroutineScope? = null) {
     /** FFmpeg seeks SegmentLists by duration alone, ignoring their timeline and presentation offset. A template
      * makes it use the actual timeline, including the nonzero media timestamps of later NBA replay periods. */
     private fun periodSegments(mpd: String, token: String, period: Int): String {
-        val target = targets.getValue(token)
+        val target = used(token) ?: throw NoSuchElementException(token)
         var list = 0
         return SEGMENT_LIST.replace(mpd) { match ->
             val index = list++
@@ -420,7 +422,7 @@ class StreamProxy(scope: CoroutineScope? = null) {
      */
     suspend fun sampleAesKey(path: String): String? = withContext(Dispatchers.IO) {
         val (token, encoded) = path.removePrefix("/proxy/").split('/').takeIf { it.size >= 2 } ?: return@withContext null
-        val target = targets[token] ?: return@withContext null
+        val target = used(token) ?: return@withContext null
 
         fun get(url: String) = Request.Builder().url(url).apply { target.headers.forEach { (k, v) -> header(k, v) } }.build()
             .let { target.client.newCall(it).execute() }
@@ -448,12 +450,16 @@ class StreamProxy(scope: CoroutineScope? = null) {
         key?.takeIf { it.size == 16 }?.joinToString("") { "%02x".format(it) }
     }
 
+    /** The target for [token], marked as used now. */
+    private fun used(token: String): Target? = targets[token]?.also { it.lastUsed = System.currentTimeMillis() }
+
     private fun expire() {
-        val cutoff = System.currentTimeMillis() - 12 * 3600_000L
-        targets.entries.removeIf { it.value.created < cutoff }
+        val cutoff = System.currentTimeMillis() - TTL_MS
+        targets.entries.removeIf { it.value.lastUsed < cutoff }
     }
 
     companion object {
+        private const val TTL_MS = 12 * 3600_000L
         private const val SWEEP_INTERVAL_MS = 10 * 60_000L
         private val ACTIVE_TYPES = setOf(
             "text/html", "application/xhtml+xml", "image/svg+xml",

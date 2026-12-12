@@ -29,6 +29,11 @@ data class DownloadRow(
     val bytesDone: Long = 0,
     val bytesTotal: Long = 0,
     val error: String? = null,
+    /** The folder (relative to the downloads root) and file name (no extension) fixed when the download first started. */
+    val folder: String? = null,
+    val fileBase: String? = null,
+    /** "Dubbed"/"Subbed" for anime, as the episode's list showed it; kept so the offline list can still filter by it. */
+    val dub: String? = null,
     val position: Int = 0,
     val created: Long = 0,
     val updated: Long = 0,
@@ -75,6 +80,9 @@ class DownloadStore(private val db: Database) {
         bytesDone = rs.getLong("bytes_done"),
         bytesTotal = rs.getLong("bytes_total"),
         error = rs.getString("error"),
+        folder = rs.getString("folder"),
+        fileBase = rs.getString("file_base"),
+        dub = rs.getString("dub"),
         position = rs.getInt("position"),
         created = rs.getLong("created"),
         updated = rs.getLong("updated"),
@@ -87,16 +95,19 @@ class DownloadStore(private val db: Database) {
     fun find(provider: String, data: String): DownloadRow? =
         db.query("SELECT * FROM downloads WHERE provider = ? AND episode_data = ?", provider, data, row = ::row).firstOrNull()
 
+    fun forTitle(provider: String, url: String): List<DownloadRow> =
+        db.query("SELECT * FROM downloads WHERE provider = ? AND url = ?", provider, url, row = ::row)
+
     /** Adds [r] at the end of the queue and returns it with its id. */
     fun insert(r: DownloadRow): DownloadRow = db.transaction {
         val position = db.query("SELECT COALESCE(MAX(position), -1) + 1 FROM downloads") { it.getInt(1) }.single()
         val t = now()
         db.update(
             """INSERT INTO downloads(provider, url, episode_data, title, poster, type, nsfw, season, episode, episode_name, mode,
-                pinned_source, pinned_name, pinned_quality, status, position, created, updated)
-               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                pinned_source, pinned_name, pinned_quality, status, dub, position, created, updated)
+               VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             r.provider, r.url, r.data, r.title, r.poster, r.type, if (r.nsfw) 1 else 0, r.season, r.episode, r.episodeName, r.mode,
-            r.pinnedSource, r.pinnedName, r.pinnedQuality, r.status, position, t, t,
+            r.pinnedSource, r.pinnedName, r.pinnedQuality, r.status, r.dub, position, t, t,
         )
         find(r.provider, r.data)!!
     }
@@ -107,12 +118,12 @@ class DownloadStore(private val db: Database) {
         db.update(
             """UPDATE downloads SET url = ?, title = ?, poster = ?, type = ?, nsfw = ?, season = ?, episode = ?, episode_name = ?,
                 mode = ?, pinned_source = ?, pinned_name = ?, pinned_quality = ?, status = ?, link_index = ?, link_source = ?,
-                link_quality = ?, link_signature = ?, file_path = ?, bytes_done = ?, bytes_total = ?, error = ?, position = ?, updated = ?
+                link_quality = ?, link_signature = ?, file_path = ?, bytes_done = ?, bytes_total = ?, error = ?, folder = ?, file_base = ?, dub = ?, position = ?, updated = ?
                WHERE id = ?""",
             saved.url, saved.title, saved.poster, saved.type, if (saved.nsfw) 1 else 0, saved.season, saved.episode, saved.episodeName,
             saved.mode, saved.pinnedSource, saved.pinnedName, saved.pinnedQuality, saved.status, saved.linkIndex, saved.linkSource,
-            saved.linkQuality, saved.linkSignature, saved.filePath, saved.bytesDone, saved.bytesTotal, saved.error, saved.position,
-            saved.updated, saved.id,
+            saved.linkQuality, saved.linkSignature, saved.filePath, saved.bytesDone, saved.bytesTotal, saved.error, saved.folder, saved.fileBase, saved.dub,
+            saved.position, saved.updated, saved.id,
         )
         return saved
     }

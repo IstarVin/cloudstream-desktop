@@ -3,6 +3,7 @@ package desktop.api
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainPageRequest
 import desktop.db.Store
+import desktop.download.DownloadRow
 import desktop.plugins.PluginHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +23,26 @@ class NotFound(message: String) : Exception(message)
 class PluginFailure(message: String, cause: Throwable) : Exception(message, cause)
 
 /** Home pages, search and details, with NSFW filtering applied here so filtered data never reaches the browser. */
-class Catalog(private val host: PluginHost, private val store: Store) {
+class Catalog internal constructor(
+    private val providers: () -> List<PluginHost.Provider>,
+    private val lookup: (String) -> PluginHost.Provider?,
+    private val noteFailure: (PluginHost.Provider, Throwable) -> Unit,
+    /** When a provider's plugin was installed, for [ProviderDto.installedAt]. */
+    private val installedSince: (pluginId: String) -> Long?,
+    private val store: Store,
+) {
+    constructor(host: PluginHost, store: Store) : this(
+        host::providers, host::provider, host::noteFailure,
+        { id -> (host.source as? desktop.plugins.RepoSource)?.installed(id)?.since }, store,
+    )
+
+    /**
+     * Where finished downloads come from (set once the download manager exists, which needs this catalog): the title's
+     * finished rows by (provider, title url), and the one for an episode's (provider, data).
+     */
+    @Volatile var downloadsForTitle: (provider: String, url: String) -> List<DownloadRow> = { _, _ -> emptyList() }
+    @Volatile var downloadFor: (provider: String, data: String) -> DownloadRow? = { _, _ -> null }
+
     private class Cached(val response: LoadResponse, val at: Long)
 
     private val loadCache = ConcurrentHashMap<Pair<String, String>, Cached>()
@@ -34,10 +54,10 @@ class Catalog(private val host: PluginHost, private val store: Store) {
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** [nsfw] is the calling client's own "show NSFW" choice; the server keeps no global one. */
-    fun visibleProviders(nsfw: Boolean): List<PluginHost.Provider> = host.providers().filter { nsfw || !it.nsfw }
+    fun visibleProviders(nsfw: Boolean): List<PluginHost.Provider> = providers().filter { nsfw || !it.nsfw }
 
     fun provider(name: String, nsfw: Boolean): PluginHost.Provider {
-        val p = host.provider(name) ?: throw NotFound("No provider $name")
+        val p = lookup(name) ?: throw NotFound("No provider $name")
         if (p.nsfw && !nsfw) throw NotFound("No provider $name")
         return p
     }
@@ -52,7 +72,7 @@ class Catalog(private val host: PluginHost, private val store: Store) {
             nsfw = p.nsfw,
             hasMainPage = p.api.hasMainPage,
             iconUrl = p.plugin.info.iconUrl,
-            installedAt = (host.source as? desktop.plugins.RepoSource)?.installed(p.plugin.id)?.since,
+            installedAt = installedSince(p.plugin.id),
         )
     }.sortedBy { it.name.lowercase() }
 
@@ -95,7 +115,7 @@ class Catalog(private val host: PluginHost, private val store: Store) {
                     onSuccess = { list -> emit(p.id, list.filter { nsfw || !Mapper.isNsfw(it) }.map { Mapper.searchItem(p.id, it) }, null) },
                     onFailure = { e ->
                         if (e is VirtualMachineError) throw e
-                        host.noteFailure(p, e)
+                        noteFailure(p, e)
                         emit(p.id, null, describe(e))
                     },
                 )
@@ -144,18 +164,76 @@ class Catalog(private val host: PluginHost, private val store: Store) {
         } catch (e: VirtualMachineError) {
             throw e
         } catch (e: Throwable) {
-            host.noteFailure(p, e)
+            noteFailure(p, e)
             throw PluginFailure(describe(e), e)
         }
 
+    /** Finished downloads of the title that the caller may see; a row's own NSFW flag stands in for the provider's, which can't be checked when the plugin is gone. */
+    private fun offlineRows(provider: String, url: String, nsfw: Boolean): List<DownloadRow> =
+        downloadsForTitle(provider, url).filter { nsfw || !it.nsfw }
+
+    /** The finished download of (provider, [data]) when the caller may see it. */
+    fun offlineRow(provider: String, data: String, nsfw: Boolean): DownloadRow? =
+        downloadFor(provider, data)?.takeIf { nsfw || !it.nsfw }
+
+    /**
+     * A minimal title built from its finished downloads, for when the provider's plugin or site isn't available: only
+     * the downloaded episodes (so next-up works among them), and a plot saying so. Null when nothing was downloaded
+     * (or all of it is hidden from the caller). Never cached.
+     */
+    fun offlineDetails(provider: String, url: String, nsfw: Boolean): Details? {
+        val rows = offlineRows(provider, url, nsfw).ifEmpty { return null }
+        val first = rows.first()
+        val movie = rows.size == 1 && first.season == null && first.episode == null && first.episodeName == null
+        val episodes = if (movie) emptyList() else rows.map { Episode(it.data, it.episodeName, it.season, it.episode, null, null, null, null, dub = it.dub) }
+        val type = first.type
+        return Details(
+            provider = provider, url = url, name = first.title, type = type ?: if (movie) "Movie" else "TvSeries",
+            kind = when {
+                movie -> "movie"
+                type == "Anime" || type == "OVA" || type == "AnimeMovie" -> "anime"
+                else -> "series"
+            },
+            poster = rows.firstNotNullOfOrNull { it.poster }, background = null, logo = null,
+            plot = "Showing downloaded episodes only: couldn't reach ${provider.substringBefore('@')}.",
+            year = null, tags = emptyList(), score = null, duration = null, contentRating = null, showStatus = null,
+            actors = emptyList(), trailers = emptyList(), recommendations = emptyList(),
+            seasons = episodes.mapNotNull { it.season }.distinct().sorted().map { Season(it, null, it) },
+            episodes = episodes, movieData = first.data.takeIf { movie }, nsfw = rows.any { it.nsfw },
+        )
+    }
+
+    /**
+     * Whether the caller may play [url] of [name]: the provider's own visibility when it's loaded, otherwise whether a
+     * downloaded copy of the title is visible. Returns whether the title is NSFW; throws [NotFound] when neither applies.
+     */
+    fun checkPlayable(name: String, url: String, nsfw: Boolean): Boolean {
+        if (lookup(name) != null) return provider(name, nsfw).nsfw
+        val rows = offlineRows(name, url, nsfw).ifEmpty { throw NotFound("No provider $name") }
+        return rows.any { it.nsfw }
+    }
+
+    /** Whether [name] is loaded (visibility aside). */
+    fun isLoaded(name: String) = lookup(name) != null
+
+    /**
+     * Details through [loadRaw]; when the provider isn't loaded or its `load()` fails, a minimal title from the finished
+     * downloads ([offlineDetails]) if there are any, else the original error. The fallback isn't cached.
+     */
     suspend fun details(name: String, url: String, nsfw: Boolean): Details {
-        val (p, r) = loadRaw(name, url, nsfw)
-        val d = Mapper.details(p.id, r, p.nsfw, nsfw)
-        val progress = store.progressFor(p.id)
+        val d = try {
+            val (p, r) = loadRaw(name, url, nsfw)
+            Mapper.details(p.id, r, p.nsfw, nsfw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            offlineDetails(name, url, nsfw) ?: throw e
+        }
+        val progress = store.progressFor(d.provider)
         return d.copy(
             episodes = d.episodes.map { e -> progress[e.data]?.let { e.copy(progress = it) } ?: e },
             movieProgress = d.movieData?.let { progress[it] },
-            bookmarked = store.bookmarkList(p.id, url),
+            bookmarked = store.bookmarkList(d.provider, url),
         )
     }
 }

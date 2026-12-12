@@ -132,6 +132,8 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
         },
     )
     // An episode that has been downloaded plays from disk: its file is offered as the first link (see LinkService.addLocal).
+    catalog.downloadsForTitle = downloads::finishedForTitle
+    catalog.downloadFor = downloads::finished
     links.local = { provider, data ->
         downloads.finished(provider, data)?.let { row ->
             LocalMedia(

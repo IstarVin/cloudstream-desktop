@@ -8,6 +8,7 @@ import desktop.download.DownloadRow
 import desktop.download.DownloadStore
 import desktop.download.ToolProgress
 import desktop.download.YtDlpProgress
+import desktop.download.aria2Failure
 import desktop.player.SourceProfile
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -84,6 +85,27 @@ class DownloadPartsTest {
         assertEquals(setOf("Episode 1.mp4.part", "Episode 1.mp4.ytdl", "Episode 1.mp4.aria2", "Episode 1.mp4.part-Frag3"),
             DownloadNames.partialFiles(dir, "Episode 1").map { it.name }.toSet())
         assertEquals(6, DownloadNames.allFiles(dir, "Episode 1").size)
+    }
+
+    @Test
+    fun ytDlpRemuxTempFileCountsAsPartial() {
+        val dir = createTempDirectory().toFile()
+        listOf("Ep.mkv", "Ep.temp.mkv", "Ep.f137.mp4", "Ep.en.srt").forEach { File(dir, it).writeText("x") }
+        assertEquals(setOf("Ep.temp.mkv", "Ep.f137.mp4"), DownloadNames.partialFiles(dir, "Ep").map { it.name }.toSet())
+        assertEquals(4, DownloadNames.allFiles(dir, "Ep").size)
+    }
+
+    @Test
+    fun aria2FailuresNameTheCauseWithoutLeakingUrls() {
+        val leak = listOf("12/07 [ERROR] CUID#7 - Download aborted. URI=http://user:pw@proxy.example:8080/x?token=s3cret errorCode=1 https://cdn.example/v.mp4?sig=abc")
+        assertEquals("Not enough disk space", aria2Failure(9, leak))
+        assertEquals("The file wasn't found on the server", aria2Failure(3, leak))
+        assertEquals("Name lookup failed (DNS)", aria2Failure(19, leak))
+        assertEquals("The server sent a bad HTTP response", aria2Failure(22, leak))
+        assertTrue(aria2Failure(24, leak).contains("authorization failed"))
+        val other = aria2Failure(1, leak)
+        assertTrue("s3cret" !in other && "sig=abc" !in other && "pw@" !in other && "[url]" in other, other)
+        assertEquals("aria2c exited with 7", aria2Failure(7, listOf("nothing useful")))
     }
 
     @Test

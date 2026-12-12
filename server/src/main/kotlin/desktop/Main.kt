@@ -19,6 +19,8 @@ fun main(args: Array<String>) {
     SLF4JBridgeHandler.removeHandlersForRootLogger()
     SLF4JBridgeHandler.install()
     DesktopContext.dataDir = Paths.dataDir
+    // Server state, not downloads: lets the next start stop aria2c/yt-dlp that a killed server left running.
+    desktop.download.ToolLedger.file = File(Paths.dataDir, "download-tools.txt")
 
     val config = Config.load()
     val db = Database(File(Paths.dataDir, "cloudstream.db"))

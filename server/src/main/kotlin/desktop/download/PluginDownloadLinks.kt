@@ -37,6 +37,8 @@ class PluginDownloadLinks(
 ) : DownloadLinks {
     override suspend fun ready() = host.ready.await()
 
+    override val resolveWaitMs get() = LINK_WAIT_MS
+
     override suspend fun describe(provider: String, url: String, data: String, showNsfw: Boolean): DownloadRow {
         val details = catalog.details(provider, url, showNsfw)
         val base = DownloadRow(provider = details.provider, url = details.url, data = data, title = details.name, poster = details.poster,
@@ -44,7 +46,7 @@ class PluginDownloadLinks(
         if (details.movieData == data) return base
         val ep = details.episodes.firstOrNull { it.data == data }
             ?: throw IllegalArgumentException("That episode isn't in ${details.name} any more; reload the title")
-        return base.copy(season = ep.season, episode = ep.episode, episodeName = ep.name, poster = details.poster ?: ep.poster)
+        return base.copy(season = ep.season, episode = ep.episode, episodeName = ep.name, poster = details.poster ?: ep.poster, dub = ep.dub)
     }
 
     override fun pinned(linkId: String): Triple<String, String, Int> {

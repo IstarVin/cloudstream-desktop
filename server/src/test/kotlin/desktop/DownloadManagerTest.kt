@@ -31,6 +31,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -43,17 +44,23 @@ class DownloadManagerTest {
     fun stop() = scopes.forEach { it.cancel() }
 
     private inner class FakeLinks(var candidates: List<Candidate>) : DownloadLinks {
-        val ready = CompletableDeferred<Unit>().apply { complete(Unit) }
+        var ready = CompletableDeferred<Unit>().apply { complete(Unit) }
+        override var resolveWaitMs = 0L
+        @Volatile var resolveDelayMs = 0L
         var subtitles: List<SubtitleCandidate> = emptyList()
+        @Volatile var title = "Show"
+        @Volatile var dub: String? = null
+        @Volatile var episodeFor: (String) -> Int = { 2 }
         var resolves = 0
         @Volatile var hangResolve = false
         override suspend fun ready() = ready.await()
         override suspend fun describe(provider: String, url: String, data: String, showNsfw: Boolean) =
-            DownloadRow(provider = provider, url = url, data = data, title = "Show", type = "TvSeries", season = 1, episode = 2, episodeName = "Pilot")
+            DownloadRow(provider = provider, url = url, data = data, title = title, type = "TvSeries", season = 1, episode = episodeFor(data), episodeName = "Pilot", dub = dub)
         override fun pinned(linkId: String) = Triple(linkId, linkId, 1080)
         override suspend fun resolve(row: DownloadRow): Resolved {
             resolves++
             if (hangResolve) awaitCancellation()
+            if (resolveDelayMs > 0) kotlinx.coroutines.delay(resolveDelayMs)
             return Resolved(candidates, subtitles)
         }
     }
@@ -217,7 +224,7 @@ class DownloadManagerTest {
 
     @Test
     fun runsAtMostTheConcurrentLimit() {
-        val engine = ScriptedEngine(mapOf("A" to listOf("hang", "hang", "hang")))
+        val engine = ScriptedEngine(mapOf("A" to listOf("hang", "hang", "hang", "hang")))
         val (m, _) = manager(FakeLinks(listOf(link("A"))), engine, concurrent = 1)
         val first = m.enqueueBlocking("ep1")
         val second = m.enqueueBlocking("ep2")
@@ -307,6 +314,9 @@ class DownloadManagerTest {
         val ids = listOf("ep1", "ep2").map { m.enqueueBlocking(it).id }
         m.await(ids[0]) { it.status == DownloadRow.DOWNLOADING }
         val dir = File(root, "TVSeries/Show")
+        // The row turns DOWNLOADING just before the engine writes its partial file.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (dir.listFiles().orEmpty().none { it.name.endsWith(".part") } && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertTrue(dir.listFiles()!!.any { it.name.endsWith(".part") })
         assertEquals(2, runBlocking { m.bulk(DownloadManager.CANCEL, ids) })
         ids.forEach { id -> m.await(id) { it.status == DownloadRow.STOPPED } }
@@ -461,5 +471,233 @@ class DownloadManagerTest {
         val (m, _) = manager(links, ScriptedEngine(emptyMap()), subtitles = true, subtitleTimeoutMs = 200)
         val d = m.enqueueBlocking()
         m.await(d.id) { it.status == DownloadRow.DONE }
+    }
+
+    @Test
+    fun partialLinksReturnedJustBeforeTheProvidersWaitEndsStillDownload() {
+        // resolve() itself waits up to resolveWaitMs and returns what it has; the manager's own timer must outlast that.
+        val links = FakeLinks(listOf(link("A"))).apply { resolveWaitMs = 600; resolveDelayMs = 400 }
+        val (m, _) = manager(links, ScriptedEngine(emptyMap()), resolveTimeoutMs = 200)
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.DONE }
+    }
+
+    @Test
+    fun retryTriesLinksBeforeTheOneItStoppedOnAfterTheRest() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("fail", "ok"), "B" to listOf("fail"), "C" to listOf("fail", "fail")))
+        val (m, _) = manager(FakeLinks(listOf(link("A"), link("B"), link("C"))), engine)
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.FAILED }
+        assertEquals(listOf("A", "B", "C"), engine.attempts)
+        runBlocking { m.resume(d.id) }
+        m.await(d.id) { it.status == DownloadRow.DONE }
+        // The row stopped on C, so the retry starts there and then wraps to A (B is skipped once A works).
+        assertEquals(listOf("A", "B", "C", "C", "A"), engine.attempts)
+    }
+
+    @Test
+    fun rowsThatWereRunningShowAsQueuedBeforeThePluginsLoad() {
+        val store = DownloadStore(Database(dbFile))
+        val row = store.insert(DownloadRow(provider = "Prov", url = "u", data = "ep2", title = "Show", type = "TvSeries"))
+        store.save(row.copy(status = DownloadRow.DOWNLOADING))
+        val links = FakeLinks(listOf(link("A"))).apply { ready = CompletableDeferred() }
+        val (m, _) = manager(links, ScriptedEngine(emptyMap()))
+        assertEquals(DownloadRow.PENDING, m.await(row.id) { it.status == DownloadRow.PENDING }.status)
+        links.ready.complete(Unit)
+        m.await(row.id) { it.status == DownloadRow.DONE }
+    }
+
+    @Test
+    fun aFailedPluginLoadStillStartsTheQueue() {
+        val links = FakeLinks(listOf(link("A"))).apply { ready = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("boom")) } }
+        val (m, _) = manager(links, ScriptedEngine(emptyMap()))
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.DONE }
+    }
+
+    @Test
+    fun deletingAPausedRowWithoutFilesStillRemovesItsPartials() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("hang")))
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), engine)
+        val d = m.enqueueBlocking()
+        runBlocking { withTimeout(5_000) { engine.gates.getOrPut("A") { CompletableDeferred() }.await() } }
+        runBlocking { m.pause(d.id) }
+        m.await(d.id) { it.status == DownloadRow.PAUSED }
+        val part = File(root, "TVSeries/Show/Season 1 Episode 2 - Pilot.mp4.part")
+        assertTrue(part.exists())
+        runBlocking { m.delete(d.id, files = false) }
+        assertFalse(part.exists())
+        assertTrue(store.all().isEmpty())
+    }
+
+    @Test
+    fun deletingAFinishedRowWithoutFilesKeepsTheVideo() {
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), ScriptedEngine(emptyMap()))
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.DONE }
+        val file = File(store.get(d.id)!!.filePath!!)
+        runBlocking { m.delete(d.id, files = false) }
+        assertTrue(file.exists())
+    }
+
+    @Test
+    fun nsfwRowsAreFilteredFromThePublishedSnapshot() {
+        val store = DownloadStore(Database(dbFile))
+        val a = store.insert(DownloadRow(provider = "Prov", url = "u", data = "a", title = "A", type = "Movie", nsfw = true, status = DownloadRow.PAUSED))
+        val b = store.insert(DownloadRow(provider = "Prov", url = "u", data = "b", title = "B", type = "Movie", status = DownloadRow.PAUSED))
+        val (m, _) = manager(FakeLinks(emptyList()), ScriptedEngine(emptyMap()))
+        m.await(a.id) { true }
+        assertEquals(setOf(a.id, b.id), m.list(true).map { it.id }.toSet())
+        assertEquals(setOf(b.id), m.list(false).map { it.id }.toSet())
+    }
+
+    @Test
+    fun aPauseOrStopWhileSubtitlesFinishLeavesTheCompleteVideoDone() {
+        for (action in listOf("pause", "cancel")) {
+            val links = FakeLinks(listOf(link("A"))).apply { subtitles = listOf(SubtitleCandidate("English") { awaitCancellation() }) }
+            val (m, store) = manager(links, ScriptedEngine(emptyMap()), subtitles = true)
+            val d = m.enqueueBlocking(data = action)
+            val video = File(root, "TVSeries/Show/Season 1 Episode 2 - Pilot.mp4")
+            runBlocking { withTimeout(5_000) { while (!video.exists()) kotlinx.coroutines.delay(10) } }
+            Thread.sleep(200)
+            assertEquals(DownloadRow.DOWNLOADING, store.get(d.id)!!.status)
+            runBlocking { if (action == "pause") m.pause(d.id) else m.cancel(d.id) }
+            m.await(d.id) { it.status == DownloadRow.DONE }
+            assertTrue(video.exists(), action)
+            runBlocking { m.delete(d.id, files = true) }
+        }
+    }
+
+    @Test
+    fun aRowKeepsItsFileNameWhenAnEarlierRowOfTheSameNameIsDeleted() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("ok", "hang", "ok")))
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), engine)
+        val a = m.enqueueBlocking("epA")
+        m.await(a.id) { it.status == DownloadRow.DONE }
+        val b = m.enqueueBlocking("epB")
+        runBlocking { withTimeout(5_000) { engine.gates.getOrPut("A") { CompletableDeferred() }.await() } }
+        assertEquals("Season 1 Episode 2 - Pilot [${b.id}]", store.get(b.id)!!.fileBase)
+        runBlocking { m.pause(b.id) }
+        m.await(b.id) { it.status == DownloadRow.PAUSED }
+        val partial = File(root, "${store.get(b.id)!!.folder}/Season 1 Episode 2 - Pilot [${b.id}].mp4.part")
+        assertTrue(partial.isFile)
+        runBlocking { m.delete(a.id, files = true) }
+        assertTrue(partial.isFile, "deleting the other row leaves this one's partial alone")
+        runBlocking { m.resume(b.id) }
+        m.await(b.id) { it.status == DownloadRow.DONE }
+        assertEquals("Season 1 Episode 2 - Pilot [${b.id}].mp4", File(store.get(b.id)!!.filePath!!).name)
+    }
+
+    @Test
+    fun aRenamedTitleKeepsTheFolderTheDownloadStartedIn() {
+        val links = FakeLinks(listOf(link("A")))
+        val engine = ScriptedEngine(mapOf("A" to listOf("hang", "ok")))
+        val (m, store) = manager(links, engine)
+        val d = m.enqueueBlocking()
+        runBlocking { withTimeout(5_000) { engine.gates.getOrPut("A") { CompletableDeferred() }.await() } }
+        val folder = store.get(d.id)!!.folder!!
+        assertTrue(folder.endsWith("/Show"), folder)
+        runBlocking { m.pause(d.id) }
+        m.await(d.id) { it.status == DownloadRow.PAUSED }
+        links.title = "Renamed"
+        m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.DONE }
+        val row = store.get(d.id)!!
+        assertEquals("Renamed", row.title)
+        assertEquals(folder, row.folder)
+        assertEquals(File(root, folder).canonicalFile, File(row.filePath!!).parentFile.canonicalFile)
+    }
+
+    @Test
+    fun cancellingARowDeletesFromItsStoredFolderEvenAfterARename() {
+        val links = FakeLinks(listOf(link("A")))
+        val engine = ScriptedEngine(mapOf("A" to listOf("hang")))
+        val (m, store) = manager(links, engine)
+        val d = m.enqueueBlocking()
+        runBlocking { withTimeout(5_000) { engine.gates.getOrPut("A") { CompletableDeferred() }.await() } }
+        val partial = File(root, "${store.get(d.id)!!.folder}/${store.get(d.id)!!.fileBase}.mp4.part")
+        assertTrue(partial.isFile)
+        runBlocking { m.pause(d.id) }
+        m.await(d.id) { it.status == DownloadRow.PAUSED }
+        store.modify(d.id) { it.copy(title = "Renamed") }
+        runBlocking { m.delete(d.id, files = true) }
+        assertFalse(partial.exists())
+    }
+
+    @Test
+    fun stoppingClearsThePinnedNameSoARetryComputesAFreshOne() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("hang", "hang", "hang", "hang")))
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), engine)
+        val ids = listOf("ep1", "ep2", "ep3").map { m.enqueueBlocking(it).id }
+        // Running row, stopped one by one.
+        m.await(ids[0]) { it.status == DownloadRow.DOWNLOADING }
+        assertNotNull(store.get(ids[0])!!.fileBase)
+        runBlocking { m.cancel(ids[0]) }
+        m.await(ids[0]) { it.status == DownloadRow.STOPPED }
+        store.get(ids[0])!!.let { assertNull(it.folder); assertNull(it.fileBase) }
+        // A paused row keeps its name until it is stopped, whether singly or in bulk.
+        for (id in ids.drop(1)) {
+            m.await(id) { it.status == DownloadRow.DOWNLOADING }
+            runBlocking { m.pause(id) }
+            m.await(id) { it.status == DownloadRow.PAUSED }
+            assertNotNull(store.get(id)!!.fileBase)
+        }
+        runBlocking { m.cancel(ids[1]) }
+        assertEquals(1, runBlocking { m.bulk(DownloadManager.CANCEL, listOf(ids[2])) })
+        ids.drop(1).forEach { id ->
+            m.await(id) { it.status == DownloadRow.STOPPED }
+            store.get(id)!!.let { assertNull(it.folder); assertNull(it.fileBase) }
+        }
+        // Retrying picks the name afresh.
+        runBlocking { m.bulk(DownloadManager.RETRY, listOf(ids[0])) }
+        m.await(ids[0]) { it.status == DownloadRow.DOWNLOADING }
+        assertNotNull(store.get(ids[0])!!.fileBase)
+    }
+
+    @Test
+    fun reEnqueuingARowUpdatesItsDub() {
+        val links = FakeLinks(listOf(link("B"))).apply { dub = "Subbed" }
+        val (m, store) = manager(links, ScriptedEngine(mapOf("B" to listOf("fail"))))
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.FAILED }
+        assertEquals("Subbed", store.get(d.id)!!.dub)
+        links.dub = "Dubbed"
+        m.enqueueBlocking()
+        assertEquals("Dubbed", store.get(d.id)!!.dub)
+    }
+
+    @Test
+    fun enqueuingWhileTheRowIsBeingDeletedGivesAFreshRow() {
+        val engine = ScriptedEngine(mapOf("A" to listOf("fail-on-release", "hang")))
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), engine)
+        val first = m.enqueueBlocking()
+        runBlocking { withTimeout(5_000) { engine.gates.getOrPut("A") { CompletableDeferred() }.await() } }
+        val deleting = Thread { runBlocking { m.delete(first.id, files = true) } }.apply { start() }
+        Thread.sleep(300) // delete() has marked the row and now waits for the job, which ignores cancellation until released
+        var again: DownloadDto? = null
+        val enqueuing = Thread { again = m.enqueueBlocking() }.apply { start() }
+        Thread.sleep(300)
+        assertTrue(enqueuing.isAlive, "enqueue waits for the dying job instead of returning its row")
+        engine.release.complete(Unit)
+        deleting.join(10_000)
+        enqueuing.join(10_000)
+        val fresh = again!!
+        assertNotEquals(first.id, fresh.id)
+        assertNull(store.get(first.id))
+        assertEquals(listOf(fresh.id), store.all().map { it.id })
+    }
+
+    @Test
+    fun finishedForTitleListsOnlyThatTitlesExistingFilesInEpisodeOrder() {
+        val links = FakeLinks(listOf(link("A")))
+        links.episodeFor = { it.removePrefix("ep").toInt() }
+        val (m, store) = manager(links, ScriptedEngine(emptyMap()))
+        val ids = listOf("ep3", "ep1", "ep2").map { d -> m.enqueueBlocking(d).also { m.await(it.id) { r -> r.status == DownloadRow.DONE } }.id }
+        val other = runBlocking { m.enqueue("Prov", "https://site.example/other", "ep9", null, showNsfw = false) }
+        m.await(other.id) { it.status == DownloadRow.DONE }
+        File(store.get(ids[2])!!.filePath!!).delete() // ep2's file is gone
+        val found = m.finishedForTitle("Prov", "https://site.example/show")
+        assertEquals(listOf(1, 3), found.map { it.episode })
+        assertEquals(emptyList(), m.finishedForTitle("Other", "https://site.example/show"))
     }
 }

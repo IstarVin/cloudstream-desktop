@@ -116,6 +116,14 @@ class Database(file: File) {
                         error TEXT, position INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
                         UNIQUE(provider, episode_data))""",
             ),
+            // Where a download's files go, fixed when it first starts: renaming the title or deleting an earlier row with the
+            // same name must not move or rename the partial files a resume depends on. Null until then (and for older rows).
+            listOf(
+                "ALTER TABLE downloads ADD COLUMN folder TEXT",
+                "ALTER TABLE downloads ADD COLUMN file_base TEXT",
+            ),
+            // The episode's dub/sub label, so a title shown from downloads alone (plugin gone) can still be filtered by it.
+            listOf("ALTER TABLE downloads ADD COLUMN dub TEXT"),
         )
 
         /** The schema version of a fully migrated database. */

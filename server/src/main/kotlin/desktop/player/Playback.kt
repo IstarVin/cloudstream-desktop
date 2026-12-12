@@ -17,6 +17,7 @@ import desktop.links.ResolvedLink
 import desktop.links.ResolvedSubtitle
 import desktop.links.StreamProxy
 import desktop.plugins.PluginHost
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +51,8 @@ class Item(
     val episodes: List<Episode>,
     val index: Int,
     val data: String,
+    /** Built from finished downloads because the provider couldn't be reached: only the downloaded copy plays, no plugin calls. */
+    val localOnly: Boolean = false,
 ) {
     val provider get() = details.provider
     val url get() = details.url
@@ -60,7 +63,7 @@ class Item(
     val label: String?
         get() = episode?.let { Labels.episode(it, index) }
 
-    fun at(i: Int) = Item(details, episodes, i, episodes[i].data)
+    fun at(i: Int) = Item(details, episodes, i, episodes[i].data, localOnly)
 }
 
 private class Session(val item: Item, val set: LinkSet, val generation: Int, var startAt: Double?) {
@@ -126,24 +129,35 @@ class Playback(
 
     suspend fun play(req: PlayRequest) {
         mpv.checkAvailable()
-        val (p, r) = catalog.loadRaw(req.provider, req.url, nsfw = true) // the route already checked visibility
-        val details = Mapper.details(p.id, r, p.nsfw, true)
+        // The route already checked visibility. When the plugin can't deliver, a downloaded episode still plays from disk.
+        var localOnly = false
+        val details = try {
+            val (p, r) = catalog.loadRaw(req.provider, req.url, nsfw = true)
+            Mapper.details(p.id, r, p.nsfw, true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            localOnly = true
+            catalog.offlineRow(req.provider, req.data, nsfw = true)?.let { catalog.offlineDetails(req.provider, req.url, nsfw = true) } ?: throw e
+        }
+        if (localOnly) log.info("Playing {} from its download: {} couldn't load it", req.data, req.provider)
         val item = if (details.movieData == req.data || details.episodes.isEmpty()) {
-            Item(details, emptyList(), -1, req.data)
+            Item(details, emptyList(), -1, req.data, localOnly)
         } else {
             val target = details.episodes.firstOrNull { it.data == req.data } ?: throw IllegalArgumentException("Episode not found")
             val list = details.episodes.filter { it.dub == target.dub }
-            Item(details, list, list.indexOf(target), req.data)
+            Item(details, list, list.indexOf(target), req.data, localOnly)
         }
         start(item, req.linkId, req.subtitleIds, req.startAt)
     }
 
     private suspend fun start(item: Item, linkId: String? = null, subtitleIds: List<String> = emptyList(), startAt: Double? = null) {
-        val provider = host.provider(item.provider) ?: throw IllegalStateException("Provider ${item.provider} isn't loaded")
+        val provider = if (item.localOnly) null else host.provider(item.provider) ?: throw IllegalStateException("Provider ${item.provider} isn't loaded")
+        val local = if (item.localOnly) links.resolveLocal(item.provider, item.data) ?: throw IllegalStateException("The downloaded file is gone") else null
         val s = mutex.withLock {
             saveProgress()
             session?.watchers?.cancel()
-            val set = links.resolve(provider, item.data)
+            val set = local ?: links.resolve(provider!!, item.data)
             val resume = startAt ?: store.resumePosition(item.provider, item.data)
             Session(item, set, ++generation, resume).also {
                 it.chosenSubs = subtitleIds
@@ -158,7 +172,7 @@ class Playback(
                 title = d.name, episodeLabel = item.label, provider = d.provider, url = d.url, data = item.data,
                 poster = d.poster, link = null, audioTracks = emptyList(), subTracks = emptyList(),
                 hasNext = item.hasNext, hasPrev = item.hasPrev, failedLinks = emptyList(),
-                next = if (item.hasNext) NextEpisode(item.at(item.index + 1).label, "waiting") else null,
+                next = if (item.hasNext) NextEpisode(item.at(item.index + 1).label, if (item.localOnly) "ready" else "waiting") else null,
             )
         }
         val ipc = try {
@@ -468,6 +482,7 @@ class Playback(
     }
 
     private fun prefetchNext(s: Session) {
+        if (s.item.localOnly) return
         val provider = host.provider(s.item.provider) ?: return
         val next = s.item.at(s.item.index + 1)
         val set = links.resolve(provider, next.data)

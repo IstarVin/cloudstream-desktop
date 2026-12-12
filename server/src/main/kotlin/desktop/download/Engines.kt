@@ -4,6 +4,9 @@ import desktop.config.DownloadConfig
 import desktop.api.DownloadToolsDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -66,24 +69,35 @@ suspend fun runTool(command: List<String>, cwd: File? = null, onLine: (String) -
     } catch (e: IOException) {
         throw ToolNotRunnable(command.first(), e)
     }
-    process.outputStream.close()
-    val tail = ArrayDeque<String>()
-    val reader = Thread({
-        runCatching {
-            process.inputStream.bufferedReader().forEachLine { line ->
-                synchronized(tail) { tail.addLast(line); if (tail.size > 60) tail.removeFirst() }
-                runCatching { onLine(line) }
-            }
-        }
-    }, "tool-output").apply { isDaemon = true; start() }
-    try {
-        process.onExit().await()
-    } catch (e: CancellationException) {
-        stopTree(process)
-        throw e
+    ToolLedger.add(process)
+    // Cheap (a /proc walk every few seconds): ffmpeg appears after the start, and must be findable if the server crashes.
+    val tracker = launch {
+        delay(1_000)
+        while (isActive) { ToolLedger.track(process); delay(5_000) }
     }
-    reader.join(5_000)
-    ToolRun(process.exitValue(), synchronized(tail) { tail.toList() })
+    try {
+        process.outputStream.close()
+        val tail = ArrayDeque<String>()
+        val reader = Thread({
+            runCatching {
+                process.inputStream.bufferedReader().forEachLine { line ->
+                    synchronized(tail) { tail.addLast(line); if (tail.size > 60) tail.removeFirst() }
+                    runCatching { onLine(line) }
+                }
+            }
+        }, "tool-output").apply { isDaemon = true; start() }
+        try {
+            process.onExit().await()
+        } catch (e: CancellationException) {
+            stopTree(process)
+            throw e
+        }
+        reader.join(5_000)
+        ToolRun(process.exitValue(), synchronized(tail) { tail.toList() })
+    } finally {
+        tracker.cancel()
+        ToolLedger.remove(process)
+    }
 }
 
 /** SIGTERM to [process] and its descendants, then SIGKILL to whatever hasn't exited after five seconds. */
@@ -184,6 +198,22 @@ internal fun aria2Command(path: String, req: EngineRequest, name: String, config
     }
 }
 
+private val URL_IN_TEXT = Regex("""\b[a-z][a-z0-9+.-]*://\S+""", RegexOption.IGNORE_CASE)
+
+/**
+ * What a failed aria2c run is called to the user. Its log lines can carry proxy URLs with credentials or signed upstream
+ * URLs, and the message ends up in the row's error, so common exit codes get a fixed text and any other has its URLs removed.
+ */
+internal fun aria2Failure(exit: Int, lines: List<String>): String = when (exit) {
+    3 -> "The file wasn't found on the server"
+    9 -> "Not enough disk space"
+    19 -> "Name lookup failed (DNS)"
+    22 -> "The server sent a bad HTTP response"
+    24 -> "The server refused the request (authorization failed)"
+    else -> lines.lastOrNull { "errorCode=" in it || "ERROR" in it }?.substringAfter("errorCode=")?.let { URL_IN_TEXT.replace(it, "[url]").trim().take(200) }
+        ?.takeIf { it.isNotEmpty() } ?: "aria2c exited with $exit"
+}
+
 /**
  * Plain files (Cloudstream's VIDEO links): aria2c, resumable through its `.aria2` control file. A result that isn't a
  * known video container and is under [minimumBytes] (or is an HTML page) is rejected as an error page; a real, small
@@ -214,7 +244,7 @@ class Aria2cEngine(private val path: String, private val minimumBytes: Long = 64
             }
             return Outcome.Success(withRealExtension(file))
         }
-        val message = run.lines.lastOrNull { "errorCode=" in it || "ERROR" in it }?.substringAfter("errorCode=")?.trim() ?: "aria2c exited with ${run.exit}"
+        val message = aria2Failure(run.exit, run.lines)
         return when (run.exit) {
             9, 15, 16, 17, 18 -> Outcome.BadConfig(message)
             3, 22, 24, 19 -> Outcome.Failed(message)

@@ -159,4 +159,19 @@ class LinkServiceTest {
         assertEquals(1, api.calls.get())
         assertNotNull(service.link(firstLink))
     }
+
+    @Test
+    fun `a local-only set offers just the download and finishes`() {
+        assertNull(service.resolveLocal("Gone", "ep1"), "nothing downloaded")
+        service.local = { p, d -> LocalMedia("http://127.0.0.1:1/api/downloads/7/file", 720, mapOf("h" to "v")).takeIf { p == "Gone" && d == "ep1" } }
+        val set = assertNotNull(service.resolveLocal("Gone", "ep1"))
+        assertTrue(set.done)
+        assertEquals(1, set.links.size)
+        val link = set.links.single()
+        assertEquals(SourceProfile.DOWNLOADED_SOURCE, link.link.source)
+        assertTrue(link.playable)
+        assertSame(link, service.link(link.id), "/api/stream?link= can find it")
+        assertNull(service.existing("Gone", "ep1"), "not registered, so a later resolve with the plugin back runs normally")
+        assertNull(service.resolveLocal("Gone", "ep2"))
+    }
 }
