@@ -28,26 +28,28 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.istarvin.cloudstream.app
-import com.istarvin.cloudstream.data.find
 import com.istarvin.cloudstream.data.fraction
 import com.istarvin.cloudstream.data.label
-import com.istarvin.cloudstream.data.statusText
+import com.istarvin.cloudstream.data.statusName
 import desktop.api.DownloadDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** How a download control reports back and opens the Downloads screen; null where downloading isn't offered. */
-class DownloadUi(val say: (String) -> Unit, val openDownloads: () -> Unit)
+/**
+ * How a download control reports back and opens the Downloads screen; null where downloading isn't offered. [sayWithView]
+ * is [say] with a "View" action that opens the Downloads screen, where a screen can offer one.
+ */
+class DownloadUi(val say: (String) -> Unit, val openDownloads: () -> Unit, val sayWithView: (String) -> Unit = say)
 
 /** What tapping the button does now, and the words a screen reader hears for it. */
 private fun DownloadDto?.describe(available: Boolean, reason: String): String = when {
     (this == null || status == "stopped") && !available -> reason
     this == null || status == "stopped" -> "Download"
-    status == "downloading" -> "${statusText()} (tap to pause)"
-    status == "paused" -> "${statusText()} (tap to resume)"
-    status == "failed" -> "${statusText()} (tap to retry)"
-    status == "done" -> "${statusText()} (opens Downloads)"
-    else -> statusText()
+    status == "downloading" -> "${statusName()} (tap to pause)"
+    status == "paused" -> "${statusName()} (tap to resume)"
+    status == "failed" -> "${statusName()} (tap to retry)"
+    status == "done" -> "${statusName()} (opens Downloads)"
+    else -> statusName()
 }
 
 /**
@@ -59,10 +61,11 @@ fun DownloadButton(provider: String, url: String, data: String, label: String, u
     val context = LocalContext.current
     val downloads = context.app.downloads
     val scope = rememberCoroutineScope()
-    val list by downloads.list.collectAsState()
     val tools by downloads.tools.collectAsState()
-    val d = list.find(provider, data)
+    // Only this episode's own row is watched, so the button recomposes when that row changes and not on every snapshot.
+    val watched by remember(provider, data) { downloads.watch(provider, data) }.collectAsState(downloads.current(provider, data))
     val available = tools?.available == true
+    val d = watched
     val idle = d == null || d.status == "stopped"
     val text = d.describe(available, downloads.unavailableReason())
     // A request in flight, so a double tap doesn't send it twice.
@@ -76,9 +79,9 @@ fun DownloadButton(provider: String, url: String, data: String, label: String, u
                 when {
                     idle -> {
                         val started = downloads.start(provider, url, data)
-                        ui.say(if (started.status == "done") "Already downloaded" else "Downloading ${started.label()} on the server")
+                        if (started.status == "done") ui.say("Already downloaded") else ui.sayWithView("Downloading ${started.label()} on the server")
                     }
-                    d!!.status == "downloading" -> downloads.action(d, "pause")
+                    d.status == "downloading" -> downloads.action(d, "pause")
                     d.status == "paused" -> downloads.action(d, "resume")
                     d.status == "failed" -> downloads.action(d, "retry")
                     else -> ui.openDownloads()
@@ -96,7 +99,7 @@ fun DownloadButton(provider: String, url: String, data: String, label: String, u
     val icon: @Composable () -> Unit = {
         when {
             idle -> Icon(Icons.Rounded.Download, null)
-            d!!.status == "done" -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.accent)
+            d.status == "done" -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.accent)
             d.status == "failed" -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.danger)
             d.status == "paused" -> Icon(Icons.Rounded.Pause, null)
             d.status == "downloading" && d.fraction() != null ->

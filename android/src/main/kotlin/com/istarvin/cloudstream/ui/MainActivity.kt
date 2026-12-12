@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +68,10 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -191,6 +198,22 @@ private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
 
 private data class Tab(val label: String, val icon: ImageVector, val route: Any)
 
+/** The Downloads tab's icon, with the number of downloads still going on a badge (none at 0). */
+@Composable
+private fun TabIcon(tab: Tab, active: Int, tint: ComposeColor, size: androidx.compose.ui.unit.Dp) {
+    if (tab.route != DownloadsRoute || active <= 0) {
+        Icon(tab.icon, null, Modifier.size(size), tint = tint)
+        return
+    }
+    BadgedBox(badge = { Badge(Modifier.clearAndSetSemantics { }) { Text(if (active > 99) "99+" else "$active") } }) {
+        Icon(tab.icon, null, Modifier.size(size), tint = tint)
+    }
+}
+
+/** What a screen reader says for a tab with a count; null where the label alone says it. */
+private fun tabDescription(tab: Tab, active: Int): String? =
+    if (tab.route == DownloadsRoute && active > 0) "${tab.label}, $active active" else null
+
 @Composable
 private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, onUnpair: () -> Unit) {
     val nav = rememberNavController()
@@ -218,6 +241,14 @@ private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, o
     )
     val entry by nav.currentBackStackEntryAsState()
     val dest = entry?.destination
+    // The Downloads badge needs the live list while the app is on screen (the screen itself shares the same stream).
+    val downloads = context.app.downloads
+    val scope = rememberCoroutineScope()
+    val activeDownloads by downloads.activeCount.collectAsState()
+    LifecycleStartEffect(Unit) {
+        val release = downloads.use(scope)
+        onStopOrDispose { release() }
+    }
     fun open(route: Any) {
         if (nav.currentDestination?.hasRoute(route::class) == true) return
         nav.navigate(route) {
@@ -244,17 +275,22 @@ private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, o
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().selectableGroup().padding(vertical = 6.dp)) {
                     tabs.forEach { tab ->
                         val selected = dest?.hasRoute(tab.route::class) == true
+                        val description = tabDescription(tab, activeDownloads)
                         Column(
                             Modifier.weight(1f).clip(MaterialTheme.shapes.small)
                                 .selectable(selected, role = Role.Tab, onClick = { open(tab.route) })
+                                .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
                                 .padding(vertical = 6.dp).heightIn(min = 48.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Box(Modifier.size(40.dp, 28.dp).background(if (selected) Palette.accentSoft else ComposeColor.Transparent, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
-                                Icon(tab.icon, null, Modifier.size(22.dp), tint = if (selected) Palette.accent else Palette.muted)
+                                TabIcon(tab, activeDownloads, if (selected) Palette.accent else Palette.muted, 22.dp)
                             }
-                            Text(tab.label, style = MaterialTheme.typography.labelMedium, color = if (selected) Palette.accent else Palette.muted)
+                            Text(
+                                tab.label, style = MaterialTheme.typography.labelMedium, color = if (selected) Palette.accent else Palette.muted,
+                                modifier = if (description != null) Modifier.clearAndSetSemantics { } else Modifier,
+                            )
                         }
                     }
                 }
@@ -276,17 +312,20 @@ private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, o
                 Spacer(Modifier.height(12.dp))
                 tabs.forEach { tab ->
                     val selected = dest?.hasRoute(tab.route::class) == true
+                    val description = tabDescription(tab, activeDownloads)
                     val itemModifier =
                         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
                             .background(if (selected) Palette.accentSoft else ComposeColor.Transparent)
                             .then(if (tab == tabs.first()) Modifier.focusRequester(initialFocus) else Modifier)
                             .tvFocusIndicator(shape = MaterialTheme.shapes.small)
                             .selectable(selected, role = Role.Tab, onClick = { open(tab.route) })
+                            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
                             .heightIn(min = 52.dp).padding(horizontal = if (tv) 6.dp else 14.dp, vertical = 12.dp)
                     val itemContent: @Composable () -> Unit = {
-                        Icon(tab.icon, null, Modifier.size(if (tv) 24.dp else 22.dp), tint = if (selected) Palette.accent else Palette.muted)
+                        TabIcon(tab, activeDownloads, if (selected) Palette.accent else Palette.muted, if (tv) 24.dp else 22.dp)
                         Text(tab.label, style = MaterialTheme.typography.labelLarge, color = if (selected) Palette.accent else Palette.muted,
-                            textAlign = if (tv) TextAlign.Center else TextAlign.Start)
+                            textAlign = if (tv) TextAlign.Center else TextAlign.Start,
+                            modifier = if (description != null) Modifier.clearAndSetSemantics { } else Modifier)
                     }
                     if (tv) {
                         Column(itemModifier, horizontalAlignment = Alignment.CenterHorizontally,

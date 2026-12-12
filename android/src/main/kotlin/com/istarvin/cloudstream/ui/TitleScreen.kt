@@ -56,10 +56,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
@@ -156,11 +157,23 @@ fun TitleScreen(provider: String, url: String, onTitle: (String, String) -> Unit
     val tools by downloads.tools.collectAsState()
     val downloadsOn = tools?.enabled == true
     LaunchedEffect(Unit) { downloads.refreshTools() }
-    DisposableEffect(downloadsOn) {
+    // Only while the page is on screen, so a player in front of the app doesn't keep the stream open.
+    LifecycleStartEffect(downloadsOn) {
         val release = if (downloadsOn) downloads.use(scope) else null
-        onDispose { release?.invoke() }
+        onStopOrDispose { release?.invoke() }
     }
-    val downloadUi = if (downloadsOn) DownloadUi(say = { scope.launch { snackbar.showSnackbar(it) } }, openDownloads = onDownloads) else null
+    // A snackbar action can't be reached with a remote, so the TV keeps the plain message.
+    val tv = LocalTv.current
+    val downloadUi = if (downloadsOn) DownloadUi(
+        say = { scope.launch { snackbar.showSnackbar(it) } },
+        openDownloads = onDownloads,
+        sayWithView = { text ->
+            scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                if (snackbar.showSnackbar(text, actionLabel = if (tv) null else "View") == SnackbarResult.ActionPerformed) onDownloads()
+            }
+        },
+    ) else null
     LaunchedEffect(provider, url) { load() }
     // Back from the player: progress and watched marks changed.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (details is Load.Ok) load(quiet = true) }
@@ -656,12 +669,20 @@ private fun EpisodeRow(e: Episode, index: Int, d: Details, isNext: Boolean, down
 @Composable
 private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons: Boolean, ui: DownloadUi) {
     val downloads = LocalContext.current.app.downloads
-    val list by downloads.list.collectAsState()
+    val index by downloads.index.collectAsState()
     val tools by downloads.tools.collectAsState()
     val busy by downloads.bulkBusy.collectAsState()
     val coroutines = rememberCoroutineScope()
     var confirming by remember { mutableStateOf(false) }
-    val todo = inSeason.filter { list.needsDownload(d.provider, it.data) }
+    val todo = remember(index, inSeason) { inSeason.filter { index.needsDownload(d.provider, it.data) } }
+    // Failed or paused episodes aren't queued again from here, so say they're the reason nothing is left (as the web does).
+    val held = remember(index, inSeason) {
+        val statuses = inSeason.mapNotNull { index[d.provider to it.data]?.status }
+        listOfNotNull(
+            statuses.count { it == "failed" }.takeIf { it > 0 }?.let { "$it failed" },
+            statuses.count { it == "paused" }.takeIf { it > 0 }?.let { "$it paused" },
+        ).joinToString(" and ")
+    }
     val available = tools?.available == true
 
     fun queue() = coroutines.launch {
@@ -682,6 +703,7 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
         Text(
             when {
                 !available -> downloads.unavailableReason()
+                todo.isEmpty() && held.isNotEmpty() -> "Nothing new to queue: $held. Retry or resume them in Downloads"
                 todo.isEmpty() -> "Everything here is already downloaded or queued"
                 else -> if (multipleSeasons) "Download season" else "Download all"
             },

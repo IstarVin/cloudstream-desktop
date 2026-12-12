@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.istarvin.cloudstream.data
 
 import desktop.api.DownloadDto
@@ -6,18 +8,27 @@ import desktop.api.DownloadToolsDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.timeout
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToLong
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 // The download queue lives on the server and keeps going when this app closes. These are the same rules the web UI
 // uses (web/src/lib/downloads.svelte.ts), so a download reads the same on every screen.
@@ -87,6 +98,27 @@ fun List<DownloadDto>.needsDownload(provider: String, data: String): Boolean {
     return d == null || d.status == "stopped"
 }
 
+/** The status as one word or two, without the live numbers, for a screen reader's state. */
+fun DownloadDto.statusName(): String = when (status) {
+    "pending" -> "Queued"
+    "resolving" -> "Loading links"
+    "downloading" -> "Downloading"
+    "paused" -> "Paused"
+    "done" -> "Downloaded"
+    "failed" -> "Failed"
+    "stopped" -> "Stopped"
+    else -> status
+}
+
+/** Downloads by (provider, data), the key a download is found again by. */
+typealias DownloadIndex = Map<Pair<String, String>, DownloadDto>
+
+/** [needsDownload] for a [DownloadIndex]. */
+fun DownloadIndex.needsDownload(provider: String, data: String): Boolean {
+    val d = get(provider to data)
+    return d == null || d.status == "stopped"
+}
+
 fun List<DownloadDto>.find(provider: String, data: String): DownloadDto? = firstOrNull { it.provider == provider && it.data == data }
 
 /** What each "all" control on the Downloads screen acts on: the server skips rows in any other status the same way. */
@@ -116,9 +148,26 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
     /** Set by the first snapshot from the server, so a screen can tell "still loading" from "nothing yet". */
     val loaded: StateFlow<Boolean> = _loaded
 
+    /** The list by (provider, data), built once per snapshot so a row's control doesn't search the whole list. */
+    val index: StateFlow<DownloadIndex> = _list
+        .map { all -> buildMap { for (d in all) putIfAbsent(d.provider to d.data, d) } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    /** How many downloads are running or waiting, for the badge on the Downloads tab; changes only when the count does. */
+    val activeCount: StateFlow<Int> = _list
+        .map { all -> all.count { it.status in ActiveDownloadStatuses } }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, 0)
+
     private val _connected = MutableStateFlow(true)
     /** Whether the live stream is up; false while it reconnects. */
     val connected: StateFlow<Boolean> = _connected
+
+    private val _denied = MutableStateFlow(false)
+    /** The server refused this device (signed out), so following stopped; [retry] tries again. */
+    val denied: StateFlow<Boolean> = _denied
+
+    private val restarts = MutableStateFlow(0)
 
     private val _tools = MutableStateFlow<DownloadToolsDto?>(null)
     val tools: StateFlow<DownloadToolsDto?> = _tools
@@ -134,11 +183,13 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
     @Volatile private var fetchingTools = false
 
     init {
+        // A short grace before stopping, so handing the stream from one screen to the next doesn't reopen it.
         val following = combine(users, foreground) { u, f -> u > 0 && f }.distinctUntilChanged()
+            .transformLatest { on -> if (!on) delay(1_000); emit(on) }.distinctUntilChanged()
         scope.launch {
             // The NSFW choice filters the list on the server, so changing it reopens the stream.
-            combine(following, api.showNsfwChoice) { on, nsfw -> on to nsfw }.distinctUntilChanged()
-                .collectLatest { (on, _) -> if (on) follow() }
+            combine(following, api.showNsfwChoice, restarts) { on, nsfw, n -> Triple(on, nsfw, n) }.distinctUntilChanged()
+                .collectLatest { (on, _, _) -> if (on) follow() }
         }
     }
 
@@ -152,6 +203,15 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
         val missing = listOfNotNull("yt-dlp".takeIf { t.ytDlp == null }, "aria2c".takeIf { t.aria2c == null }).joinToString(" and ")
         return if (missing.isNotEmpty()) "Install $missing on the server to download" else ""
     }
+
+    /** The download for one episode or movie right now, as the first value for [watch]. */
+    fun current(provider: String, data: String): DownloadDto? = index.value[provider to data]
+
+    /** A flow of one download, which only emits when that download changes. */
+    fun watch(provider: String, data: String): Flow<DownloadDto?> = index.map { it[provider to data] }.distinctUntilChanged()
+
+    /** Opens the live stream again after it was refused or couldn't connect. */
+    fun retry() { restarts.update { it + 1 } }
 
     /** The app is on screen (or not); the live stream only runs while it is. */
     fun setForeground(on: Boolean) { foreground.value = on }
@@ -202,32 +262,50 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
         _tools.value = null
     }
 
+    @OptIn(FlowPreview::class)
     private suspend fun follow() {
         syncServer()
         if (api.server == null) return
+        // Connecting counts as connected, so the "lost the connection" notice from the last run doesn't flash on return.
+        _connected.value = true
+        _denied.value = false
         var wait = 1000L
         while (true) {
+            val opened = TimeSource.Monotonic.markNow()
             try {
                 // Decoding a snapshot is off the main thread: one arrives about every second while anything downloads.
-                api.downloadEvents().map { ev -> ev to (if (ev.event == "downloads") ev.downloads() else null) }.flowOn(Dispatchers.Default).collect { (ev, snapshot) ->
-                    when (ev.event) {
-                        "downloads" -> {
-                            _list.value = snapshot ?: emptyList()
-                            _loaded.value = true
-                            _connected.value = true
-                            wait = 1000L
+                // A bad frame is skipped. The server pings every 15 s, so silence for 40 s means a half-open connection.
+                api.downloadEvents()
+                    .map { ev -> ev to (if (ev.event == "downloads") runCatching { ev.downloads() }.getOrNull() else null) }
+                    .flowOn(Dispatchers.Default)
+                    .timeout(40.seconds)
+                    .collect { (ev, snapshot) ->
+                        when (ev.event) {
+                            "downloads" -> if (snapshot != null) {
+                                // Keep the instance of a download that didn't change, so its row doesn't recompose.
+                                val before = _list.value.associateBy { it.id }
+                                _list.value = snapshot.map { d -> before[d.id]?.takeIf { it == d } ?: d }
+                                _loaded.value = true
+                                _connected.value = true
+                            }
+                            "ping" -> _connected.value = true
                         }
-                        "ping" -> { _connected.value = true; wait = 1000L }
                     }
-                }
+            } catch (_: TimeoutCancellationException) {
+                // Silent too long: reconnect below.
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 // A signed-out device is handled by the app (it goes back to pairing); retrying would only repeat it.
-                if (e.code == 401 || e.code == 403) return
+                if (e.code == 401 || e.code == 403) {
+                    _denied.value = true
+                    return
+                }
             } catch (_: Exception) {
                 // Dropped or refused: reconnect below.
             }
+            // Only a stream that stayed up for a while starts the backoff over, so a proxy that drops after one frame isn't retried every second.
+            if (opened.elapsedNow() >= 10.seconds) wait = 1000L
             _connected.value = false
             delay(wait)
             wait = (wait * 2).coerceAtMost(15_000L)

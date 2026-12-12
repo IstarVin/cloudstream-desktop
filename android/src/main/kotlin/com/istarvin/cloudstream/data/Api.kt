@@ -295,6 +295,8 @@ class Api(initial: ServerConfig?) {
     suspend fun download(req: DownloadRequest): DownloadDto = json.decodeFromString(send("POST", "/api/downloads", req))
     /** [action] is pause | resume | retry | cancel. */
     suspend fun downloadAction(id: Long, action: String) { post("/api/downloads/$id/$action") }
+    /** Where a finished download's file is served as an attachment; fetching it needs this device's `Authorization: Bearer` token. */
+    fun downloadFileUrl(id: Long): String = url("/api/downloads/$id/file", mapOf("download" to 1)).toString()
     suspend fun deleteDownload(id: Long, files: Boolean) = delete("/api/downloads/$id", mapOf("files" to if (files) 1 else null))
     suspend fun reorderDownloads(ids: List<Long>) { send("PUT", "/api/downloads/order", ids) }
     /** [action] is pause | resume | retry | cancel | clear; returns how many downloads it changed. */
