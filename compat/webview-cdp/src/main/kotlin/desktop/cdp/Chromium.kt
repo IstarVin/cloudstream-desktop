@@ -451,11 +451,49 @@ object Chromium {
     /** Cookies Chromium would send to [url]. Starts Chromium when [start] is set; otherwise empty if it isn't running. */
     suspend fun cookies(url: String, start: Boolean = false): Map<String, String> {
         val b = if (start) ensure(false) else browser?.takeIf { it.alive } ?: return emptyMap()
+        return jar(b, url).associate { it["name"]!!.jsonPrimitive.content to it["value"]!!.jsonPrimitive.content }
+    }
+
+    /** The cookies in [b]'s jar that it would send to [url], as CDP reports them (with `partitionKey` where set). */
+    private suspend fun jar(b: Browser, url: String): List<JsonObject> {
         val uri = URI(url)
-        val all = b.conn.send("Storage.getCookies")["cookies"]?.jsonArray.orEmpty()
-        return all.map { it.jsonObject }.filter { matches(it, uri) }.associate {
-            it["name"]!!.jsonPrimitive.content to it["value"]!!.jsonPrimitive.content
+        return b.conn.send("Storage.getCookies")["cookies"]?.jsonArray.orEmpty().map { it.jsonObject }.filter { matches(it, uri) }
+    }
+
+    private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.contentOrNull
+
+    /**
+     * Removes every `cf_clearance` Chromium would send to [url] and returns their values: they are spent, since a
+     * solve only runs after the site refused what we had. Cloudflare sets the cookie *partitioned*, and
+     * `Network.deleteCookies` ignores such a cookie unless it is given the cookie's own `partitionKey` (deleting by
+     * `url`, or by name, domain and path alone, reports success and removes nothing).
+     */
+    private suspend fun dropClearances(tab: Tab, url: String): Set<String> {
+        val b = browser?.takeIf { it.alive } ?: return emptySet()
+        val spent = jar(b, url).filter { it.text("name") == CLEARANCE }
+        spent.forEach { c ->
+            val domain = c.text("domain") ?: return@forEach
+            runCatching {
+                tab.send("Network.deleteCookies", buildJsonObject {
+                    put("name", CLEARANCE)
+                    put("domain", domain)
+                    put("path", c.text("path") ?: "/")
+                    c["partitionKey"]?.let { put("partitionKey", it) }
+                })
+            }
         }
+        return spent.mapNotNull { it.text("value") }.toSet()
+    }
+
+    /**
+     * [url]'s cookies once the jar holds a `cf_clearance` that isn't one of the [spent] values, else null. The jar can
+     * hold several at once (partitioned and not), so this looks at each, not at the one a name lookup would give.
+     */
+    private suspend fun earnedClearance(url: String, spent: Set<String>): Map<String, String>? {
+        val b = browser?.takeIf { it.alive } ?: return null
+        val all = jar(b, url)
+        val fresh = all.filter { it.text("name") == CLEARANCE }.mapNotNull { it.text("value") }.firstOrNull { it !in spent } ?: return null
+        return all.associate { it["name"]!!.jsonPrimitive.content to it["value"]!!.jsonPrimitive.content } + (CLEARANCE to fresh)
     }
 
     /** Applies a `Set-Cookie`-style [header] for [url] (as `CookieManager.setCookie` does). */
@@ -592,7 +630,7 @@ object Chromium {
         fresh(host, stale)?.let { return it }
         if (stale != null && Clearances.hosts[host] == stale) Clearances.hosts.remove(host)
         val solve = solves.compute(host) { _, running ->
-            running?.takeIf { it.isActive } ?: scope.async { backgroundSolve(url, host) }
+            running?.takeIf { it.isActive } ?: scope.async { backgroundSolve(url, host, stale?.get(CLEARANCE)) }
         }!!
         val first = poll(options.solveTimeoutMs + 10_000, canceled) {
             fresh(host, stale) ?: NO_COOKIES.takeIf { solve.isCompleted }
@@ -602,21 +640,18 @@ object Chromium {
         return poll(options.manualWaitMs, canceled) { fresh(host, stale) }
     }
 
-    private suspend fun backgroundSolve(url: String, host: String): Map<String, String>? {
+    private suspend fun backgroundSolve(url: String, host: String, refused: String?): Map<String, String>? {
         log.info("Solving the Cloudflare check for $host in Chromium")
         val start = System.currentTimeMillis()
         val solved = try {
             withTab { tab ->
                 // A solve only runs after the site refused what we had, so a clearance still in Chromium's jar is
-                // spent; without this, it would look solved at once.
-                tab.send("Network.deleteCookies", buildJsonObject {
-                    put("name", CLEARANCE)
-                    put("url", url)
-                })
+                // spent; left there, it would look solved at once. If one can't be removed it is still never accepted.
+                val spent = dropClearances(tab, url) + listOfNotNull(refused)
                 if (options.mode != Mode.HEADED) runCatching { tab.send("Page.bringToFront") }
                 tab.navigate(url)
                 var earned: Map<String, String>? = null
-                suspend fun check() = cookies(url).takeIf { CLEARANCE in it }.also { earned = it } != null
+                suspend fun check() = earnedClearance(url, spent).also { earned = it } != null
                 if (options.autoClick) ChallengeAssist.assist(tab, options.solveTimeoutMs, ::check)
                 else poll(options.solveTimeoutMs, { false }) { if (check()) earned else null }
                 earned
@@ -696,12 +731,14 @@ object Chromium {
             var solved = false
             try {
                 withTab(visible = true) { tab ->
+                    // The check is listed because the clearance we had was refused; it must not count as the solve.
+                    val spent = if (challenge.kind == "cloudflare") dropClearances(tab, challenge.url) else emptySet()
                     tab.navigate(challenge.url)
                     runCatching { tab.send("Page.bringToFront") }
                     val deadline = System.currentTimeMillis() + 10 * 60_000L
                     while (System.currentTimeMillis() < deadline) {
                         if (challenge.kind == "cloudflare") {
-                            cookies(challenge.url).takeIf { CLEARANCE in it }?.let {
+                            earnedClearance(challenge.url, spent)?.let {
                                 Clearances.hosts[challenge.host] = it
                                 solved = true
                                 return@withTab

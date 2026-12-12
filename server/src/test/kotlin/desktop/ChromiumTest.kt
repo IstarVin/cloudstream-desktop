@@ -150,6 +150,46 @@ class ChromiumTest {
         }
     }
 
+    /**
+     * Cloudflare sets `cf_clearance` as a partitioned cookie, which `Network.deleteCookies` ignores unless it is given
+     * the cookie's partition key. A refused clearance left in the profile then looked like a finished solve ("passed
+     * in 0 s"), was replayed, refused again, and no check was ever solved. The solve must get a *new* clearance.
+     */
+    @Test
+    fun aRefusedPartitionedClearanceInTheProfileIsNotMistakenForASolve() {
+        val challenges = AtomicInteger()
+        LocalServer { ex ->
+            val cookie = ex.requestHeaders.getFirst("Cookie").orEmpty()
+            when {
+                ex.requestURI.path == "/seed" -> ex.respond(200, """<script>document.cookie = "cf_clearance=spent; path=/; Secure; SameSite=None; Partitioned"</script>""")
+                "cf_clearance=fresh" in cookie -> ex.respond(200, "welcome")
+                else -> {
+                    challenges.incrementAndGet()
+                    ex.respond(403, """<title>Just a moment...</title><script>setTimeout(() => { document.cookie = "cf_clearance=fresh; path=/; Secure; SameSite=None; Partitioned" }, 1200)</script>""",
+                        headers = mapOf("Server" to "cloudflare", "cf-mitigated" to "challenge"))
+                }
+            }
+        }.use { server ->
+            val host = "127.0.0.1"
+            runBlocking {
+                Chromium.withTab { tab ->
+                    tab.navigate("${server.url}/seed")
+                    kotlinx.coroutines.delay(1_000)
+                }
+            }
+            assertEquals("spent", runBlocking { Chromium.cookies(server.url) }["cf_clearance"], "the refused clearance sits in the profile")
+            Clearances.hosts.remove(host)
+            Clearances.hosts[host] = mapOf("cf_clearance" to "spent")
+
+            val client = app.baseClient.newBuilder().addInterceptor(CloudflareKiller()).build()
+            client.newCall(Request.Builder().url("${server.url}/page").build()).execute().use {
+                assertEquals(200, it.code, "the refused clearance was replaced by a real solve")
+            }
+            assertEquals("fresh", Clearances.hosts[host]?.get("cf_clearance"))
+            assertTrue(challenges.get() >= 1)
+        }
+    }
+
     /** Plugins give sources seconds; a solve the caller abandons still finishes and saves its clearance. */
     @Test
     fun aSolveOutlivesTheRequestThatStartedIt() {
@@ -230,6 +270,35 @@ class ChromiumTest {
         assertContains(cookies, "d=", message = "GoPlay's session cookie after ${System.currentTimeMillis() - started} ms")
         val page = runBlocking { app.get("$origin/", headers = mapOf("User-Agent" to WebViewResolver.webViewUserAgent!!), cookies = CloudflareKiller.parseCookieMap(cookies)) }
         assertFalse("form-ts" in page.text || "Generating Access Token" in page.text, "plain HTTP with the cookies gets past the gate")
+    }
+
+    /**
+     * javfc2.xyz answers every path with a managed challenge. Checks that a solve gets a clearance plain OkHttp is
+     * served with, and that after the site refuses it (poisoned here) the next solve is a real one, not the refused
+     * cookie handed back from Chromium's profile. Opt in with LIVE_JAVFC2=1.
+     */
+    @Test
+    fun javfc2ManagedChallengePassesAndARefusedClearanceIsSolvedAgain() {
+        assumeTrue(System.getenv("LIVE_JAVFC2") == "1", "live test; set LIVE_JAVFC2=1")
+        val url = "https://javfc2.xyz/home/vids/0"
+        fun get(timeout: Long) = runBlocking { app.get(url, interceptor = CloudflareKiller(), timeout = timeout) }
+        Clearances.hosts.remove("javfc2.xyz")
+
+        val started = System.currentTimeMillis()
+        assertEquals(200, get(90).code, "first solve")
+        assertTrue(System.currentTimeMillis() - started > 1_500, "a real solve takes seconds; an instant pass is a stale cookie")
+        val earned = Clearances.hosts["javfc2.xyz"]!!.getValue("cf_clearance")
+
+        val replayStart = System.currentTimeMillis()
+        assertContains(get(30).text, "FC2", message = "the saved clearance is accepted over plain HTTP")
+        assertTrue(System.currentTimeMillis() - replayStart < 5_000, "replayed without a new solve")
+
+        // The state of a long-running server: the clearance it saved was refused, while the browser still holds it.
+        Clearances.hosts["javfc2.xyz"] = mapOf("cf_clearance" to earned.reversed())
+        val resolveStart = System.currentTimeMillis()
+        assertEquals(200, get(90).code, "solved again after a refusal")
+        assertTrue(System.currentTimeMillis() - resolveStart > 1_500, "the second solve was real")
+        assertTrue(Clearances.hosts["javfc2.xyz"]!!.getValue("cf_clearance") != earned.reversed())
     }
 
     /** A site whose Cloudflare check PLAN.md (Phase 8) recorded as failing in headless Chromium, through CloudflareKiller. Opt in with LIVE_MKVBASE=1. */
