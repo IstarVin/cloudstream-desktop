@@ -173,11 +173,24 @@
 
 <div class={["toasts", { "with-bar": player.active }]} aria-live="polite" aria-relevant="additions">
   {#each toasts.items as t (t.id)}
-    <div class={["toast", { error: t.error }]}>
+    <div
+      class={["toast", { error: t.error }]}
+      style:--toast-ms="{t.duration}ms"
+      role="presentation"
+      onmouseenter={() => toasts.pause(t.id)}
+      onmouseleave={() => toasts.resume(t.id)}
+      onfocusin={() => toasts.pause(t.id)}
+      onfocusout={() => toasts.resume(t.id)}
+    >
       <span class="toast-icon" aria-hidden="true">
-        {#if t.error}<CircleAlert size={20} />{:else}<CircleCheck size={20} />{/if}
+        {#if t.error}<CircleAlert size={20} />{:else if t.icon === "download"}<Download
+            size={20}
+          />{:else}<CircleCheck size={20} />{/if}
       </span>
-      <p>{t.text}</p>
+      <div class="toast-body">
+        <p class="toast-text">{t.text}</p>
+        {#if t.detail}<p class="toast-detail">{t.detail}</p>{/if}
+      </div>
       {#if t.action}
         {@const action = t.action}
         {#if "href" in action}
@@ -201,6 +214,7 @@
       >
         <X size={18} aria-hidden="true" />
       </button>
+      <span class="toast-timer" aria-hidden="true"></span>
     </div>
   {/each}
 </div>
@@ -371,15 +385,18 @@
     bottom: calc(var(--nav-h) + var(--bar-h) + var(--safe-b) + 16px);
   }
   .toast {
+    position: relative;
     display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    width: fit-content;
-    max-width: 100%;
-    padding: 6px 6px 6px 14px;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 60px;
+    padding: 8px 8px 8px 12px;
+    overflow: hidden;
+    border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface-2);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
     pointer-events: auto;
     animation: toast-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
@@ -387,10 +404,9 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 28px;
-    height: 28px;
-    margin-top: 8px;
-    border-radius: 50%;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
     background: var(--accent-soft);
     color: var(--accent);
   }
@@ -398,35 +414,53 @@
     background: color-mix(in srgb, var(--danger) 14%, transparent);
     color: var(--danger);
   }
-  .toast p {
+  .toast-body {
+    display: grid;
     flex: 1;
+    gap: 2px;
     min-width: 0;
+    padding: 2px 0;
+  }
+  .toast-text,
+  .toast-detail {
     margin: 0;
-    padding: 12px 0;
+    overflow-wrap: anywhere;
+  }
+  .toast-text {
     color: var(--text);
     font-size: 14px;
-    font-weight: 500;
+    font-weight: 600;
     line-height: 20px;
-    overflow-wrap: anywhere;
+  }
+  .toast-detail {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 18px;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
   .toast-action {
     display: grid;
     flex: none;
     place-items: center;
     min-width: 44px;
-    height: 44px;
+    height: 36px;
     padding: 0 12px;
     border: 0;
-    border-radius: 8px;
-    background: transparent;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
     color: var(--accent);
     font: inherit;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 650;
     cursor: pointer;
+    transition: background-color 150ms;
   }
   .toast-action:hover {
-    background: var(--accent-soft);
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
   }
   .toast-action:focus-visible {
     outline: 2px solid var(--accent);
@@ -436,12 +470,12 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 44px;
-    height: 44px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     border: 0;
-    border-radius: 8px;
-    background: var(--surface-3);
+    border-radius: var(--radius-sm);
+    background: transparent;
     color: var(--muted);
     cursor: pointer;
     transition:
@@ -449,15 +483,40 @@
       color 150ms;
   }
   .toast-dismiss:hover {
-    background: color-mix(in srgb, var(--text) 16%, var(--surface-2));
+    background: var(--surface-3);
     color: var(--text);
   }
   .toast-dismiss:active {
-    background: color-mix(in srgb, var(--text) 22%, var(--surface-2));
+    background: color-mix(in srgb, var(--text) 16%, var(--surface-2));
   }
   .toast-dismiss:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+  /* Counts down how long the toast has left; holding the pointer or focus on it stops the bar and the timer. */
+  .toast-timer {
+    position: absolute;
+    inset: auto 0 0 0;
+    height: 2px;
+    background: var(--accent);
+    opacity: 0.7;
+    transform-origin: left;
+    animation: toast-timer var(--toast-ms, 3000ms) linear both;
+  }
+  .toast.error .toast-timer {
+    background: var(--danger);
+  }
+  .toast:hover .toast-timer,
+  .toast:focus-within .toast-timer {
+    animation-play-state: paused;
+  }
+  @keyframes toast-timer {
+    from {
+      transform: scaleX(1);
+    }
+    to {
+      transform: scaleX(0);
+    }
   }
   @keyframes toast-in {
     from {
@@ -472,6 +531,9 @@
   @media (prefers-reduced-motion: reduce) {
     .toast {
       animation: none;
+    }
+    .toast-timer {
+      display: none;
     }
     .nav-link {
       transition: none;

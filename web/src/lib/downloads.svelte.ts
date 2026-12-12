@@ -307,14 +307,21 @@ class Downloads {
         ...(linkId ? { linkId } : {}),
       });
       this.upsert(d);
+      const started = d.status !== "done" && !existed;
       toasts.show(
         d.status === "done"
           ? "Already downloaded"
           : existed
             ? "Already queued"
-            : `Downloading ${downloadLabel(d)} on the server`,
+            : "Downloading on the server",
         false,
         viewAction(),
+        {
+          detail:
+            [d.title, d.episode != null ? downloadLabel(d) : ""].filter(Boolean).join(" · ") ||
+            undefined,
+          icon: started ? "download" : "success",
+        },
       );
       void this.refresh();
     } catch (e) {
