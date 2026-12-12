@@ -254,6 +254,13 @@ class Aria2cEngine(private val path: String, private val minimumBytes: Long = 64
 }
 
 /**
+ * Whether a finished file of [size] bytes is far too small for the [fetched] bytes that went into it: a remux of
+ * data that isn't really video (a stream disguised as pictures) keeps almost none of it. Below a few MiB fetched,
+ * a small result proves nothing, and a remux never legitimately drops below a tenth of its input.
+ */
+internal fun collapsed(size: Long, fetched: Long): Boolean = fetched >= 4L shl 20 && size * 10 < fetched
+
+/**
  * The stem yt-dlp is told to write: [baseName] itself unless it holds something yt-dlp's own `expandvars`/`expanduser`
  * pass over the template would rewrite (`$VAR`, a leading `~`, neither of which can be escaped on POSIX), in which
  * case a stable hash of it, so a retry still resumes the same `.part` file. The caller renames the result.
@@ -323,6 +330,12 @@ class YtDlpEngine(private val path: String, private val ffmpegPath: String?) : D
                 ?: dir.listFiles().orEmpty().filter { it.isFile && it.name.startsWith("$stem.") && it.extension.lowercase() in VIDEO_EXTENSIONS && it.lastModified() >= startedAt - 2_000 }
                     .maxByOrNull { it.lastModified() }
                 ?: return Outcome.Failed("yt-dlp finished without a file")
+            val fetched = last?.done ?: 0L
+            if (collapsed(written.length(), fetched)) {
+                val size = written.length()
+                written.delete()
+                return Outcome.Invalid("The result is only ${size} bytes after downloading ${fetched / (1L shl 20)} MiB, so the stream isn't a video")
+            }
             if (stem == req.baseName) return Outcome.Success(written)
             val target = File(dir, req.baseName + "." + written.extension)
             return Outcome.Success(runCatching { Files.move(written.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING).toFile() }.getOrDefault(written))

@@ -7,6 +7,7 @@ import desktop.download.ToolProgress
 import desktop.download.YtDlpEngine
 import desktop.download.aria2Command
 import desktop.download.aria2HeaderConfig
+import desktop.download.collapsed
 import desktop.download.runTool
 import desktop.download.ytDlpCommand
 import desktop.download.ytDlpHeaderConfig
@@ -101,6 +102,44 @@ class DownloadEnginesTest {
             val missing = runBlocking { engine.download(EngineRequest("${server.url}/nope.m3u8", emptyMap(), dir, "Nope", 1)) {} }
             assertTrue(missing.tryNext, missing.toString())
         }
+    }
+
+    @Test
+    fun ytDlpRejectsAStreamWhoseRemuxCollapsesToAFewBytes() {
+        assumeTrue(has("yt-dlp") && has("ffmpeg", "-version"), "yt-dlp or ffmpeg isn't installed")
+        val media = createTempDirectory().toFile()
+        val made = runBlocking {
+            runTool(listOf("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25,noise=alls=100:allf=t", "-t", "8",
+                "-c:v", "mpeg2video", "-b:v", "8M", "-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
+                "-hls_segment_filename", "${media.absolutePath}/seg%d.ts", "${media.absolutePath}/index.m3u8"))
+        }
+        assumeTrue(made.exit == 0, "ffmpeg couldn't make test HLS: ${made.lines}")
+        // The picture some hosts put in front of every segment (its IEND length is one byte short, as in the wild).
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4.toByte(), 0x89.toByte(),
+            0, 0, 0, 0x0B, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA.toByte(), 0x62, 0, 2, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4.toByte(), 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(), 0x42, 0x60, 0x82.toByte())
+        LocalServer { ex ->
+            val name = ex.requestURI.path.removePrefix("/")
+            val file = File(media, if (name == "playlist") "index.m3u8" else name)
+            when {
+                !file.isFile -> ex.respond(404, "")
+                name.endsWith(".ts") -> ex.respond(200, png + file.readBytes(), "image/png")
+                else -> ex.respond(200, file.readBytes(), "application/octet-stream")
+            }
+        }.use { server ->
+            val dir = createTempDirectory().toFile()
+            val result = runBlocking { YtDlpEngine("yt-dlp", "ffmpeg").download(EngineRequest("${server.url}/playlist", emptyMap(), dir, "Disguised", 1)) {} }
+            assertIs<Outcome.Invalid>(result, result.toString())
+            assertTrue(result.tryNext)
+            assertTrue(dir.listFiles().orEmpty().none { it.extension == "mkv" }, "the collapsed file was left behind")
+        }
+    }
+
+    @Test
+    fun collapsedFlagsOnlyResultsFarSmallerThanWhatWasFetched() {
+        assertTrue(collapsed(549, 1_384_911_284))
+        assertTrue(!collapsed(549, 100_000))                 // little fetched: a small file proves nothing
+        assertTrue(!collapsed(900_000_000, 1_000_000_000))   // an ordinary remux
+        assertTrue(!collapsed(0, 0))
     }
 
     private fun request(headers: Map<String, String> = emptyMap(), base: String = "Movie", dir: File = File("/tmp/a %(title)s \$HOME")) =

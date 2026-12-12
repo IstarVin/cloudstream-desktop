@@ -19,6 +19,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.BufferedSource
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import java.io.IOException
 import java.net.URI
 import java.net.URLDecoder
@@ -218,7 +221,11 @@ class StreamProxy(scope: CoroutineScope? = null) {
                 return
             }
             for (h in listOf(HttpHeaders.ContentRange, HttpHeaders.AcceptRanges)) res.header(h)?.let { call.response.header(h, it) }
-            val length = body.contentLength().takeIf { it >= 0 }
+            // Some hosts hide MPEG-TS segments behind a tiny PNG (served as image/png) so they pass for images; tools
+            // would then read the whole stream as a picture. The picture is dropped and the segment served as video.
+            val disguise = if (res.code == 200 && type.startsWith("image/", true)) withContext(Dispatchers.IO) { disguisedImageLength(body.source()) } else 0L
+            val servedType = if (disguise > 0) "video/mp2t" else type
+            val length = body.contentLength().takeIf { it >= 0 }?.let { it - disguise }
             val cenc = if (target.key != null && res.isSuccessful) {
                 try { withContext(Dispatchers.IO) { cencFor(target, url) } }
                 catch (e: Exception) { return call.respondText("Can't decrypt this stream: ${e.message}", status = HttpStatusCode.BadGateway) }
@@ -227,13 +234,14 @@ class StreamProxy(scope: CoroutineScope? = null) {
             val tap = if (res.isSuccessful) tap(target, url, res.header(HttpHeaders.ContentRange)) else null
             handedOff = true
             call.respondOutputStream(
-                contentType = safeType(type),
+                contentType = safeType(servedType),
                 status = HttpStatusCode.fromValue(res.code),
                 contentLength = length,
             ) {
                 // mpv drops connections when it seeks or switches streams; that isn't an error.
                 try {
                     withContext(Dispatchers.IO) {
+                        if (disguise > 0) body.source().skip(disguise)
                         body.byteStream().use { input ->
                             val chunk = ByteArray(64 * 1024)
                             while (true) {
@@ -484,6 +492,24 @@ class StreamProxy(scope: CoroutineScope? = null) {
         }
 
         private const val PLAYLIST_SNIFF = 16
+        private const val DISGUISE_PROBE = 8192L
+        private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A).toByteString()
+        private val PNG_END = "IEND".encodeUtf8()
+
+        /**
+         * How many leading bytes of [source] are a PNG picture put in front of an MPEG-TS stream, or 0 when it isn't one.
+         * The picture ends after its `IEND` chunk's CRC (found by name: the fakes are not always well-formed PNGs), and it
+         * only counts when two TS packets (0x47 every 188 bytes) follow, so a real image is left alone. Nothing is consumed.
+         */
+        internal fun disguisedImageLength(source: BufferedSource): Long {
+            source.request(DISGUISE_PROBE)
+            val head = source.buffer.snapshot(minOf(source.buffer.size, DISGUISE_PROBE).toInt())
+            if (!head.startsWith(PNG_SIGNATURE)) return 0L
+            val iend = head.indexOf(PNG_END)
+            if (iend < 0) return 0L
+            val end = iend + PNG_END.size + 4
+            return if (head.size > end + 188 && head[end] == 0x47.toByte() && head[end + 188] == 0x47.toByte()) end.toLong() else 0L
+        }
 
         /** What [embeddedSubtitles] answers for a stream that isn't a Matroska file. */
         val NOT_MATROSKA = MkvSubtitles()

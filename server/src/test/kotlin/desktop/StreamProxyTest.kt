@@ -400,4 +400,37 @@ class StreamProxyTest {
             }
         }
     }
+
+    private val tinyPng = byteArrayOf(
+        0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4.toByte(), 0x89.toByte(),
+        0, 0, 0, 0x0B, 0x49, 0x44, 0x41, 0x54, 0x78, 0xDA.toByte(), 0x62, 0, 2, 0, 0, 5, 0, 1, 0x0D, 0x0A, 0x2D, 0xB4.toByte(),
+        0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(), 0x42, 0x60, 0x82.toByte(),
+    )
+
+    private fun tsPackets(count: Int) = ByteArray(188 * count) { if (it % 188 == 0) 0x47 else (it % 251).toByte() }
+
+    @Test
+    fun segmentsHiddenBehindAPngAreServedAsPlainTransportStream() {
+        val ts = tsPackets(3)
+        LocalServer { ex ->
+            when (ex.requestURI.path) {
+                "/disguised" -> ex.respond(200, tinyPng + ts, "image/png")
+                "/picture" -> ex.respond(200, tinyPng, "image/png")
+                else -> ex.respond(404, "")
+            }
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                val segment = client.get(proxy.register("${upstream.url}/disguised", emptyMap(), null))
+                assertContentEquals(ts, segment.readRawBytes())
+                assertEquals("video/mp2t", segment.headers[HttpHeaders.ContentType])
+                assertEquals(ts.size.toString(), segment.headers[HttpHeaders.ContentLength])
+                // A real picture has nothing after its IEND chunk and passes through as it is.
+                val picture = client.get(proxy.register("${upstream.url}/picture", emptyMap(), null))
+                assertContentEquals(tinyPng, picture.readRawBytes())
+                assertEquals("image/png", picture.headers[HttpHeaders.ContentType])
+            }
+        }
+    }
 }
