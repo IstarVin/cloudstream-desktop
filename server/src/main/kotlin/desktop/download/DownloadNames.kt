@@ -42,10 +42,13 @@ object DownloadNames {
 
     private fun tvType(type: String?): TvType? = type?.let { t -> TvType.entries.firstOrNull { it.name == t } }
 
-    /** The folder, relative to the downloads root. */
-    fun folder(type: String?, title: String): String {
+    /**
+     * The folder, relative to the downloads root. Episode-based types always get a title folder, and so does an [episode] of
+     * any other type (an NSFW or Others title can list episodes), so its files don't pile up loose in the type folder.
+     */
+    fun folder(type: String?, title: String, episode: Boolean = false): String {
         val tv = tvType(type) ?: TvType.Others
-        return if (tv.isEpisodeBased()) "${tv.getFolderPrefix()}/${sanitize(title)}" else tv.getFolderPrefix()
+        return if (tv.isEpisodeBased() || episode) "${tv.getFolderPrefix()}/${sanitize(title)}" else tv.getFolderPrefix()
     }
 
     /** The file's name without an extension. */

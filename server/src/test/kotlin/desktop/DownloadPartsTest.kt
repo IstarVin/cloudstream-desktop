@@ -59,6 +59,8 @@ class DownloadPartsTest {
         assertEquals("Anime/A B", DownloadNames.folder("Anime", "A/B"))
         assertEquals("Movies", DownloadNames.folder("Movie", "Film"))
         assertEquals("Others", DownloadNames.folder(null, "Film"))
+        assertEquals("NSFW/Some Title", DownloadNames.folder("NSFW", "Some Title", episode = true))
+        assertEquals("NSFW", DownloadNames.folder("NSFW", "Some Title"))
         assertEquals("Season 1 Episode 2 - Pilot", DownloadNames.baseName("Show", "Pilot", 1, 2))
         assertEquals("Episode 3", DownloadNames.baseName("Show", null, null, 3))
         assertEquals("Season 2 Episode 3", DownloadNames.baseName("Show", " ", 2, 3))

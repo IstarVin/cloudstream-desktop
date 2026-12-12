@@ -553,7 +553,7 @@ class DownloadManager(
         return saved
     }
 
-    private fun folderOf(row: DownloadRow): String = row.folder ?: DownloadNames.folder(row.type, row.title)
+    private fun folderOf(row: DownloadRow): String = row.folder ?: DownloadNames.folder(row.type, row.title, row.episode != null || !row.episodeName.isNullOrBlank())
 
     /**
      * The file name (no extension) a row downloads to. Two rows can name the same file (same title and episode from different
