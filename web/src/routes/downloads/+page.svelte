@@ -79,18 +79,24 @@
   const clearable = $derived(bulkTargets(queue, "clear"));
   /** Finished, by title, newest title first. */
   const finished = $derived.by(() => {
-    const groups = new Map<string, Download[]>();
-    for (const d of downloads.list.filter((d) => d.status === "done")) {
+    const groups = new Map<string, { items: Download[]; updated: number }>();
+    for (const d of downloads.list) {
+      if (d.status !== "done") continue;
       const key = `${d.provider}\n${d.url}`;
-      groups.set(key, [...(groups.get(key) ?? []), d]);
+      const group = groups.get(key);
+      if (!group) groups.set(key, { items: [d], updated: d.updated });
+      else {
+        group.items.push(d);
+        group.updated = Math.max(group.updated, d.updated);
+      }
     }
     return [...groups.values()]
-      .map((items) =>
+      .sort((a, b) => b.updated - a.updated)
+      .map(({ items }) =>
         items.sort(
           (a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0),
         ),
-      )
-      .sort((a, b) => Math.max(...b.map((d) => d.updated)) - Math.max(...a.map((d) => d.updated)));
+      );
   });
 
   /** The status, and the link it is using. */
@@ -125,6 +131,8 @@
 
   // Rows that disappear (finished elsewhere, removed, cleared) drop out of the selection.
   $effect(() => {
+    // The button that leaves selection mode is hidden once the list is empty.
+    if (downloads.loaded && !all.length) selecting = false;
     const ids = new Set(all.map((d) => d.id));
     for (const id of selected) if (!ids.has(id)) selected.delete(id);
   });
@@ -203,7 +211,8 @@
           : p.kind === "cancel"
             ? await downloads.action(p.d, "cancel")
             : await downloads.remove(p.d, files);
-      if (ok) dialog.close();
+      // The dialog may have been closed and reopened with another question meanwhile.
+      if (ok && pending === p) dialog.close();
     } finally {
       working = false;
     }
@@ -516,6 +525,9 @@
   bind:this={dialog}
   class="delete-dialog"
   aria-labelledby="delete-title"
+  oncancel={(e) => {
+    if (working) e.preventDefault();
+  }}
   onclose={() => (pending = null)}
 >
   {#if pending?.kind === "deleteAll"}

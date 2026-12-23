@@ -4,6 +4,9 @@ export type ToastAction = { label: string; href: string } | { label: string; onc
 /** What a toast looks like beyond its text: a second line, and which icon leads it. */
 export type ToastOptions = { detail?: string; icon?: "success" | "download" };
 
+/** What keeps a toast on screen: the mouse over it, or keyboard focus inside it. */
+export type ToastHold = "pointer" | "focus";
+
 export type Toast = {
   id: number;
   text: string;
@@ -13,6 +16,8 @@ export type Toast = {
   action?: ToastAction;
   /** How long it stays, in ms (drives the countdown bar). */
   duration: number;
+  /** The countdown (and its bar) stops while this isn't empty. */
+  held: ToastHold[];
 };
 
 /** Short notices at the bottom of the screen (errors from actions, confirmations). */
@@ -34,6 +39,7 @@ class Toasts {
       error,
       action,
       duration,
+      held: [],
     });
     this.arm(id, duration);
   }
@@ -43,7 +49,9 @@ class Toasts {
   }
 
   /** Holds a toast while the pointer or focus is on it, so it can't vanish under a click. */
-  pause(id: number) {
+  pause(id: number, by: ToastHold) {
+    const toast = this.items.find((x) => x.id === id);
+    if (toast && !toast.held.includes(by)) toast.held.push(by);
     const t = this.timers.get(id);
     if (!t) return;
     clearTimeout(t.handle);
@@ -51,9 +59,13 @@ class Toasts {
     this.left.set(id, Math.max(t.due - Date.now(), 1000));
   }
 
-  resume(id: number) {
+  /** Lets go of one hold; the countdown runs again once none are left. */
+  resume(id: number, by: ToastHold) {
+    const toast = this.items.find((x) => x.id === id);
+    if (!toast) return;
+    toast.held = toast.held.filter((h) => h !== by);
     const ms = this.left.get(id);
-    if (ms === undefined) return;
+    if (ms === undefined || toast.held.length) return;
     this.left.delete(id);
     this.arm(id, ms);
   }

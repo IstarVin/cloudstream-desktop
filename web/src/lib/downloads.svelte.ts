@@ -1,8 +1,14 @@
 import { SvelteSet } from "svelte/reactivity";
-import { api, streamDownloads } from "./api";
+import { api, ApiError, streamDownloads } from "./api";
 import { content } from "./nsfw.svelte";
 import { toasts, type ToastAction } from "./toast.svelte";
-import type { Download, DownloadBulkAction, DownloadStatus, DownloadTools } from "./types";
+import type {
+  Download,
+  DownloadBulkAction,
+  DownloadRequest,
+  DownloadStatus,
+  DownloadTools,
+} from "./types";
 
 /** The key a download is found by: one per provider and item. */
 const keyOf = (provider: string, data: string) => `${provider}\n${data}`;
@@ -125,8 +131,8 @@ class Downloads {
   tools = $state<DownloadTools | null>(null);
   /** Provider and item of the starts in flight, so a double click doesn't start the same download twice. */
   private starting = new SvelteSet<string>();
-  /** How far {@link startMany} is, while it runs. */
-  progress = $state<{ done: number; total: number } | null>(null);
+  /** How far {@link startMany} is, and for which title, while it runs. */
+  progress = $state<{ provider: string; url: string; done: number; total: number } | null>(null);
   /** Bumped to reopen the stream (and its reconnect delay) after a failed first connection. */
   private epoch = $state(0);
   /** Counts every change to the list, so a fetch that started before a newer one can tell it is out of date. */
@@ -200,6 +206,11 @@ class Downloads {
     } catch {
       // Offline or signed out: the stream reports it.
     }
+  }
+
+  /** After a change on the server: a connected stream pushes it, so this fetches only without one. */
+  private catchUp() {
+    if (!this.stop || !this.connected) void this.refresh();
   }
 
   /** Reopens the stream and refetches, for when the first connection never came up. */
@@ -290,9 +301,14 @@ class Downloads {
 
   /**
    * Starts downloading; only the identifying fields are sent, not the episode list a target may carry along. A second
-   * call for the same item while one is in flight is ignored, and an item the server already has is reported as such.
+   * call for the same item while one is in flight is ignored, and an item the server already has is reported as such,
+   * unless `replace` asks to download a finished one again.
    */
-  async start(t: { provider: string; url: string; data: string }, linkId?: string) {
+  async start(
+    t: { provider: string; url: string; data: string },
+    linkId?: string,
+    replace = false,
+  ) {
     const k = keyOf(t.provider, t.data);
     if (this.starting.has(k)) return;
     this.starting.add(k);
@@ -300,12 +316,14 @@ class Downloads {
     // Enqueueing a paused or failed row restarts it, so only a running or waiting one was "already queued".
     const existed = !!before && ACTIVE.has(before.status);
     try {
-      const d = await api.download({
+      const request: DownloadRequest = {
         provider: t.provider,
         url: t.url,
         data: t.data,
         ...(linkId ? { linkId } : {}),
-      });
+        ...(replace ? { replace } : {}),
+      };
+      const d = await api.download(request);
       this.upsert(d);
       const started = d.status !== "done" && !existed;
       toasts.show(
@@ -323,7 +341,7 @@ class Downloads {
           icon: started ? "download" : "success",
         },
       );
-      void this.refresh();
+      this.catchUp();
     } catch (e) {
       toasts.error(e);
     } finally {
@@ -372,7 +390,8 @@ class Downloads {
       return;
     }
     this.bulkBusy = true;
-    this.progress = { done: 0, total: todo.length };
+    const { provider, url } = title;
+    this.progress = { provider, url, done: 0, total: todo.length };
     const keys = todo.map((x) => keyOf(title.provider, x));
     for (const k of keys) this.starting.add(k);
     let queued = 0;
@@ -381,7 +400,7 @@ class Downloads {
         this.upsert(await api.download({ provider: title.provider, url: title.url, data: x }));
         this.starting.delete(keys[i]);
         queued++;
-        this.progress = { done: queued, total: todo.length };
+        this.progress = { provider, url, done: queued, total: todo.length };
       }
       toasts.show(
         `Queued ${queued} episode${queued === 1 ? "" : "s"} to download on the server`,
@@ -395,7 +414,7 @@ class Downloads {
       for (const k of keys) this.starting.delete(k);
       this.progress = null;
       this.bulkBusy = false;
-      void this.refresh();
+      this.catchUp();
     }
   }
 
@@ -403,7 +422,7 @@ class Downloads {
   async action(d: Download, action: "pause" | "resume" | "retry" | "cancel"): Promise<boolean> {
     try {
       await api.downloadAction(d.id, action);
-      void this.refresh();
+      this.catchUp();
       return true;
     } catch (e) {
       toasts.error(e);
@@ -427,7 +446,9 @@ class Downloads {
         this.commit(this.list.filter((d) => !gone.has(d.id)));
       }
       toasts.show(`${BULK_DONE[action]} ${changed} download${changed === 1 ? "" : "s"}`);
-      void this.refresh();
+      // Rows were dropped above on a guess; the server may have skipped some.
+      if (action === "clear") void this.refresh();
+      else this.catchUp();
       return true;
     } catch (e) {
       toasts.error(e);
@@ -435,12 +456,21 @@ class Downloads {
     }
   }
 
+  /** Deletes on the server and drops the row. One the server no longer has (a retry, another device) counts too. */
+  private async discard(id: number, files: boolean) {
+    try {
+      await api.deleteDownload(id, files);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
+    this.commit(this.list.filter((x) => x.id !== id));
+  }
+
   /** Resolves to whether the server removed it (a failure is shown as a toast). */
   async remove(d: Download, files: boolean): Promise<boolean> {
     try {
-      await api.deleteDownload(d.id, files);
-      this.commit(this.list.filter((x) => x.id !== d.id));
-      void this.refresh();
+      await this.discard(d.id, files);
+      this.catchUp();
       return true;
     } catch (e) {
       toasts.error(e);
@@ -456,8 +486,7 @@ class Downloads {
     let removed = 0;
     try {
       for (const d of targets) {
-        await api.deleteDownload(d.id, files);
-        this.commit(this.list.filter((x) => x.id !== d.id));
+        await this.discard(d.id, files);
         removed++;
       }
       toasts.show(`Deleted ${removed} download${removed === 1 ? "" : "s"}`);
@@ -467,14 +496,14 @@ class Downloads {
       toasts.error(e);
       return false;
     } finally {
-      if (removed) void this.refresh();
+      if (removed) this.catchUp();
     }
   }
 
   async reorder(ids: number[]) {
     try {
       await api.reorderDownloads(ids);
-      void this.refresh();
+      this.catchUp();
     } catch (e) {
       toasts.error(e);
     }
@@ -482,6 +511,8 @@ class Downloads {
 
   private upsert(d: Download) {
     const i = this.list.findIndex((x) => x.id === d.id);
+    // The stream can deliver a newer state before the request's own response arrives.
+    if (i !== -1 && this.list[i].updated > d.updated) return;
     this.commit(i === -1 ? [...this.list, d] : this.list.with(i, d));
   }
 }

@@ -12,6 +12,7 @@
   import WebPlayer from "#lib/components/player/WebPlayer.svelte";
   import { bindCastDevices, playTarget } from "#lib/play-target.svelte";
   import { player } from "#lib/player.svelte";
+  import { sources } from "#lib/sources.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { webPlayer } from "#lib/web-player.svelte";
   import { rememberTab, restoreScroll, saveScroll, tabUrl } from "#lib/view-state";
@@ -80,8 +81,17 @@
     return () => window.removeEventListener("auth-expired", expired);
   });
 
-  // The nav badge counts active downloads. Following them holds an event stream, so only a visible tab does.
-  $effect(() => (authed ? untrack(() => downloads.useWhileVisible()) : undefined));
+  // Whether downloads are on decides if their stream is opened; asked until the server answers.
+  $effect(() => {
+    if (!authed || downloads.tools) return;
+    void untrack(() => downloads.refreshTools());
+    const retry = setInterval(() => void downloads.refreshTools(), 15_000);
+    return () => clearInterval(retry);
+  });
+  // The nav badge counts active downloads. Following them holds an event stream, one of the few connections a browser
+  // allows per host, so only a visible tab does, and only when the server has downloads turned on.
+  const followDownloads = $derived(!!authed && downloads.tools?.enabled === true);
+  $effect(() => (followDownloads ? untrack(() => downloads.useWhileVisible()) : undefined));
   const activeDownloads = $derived(downloads.activeCount);
 
   const nav = [
@@ -174,13 +184,20 @@
 <div class={["toasts", { "with-bar": player.active }]} aria-live="polite" aria-relevant="additions">
   {#each toasts.items as t (t.id)}
     <div
-      class={["toast", { error: t.error }]}
+      class={["toast", { error: t.error, held: t.held.length > 0 }]}
       style:--toast-ms="{t.duration}ms"
       role="presentation"
-      onmouseenter={() => toasts.pause(t.id)}
-      onmouseleave={() => toasts.resume(t.id)}
-      onfocusin={() => toasts.pause(t.id)}
-      onfocusout={() => toasts.resume(t.id)}
+      onpointerenter={(e) => {
+        // A tap enters but may never leave, which would hold the toast for good.
+        if (e.pointerType === "mouse") toasts.pause(t.id, "pointer");
+      }}
+      onpointerleave={(e) => {
+        if (e.pointerType === "mouse") toasts.resume(t.id, "pointer");
+      }}
+      onfocusin={() => toasts.pause(t.id, "focus")}
+      onfocusout={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) toasts.resume(t.id, "focus");
+      }}
     >
       <span class="toast-icon" aria-hidden="true">
         {#if t.error}<CircleAlert size={20} />{:else if t.icon === "download"}<Download
@@ -191,7 +208,8 @@
         <p class="toast-text">{t.text}</p>
         {#if t.detail}<p class="toast-detail">{t.detail}</p>{/if}
       </div>
-      {#if t.action}
+      <!-- The sources sheet is modal, so nothing here can be clicked while it is open. -->
+      {#if t.action && !sources.open}
         {@const action = t.action}
         {#if "href" in action}
           <a class="toast-action" href={action.href} onclick={() => toasts.dismiss(t.id)}
@@ -506,8 +524,7 @@
   .toast.error .toast-timer {
     background: var(--danger);
   }
-  .toast:hover .toast-timer,
-  .toast:focus-within .toast-timer {
+  .toast.held .toast-timer {
     animation-play-state: paused;
   }
   @keyframes toast-timer {

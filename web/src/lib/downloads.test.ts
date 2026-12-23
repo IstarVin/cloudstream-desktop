@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import { toasts } from "./toast.svelte";
 import {
   bulkTargets,
   downloadFraction,
@@ -11,7 +12,8 @@ import {
 } from "./downloads.svelte";
 import type { Download } from "./types";
 
-vi.mock("./api", () => ({
+vi.mock("./api", async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import("./api")>()).ApiError,
   api: {
     download: vi.fn(),
     downloadAction: vi.fn(),
@@ -176,6 +178,99 @@ describe("Downloads store", () => {
     vi.mocked(api.deleteDownload).mockResolvedValue(undefined as never);
     expect(await downloads.removeMany(downloads.list, false)).toBe(true);
     expect(downloads.list).toEqual([]);
+  });
+
+  it("counts a row the server no longer has as removed", async () => {
+    const rows = [base, { ...base, id: 2 }, { ...base, id: 3 }];
+    downloads.list = rows;
+    vi.mocked(api.deleteDownload)
+      .mockResolvedValueOnce(undefined as never)
+      .mockRejectedValueOnce(new ApiError("No download 2", 404))
+      .mockResolvedValueOnce(undefined as never);
+    expect(await downloads.removeMany(rows, true)).toBe(true);
+    expect(api.deleteDownload).toHaveBeenCalledTimes(3);
+    expect(downloads.list).toEqual([]);
+    expect(toasts.error).not.toHaveBeenCalled();
+
+    downloads.list = [base];
+    vi.mocked(api.deleteDownload).mockRejectedValueOnce(new ApiError("No download 1", 404));
+    expect(await downloads.remove(base, true)).toBe(true);
+    expect(downloads.list).toEqual([]);
+
+    downloads.list = [base];
+    vi.mocked(api.deleteDownload).mockRejectedValueOnce(new ApiError("Broken", 500));
+    expect(await downloads.remove(base, true)).toBe(false);
+    expect(downloads.list).toEqual([base]);
+  });
+
+  it("asks to replace a finished download in one request", async () => {
+    downloads.list = [{ ...base, status: "done" }];
+    await downloads.start({ provider: "P", url: "u", data: "d" }, "link-1", true);
+    expect(api.download).toHaveBeenCalledWith({
+      provider: "P",
+      url: "u",
+      data: "d",
+      linkId: "link-1",
+      replace: true,
+    });
+    expect(api.deleteDownload).not.toHaveBeenCalled();
+  });
+
+  it("discards a fetch that a newer change overtook", async () => {
+    downloads.list = [base, { ...base, id: 2 }];
+    let answer!: (list: Download[]) => void;
+    vi.mocked(api.downloads).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const fetched = downloads.refresh();
+    await downloads.remove(base, false);
+    // Taken before the removal, so it still has the removed row.
+    answer([base, { ...base, id: 2 }]);
+    await fetched;
+    expect(downloads.list.map((d) => d.id)).toEqual([2]);
+  });
+
+  it("keeps a newer streamed row over an older response", async () => {
+    const streamed: Download = { ...base, status: "failed", updated: 20 };
+    downloads.list = [streamed];
+    vi.mocked(api.download).mockResolvedValueOnce({ ...base, status: "pending", updated: 10 });
+    await downloads.start({ provider: "P", url: "u", data: "d" });
+    expect(downloads.list).toEqual([streamed]);
+  });
+
+  it("refetches after a change only when the stream isn't delivering it", async () => {
+    vi.mocked(api.downloadAction).mockResolvedValue(undefined as never);
+    const release = downloads.use();
+    await downloads.action(base, "pause");
+    expect(api.downloads).not.toHaveBeenCalled();
+    downloads.connected = false;
+    await downloads.action(base, "pause");
+    expect(api.downloads).toHaveBeenCalledTimes(1);
+    release();
+    downloads.connected = true;
+    await downloads.action(base, "pause");
+    expect(api.downloads).toHaveBeenCalledTimes(2);
+  });
+
+  it("refetches after clearing even with the stream up", async () => {
+    vi.mocked(api.bulkDownloads).mockResolvedValueOnce({ changed: 1 });
+    const release = downloads.use();
+    await downloads.bulk("clear", [{ ...base, status: "failed" }]);
+    expect(api.downloads).toHaveBeenCalledTimes(1);
+    release();
+  });
+
+  it("says which title is being queued", async () => {
+    downloads.list = [];
+    const seen: unknown[] = [];
+    vi.mocked(api.download).mockImplementation(async ({ data }) => {
+      seen.push({ ...downloads.progress });
+      return { ...base, data };
+    });
+    await downloads.startMany({ provider: "P", url: "u" }, ["a", "b"]);
+    expect(seen).toEqual([
+      { provider: "P", url: "u", done: 0, total: 2 },
+      { provider: "P", url: "u", done: 1, total: 2 },
+    ]);
+    expect(downloads.progress).toBeNull();
   });
 });
 

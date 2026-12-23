@@ -447,6 +447,16 @@ export type DownloadStatus =
 /** What the Downloads page's "all" controls ask the server to do (see `DownloadBulkRequest`). */
 export type DownloadBulkAction = "pause" | "resume" | "retry" | "cancel" | "clear";
 
+/** What starting a download sends (see `DownloadRequest`). */
+export interface DownloadRequest {
+  provider: string;
+  url: string;
+  data: string;
+  linkId?: string;
+  /** Replace a finished download's file; the server keeps the old one unless the new link checks out. */
+  replace?: boolean;
+}
+
 /** A download on the server (see `DownloadDto`). */
 export interface Download {
   id: number;

@@ -22,7 +22,8 @@
     /** Whether newer plugin versions install on their own. */
     autoUpdate: boolean;
     onsource: (patch: Partial<Settings>) => void;
-    onautoupdate: (on: boolean) => void;
+    /** Resolves to the stored value once the save is over. */
+    onautoupdate: (on: boolean) => Promise<boolean>;
     onaction: RepoAction;
   } = $props();
 
@@ -106,7 +107,11 @@
         type="checkbox"
         role="switch"
         checked={autoUpdate}
-        onchange={(e) => onautoupdate(e.currentTarget.checked)}
+        onchange={async (e) => {
+          const input = e.currentTarget;
+          // A failed save leaves the setting as it was, so nothing else would move the switch back.
+          input.checked = await onautoupdate(input.checked);
+        }}
       />
     </label>
   {/if}

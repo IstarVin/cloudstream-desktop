@@ -6,6 +6,7 @@ import type {
   Details,
   Download,
   DownloadBulkAction,
+  DownloadRequest,
   DeviceInfo,
   HistoryEntry,
   HomePage,
@@ -207,8 +208,7 @@ export const api = {
 
   downloads: () => get<Download[]>(`/api/downloads?${withNsfw({})}`),
   /** With a link id (from the sources sheet) that link is downloaded; otherwise the download profile picks. */
-  download: (body: { provider: string; url: string; data: string; linkId?: string }) =>
-    post<Download>("/api/downloads", body),
+  download: (body: DownloadRequest) => post<Download>("/api/downloads", body),
   downloadAction: (id: number, action: "pause" | "resume" | "retry" | "cancel") =>
     post(`/api/downloads/${id}/${action}`),
   deleteDownload: (id: number, files: boolean) =>
@@ -321,10 +321,13 @@ export function streamLinks(
   return () => es.close();
 }
 
+/** The server sends a ping after 15 s without a change, so this much silence means the connection is dead. */
+const DOWNLOADS_SILENCE_MS = 40_000;
+
 /**
  * Snapshots of the server's download list as it changes. EventSource retries on its own after a network drop, but gives
- * up (readyState CLOSED) on an HTTP error or a restarting server; then this reconnects with a growing delay (capped at
- * 15 s). `onConnected` reports whether the stream is currently up. Returns a stop function.
+ * up (readyState CLOSED) on an HTTP error or a restarting server, and never notices a connection that died without being
+ * closed; then this reconnects with a growing delay (capped at 15 s). `onConnected` reports whether the stream is currently up. Returns a stop function.
  */
 export function streamDownloads(
   onList: (list: Download[]) => void,
@@ -333,15 +336,32 @@ export function streamDownloads(
   let es: EventSource | null = null;
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let silence: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
   const connect = () => {
     const src = new EventSource(`/api/downloads/events?${withNsfw({})}`);
     es = src;
+    const reconnect = () => {
+      clearTimeout(silence);
+      src.close();
+      retry = setTimeout(connect, delay);
+      delay = Math.min(delay * 2, 15_000);
+    };
+    const heard = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => {
+        onConnected?.(false);
+        reconnect();
+      }, DOWNLOADS_SILENCE_MS);
+    };
     src.onopen = () => {
       delay = 1000;
+      heard();
       onConnected?.(true);
     };
+    src.addEventListener("ping", heard);
     src.addEventListener("downloads", (e) => {
+      heard();
       try {
         onList(JSON.parse((e as MessageEvent).data));
       } catch {
@@ -351,16 +371,15 @@ export function streamDownloads(
     src.onerror = () => {
       if (stopped) return;
       onConnected?.(false);
-      if (src.readyState !== EventSource.CLOSED) return; // the browser is already retrying
-      src.close();
-      retry = setTimeout(connect, delay);
-      delay = Math.min(delay * 2, 15_000);
+      clearTimeout(silence);
+      if (src.readyState === EventSource.CLOSED) reconnect(); // otherwise the browser is already retrying
     };
   };
   connect();
   return () => {
     stopped = true;
     clearTimeout(retry);
+    clearTimeout(silence);
     es?.close();
   };
 }

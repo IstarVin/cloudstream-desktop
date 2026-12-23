@@ -111,6 +111,12 @@
     setTimeout(() => client.invalidateQueries(), 400);
   }
 
+  async function setAutoUpdate(on: boolean) {
+    await save({ auto_update_plugins: on });
+    // Read from the cache: the `settings` prop catches up only later.
+    return client.getQueryData<Settings>(["settings"])?.auto_update_plugins ?? true;
+  }
+
   // Repo mode: which action is running ("check", "all", "add-repo" or a plugin id), so its button shows a spinner.
   let working = $state<string | null>(null);
   const locked = $derived(working !== null || changingPlugins || !!status?.building);
@@ -192,7 +198,7 @@
       {locked}
       autoUpdate={settings.auto_update_plugins ?? true}
       onsource={setSource}
-      onautoupdate={(on) => save({ auto_update_plugins: on })}
+      onautoupdate={setAutoUpdate}
       onaction={repoAction}
     />
   {/if}

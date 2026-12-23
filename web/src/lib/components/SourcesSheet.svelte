@@ -64,15 +64,16 @@
   $effect(() => (sources.open ? untrack(() => downloads.useWhileVisible()) : undefined));
   /** Downloads one link; when the item is already downloaded, replaces the file only after asking. */
   async function downloadLink(t: NonNullable<typeof sources.target>, linkId: string) {
-    const done = downloads.find(t.provider, t.data);
-    if (done?.status === "done") {
-      if (
-        !confirm("Replace the downloaded file with this source? The current file is deleted first.")
+    if (downloads.isStarting(t.provider, t.data)) return;
+    const replace = downloads.find(t.provider, t.data)?.status === "done";
+    if (
+      replace &&
+      !confirm(
+        "Replace the downloaded file with this source? The current file is deleted before the new one downloads.",
       )
-        return;
-      if (!(await downloads.remove(done, true))) return;
-    }
-    await downloads.start(t, linkId);
+    )
+      return;
+    await downloads.start(t, linkId, replace);
   }
   const downloadable = (l: (typeof sources.links)[number]) =>
     l.playable &&

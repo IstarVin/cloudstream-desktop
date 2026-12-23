@@ -124,6 +124,14 @@
       : "",
   );
 
+  /** The queuing progress, when it is this title's. */
+  const queuing = $derived(
+    downloads.progress?.provider === downloadFrom?.provider &&
+      downloads.progress?.url === downloadFrom?.url
+      ? downloads.progress
+      : null,
+  );
+
   async function downloadSeason() {
     if (!downloadFrom || !toDownload.length) return;
     const n = toDownload.length;
@@ -273,7 +281,7 @@
           class="download-all"
           onclick={downloadSeason}
           disabled={!downloads.available || !toDownload.length || downloads.bulkBusy}
-          aria-busy={downloads.bulkBusy}
+          aria-busy={!!queuing}
           title={!downloads.available
             ? downloads.unavailableReason
             : toDownload.length
@@ -283,8 +291,8 @@
                 : "Everything here is already downloaded or queued"}
         >
           <Download size={15} strokeWidth={1.8} aria-hidden="true" />
-          {#if downloads.progress}
-            Queuing {downloads.progress.done}/{downloads.progress.total}…
+          {#if queuing}
+            Queuing {queuing.done}/{queuing.total}…
           {:else}
             {seasonNumbers.length > 1 ? "Download season" : "Download all"}
           {/if}
