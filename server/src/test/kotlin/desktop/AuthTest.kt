@@ -137,6 +137,11 @@ class AuthTest {
         // mpv's own loopback requests carry a per-process secret, and only for the paths mpv actually fetches.
         assertEquals(HttpStatusCode.OK, client.get("/proxy/t/x") { header(Auth.INTERNAL_HEADER, Auth.INTERNAL_TOKEN) }.status)
         assertEquals(HttpStatusCode.OK, client.get("/api/subtitle?id=1&internal=${Auth.INTERNAL_TOKEN}").status)
+        // ffmpeg's ticket opens the one stream it was made for, and no other address under the same token.
+        val ticket = Auth.streamTicket("/proxy/t/x")
+        assertEquals(HttpStatusCode.OK, client.get("/proxy/t/x?ticket=$ticket").status)
+        for (other in listOf("/proxy/t/y", "/proxy/other/x", "/api/providers")) assertEquals(HttpStatusCode.Unauthorized, client.get("$other?ticket=$ticket").status, other)
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/proxy/t/x?ticket=").status)
         // ... and a finished download's file, which the server's own player is handed as a link.
         assertEquals(HttpStatusCode.OK, client.get("/api/downloads/7/file") { header(Auth.INTERNAL_HEADER, Auth.INTERNAL_TOKEN) }.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/api/downloads/7/file") { header(Auth.INTERNAL_HEADER, "wrong") }.status)

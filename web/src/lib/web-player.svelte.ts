@@ -1,6 +1,9 @@
 import { api, ApiError, episodeLabel, streamLinks } from "./api";
+import { canConvert } from "./player/converted";
 import {
   attach,
+  attachConverted,
+  convertedTracks,
   type AudioTrack,
   type EmbeddedSub,
   type Engine,
@@ -27,6 +30,7 @@ import type {
   ProgressRequest,
   Settings,
   SkipRange,
+  Stream,
   Subtitle,
   SubtitleFormat,
 } from "./types";
@@ -137,6 +141,12 @@ class WebPlayer {
   private soundTicks: number | null = 0;
   /** The current link was chosen by auto-play, so it may be swapped for one with sound. */
   private autoPicked = false;
+  /** What the current link's file plays from, for having the server convert its audio. */
+  private stream: Stream | null = null;
+  /** Links the server couldn't convert the audio of. */
+  private unconvertible = new Set<string>();
+  /** The embedded subtitle to show again once the converted stream lists them. */
+  private keepSub = -1;
   /** Links of this episode found to be silent here, best first. */
   private silentLinks: Link[] = [];
   /** Sources that had a silent link, remembered for the title's other episodes. */
@@ -355,6 +365,7 @@ class WebPlayer {
     this.detach();
     this.tried.clear();
     this.silentLinks = [];
+    this.unconvertible.clear();
     this.noSound = false;
     this.skipped.clear();
     this.skipsRequested = false;
@@ -442,6 +453,8 @@ class WebPlayer {
     this.soundTicks = 0;
     this.autoPicked = auto;
     this.noSound = false;
+    this.stream = null;
+    this.keepSub = -1;
     this.current = link;
     this.status = "loading";
     this.message = `Loading ${link.source} ${link.qualityLabel}…`;
@@ -451,6 +464,7 @@ class WebPlayer {
     try {
       const [stream, video] = await Promise.all([api.stream(link.id), this.waitVideo()]);
       if (session !== this.session || this.current !== link) return;
+      this.stream = stream;
       this.engine = await attach(video, stream, at, {
         onFatal: (reason) => {
           if (this.current === link) this.onLinkFailed(reason);
@@ -495,8 +509,7 @@ class WebPlayer {
 
   /**
    * hls.js and dash.js report audio they can't play, but a plain file with only Dolby or DTS tracks just plays without
-   * sound. Auto-play moves on to the next link then; one the viewer picked stays, with a notice. The source's record is
-   * left alone, since the same link works in mpv and may on the phone.
+   * sound. The server converts the audio then; if it can't, there's [giveUpOnSound].
    */
   private checkSound(v: HTMLVideoElement) {
     if (this.soundTicks == null || this.engine?.kind !== "native") return;
@@ -504,6 +517,68 @@ class WebPlayer {
     this.soundTicks = null;
     const link = this.current;
     if (!link || !playsSilently(v as Parameters<typeof playsSilently>[0])) return;
+    if (canConvert() && this.stream?.proxied && !this.unconvertible.has(link.id))
+      void this.convertSound(link, this.stream);
+    else this.giveUpOnSound(link);
+  }
+
+  /** Swaps the silent file for the same one with its audio converted to AAC by the server, from the current position. */
+  private async convertSound(link: Link, stream: Stream) {
+    const silent = this.engine;
+    let info;
+    try {
+      info = await api.convertInfo(stream.url);
+    } catch (e) {
+      if (this.engine !== silent) return;
+      this.cantConvert(link, e instanceof Error ? e.message : String(e));
+      return;
+    }
+    const video = this.video;
+    // A file without any audio is meant to be silent.
+    if (this.engine !== silent || !video || !info.audio.length) return;
+    const at = video.currentTime;
+    const paused = video.paused;
+    const tracks = convertedTracks(info, -1);
+    const audio =
+      this.preferredAudio(tracks) ?? tracks.find((t) => t.default)?.id ?? info.audio[0].index;
+    this.keepSub = this.embeddedSub;
+    this.detach();
+    this.embeddedPicked = false;
+    this.audioPicked = true;
+    this.playStartedAt = null;
+    this.startAt = at;
+    this.status = "loading";
+    this.message = "Converting the sound for this browser…";
+    const engine = attachConverted(video, stream, info, at, audio, {
+      onFatal: (reason) => {
+        if (this.engine === engine) this.cantConvert(link, reason);
+      },
+      onTracks: () => this.syncTracks(),
+    });
+    this.engine = engine;
+    this.syncTracks();
+    if (this.subtitle) void this.showSubtitle(this.subtitle);
+    if (!paused)
+      video.play().catch(() => {
+        this.paused = true;
+      });
+  }
+
+  private cantConvert(link: Link, reason: string) {
+    console.info(`Link ${link.source}: the server couldn't convert its audio (${reason})`);
+    this.unconvertible.add(link.id);
+    this.giveUpOnSound(link);
+  }
+
+  /**
+   * Auto-play moves on to the next link; one the viewer picked plays on without sound, with a notice. The source's
+   * record is left alone, since the same link works in mpv and may on the phone.
+   */
+  private giveUpOnSound(link: Link) {
+    if (this.engine?.kind === "converted" && !this.autoPicked) {
+      void this.play(link, this.position > 0 ? this.position : (this.startAt ?? undefined));
+      return;
+    }
     this.recordedSuccess = true;
     this.silentSources.add(link.source);
     if (!this.silentLinks.some((l) => l.id === link.id)) this.silentLinks.push(link);
@@ -544,16 +619,21 @@ class WebPlayer {
    * The audio in the title's original language (Japanese for anime, Chinese rather than a Hindi dub), or English when
    * the viewer picked the dubbed version of an episode; a language chosen by hand earlier wins.
    */
-  private pickAudio() {
+  private preferredAudio(tracks: AudioTrack[]): number | undefined {
     const d = this.item?.details;
-    if (!d) return;
-    const i = pickAudio(this.audioTracks, {
+    if (!d) return undefined;
+    const i = pickAudio(tracks, {
       original: originalLanguage(d.type, d.tags),
       type: d.type,
       dubbed: this.episode?.dub === "Dubbed",
       chosen: this.audioChosen,
     });
-    const track = i == null ? undefined : this.audioTracks[i];
+    return i == null ? undefined : tracks[i]?.id;
+  }
+
+  private pickAudio() {
+    const id = this.preferredAudio(this.audioTracks);
+    const track = this.audioTracks.find((t) => t.id === id);
     if (!track || track.selected) return;
     this.engine?.setAudio(track.id);
     this.syncTracks();
@@ -565,6 +645,12 @@ class WebPlayer {
    * It also replaces a side-loaded subtitle the player picked by itself.
    */
   private pickEmbedded() {
+    const keep = this.embeddedSubs.find((s) => s.id === this.keepSub);
+    this.keepSub = -1;
+    if (keep && this.subtitle == null && !this.subtitlesOff) {
+      this.selectEmbedded(keep.id);
+      return;
+    }
     if (
       (this.subtitle != null && !this.subtitleAuto) ||
       this.subtitlesOff ||

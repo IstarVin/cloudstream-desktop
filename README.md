@@ -257,7 +257,7 @@ and [Docker defaults](docker/config.toml).
 | `network.max_requests_per_host` | `2` | Limit concurrent plugin requests to each host |
 | `downloads.enabled` | `true` | Allow downloads on the server (needs `yt-dlp` and `aria2c`; `ffmpeg` to remux HLS) |
 | `downloads.path` | `$CLOUDSTREAM_DOWNLOAD_DIR`, else XDG download folder + `/Cloudstream` | Where downloads are saved |
-| `downloads.yt_dlp_path`, `downloads.aria2c_path`, `downloads.ffmpeg_path` | `"yt-dlp"`, `"aria2c"`, `"ffmpeg"` | Executable names or full paths |
+| `downloads.yt_dlp_path`, `downloads.aria2c_path`, `downloads.ffmpeg_path` | `"yt-dlp"`, `"aria2c"`, `"ffmpeg"` | Executable names or full paths. `ffmpeg` (with `ffprobe` beside it) also converts sound for browsers |
 
 Settings marked `(UI)` in the config can also be changed in **Settings**. Values saved
 through the UI are stored in SQLite and take precedence over config file defaults,
@@ -352,6 +352,7 @@ For architecture and design context, see the [project plan](docs/PLAN.md) and
 | A provider fails to load or resolve links | Check plugin status and load errors in Settings; confirm Chromium is installed if that provider needs a browser, and use the Solve banner when offered |
 | Cloudflare sites fail in Docker (Solve banner, "Timed out") | Set `TZ` to your timezone on the container; the default UTC is flagged as a bot when it doesn't match your IP |
 | Browser playback fails for a source | Try another source or play in mpv or Android; browser codec support varies |
+| No sound in the browser | Browsers can't decode Dolby or DTS. The server converts it to stereo AAC while streaming when `ffmpeg` and `ffprobe` are installed; without them, pick another source or play in mpv |
 | The browser offers no PWA install option | Use localhost on the server computer or HTTPS with a trusted certificate on another device |
 
 For a Linux user-service installation, follow logs with

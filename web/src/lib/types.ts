@@ -486,6 +486,24 @@ export interface Download {
 
 export const BOOKMARK_LISTS = ["watching", "planned", "completed", "dropped"] as const;
 
+/** A file whose audio the server can convert for this browser (see `ConvertInfoDto`). */
+export interface ConvertInfo {
+  duration: number;
+  /** Seconds the converted stream's times run ahead of the file's. */
+  offset: number;
+  audio: ConvertTrack[];
+}
+
+export interface ConvertTrack {
+  index: number;
+  codec: string;
+  channels?: number | null;
+  lang?: string | null;
+  title?: string | null;
+  default: boolean;
+  auxiliary: boolean;
+}
+
 /** A text subtitle track muxed into a Matroska stream (see `EmbeddedTrackDto`). */
 export interface EmbeddedTrack {
   number: number;

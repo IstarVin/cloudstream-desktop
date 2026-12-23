@@ -411,6 +411,23 @@ data class StreamDto(
     val clearKey: ClearKeyDto? = null,
 )
 
+/** One audio track of a file the server can convert for a browser; [index] counts audio tracks only. */
+@Serializable
+data class ConvertTrackDto(
+    val index: Int,
+    val codec: String,
+    val channels: Int? = null,
+    val lang: String? = null,
+    val title: String? = null,
+    val default: Boolean = false,
+    /** Commentary or audio description. */
+    val auxiliary: Boolean = false,
+)
+
+/** A file whose audio the server can convert to AAC. [offset] is how many seconds the converted stream's times run ahead. */
+@Serializable
+data class ConvertInfoDto(val duration: Double, val offset: Int, val audio: List<ConvertTrackDto>)
+
 /** A text subtitle track muxed into a Matroska stream. [header] is the ASS script header for an ASS/SSA track. */
 @Serializable
 data class EmbeddedTrackDto(

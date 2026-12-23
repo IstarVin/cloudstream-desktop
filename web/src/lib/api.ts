@@ -2,6 +2,7 @@ import type {
   Bookmark,
   BrowserStatus,
   CastFrame,
+  ConvertInfo,
   ContinueEntry,
   Details,
   Download,
@@ -159,6 +160,10 @@ export const api = {
 
   // Playing in the browser: the same endpoints the phone app's player uses.
   stream: (link: string) => get<Stream>(`/api/stream?${q({ link })}`),
+  /** Length and audio tracks of a proxied file, when the server can convert its audio to AAC. */
+  convertInfo: (stream: string) => get<ConvertInfo>(`/api/convert/info?${q({ stream })}`),
+  convertUrl: (stream: string, start: number, audio: number, session: string) =>
+    `/api/convert?${q({ stream, start: start.toFixed(3), audio: String(audio), session })}`,
   subtitleUrl: (id: string) => `/api/subtitle?${q({ id })}`,
   resume: (provider: string, data: string) =>
     get<{ position?: number | null }>(`/api/resume?${q({ provider, data })}`),

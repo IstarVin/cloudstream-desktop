@@ -1,6 +1,8 @@
-import type { EmbeddedTrack, Stream } from "../types";
+import { api } from "../api";
+import type { ConvertInfo, EmbeddedTrack, Stream } from "../types";
+import { ConvertedStream } from "./converted";
 import { clearKeyHls } from "./hls-clearkey";
-import { watchMkvSubs } from "./mkv-subs";
+import { type MkvSubs, watchMkvSubs } from "./mkv-subs";
 
 export interface AudioTrack {
   id: number;
@@ -38,9 +40,9 @@ export interface EngineCallbacks {
   onTracks: () => void;
 }
 
-/** One stream attached to the `<video>`, whatever plays it: hls.js, dash.js or the browser itself. */
+/** One stream attached to the `<video>`, whatever plays it: hls.js, dash.js, the browser itself, or the server's conversion. */
 export interface Engine {
-  readonly kind: "hls" | "dash" | "native";
+  readonly kind: "hls" | "dash" | "native" | "converted";
   audioTracks(): AudioTrack[];
   setAudio(id: number): void;
   levels(): Level[];
@@ -107,6 +109,79 @@ const mkvLabel = (t: EmbeddedTrack, i: number) =>
     .filter(Boolean)
     .join(" ");
 
+/** The parts of an engine that show an MKV's own subtitles; without [mkv] there are none. */
+const mkvEngine = (
+  mkv: MkvSubs | null,
+): Pick<Engine, "embeddedSubs" | "setEmbeddedSub" | "embeddedTextTrack"> => ({
+  embeddedSubs: () =>
+    (mkv?.tracks() ?? []).map((t, i) => ({
+      id: i,
+      label: mkvLabel(t, i),
+      lang: t.lang ?? undefined,
+      default: t.default,
+      forced: t.forced,
+    })),
+  setEmbeddedSub: (id) => mkv?.select(id),
+  embeddedTextTrack: () => mkv?.textTrack() ?? null,
+});
+
+/** The audio tracks of a file the server converts, as the player lists them. */
+export const convertedTracks = (info: ConvertInfo, selected: number): AudioTrack[] =>
+  info.audio.map((t, i) => ({
+    id: t.index,
+    label: trackLabel(t.lang, t.title, `Audio ${i + 1}`),
+    selected: t.index === selected,
+    lang: t.lang ?? undefined,
+    default: t.default,
+    auxiliary: t.auxiliary,
+  }));
+
+/** [stream] with its audio converted by the server, for a file whose sound this browser can't decode. */
+export function attachConverted(
+  video: HTMLVideoElement,
+  stream: Stream,
+  info: ConvertInfo,
+  startAt: number,
+  audio: number,
+  cb: EngineCallbacks,
+): Engine {
+  const off = videoErrors(video, cb);
+  // The server reads the file through the same proxied URL, so its subtitles are found the same way.
+  const mkv = watchMkvSubs(video, stream.url, cb.onTracks, mkvLabel);
+  // Tells the server which of its conversions a new request replaces. (randomUUID needs HTTPS.)
+  const session = [...crypto.getRandomValues(new Uint8Array(12))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  let selected = audio;
+  const converted = new ConvertedStream(
+    video,
+    info,
+    startAt,
+    audio,
+    (start, track) => api.convertUrl(stream.url, start, track, session),
+    cb.onFatal,
+  );
+  return {
+    kind: "converted",
+    audioTracks: () => convertedTracks(info, selected),
+    setAudio(id) {
+      selected = id;
+      converted.setAudio(id);
+    },
+    levels: () => [],
+    level: () => -1,
+    setLevel: () => {},
+    ...mkvEngine(mkv),
+    destroy() {
+      off();
+      mkv.destroy();
+      converted.destroy();
+      video.removeAttribute("src");
+      video.load();
+    },
+  };
+}
+
 function attachNative(
   video: HTMLVideoElement,
   url: string,
@@ -128,16 +203,7 @@ function attachNative(
     levels: () => [],
     level: () => -1,
     setLevel: () => {},
-    embeddedSubs: () =>
-      (mkv?.tracks() ?? []).map((t, i) => ({
-        id: i,
-        label: mkvLabel(t, i),
-        lang: t.lang ?? undefined,
-        default: t.default,
-        forced: t.forced,
-      })),
-    setEmbeddedSub: (id) => mkv?.select(id),
-    embeddedTextTrack: () => mkv?.textTrack() ?? null,
+    ...mkvEngine(mkv),
     destroy() {
       off();
       mkv?.destroy();

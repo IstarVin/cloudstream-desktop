@@ -23,6 +23,7 @@ import desktop.download.DownloadStore
 import desktop.download.DownloadTools
 import desktop.download.PluginDownloadLinks
 import desktop.download.YtDlpEngine
+import desktop.links.AudioConverter
 import desktop.links.ClientStreams
 import desktop.links.LinkService
 import desktop.links.LocalMedia
@@ -106,6 +107,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
         override suspend fun command(cmd: String, body: PlayerCommand) = playback.command(cmd, body)
     })
     val clientStreams = ClientStreams(links, proxy)
+    val converter = AudioConverter(config.downloads.ffmpegPath, config.bindPort)
     val downloadTools = java.util.concurrent.atomic.AtomicReference<DownloadToolsDto?>(null)
     val downloads = DownloadManager(
         scope, DownloadStore(db), PluginDownloadLinks(host, catalog, links, proxy, clientStreams, settings, config.bindPort), config.downloads.dir,
@@ -144,7 +146,8 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
         }
     }
     val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort, config.devPath,
-        clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) })
+        clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) },
+        converter)
     scope.launch {
         downloadTools.set(DownloadTools.detect(config.downloads))
         downloads.refresh()
@@ -156,6 +159,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     scope.launch { host.start(scope) }
     Runtime.getRuntime().addShutdownHook(Thread { mpv.stop() })
     Runtime.getRuntime().addShutdownHook(Thread { downloads.shutdown() })
+    Runtime.getRuntime().addShutdownHook(Thread { converter.shutdown() })
 
     log.info("Listening on http://{}:{}", config.bindHost, config.bindPort)
     log.info("Sign-in: {}", if (auth.backend.mode == "local") "on this server" else "through the Worker at ${auth.backend.workerUrl}")
@@ -186,6 +190,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
             exception<NoDisplayException> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
             exception<MpvUnavailableException> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
             exception<ChromiumUnavailableException> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
+            exception<AudioConverter.Unavailable> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
             exception<PluginFailure> { call, e -> call.respond(HttpStatusCode.BadGateway, mapOf("error" to e.message)) }
             exception<TimeoutCancellationException> { call, _ -> call.respond(HttpStatusCode.GatewayTimeout, mapOf("error" to "The provider took too long")) }
             exception<Throwable> { call, e ->

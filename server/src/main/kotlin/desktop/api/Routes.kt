@@ -12,6 +12,7 @@ import desktop.db.Store
 import desktop.download.DownloadRow
 import desktop.links.ClientStreams
 import desktop.links.LinkService
+import desktop.links.AudioConverter
 import desktop.links.StreamProxy
 import desktop.player.Playback
 import desktop.player.SkipTimes
@@ -85,6 +86,7 @@ class Services(
     val cast: DeviceHub,
     val downloads: desktop.download.DownloadManager,
     val downloadTools: () -> DownloadToolsDto = { DownloadToolsDto() },
+    val converter: AudioConverter = AudioConverter("ffmpeg", port),
 )
 
 @Serializable
@@ -308,6 +310,12 @@ fun Route.apiRoutes(s: Services) {
         get("/subtitle") {
             val (format, bytes) = s.clientStreams.subtitle(call.param("id"))
             call.respondBytes(bytes, ContentType.parse(format.mime + "; charset=utf-8"))
+        }
+        // A proxied file with its audio as AAC, for a browser that can't decode what's in it.
+        get("/convert/info") { call.respond(s.converter.info(call.param("stream"))) }
+        get("/convert") {
+            val q = call.request.queryParameters
+            s.converter.serve(call, call.param("stream"), q["start"]?.toDoubleOrNull() ?: 0.0, q["audio"]?.toIntOrNull() ?: 0, call.param("session"))
         }
         // Subtitles muxed into a Matroska stream, read from the bytes the proxy passes to the player. Long-polls: answers
         // once there's something past `since` (cues) / `v` (version), or after a while with nothing new.
