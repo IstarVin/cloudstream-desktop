@@ -89,6 +89,7 @@ import desktop.api.Quality
 import desktop.api.StatusDto
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.PlayerPrefs
+import com.istarvin.cloudstream.data.SavedServer
 import com.istarvin.cloudstream.data.ServerSettings
 import com.istarvin.cloudstream.data.json
 import desktop.player.SourceProfile
@@ -116,7 +117,7 @@ private enum class SettingsTab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun SettingsScreen(onUnpair: () -> Unit) {
+fun SettingsScreen(onUnpair: () -> Unit, onPickServer: (SavedServer) -> Unit, onAddServer: () -> Unit) {
     val context = LocalContext.current
     val tv = LocalTv.current
     val api = context.app.api
@@ -319,8 +320,10 @@ fun SettingsScreen(onUnpair: () -> Unit) {
                                 item { AppUpdateSettings() }
                             }
                             SettingsTab.Desktop -> {
-                                item { SettingsSectionTitle("Connection", "Manage your paired desktop and shared settings.") }
+                                item { SettingsSectionTitle("Connection", "Switch servers and manage this device's sign-in.", showSaveNote = false) }
                                 item { DesktopStatus(api.server?.baseUrl.orEmpty(), status, onRetry = { reload() }) }
+                                item { Header("Servers") }
+                                item { ServerList(onPick = onPickServer, onAdd = onAddServer, onForget = { context.app.servers.forget(it.config) }) }
                                 item { ApproveDevice() }
                                 item {
                                     Column(Modifier.padding(top = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -19,6 +19,7 @@ import com.istarvin.cloudstream.data.Api
 import com.istarvin.cloudstream.data.Cast
 import com.istarvin.cloudstream.data.Downloads
 import com.istarvin.cloudstream.data.Prefs
+import com.istarvin.cloudstream.data.Servers
 import com.istarvin.cloudstream.player.MediaHub
 import com.istarvin.cloudstream.player.PlayerActivity
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,8 @@ class App : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var downloads: Downloads
         private set
+    lateinit var servers: Servers
+        private set
 
     /** For writes that must outlive the screen that started them (the last progress save of a closing player). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -59,6 +62,7 @@ class App : Application(), SingletonImageLoader.Factory {
         // Android won't open the player from the background, where the socket only stays up for a remote session.
         cast.onPlay = { req -> if (started > 0) PlayerActivity.startCast(this, req) }
         downloads = Downloads(api, scope)
+        servers = Servers(api, prefs, cast, downloads, scope, runBlocking { prefs.servers() })
         media = MediaHub(this)
         media.onRemoteReleased = { if (started == 0) cast.stop() }
         media.start()

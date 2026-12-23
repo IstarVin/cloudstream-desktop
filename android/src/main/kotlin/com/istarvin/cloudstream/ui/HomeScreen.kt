@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val api = application.app.api
     private val prefs = application.app.prefs
+    private val server = api.server?.baseUrl.orEmpty()
 
     val providers = MutableStateFlow<Load<List<ProviderDto>>>(Load.Loading)
     val provider = MutableStateFlow<String?>(null)
@@ -110,7 +111,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val list = api.providers()
             providers.value = Load.Ok(list)
-            val saved = prefs.homeProvider.first()
+            val saved = prefs.homeProvider(server)
             val withHome = list.filter { it.hasMainPage }
             val chosen = withHome.firstOrNull { it.name == saved } ?: withHome.firstOrNull()
             choose(chosen?.name, remember = false)
@@ -131,7 +132,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             sections.value = Load.Ok(emptyList())
             return
         }
-        if (remember) viewModelScope.launch { prefs.setHomeProvider(name) }
+        if (remember) viewModelScope.launch { prefs.setHomeProvider(server, name) }
         sections.value = Load.Loading
         sectionJob = viewModelScope.launch {
             sections.value = try {
@@ -158,7 +159,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 @Composable
-fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSearch: (String) -> Unit = {}) {
+fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onSearch: (String) -> Unit = {}) {
     val vm: HomeViewModel = viewModel()
     val providers by vm.providers.collectAsState()
     val provider by vm.provider.collectAsState()
@@ -196,6 +197,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                             Icon(Icons.Rounded.Refresh, "Refresh home")
                         }
                     }
+                    ServerButton(onSwitchServer)
                     if (LocalCatalogLayout.current.expanded) HomeSearch(Modifier.width(320.dp))
                     CastButton()
                 }

@@ -71,6 +71,7 @@ private val Context.store by preferencesDataStore("prefs")
 class Prefs(private val context: Context) {
     private object K {
         val server = stringPreferencesKey("server")
+        val servers = stringPreferencesKey("servers")
         val homeProvider = stringPreferencesKey("home_provider")
         val homeType = stringPreferencesKey("home_type")
         val homeCategories = stringSetPreferencesKey("home_categories")
@@ -117,12 +118,26 @@ class Prefs(private val context: Context) {
             runCatching { json.decodeFromString<ServerConfig>(it).let { config -> config.copy(token = SessionVault.open(config.token)) } }.getOrNull()
         }
 
-    suspend fun setServer(config: ServerConfig?) {
-        context.store.edit { if (config == null) it.remove(K.server) else it[K.server] = json.encodeToString(config.copy(token = SessionVault.seal(config.token))) }
+    /** Every server signed in to, the one in use included (versions before the list only stored that one). */
+    suspend fun servers(): List<SavedServer> {
+        val saved = context.store.data.first()[K.servers]
+            ?.let { runCatching { json.decodeFromString<List<SavedServer>>(it) }.getOrNull() }.orEmpty()
+            .map { it.copy(token = runCatching { SessionVault.open(it.token) }.getOrDefault("")) }
+        return server()?.let { saved.with(it) } ?: saved
     }
 
-    val homeProvider: Flow<String?> = context.store.data.map { it[K.homeProvider] }
-    suspend fun setHomeProvider(name: String) = context.store.edit { it[K.homeProvider] = name }
+    /** Saves the server in use together with the whole list, so the two can't disagree. */
+    suspend fun setServers(active: ServerConfig?, all: List<SavedServer>) {
+        context.store.edit { p ->
+            if (active == null) p.remove(K.server) else p[K.server] = json.encodeToString(active.copy(token = SessionVault.seal(active.token)))
+            p[K.servers] = json.encodeToString(all.map { it.copy(token = SessionVault.seal(it.token)) })
+        }
+    }
+
+    /** The source Home opens with on [server]. Each server has its own plugins; the shared key predates that. */
+    suspend fun homeProvider(server: String): String? =
+        context.store.data.first().let { it[stringPreferencesKey("home_provider@$server")] ?: it[K.homeProvider] }
+    suspend fun setHomeProvider(server: String, name: String) = context.store.edit { it[stringPreferencesKey("home_provider@$server")] = name }
 
     // Preserve the old single-category preference until the user changes their selection.
     val homeCategories: Flow<Set<String>> = context.store.data.map {

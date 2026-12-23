@@ -66,7 +66,7 @@ class AppUpdatesTest {
     }
 
     @Test fun updatesAreAvailableWithoutAReachableDesktop() {
-        compose.setContent { AppTheme { SettingsScreen(onUnpair = {}) } }
+        compose.setContent { AppTheme { SettingsScreen(onUnpair = {}, onPickServer = {}, onAddServer = {}) } }
         compose.onNodeWithTag("settings-categories").performScrollToNode(hasText("App updates"))
         compose.onNodeWithText("App updates").performClick()
         compose.onNodeWithText("Installed version:", substring = true).assertExists()

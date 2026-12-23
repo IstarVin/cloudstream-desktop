@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +89,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.PlayTargets
+import com.istarvin.cloudstream.data.SavedServer
+import com.istarvin.cloudstream.data.ServerConfig
 import com.istarvin.cloudstream.data.SharedLinks
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -161,39 +164,59 @@ class MainActivity : ComponentActivity() {
 private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
     val context = LocalContext.current
     val api = context.app.api
-    val scope = rememberCoroutineScope()
-    var paired by remember { mutableStateOf(api.server != null) }
+    val servers = context.app.servers
+    // The server in use, by address; null shows sign-in.
+    var current by remember { mutableStateOf(api.server?.baseUrl) }
     var pairMessage by remember { mutableStateOf<String?>(null) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        api.unauthorized.collect {
+        api.unauthorized.collect { refused ->
+            // A late answer from a server the app has switched away from says nothing about this one.
+            if (refused != api.server) return@collect
             pairMessage = "Your session expired or was revoked. Sign in again."
             context.app.cast.stop()
-            paired = false
+            current = null
         }
     }
 
-    if (!paired) {
-        PairScreen(message = pairMessage) { config ->
-            api.server = config
-            scope.launch { context.app.prefs.setServer(config) }
-            context.app.cast.reconnect()
-            pairMessage = null
-            paired = true
-        }
-    } else {
-        MainScaffold(sharedLink, onSharedLinkHandled, onUnpair = {
-            val previous = api.server
-            scope.launch {
-                if (previous != null) runCatching { com.istarvin.cloudstream.data.Api(previous).logout() }
-            }
-            api.server = null
-            scope.launch { context.app.prefs.setServer(null) }
-            context.app.cast.stop()
-            paired = false
-        })
+    fun use(config: ServerConfig) {
+        servers.use(config)
+        pairMessage = null
+        picking = false
+        adding = false
+        current = config.baseUrl
+    }
+    fun pick(server: SavedServer) { if (server.baseUrl == current) picking = false else use(server.config) }
+
+    val server = current
+    if (server == null) {
+        val saved by servers.list.collectAsState()
+        PairScreen(
+            message = pairMessage,
+            // The one that was refused is already in the address field.
+            saved = saved.filter { it.baseUrl != api.server?.baseUrl },
+            onSaved = { use(it.config) },
+            onPaired = ::use,
+        )
+        return
+    }
+    ServerScope(server) {
+        MainScaffold(
+            sharedLink, onSharedLinkHandled,
+            onUnpair = {
+                api.server?.let(servers::forget)
+                current = null
+            },
+            onSwitchServer = { picking = true },
+            onPickServer = ::pick,
+            onAddServer = { adding = true },
+        )
         DeviceRequestPrompt()
     }
+    if (picking) ServerSheet(onPick = ::pick, onAdd = { picking = false; adding = true }, onDismiss = { picking = false })
+    if (adding) AddServerDialog(onAdded = ::use, onDismiss = { adding = false })
 }
 
 private data class Tab(val label: String, val icon: ImageVector, val route: Any)
@@ -215,7 +238,14 @@ private fun tabDescription(tab: Tab, active: Int): String? =
     if (tab.route == DownloadsRoute && active > 0) "${tab.label}, $active active" else null
 
 @Composable
-private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, onUnpair: () -> Unit) {
+private fun MainScaffold(
+    sharedLink: String?,
+    onSharedLinkHandled: () -> Unit,
+    onUnpair: () -> Unit,
+    onSwitchServer: () -> Unit,
+    onPickServer: (SavedServer) -> Unit,
+    onAddServer: () -> Unit,
+) {
     val nav = rememberNavController()
     val context = LocalContext.current
     // A shared page link opens that title through the provider whose site it is on.
@@ -362,6 +392,7 @@ private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, o
                                     onTitle = toTitle,
                                     onSection = { p, s, row, name -> nav.navigate(SectionRoute(p, s, row, name)) },
                                     onManage = { open(SettingsRoute) },
+                                    onSwitchServer = onSwitchServer,
                                     onSearch = { query ->
                                         nav.navigate(SearchRoute(query)) {
                                             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -373,7 +404,7 @@ private fun MainScaffold(sharedLink: String?, onSharedLinkHandled: () -> Unit, o
                             composable<SearchRoute> { SearchScreen(initial = it.toRoute<SearchRoute>().q, onTitle = toTitle) }
                             composable<LibraryRoute> { LibraryScreen(onTitle = toTitle, onBrowse = { open(HomeRoute) }) }
                             composable<DownloadsRoute> { DownloadsScreen(onTitle = toTitle, onBrowse = { open(HomeRoute) }) }
-                            composable<SettingsRoute> { SettingsScreen(onUnpair = onUnpair) }
+                            composable<SettingsRoute> { SettingsScreen(onUnpair = onUnpair, onPickServer = onPickServer, onAddServer = onAddServer) }
                             composable<SectionRoute> {
                                 val r = it.toRoute<SectionRoute>()
                                 SectionScreen(r.provider, r.section, r.row, r.name, onTitle = toTitle, onBack = { nav.popBackStack() })

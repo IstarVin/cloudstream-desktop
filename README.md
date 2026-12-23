@@ -169,6 +169,10 @@ in, open that address (or web **Settings → Account & devices → Approve a dev
 **Settings → Connection → Approve a device**), check the device name and where the request came
 from, and approve. The waiting device signs in automatically. Android TV defaults to this.
 
+**Several servers on one device.** The Android app keeps every server you sign in to. Add one under
+**Settings → Connection → Add server**; once there are two, the server button on Home switches
+between them without signing in again. Each keeps its own library, history and sources.
+
 **Password (optional).** Set one in web **Settings → Account & devices** to sign in directly,
 without another device. Password entry is offered only over HTTPS or on the server's own
 computer; on a plain-HTTP LAN, approve with a code instead so the password never crosses the

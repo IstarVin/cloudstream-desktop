@@ -115,6 +115,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val cast = application.app.cast
     private val prefs = application.app.prefs
     private val appScope = application.app.scope
+    private val openedOn = api.server
+    /** The server this title plays from, with its current session; progress must never land on one switched to since. */
+    private val progressServer get() = api.server?.takeIf { it.baseUrl == openedOn?.baseUrl } ?: openedOn
     val engine = Engine(application, api.http)
     val player get() = engine.player
     /** The player as the notification and media buttons see it, with next/previous moving between episodes. */
@@ -690,7 +693,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         if (!force && now - lastSaved < 5000) return
         lastSaved = now
         val req = ProgressRequest(item.details.provider, item.details.url, item.data, position = pos, duration = dur, label = item.label)
-        appScope.launch { runCatching { api.saveProgress(req) } }
+        val server = progressServer
+        appScope.launch { runCatching { api.saveProgress(req, server) } }
     }
 
     private fun onEnded() {
@@ -698,7 +702,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         val item = s.item ?: return
         val dur = duration()
         viewModelScope.launch {
-            runCatching { api.saveProgress(ProgressRequest(item.details.provider, item.details.url, item.data, watched = true, position = dur, duration = dur, label = item.label)) }
+            runCatching { api.saveProgress(ProgressRequest(item.details.provider, item.details.url, item.data, watched = true, position = dur, duration = dur, label = item.label), progressServer) }
         }
         if (settings.autoplayNext && item.hasNext) {
             countdownJob?.cancel()

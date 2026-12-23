@@ -114,22 +114,23 @@ class Api(initial: ServerConfig?) {
         get() = _showNsfw.value
         set(value) { _showNsfw.value = value }
 
-    private val _unauthorized = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    /** Fires when the session expires or is revoked. */
-    val unauthorized: SharedFlow<Unit> = _unauthorized
+    private val _unauthorized = MutableSharedFlow<ServerConfig>(extraBufferCapacity = 1)
+    /** Fires with the refused session when it expires or is revoked; it may belong to a server the app has since left. */
+    val unauthorized: SharedFlow<ServerConfig> = _unauthorized
 
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val req = chain.request()
-            val s = server
+            // A request bound to one server keeps its session even if the app switches before it goes out.
+            val s = req.tag(ServerConfig::class.java) ?: server
             // Only the paired server gets the token; direct stream hosts and image CDNs don't.
             val authed = if (s != null && req.url.scheme == s.url.scheme && req.url.host == s.url.host && req.url.port == s.url.port) {
                 req.newBuilder().header("Authorization", "Bearer ${s.token}").apply { showNsfw?.let { header("X-Show-NSFW", if (it) "1" else "0") } }.build()
             } else req
             val res = chain.proceed(authed)
-            if (res.code == 401 && authed !== req) _unauthorized.tryEmit(Unit)
+            if (res.code == 401 && s != null && authed !== req) _unauthorized.tryEmit(s)
             res
         }
         .build()
@@ -273,8 +274,10 @@ class Api(initial: ServerConfig?) {
     suspend fun resume(provider: String, data: String): Double? =
         get<ResumeDto>("/api/resume", mapOf("provider" to provider, "data" to data)).position
 
-    suspend fun saveProgress(req: ProgressRequest) {
-        send("POST", "/api/progress", req)
+    /** [to] is the server the title plays from, which the app may have left by the time the last save is sent. */
+    suspend fun saveProgress(req: ProgressRequest, to: ServerConfig? = server) {
+        val target = to ?: throw IOException("Not paired with a server")
+        call(Request.Builder().url(target.baseUrl + "/api/progress").tag(ServerConfig::class.java, target).post(body(json.encodeToString(req))).build())
     }
 
     suspend fun skips(malId: Int?, aniListId: Int?, episode: Int, duration: Double, imdbId: String? = null, season: Int? = null): List<SkipRange> =

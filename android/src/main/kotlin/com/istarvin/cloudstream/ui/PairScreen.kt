@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -28,15 +29,25 @@ import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.ApiException
 import com.istarvin.cloudstream.data.ClaimLink
 import com.istarvin.cloudstream.data.DeviceLinks
+import com.istarvin.cloudstream.data.SavedServer
 import com.istarvin.cloudstream.data.ServerConfig
 import desktop.api.DeviceAuthorization
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** A server address followed by device-code sign-in (the TV default) or owner credentials. */
+/**
+ * A server address followed by device-code sign-in (the TV default) or owner credentials. [saved] servers can be
+ * opened without signing in again. With [onCancel] this adds a server to an app that already has one.
+ */
 @Composable
-fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
+fun PairScreen(
+    message: String?,
+    saved: List<SavedServer> = emptyList(),
+    onSaved: (SavedServer) -> Unit = {},
+    onCancel: (() -> Unit)? = null,
+    onPaired: (ServerConfig) -> Unit,
+) {
     val context = LocalContext.current
     val tv = LocalTv.current
     val api = context.app.api
@@ -44,7 +55,7 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
     val addressFocus = remember { FocusRequester() }
     val actionFocus = remember { FocusRequester() }
     InitialTvFocus(addressFocus)
-    var address by rememberSaveable { mutableStateOf(api.server?.baseUrl.orEmpty()) }
+    var address by rememberSaveable { mutableStateOf(if (onCancel == null) api.server?.baseUrl.orEmpty() else "") }
     var base by remember { mutableStateOf<String?>(null) }
     var serverName by remember { mutableStateOf("") }
     // Local mode: this server approves codes itself, has no username, and offers a password only once one is set.
@@ -167,7 +178,7 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
         val wide = maxWidth >= 720.dp
         val intro: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Cloudstream", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
+                Text(if (onCancel == null) "Cloudstream" else "Add a server", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
                 Text(if (base == null) "Enter your server address to open your sources and library on this ${if (tv) "TV" else "device"}." else serverName, color = Palette.muted)
                 if (base != null) Text(base.orEmpty(), color = Palette.muted, style = MaterialTheme.typography.bodyMedium)
             }
@@ -216,6 +227,15 @@ fun PairScreen(message: String?, onPaired: (ServerConfig) -> Unit) {
                 if (base != null) {
                     if (passwordAllowed) TextButton(shape = MaterialTheme.shapes.small, onClick = { grant = null; error = null; passwordMode = !passwordMode; password = ""; if (!passwordMode) start() }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text(if (passwordMode) "Sign in on another device" else if (local) "Use your password" else "Use username and password") }
                     TextButton(shape = MaterialTheme.shapes.small, onClick = { grant = null; base = null; error = null; claimHint = false; password = ""; passwordMode = false }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text("Change server") }
+                }
+                if (onCancel != null) TextButton(shape = MaterialTheme.shapes.small, onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text("Cancel") }
+                if (base == null && pendingClaim == null && saved.isNotEmpty()) {
+                    Text("Or open a saved server", style = MaterialTheme.typography.titleSmall, color = Palette.muted, modifier = Modifier.semantics { heading() })
+                    saved.forEach { server ->
+                        OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { onSaved(server) }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) {
+                            Text(if (server.label == server.address) server.label else "${server.label} · ${server.address}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = Palette.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }) }
