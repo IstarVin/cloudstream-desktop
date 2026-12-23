@@ -6,6 +6,12 @@ export interface AudioTrack {
   id: number;
   label: string;
   selected: boolean;
+  /** What the stream says about the track, for choosing the original audio. */
+  lang?: string;
+  default?: boolean;
+  main?: boolean;
+  dub?: boolean;
+  auxiliary?: boolean;
 }
 
 /** A rendition of an adaptive stream; quality is otherwise chosen by link, as on the phone. */
@@ -205,6 +211,9 @@ async function attachHls(
         id: i,
         label: trackLabel(t.lang, t.name, `Audio ${i + 1}`),
         selected: i === hls.audioTrack,
+        lang: t.lang || undefined,
+        default: t.default,
+        auxiliary: /describes-video|commentary/i.test(t.attrs?.CHARACTERISTICS ?? ""),
       })),
     setAudio: (id) => (hls.audioTrack = id),
     levels: () =>
@@ -225,6 +234,9 @@ async function attachHls(
       hls.subtitleTracks.map((t, i) => ({
         id: i,
         label: trackLabel(t.lang, t.name, `Subtitle ${i + 1}`),
+        lang: t.lang || undefined,
+        default: t.default,
+        forced: t.forced,
       })),
     setEmbeddedSub(id) {
       hls.subtitleTrack = id;
@@ -294,6 +306,8 @@ async function attachDash(
   );
   player.enableText(false);
   let chosen = -1;
+  const roles = (t: { roles?: { value?: string }[] | null }) =>
+    (t.roles ?? []).map((r) => (r.value ?? "").toLowerCase());
   const audio = () => player.getTracksFor("audio");
   const texts = () => player.getTracksFor("text");
   return {
@@ -304,6 +318,10 @@ async function attachDash(
         id: i,
         label: trackLabel(t.lang, t.labels?.[0]?.text, `Audio ${i + 1}`),
         selected: t === current || (!!current && t.id === current.id),
+        lang: t.lang ?? undefined,
+        main: roles(t).includes("main"),
+        dub: roles(t).includes("dub"),
+        auxiliary: roles(t).some((r) => r === "commentary" || r === "description"),
       }));
     },
     setAudio(id) {
@@ -328,6 +346,8 @@ async function attachDash(
       texts().map((t, i) => ({
         id: i,
         label: trackLabel(t.lang, t.labels?.[0]?.text, `Subtitle ${i + 1}`),
+        lang: t.lang ?? undefined,
+        forced: roles(t).some((r) => r.includes("forced")),
       })),
     setEmbeddedSub(id) {
       player.enableText(id >= 0);

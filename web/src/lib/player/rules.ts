@@ -1,5 +1,6 @@
 import { compareLinks, linkPriority, linkVisible } from "../ranking";
 import type { Link, SkipRange, SourceProfile, Subtitle } from "../types";
+import { normalizeLanguage } from "./audio";
 
 /** The priority at which auto-play stops waiting for more links (`SourceProfile.AUTO_PLAY_PRIORITY`). */
 export const AUTO_PLAY_PRIORITY = 10;
@@ -55,8 +56,7 @@ export function subtitleMatchesSource(lang: string, source: string, name: string
 }
 
 /** In a preferred language (English for now), by label. */
-export const preferredLanguage = (lang: string) =>
-  ["en", "eng", "english"].some((p) => lang.toLowerCase().startsWith(p));
+export const preferredLanguage = (lang: string) => normalizeLanguage(lang) === "en";
 
 /** English first, then this link's source within each language group; other sources only once done. */
 export function orderSubtitles(

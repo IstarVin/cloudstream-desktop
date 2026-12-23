@@ -8,6 +8,7 @@ import android.app.Application
 import android.media.AudioManager
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -34,7 +35,12 @@ import com.istarvin.cloudstream.data.link
 import com.istarvin.cloudstream.data.subtitle
 import com.istarvin.cloudstream.ui.episodeTitle
 import desktop.links.LinkRanking
+import desktop.player.AudioPreference
+import desktop.player.AudioTrackInfo
 import desktop.player.AutoPlay
+import desktop.player.EmbeddedSubInfo
+import desktop.player.EmbeddedSubtitlePreference
+import desktop.player.Languages
 import desktop.player.PlayerState
 import desktop.player.Track
 import desktop.player.SkipRange
@@ -148,6 +154,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private var subtitleJob: Job? = null
     @Volatile private var subtitleGeneration = 0
     private var embeddedSubtitleChosen = false
+    /** The embedded subtitle on screen was picked by the player, not the viewer. */
+    private var embeddedSubtitleAuto = false
+    /** Whether the audio track and the stream's own subtitle have been chosen for the current link. */
+    private var audioPicked = false
+    private var embeddedPicked = false
+    /** The language the viewer picked by hand for this title, with the title's key; it follows them to the next episode and link. */
+    private var audioChosen: Pair<String, String>? = null
     private var started = false
 
     private val _closed = MutableStateFlow(false)
@@ -171,7 +184,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 onLinkFailed(error.errorCodeName + (error.cause?.message?.let { ": $it" } ?: ""))
             }
 
-            override fun onTracksChanged(tracks: Tracks) = applySubtitleChoice(tracks)
+            override fun onTracksChanged(tracks: Tracks) {
+                pickAudio(tracks)
+                pickEmbeddedSubtitle(tracks)
+                applySubtitleChoice(tracks)
+            }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) saveProgress(force = true)
@@ -210,6 +227,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         subtitleFiles.clear()
         failedSubtitles.clear()
         embeddedSubtitleChosen = false
+        embeddedSubtitleAuto = false
+        if (audioChosen?.first != titleKey(item)) audioChosen = null
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -329,6 +348,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         tried.add(link.id)
         playStartedAt = null
         recordedSuccess = false
+        audioPicked = false
+        embeddedPicked = false
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setPreferredAudioLanguages()
+            .build()
         _session.update { it.copy(current = link, status = "loading", message = "Loading ${link.source} ${link.qualityLabel}…", pickSource = false, upNext = null) }
         viewModelScope.launch {
             try {
@@ -443,6 +468,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         val loaded = current.localConfiguration?.subtitleConfigurations?.any { it.id == SUB_PREFIX + sub.id } == true
         if (loaded) {
             embeddedSubtitleChosen = false
+            embeddedSubtitleAuto = false
             _session.update { it.copy(subtitle = sub.id, subtitlesOff = false, subtitleError = null) }
             applySubtitleChoice(player.currentTracks)
             return
@@ -468,9 +494,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     /** Shows an embedded text track (from the stream itself). */
-    fun selectEmbedded(group: Tracks.Group, index: Int) {
+    fun selectEmbedded(group: Tracks.Group, index: Int, automatic: Boolean = false) {
         subtitleJob?.cancel()
         embeddedSubtitleChosen = true
+        embeddedSubtitleAuto = automatic
         _session.update { it.copy(subtitle = null, subtitlesOff = false, subtitleError = null) }
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -485,6 +512,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     fun selectAudio(group: Tracks.Group, index: Int) {
+        val format = group.getTrackFormat(index)
+        val lang = Languages.normalize(format.language, format.label)
+        val key = _session.value.item?.let(::titleKey)
+        if (lang != null && key != null) audioChosen = key to lang
+        audioPicked = true
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
             .build()
@@ -496,6 +528,72 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
             .apply { if (group != null) setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)) }
             .build()
+    }
+
+    private fun titleKey(item: Item) = item.details.provider + "\n" + item.details.url
+
+    private fun Format.audioInfo() = AudioTrackInfo(
+        lang = language,
+        label = label,
+        default = selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
+        main = roleFlags and C.ROLE_FLAG_MAIN != 0,
+        dub = roleFlags and C.ROLE_FLAG_DUB != 0,
+        auxiliary = roleFlags and (C.ROLE_FLAG_COMMENTARY or C.ROLE_FLAG_DESCRIBES_VIDEO) != 0,
+    )
+
+    /**
+     * Starts with the audio in the title's original language (Japanese for anime, Chinese rather than a Hindi dub), or
+     * English when the viewer picked the dubbed version of an episode; a language chosen by hand earlier wins. The
+     * track is overridden outright and its language is also preferred, so the choice survives the stream being
+     * re-prepared.
+     */
+    private fun pickAudio(tracks: Tracks) {
+        if (audioPicked) return
+        val s = _session.value
+        val item = s.item ?: return
+        val refs = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            .flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) }.map { g to it } }
+        if (refs.size < 2) return
+        audioPicked = true
+        val d = item.details
+        val i = AudioPreference.pick(
+            refs.map { (g, i) -> g.getTrackFormat(i).audioInfo() },
+            AudioPreference.originalLanguage(d.type, d.tags),
+            d.type,
+            dubbed = item.episode?.dub == "Dubbed",
+            chosen = audioChosen?.takeIf { it.first == titleKey(item) }?.second,
+        ) ?: return
+        val (group, index) = refs[i]
+        if (group.isTrackSelected(index)) return
+        val format = group.getTrackFormat(index)
+        val params = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+        Languages.normalize(format.language, format.label)?.let { params.setPreferredAudioLanguages(it) }
+        player.trackSelectionParameters = params.build()
+    }
+
+    /**
+     * The stream's own English subtitle is timed to the very file being played, so it is shown unless the viewer chose
+     * something else: a full track, or for a dub only a forced (signs and songs) one. It replaces a side-loaded
+     * subtitle picked automatically.
+     */
+    private fun pickEmbeddedSubtitle(tracks: Tracks) {
+        if (embeddedPicked) return
+        val s = _session.value
+        val refs = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+            .flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) && g.getTrackFormat(it).id?.contains(SUB_PREFIX) != true }.map { g to it } }
+        if (refs.isEmpty()) return
+        embeddedPicked = true
+        if (s.subtitlesOff || chosenSubs.isNotEmpty() || (embeddedSubtitleChosen && !embeddedSubtitleAuto)) return
+        val i = EmbeddedSubtitlePreference.pick(
+            refs.map { (g, i) ->
+                val f = g.getTrackFormat(i)
+                EmbeddedSubInfo(f.language, f.label, f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0, f.selectionFlags and C.SELECTION_FLAG_FORCED != 0)
+            },
+            dubbed = s.item?.episode?.dub == "Dubbed",
+        ) ?: return
+        val (group, index) = refs[i]
+        selectEmbedded(group, index, automatic = true)
     }
 
     private fun applySubtitleChoice(tracks: Tracks) {

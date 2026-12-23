@@ -1,0 +1,125 @@
+{
+  "languages": [
+    { "code": "en", "expected": "en" },
+    { "code": "eng", "expected": "en" },
+    { "code": "en-US", "expected": "en" },
+    { "code": "English (Reanime)", "expected": "en" },
+    { "code": "jpn", "expected": "ja" },
+    { "code": "ja-JP", "expected": "ja" },
+    { "code": "zh-Hans", "expected": "zh" },
+    { "code": "cmn", "expected": "zh" },
+    { "code": "Cantonese", "expected": "zh" },
+    { "code": "kor", "expected": "ko" },
+    { "code": "pt_BR", "expected": "pt" },
+    { "code": "und", "label": "Japanese 5.1", "expected": "ja" },
+    { "code": null, "label": "No commentary", "expected": null },
+    { "code": null, "label": "Enhanced", "expected": null },
+    { "code": "Spanish (English subs)", "expected": "es" },
+    { "code": "mar", "expected": "mr" },
+    { "code": null, "label": "Hindi (Dub)", "expected": "hi" }
+  ],
+  "original": [
+    { "name": "anime defaults to Japanese", "type": "Anime", "tags": ["Action"], "expected": "ja" },
+    { "name": "anime movie too", "type": "AnimeMovie", "tags": [], "expected": "ja" },
+    { "name": "donghua is Chinese", "type": "Anime", "tags": ["Donghua", "Fantasy"], "expected": "zh" },
+    { "name": "a Korean tag wins over the series type", "type": "TvSeries", "tags": ["Drama", "Korean"], "expected": "ko" },
+    { "name": "K-Drama", "type": "AsianDrama", "tags": ["K-Drama"], "expected": "ko" },
+    { "name": "Bollywood is Hindi", "type": "Movie", "tags": ["Bollywood"], "expected": "hi" },
+    { "name": "no hint", "type": "Movie", "tags": ["Action", "Thriller"], "expected": null },
+    { "name": "Japan inside a longer word doesn't count", "type": "Movie", "tags": ["Japanese-style"], "expected": "ja" },
+    { "name": "no type no tags", "type": null, "tags": [], "expected": null }
+  ],
+  "audio": [
+    {
+      "name": "anime: Japanese over English",
+      "type": "Anime", "tags": [],
+      "tracks": [{ "lang": "en", "default": true }, { "lang": "ja" }],
+      "expected": 1
+    },
+    {
+      "name": "anime in 3-letter codes",
+      "type": "Anime", "tags": [],
+      "tracks": [{ "lang": "eng" }, { "lang": "jpn" }],
+      "expected": 1
+    },
+    {
+      "name": "a dubbed episode wants English",
+      "type": "Anime", "tags": [], "dubbed": true,
+      "tracks": [{ "lang": "ja", "default": true }, { "lang": "en" }],
+      "expected": 1
+    },
+    {
+      "name": "Hindi and Chinese: Chinese",
+      "type": "Movie", "tags": [],
+      "tracks": [{ "lang": "hi", "default": true }, { "lang": "zh" }],
+      "expected": 1
+    },
+    {
+      "name": "Hindi and Chinese: Chinese when the order is reversed",
+      "type": "Movie", "tags": [],
+      "tracks": [{ "lang": "zh" }, { "lang": "hi" }],
+      "expected": 0
+    },
+    {
+      "name": "Hindi and English: English",
+      "type": "Movie", "tags": [],
+      "tracks": [{ "lang": "hi" }, { "lang": "en" }],
+      "expected": 1
+    },
+    {
+      "name": "Korean drama: Korean over English",
+      "type": "AsianDrama", "tags": [],
+      "tracks": [{ "lang": "en", "default": true }, { "lang": "ko" }],
+      "expected": 1
+    },
+    {
+      "name": "Bollywood film keeps Hindi over English",
+      "type": "Movie", "tags": ["Bollywood"],
+      "tracks": [{ "lang": "en", "default": true }, { "lang": "hi" }],
+      "expected": 1
+    },
+    {
+      "name": "commentary and audio description are never picked",
+      "type": "Movie", "tags": [],
+      "tracks": [{ "lang": "en", "label": "English commentary" }, { "lang": "fr", "label": "Audio description", "auxiliary": true }, { "lang": "de" }],
+      "expected": 2
+    },
+    {
+      "name": "an original label beats the order",
+      "type": "TvSeries", "tags": [],
+      "tracks": [{ "lang": "fr", "label": "French dub", "dub": true }, { "lang": "fr", "label": "French original" }],
+      "expected": 1
+    },
+    {
+      "name": "the language chosen by hand sticks",
+      "type": "Anime", "tags": [], "chosen": "en",
+      "tracks": [{ "lang": "ja" }, { "lang": "en" }],
+      "expected": 1
+    },
+    {
+      "name": "tracks known only by their labels",
+      "type": "Anime", "tags": [],
+      "tracks": [{ "label": "English" }, { "label": "Japanese" }],
+      "expected": 1
+    },
+    {
+      "name": "the stream's default decides between unrelated languages",
+      "type": "Movie", "tags": [],
+      "tracks": [{ "lang": "zh" }, { "lang": "ko", "default": true }],
+      "expected": 1
+    },
+    { "name": "one track leaves the choice alone", "type": "Anime", "tags": [], "tracks": [{ "lang": "ja" }], "expected": null },
+    { "name": "no tracks", "type": "Anime", "tags": [], "tracks": [], "expected": null }
+  ],
+  "embeddedSubs": [
+    { "name": "English in the stream", "dubbed": false, "tracks": [{ "lang": "ja" }, { "lang": "en" }], "expected": 1 },
+    { "name": "English by label", "dubbed": false, "tracks": [{ "label": "Spanish" }, { "label": "English" }], "expected": 1 },
+    { "name": "the default English track wins", "dubbed": false, "tracks": [{ "lang": "en" }, { "lang": "en", "default": true }], "expected": 1 },
+    { "name": "a full English track beats signs and songs", "dubbed": false, "tracks": [{ "lang": "en", "label": "Signs & Songs", "forced": true }, { "lang": "en", "label": "Full" }], "expected": 1 },
+    { "name": "plain English beats SDH", "dubbed": false, "tracks": [{ "lang": "en", "label": "English SDH" }, { "lang": "en", "label": "English" }], "expected": 1 },
+    { "name": "SDH is better than nothing", "dubbed": false, "tracks": [{ "lang": "en", "label": "English CC" }], "expected": 0 },
+    { "name": "a dub only wants the forced track", "dubbed": true, "tracks": [{ "lang": "en", "label": "Full" }, { "lang": "en", "forced": true }], "expected": 1 },
+    { "name": "a dub with no forced track shows none", "dubbed": true, "tracks": [{ "lang": "en" }], "expected": null },
+    { "name": "no English", "dubbed": false, "tracks": [{ "lang": "fr" }, { "lang": "de" }], "expected": null }
+  ]
+}

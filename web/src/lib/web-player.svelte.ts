@@ -6,6 +6,7 @@ import {
   type Engine,
   type Level,
 } from "./player/engine";
+import { normalizeLanguage, originalLanguage, pickAudio, pickEmbeddedSub } from "./player/audio";
 import { prefs } from "./player/prefs.svelte";
 import {
   autoPick,
@@ -128,6 +129,12 @@ class WebPlayer {
   private recordedSuccess = false;
   /** Whether an MKV's own subtitle has been considered for showing, for the current link. */
   private embeddedPicked = false;
+  /** Whether the audio track has been chosen for the current link. */
+  private audioPicked = false;
+  /** The language the viewer picked by hand for this title; it follows them to the next episode and link. */
+  private audioChosen: string | null = null;
+  /** The side-loaded subtitle on screen was picked by the player, not the viewer. */
+  private subtitleAuto = false;
   private skipsRequested = false;
   private lastSaved = 0;
   private session = 0;
@@ -273,6 +280,9 @@ class WebPlayer {
   ) {
     this.saveProgress(true);
     this.reset();
+    const prev = this.item?.details;
+    if (prev?.provider !== item.details.provider || prev?.url !== item.details.url)
+      this.audioChosen = null;
     this.chosenSubs = [...(opts.subs ?? [])];
     const session = ++this.session;
     this.item = item;
@@ -403,6 +413,7 @@ class WebPlayer {
     this.playStartedAt = null;
     this.recordedSuccess = false;
     this.embeddedPicked = false;
+    this.audioPicked = false;
     this.current = link;
     this.status = "loading";
     this.message = `Loading ${link.source} ${link.qualityLabel}…`;
@@ -461,33 +472,57 @@ class WebPlayer {
     this.levels = e.levels();
     this.level = e.level();
     this.embeddedSubs = e.embeddedSubs();
-    if (e.kind === "native" && this.embeddedSubs.length && !this.embeddedPicked) {
+    if (this.audioTracks.length > 1 && !this.audioPicked) {
+      this.audioPicked = true;
+      this.pickAudio();
+    }
+    if (this.embeddedSubs.length && !this.embeddedPicked) {
       this.embeddedPicked = true;
       this.pickEmbedded();
     }
   }
 
   /**
-   * An MKV's own subtitles are timed to that very file, so a preferred-language one is shown unless the viewer already
-   * chose something: a full track, or for a dub only a forced (signs and songs) one.
+   * The audio in the title's original language (Japanese for anime, Chinese rather than a Hindi dub), or English when
+   * the viewer picked the dubbed version of an episode; a language chosen by hand earlier wins.
+   */
+  private pickAudio() {
+    const d = this.item?.details;
+    if (!d) return;
+    const i = pickAudio(this.audioTracks, {
+      original: originalLanguage(d.type, d.tags),
+      type: d.type,
+      dubbed: this.episode?.dub === "Dubbed",
+      chosen: this.audioChosen,
+    });
+    const track = i == null ? undefined : this.audioTracks[i];
+    if (!track || track.selected) return;
+    this.engine?.setAudio(track.id);
+    this.syncTracks();
+  }
+
+  /**
+   * The stream's own subtitles (an MKV's, or HLS/DASH renditions) are timed to that very file, so an English one is
+   * shown unless the viewer already chose something: a full track, or for a dub only a forced (signs and songs) one.
+   * It also replaces a side-loaded subtitle the player picked by itself.
    */
   private pickEmbedded() {
     if (
-      this.subtitle != null ||
+      (this.subtitle != null && !this.subtitleAuto) ||
       this.subtitlesOff ||
       this.embeddedSub >= 0 ||
       this.chosenSubs.length
     )
       return;
-    const subs = this.embeddedSubs.filter((s) => s.lang && preferredLanguage(s.lang));
-    const pick =
-      this.episode?.dub === "Dubbed"
-        ? subs.find((s) => s.forced)
-        : (subs.find((s) => !s.forced && s.default) ?? subs.find((s) => !s.forced));
+    const i = pickEmbeddedSub(this.embeddedSubs, this.episode?.dub === "Dubbed");
+    const pick = i == null ? undefined : this.embeddedSubs[i];
     if (pick) this.selectEmbedded(pick.id);
   }
 
   setAudio(id: number) {
+    const track = this.audioTracks.find((t) => t.id === id);
+    if (track) this.audioChosen = normalizeLanguage(track.lang, track.label) ?? this.audioChosen;
+    this.audioPicked = true;
     this.engine?.setAudio(id);
     this.syncTracks();
   }
@@ -565,6 +600,7 @@ class WebPlayer {
       return;
     }
     this.subtitle = sub.id;
+    this.subtitleAuto = !chosen && !this.chosenSubs.includes(sub.id);
     this.subtitlesOff = false;
     if (this.embeddedSub >= 0) {
       this.embeddedSub = -1;

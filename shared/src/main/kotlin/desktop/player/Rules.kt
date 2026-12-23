@@ -50,11 +50,9 @@ object SubtitlePreference {
             .sortedBy { if (matchesSource(lang(it), source, name)) 0 else 1 })
     }
 
-    private val preferred = listOf("en", "eng", "english")
-
     /** In a preferred language (English for now), by label or tag. */
     fun preferredLanguage(lang: String, tag: String? = null): Boolean =
-        preferred.any { p -> lang.lowercase().startsWith(p) || tag?.lowercase() == p }
+        Languages.normalize(lang) == "en" || Languages.normalize(tag) == "en"
 }
 
 /** A part of an episode the player can skip: an opening, ending or recap. */
