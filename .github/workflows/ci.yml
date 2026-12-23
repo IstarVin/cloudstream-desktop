@@ -50,6 +50,10 @@ jobs:
       - name: Allow Chrome's sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
+      # The runner doesn't come with it, and the test that converts sound is skipped without it.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Server tests
         run: ./gradlew --console=plain :shared:test :server:test
 
