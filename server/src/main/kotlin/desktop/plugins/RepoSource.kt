@@ -50,6 +50,10 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
 
     @Volatile private var state: State = load()
 
+    /** Another source took over [stateFile] and the jars; set under [mutex] (see [retire]). */
+    @Volatile var retired = false
+        private set
+
     init {
         dropRemovedRepos()
     }
@@ -106,6 +110,8 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
         val previous: List<Jar> = emptyList(),
         /** When the plugin was first installed; updates and rollbacks keep it. Null in state saved before it was recorded. */
         val firstInstalledAt: Long? = null,
+        /** The newest version the user rolled back from: automatic updates leave it and anything older alone. */
+        val heldVersion: Int? = null,
     ) {
         /** When the plugin was first installed, or its oldest kept version for state saved before that was recorded. */
         val since: Long get() = firstInstalledAt ?: (previous + current).minOf { it.installedAt }
@@ -161,6 +167,36 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
         installable(id) && available(id)!!.version > i.current.entry.version
     }.keys.sorted()
 
+    /** The [updates] to install without being asked: not the versions the user rolled back from. */
+    fun autoUpdates(): List<String> = updates().filterNot(::held)
+
+    private fun held(id: String): Boolean {
+        val held = state.installed[id]?.heldVersion ?: return false
+        return available(id)?.let { it.version <= held } == true
+    }
+
+    /**
+     * Ends this instance's hold on the folder, before another one opens it. A change being saved finishes first; any later
+     * one (an install still downloading) fails instead of overwriting what the new instance saved.
+     */
+    suspend fun retire() = mutex.withLock { retired = true }
+
+    /** Undoes [retire] when no other instance took over after all. Nothing changes [state] while retired, so this needs no lock. */
+    fun resume() {
+        state = load()
+        retired = false
+    }
+
+    /** Runs a change to the saved state or the installed jars, one at a time, unless this instance is [retired]. */
+    private suspend fun <T> change(block: () -> T): T = mutex.withLock {
+        checkActive()
+        block()
+    }
+
+    private fun checkActive() {
+        if (retired) throw IOException("The plugin repos changed meanwhile")
+    }
+
     override val error: String?
         get() {
             if (fetchErrors.isEmpty()) return null
@@ -196,9 +232,9 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
         fun gone(e: Entry) = e.repo == null || e.repo !in urls
         val dropped = s.installed.filterValues { gone(it.current.entry) }
         if (dropped.isEmpty() && s.index.none(::gone) && s.repoNames.keys.all { it in urls } && s.repoIcons.keys.all { it in urls }) return
+        save(s.copy(repoNames = s.repoNames.filterKeys { it in urls }, repoIcons = s.repoIcons.filterKeys { it in urls }, index = s.index.filterNot(::gone), installed = s.installed - dropped.keys))
         dropped.values.forEach { i -> (listOf(i.current) + i.previous).forEach { File(it.file).delete() } }
         if (dropped.isNotEmpty()) log.info("Removed plugins of deleted repos: {}", dropped.keys.sorted())
-        save(s.copy(repoNames = s.repoNames.filterKeys { it in urls }, repoIcons = s.repoIcons.filterKeys { it in urls }, index = s.index.filterNot(::gone), installed = s.installed - dropped.keys))
     }
 
     /**
@@ -211,7 +247,7 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
         fetchErrors.clear()
         for ((u, r) in results) r.exceptionOrNull()?.let { fetchErrors[u] = it.message ?: it.javaClass.simpleName }
         if (results.all { it.second.isFailure }) throw results.first().second.exceptionOrNull()!!
-        mutex.withLock {
+        change {
             val old = state
             val index = results.flatMap { (u, r) -> r.getOrNull()?.entries ?: old.index.filter { it.repo == u } }.distinctBy { it.id }
             val names = old.repoNames + results.mapNotNull { (u, r) -> r.getOrNull()?.name?.let { u to it } }
@@ -228,7 +264,7 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
     /** Follow redirects and verify that the repository and its plugin lists can be read. */
     suspend fun resolveRepository(url: String): FetchedIndex = withContext(Dispatchers.IO) { fetchIndex(url) }
 
-    suspend fun addPrepared(repo: FetchedIndex) = mutex.withLock {
+    suspend fun addPrepared(repo: FetchedIndex) = change {
         val old = state
         save(old.copy(
             repoNames = if (repo.name != null) old.repoNames + (repo.url to repo.name) else old.repoNames,
@@ -258,33 +294,42 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
         .map { lenient.decodeFromJsonElement<Entry>(it) }
         .map { e -> e.copy(jarUrl = e.jarUrl?.let { resolve(base, it) }, url = e.url?.let { resolve(base, it) }) }
 
-    /** Downloads the repo's version of each of [refs] that isn't installed or is older. Returns the failures by id. */
-    suspend fun install(refs: Collection<String>): Map<String, String> = coroutineScope {
+    /**
+     * Downloads the repo's version of each of [refs] that isn't installed or is older. [automatic] skips versions the user
+     * rolled back from. Returns the failures by id.
+     */
+    suspend fun install(refs: Collection<String>, automatic: Boolean = false): Map<String, String> = coroutineScope {
         val gate = Semaphore(4)
-        refs.map { ref -> async { gate.withPermit { (idFor(ref) ?: ref) to runCatching { install(ref) }.exceptionOrNull() } } }.awaitAll()
+        refs.map { ref -> async { gate.withPermit { (idFor(ref) ?: ref) to runCatching { install(ref, automatic) }.exceptionOrNull() } } }.awaitAll()
             .mapNotNull { (id, e) -> e?.let { id to (it.message ?: it.javaClass.simpleName) } }.toMap()
     }
 
     /** Installs the repo's version of [ref]; a no-op when that version is already the current one. */
-    suspend fun install(ref: String): Unit = withContext(Dispatchers.IO) {
-        val entry = available(ref) ?: throw IOException("$ref isn't in the repo")
-        val id = entry.id
+    suspend fun install(ref: String, automatic: Boolean = false): Unit = withContext(Dispatchers.IO) {
+        val id = available(ref)?.id ?: throw IOException("$ref isn't in the repo")
+        fileLock(id).withLock { if (!automatic || !held(id)) installLocked(id) }
+    }
+
+    private suspend fun installLocked(id: String) {
+        val entry = available(id) ?: throw IOException("$id isn't in the repo")
         val name = entry.internalName
         if (!installable(id)) throw IOException(missingReason(id))
         val current = state.installed[id]?.current
         val same = current != null && current.entry.version == entry.version &&
             current.entry.jarHash == entry.jarHash && current.entry.fileHash == entry.fileHash
-        if (same && File(current.file).exists() && !staleConversion(id)) return@withContext
+        if (same && File(current.file).exists() && !staleConversion(id)) return
         try {
             val converted = entry.jarUrl == null
             val file = if (converted) convert(entry) else download(entry, entry.jarUrl, entry.jarHash, entry.jarFileSize, "jar")
-            mutex.withLock {
+            change {
                 val old = state.installed[id]
                 val previous = listOfNotNull(old?.current) + old?.previous.orEmpty()
                 val keep = previous.filter { it.entry.version != entry.version && it.file != file.path }.take(KEEP_PREVIOUS)
-                (previous - keep.toSet()).forEach { if (it.file != file.path) File(it.file).delete() }
                 val jar = Jar(entry, file.path, System.currentTimeMillis(), converted, if (converted) Cs3Converter.VERSION else 0)
-                save(state.copy(installed = state.installed + (id to Installed(jar, keep, old?.since ?: jar.installedAt))))
+                // Converting an older version again isn't the user taking the held one back.
+                val held = old?.heldVersion?.takeIf { it > entry.version }
+                save(state.copy(installed = state.installed + (id to Installed(jar, keep, old?.since ?: jar.installedAt, held))))
+                (previous - keep.toSet()).forEach { if (it.file != file.path) File(it.file).delete() }
             }
             installErrors.remove(id)
             log.info("Installed {} v{} from {}{}", name, entry.version, entry.repo, if (converted) " (converted from its .cs3)" else "")
@@ -294,15 +339,33 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
         }
     }
 
-    /** Makes the newest previous version current again. The rolled-back jar is dropped; Update fetches it again. */
-    suspend fun rollback(ref: String) = mutex.withLock {
+    /**
+     * Makes the newest previous version current again. The rolled-back jar is dropped; Update fetches it again, automatic
+     * updates wait for a newer version. The version is the one that is previous at the time of the call: an update that is
+     * still downloading then finishes first and is undone too.
+     */
+    suspend fun rollback(ref: String) {
         val id = idFor(ref) ?: throw IllegalArgumentException("$ref isn't installed")
-        val old = state.installed[id] ?: throw IllegalArgumentException("$ref isn't installed")
-        val back = old.previous.firstOrNull { File(it.file).exists() } ?: throw IllegalArgumentException("$ref has no earlier version to roll back to")
-        File(old.current.file).delete()
-        save(state.copy(installed = state.installed + (id to Installed(back, old.previous.drop(old.previous.indexOf(back) + 1), old.since))))
-        log.info("Rolled {} back to v{}", id, back.entry.version)
+        val asked = state.installed[id] ?: throw IllegalArgumentException("$ref isn't installed")
+        val target = asked.previous.firstOrNull { File(it.file).exists() }?.entry?.version
+            ?: throw IllegalArgumentException("$ref has no earlier version to roll back to")
+        fileLock(id).withLock {
+            change {
+                val old = state.installed[id] ?: throw IllegalArgumentException("$ref isn't installed")
+                // Asked twice.
+                if (old.current.entry.version == target) return@change
+                val index = old.previous.indexOfFirst { it.entry.version == target && File(it.file).exists() }
+                if (index < 0) throw IllegalArgumentException("$ref was updated meanwhile and its v$target is no longer kept, so it can't be rolled back to")
+                val undone = listOf(old.current) + old.previous.take(index)
+                val held = maxOf(undone.maxOf { it.entry.version }, old.heldVersion ?: Int.MIN_VALUE)
+                save(state.copy(installed = state.installed + (id to Installed(old.previous[index], old.previous.drop(index + 1), old.since, held))))
+                undone.forEach { File(it.file).delete() }
+                log.info("Rolled {} back to v{}", id, target)
+            }
+        }
     }
+
+    private fun fileLock(id: String) = fileLocks.computeIfAbsent("${dir.absolutePath}:$id") { Mutex() }
 
     /** Downloads the `.cs3` and converts it; only the jar is kept. */
     private fun convert(entry: Entry): File {
@@ -344,6 +407,7 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
                 tmp.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
+                        checkActive()
                         val n = input.read(buf)
                         if (n < 0) break
                         size += n
@@ -373,22 +437,28 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
         fun Jar.owned() = copy(entry = entry.owned())
         val installed = s.installed.values.associate { i ->
             val current = i.current.owned()
-            current.entry.id to Installed(current, i.previous.map { it.owned() }, i.firstInstalledAt)
+            current.entry.id to Installed(current, i.previous.map { it.owned() }, i.firstInstalledAt, i.heldVersion)
         }
         return s.copy(index = s.index.map { it.owned() }, installed = installed)
     }
 
+    /** Writes [s] and only then uses it, so a failed write changes nothing; delete the jars it drops afterwards. */
     private fun save(s: State) {
-        state = s
         dir.mkdirs()
         val tmp = File(dir, "state.json.tmp")
         tmp.writeText(lenient.encodeToString(State.serializer(), s))
         if (!tmp.renameTo(stateFile)) tmp.copyTo(stateFile, overwrite = true)
+        state = s
     }
 
     companion object {
         const val KEEP_PREVIOUS = 2
         private const val MAX_JAR_BYTES = 50_000_000L
+        /**
+         * One lock per plugin folder and id, held while its files are written. Shared by all instances: a retired one may
+         * still be downloading to the paths its successor uses.
+         */
+        private val fileLocks = ConcurrentHashMap<String, Mutex>()
         private val lenient = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         private val defaultClient = OkHttpClient.Builder()

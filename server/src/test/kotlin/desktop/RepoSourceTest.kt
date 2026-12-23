@@ -3,9 +3,17 @@ package desktop
 import desktop.plugins.Cs3Converter
 import desktop.plugins.PluginHost
 import desktop.plugins.RepoSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -23,6 +31,9 @@ class RepoSourceTest {
     @Volatile private var repoName = "Test Repo"
     @Volatile private var repoIcon = "images/icon.png"
     @Volatile private var pluginList = "builds/plugins.json"
+    private val jarRequests = AtomicInteger()
+    /** Holds back jar downloads until it opens. */
+    @Volatile private var gate = CountDownLatch(0)
 
     /** Published as a .cs3 only, like the repo's non-cross-platform plugins. */
     private val kissKh = javaClass.classLoader.getResource("KissKH.cs3")!!.readBytes()
@@ -52,7 +63,11 @@ class RepoSourceTest {
                 )
             }
             path == "/builds/KissKH.cs3" -> ex.respond(200, kissKh, "application/octet-stream")
-            path.startsWith("/builds/Dulo-") -> ex.respond(200, jars.getValue(path.substringAfter("Dulo-").removeSuffix(".jar").toInt()), "application/java-archive")
+            path.startsWith("/builds/Dulo-") -> {
+                jarRequests.incrementAndGet()
+                gate.await(20, TimeUnit.SECONDS)
+                ex.respond(200, jars.getValue(path.substringAfter("Dulo-").removeSuffix(".jar").toInt()), "application/java-archive")
+            }
             else -> ex.respond(404, "")
         }
     }
@@ -209,6 +224,127 @@ class RepoSourceTest {
         assertEquals(listOf(id("Dulo")), repo.updates(), "the rolled-back version is on offer again")
         assertFailsWith<IllegalArgumentException> { repo.rollback("Dulo") }
         Unit
+    }
+
+    @Test
+    fun automaticUpdatesLeaveARolledBackVersionAlone() = runBlocking {
+        val repo = source()
+        suspend fun publish(v: Int) { published = v; repo.refresh() }
+        for (v in 1..3) { publish(v); repo.install("Dulo") }
+        repo.rollback("Dulo")
+        repo.rollback("Dulo")
+        assertEquals(1, repo.installed("Dulo")!!.current.entry.version)
+        assertEquals(3, repo.installed("Dulo")!!.heldVersion, "the higher version stays held")
+        assertEquals(listOf(id("Dulo")), repo.updates(), "still offered to the user")
+        assertEquals(emptyList(), repo.autoUpdates())
+        assertEquals(emptyList(), source().autoUpdates(), "the hold survives a restart")
+        assertEquals(emptyMap(), repo.install(listOf(id("Dulo")), automatic = true))
+        assertEquals("jar v1", repo.jar("Dulo")!!.readText())
+
+        publish(4)
+        assertEquals(listOf(id("Dulo")), repo.autoUpdates(), "a newer version ends the wait")
+        publish(3)
+        repo.install("Dulo")
+        assertEquals("jar v3", repo.jar("Dulo")!!.readText())
+        assertNull(repo.installed("Dulo")!!.heldVersion, "installing it by hand clears the hold")
+
+        // State saved before versions were held.
+        val state = File(dir, "state.json")
+        state.writeText(state.readText().also { assertTrue("heldVersion" in it) }.replace(Regex(",\"heldVersion\":(null|\\d+)"), ""))
+        assertEquals("jar v3", source().jar("Dulo")!!.readText())
+    }
+
+    /** Starts an automatic update that is held at its download, asks for a rollback, then lets both finish. */
+    private suspend fun rollBackDuringAnUpdate(repo: RepoSource): Result<Unit> = coroutineScope {
+        val requests = jarRequests.get()
+        gate = CountDownLatch(1)
+        val update = async(Dispatchers.IO) { repo.install(repo.autoUpdates(), automatic = true) }
+        while (jarRequests.get() == requests) delay(10)
+        val rollback = async(Dispatchers.IO) { runCatching { repo.rollback("Dulo") } }
+        delay(300)
+        gate.countDown()
+        assertEquals(emptyMap(), update.await())
+        rollback.await()
+    }
+
+    @Test
+    fun aRollbackDuringAnUpdateLandsOnTheVersionThatWasPrevious() = runBlocking {
+        val repo = source()
+        for (v in 1..2) { published = v; repo.refresh(); repo.install("Dulo") }
+        published = 3
+        repo.refresh()
+        rollBackDuringAnUpdate(repo).getOrThrow()
+        assertEquals("jar v1", repo.jar("Dulo")!!.readText())
+        assertEquals(3, repo.installed("Dulo")!!.heldVersion)
+        assertEquals(emptyList(), repo.autoUpdates(), "neither undone version comes back by itself")
+        assertEquals(1, jarFiles().size, "the undone jars are gone: ${jarFiles()}")
+    }
+
+    @Test
+    fun aRollbackToAVersionDroppedMeanwhileFails() = runBlocking {
+        val repo = source()
+        for (v in 1..3) { published = v; repo.refresh(); repo.install("Dulo") }
+        // Only v1 is left to go back to, and the update pushes it out of the kept versions.
+        File(repo.installed("Dulo")!!.previous.first().file).delete()
+        published = 4
+        repo.refresh()
+        val e = assertNotNull(rollBackDuringAnUpdate(repo).exceptionOrNull())
+        assertTrue("v1 is no longer kept" in e.message!!, e.message)
+        assertEquals("jar v4", repo.jar("Dulo")!!.readText())
+        assertNull(repo.installed("Dulo")!!.heldVersion)
+    }
+
+    @Test
+    fun aFailedSaveChangesNothing() = runBlocking {
+        val repo = source()
+        for (v in 1..2) { published = v; repo.refresh(); repo.install("Dulo") }
+        val blocker = File(dir, "state.json.tmp").apply { mkdirs() }
+        assertFailsWith<Exception> { repo.rollback("Dulo") }
+        assertFailsWith<Exception> { RepoSource(emptyList(), dir) }
+        assertEquals("jar v2", repo.jar("Dulo")!!.readText())
+        blocker.delete()
+        repo.rollback("Dulo")
+        assertEquals("jar v1", repo.jar("Dulo")!!.readText())
+    }
+
+    @Test
+    fun overlappingInstallsOfAPluginDownloadItOnce() = runBlocking {
+        val repo = source()
+        repo.refresh()
+        gate = CountDownLatch(1)
+        val installs = List(3) { async(Dispatchers.IO) { repo.install(listOf("Dulo")) } }
+        while (jarRequests.get() == 0) delay(10)
+        delay(300)
+        gate.countDown()
+        assertEquals(List(3) { emptyMap() }, installs.awaitAll())
+        assertEquals(1, jarRequests.get())
+        assertEquals("jar v1", repo.jar("Dulo")!!.readText())
+    }
+
+    @Test
+    fun aRetiredSourceNeitherSavesNorDeletes() = runBlocking {
+        val old = source()
+        old.refresh()
+        old.install("Dulo")
+        published = 2
+        old.refresh()
+        gate = CountDownLatch(1)
+        val late = async(Dispatchers.IO) { old.install(listOf("Dulo")) }
+        while (jarRequests.get() < 2) delay(10)
+
+        old.retire()
+        val next = RepoSource(listOf("${server.url}/repo.json", "${server.url}/repo.json?second"), dir)
+        next.refresh()
+        val saved = File(dir, "state.json").readText()
+        gate.countDown()
+        assertEquals(setOf(id("Dulo")), late.await().keys, "the late install fails")
+        assertFailsWith<Exception> { old.refresh() }
+        assertFailsWith<Exception> { old.rollback("Dulo") }
+        assertEquals(saved, File(dir, "state.json").readText())
+        assertEquals("jar v1", next.jar("Dulo")!!.readText())
+
+        next.install("Dulo")
+        assertEquals("jar v2", next.jar("Dulo")!!.readText())
     }
 
     @Test

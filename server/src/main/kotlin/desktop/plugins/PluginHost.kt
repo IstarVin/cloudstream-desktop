@@ -19,7 +19,9 @@ import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.net.URLClassLoader
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
 
@@ -28,14 +30,22 @@ import java.util.zip.ZipFile
  * plugin, the way the app does. `registerMainAPI`/`registerExtractorAPI` fill the library's global lists, which `loadExtractor` reads, so
  * plugins resolve hosts through each other (most need the Extractors plugin).
  */
-class PluginHost(private val config: Config, private val settings: Settings) {
+class PluginHost internal constructor(
+    private val config: Config,
+    private val settings: Settings,
+    dataDir: File,
+    private val unloadGraceMs: Long = UNLOAD_GRACE_MS,
+) {
+    constructor(config: Config, settings: Settings) : this(config, settings, Paths.dataDir)
+
     private val log = LoggerFactory.getLogger(PluginHost::class.java)
     private val builder = GradleBuilder(config.devPath)
     private val dev = DevSource(config.devPath)
-    private val repoBase = File(Paths.dataDir, "repo")
+    private val repoBase = File(dataDir, "repo")
     private val stubLoader = AndroidStubs.loader(AndroidStubs.findJar(config.androidSdk, config.devPath), javaClass.classLoader)
     private val mutex = Mutex()
-    private val cacheDir = File(Paths.dataDir, "plugin-cache").apply { deleteRecursively(); mkdirs() }
+    private val cacheDir = File(dataDir, "plugin-cache").apply { deleteRecursively(); mkdirs() }
+    private val copies = AtomicInteger()
 
     enum class Status { LOADED, ERROR, DISABLED, MISSING }
 
@@ -75,7 +85,7 @@ class PluginHost(private val config: Config, private val settings: Settings) {
 
     private val records = ConcurrentHashMap<String, Record>()
 
-    @Volatile var source: PluginSource = pickSource(null)
+    @Volatile var source: PluginSource = pickSource()
         private set
 
     private val busyCount = AtomicInteger()
@@ -88,7 +98,9 @@ class PluginHost(private val config: Config, private val settings: Settings) {
 
     fun providers(): List<Provider> {
         val byFile = records.values.mapNotNull { r -> r.loaded?.let { it.filename to r } }.toMap()
-        val found = APIHolder.allProviders.toList().mapNotNull { api -> byFile[api.sourcePlugin]?.let { api to it } }
+        // The list locks single calls only, and a copy takes several.
+        val all = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }
+        val found = all.mapNotNull { api -> byFile[api.sourcePlugin]?.let { api to it } }
         val repo = source as? RepoSource
         val repos = repo?.repos().orEmpty().associateBy { it.url }
         fun rank(r: Record) = repo?.urls?.indexOf(r.info.repo)?.takeIf { it >= 0 } ?: Int.MAX_VALUE
@@ -109,12 +121,16 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         it.plugin.lastUsed = System.currentTimeMillis()
     }
 
-    /** The settings' source; [current] is kept when it already is that source, so its state survives. */
-    private fun pickSource(current: PluginSource?): PluginSource = when (settings.string(Settings.PLUGIN_SOURCE)) {
-        "repo" -> settings.repoUrls().let { urls ->
-            (current as? RepoSource)?.takeIf { it.urls == urls } ?: RepoSource(urls, RepoSource.dirFor(repoBase, urls))
-        }
+    /** The settings' source. Opening a repo source reads the state all of them share, so the current one is retired first. */
+    private fun pickSource(): PluginSource = when (settings.string(Settings.PLUGIN_SOURCE)) {
+        "repo" -> settings.repoUrls().let { urls -> RepoSource(urls, RepoSource.dirFor(repoBase, urls)) }
         else -> dev
+    }
+
+    /** The settings still name [source], which is then kept with its state. */
+    private fun isCurrent(source: PluginSource) = when (settings.string(Settings.PLUGIN_SOURCE)) {
+        "repo" -> source is RepoSource && source.urls == settings.repoUrls()
+        else -> source === dev
     }
 
     /** Adds a record for every plugin the source offers. */
@@ -143,12 +159,17 @@ class PluginHost(private val config: Config, private val settings: Settings) {
     /** Completes once [start] has loaded the plugins for the first time (whether or not all of them loaded). */
     val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
 
+    @Volatile private var scope: CoroutineScope? = null
+
+    /** Loads the plugins; updates to installed ones follow in [scope], as nothing needs to wait for them. */
     suspend fun start(scope: CoroutineScope) {
+        this.scope = scope
         try {
             startLoading(scope)
         } finally {
             ready.complete(Unit)
         }
+        scope.launch { autoUpdate(refresh = false) }
     }
 
     private suspend fun startLoading(scope: CoroutineScope) {
@@ -177,16 +198,29 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         }
     }
 
-    /** Unloads everything and loads from the source the settings now name. */
     private val sourceSwitchMutex = Mutex()
 
-    private suspend fun switchSource() = sourceSwitchMutex.withLock { switchSourceLocked() }
+    /** Changes to the source the settings now name, then checks its repos for new plugins and updates. */
+    private suspend fun switchSource() {
+        val repo = sourceSwitchMutex.withLock { switchSourceLocked() } as? RepoSource ?: return
+        fetchRepo(repo)
+        mutex.withLock { syncAll() }
+        autoUpdate(refresh = false, repo)
+    }
 
-    private suspend fun switchSourceLocked(prepared: RepoSource.FetchedIndex? = null) {
+    /** Unloads everything and loads what the new source has installed. Returns that source, or null when it's the same one. */
+    private suspend fun switchSourceLocked(prepared: RepoSource.FetchedIndex? = null): PluginSource? {
         val next = mutex.withLock {
-            val next = pickSource(source)
-            if (next === source) return
-            if (next is RepoSource && prepared != null) next.addPrepared(prepared)
+            val old = source
+            if (isCurrent(old)) return null
+            if (old is RepoSource) old.retire()
+            val next = try {
+                pickSource().also { if (it is RepoSource && prepared != null) it.addPrepared(prepared) }
+            } catch (e: Throwable) {
+                // The new source couldn't save its state (a full disk): carry on with the old one.
+                if (old is RepoSource) old.resume()
+                throw e
+            }
             records.values.forEach(::unload)
             records.clear()
             source = next
@@ -195,14 +229,18 @@ class PluginHost(private val config: Config, private val settings: Settings) {
             next
         }
         log.info("Plugin source is now {}", if (next is RepoSource) next.urls else config.devPath)
-        if (next is RepoSource) {
-            if (prepared != null) installEnabled(next) else fetchRepo(next)
-            mutex.withLock { syncAll() }
-        }
+        return next
     }
 
     /** Verify a repository before adding its resolved URL, then wait for the plugin list to reload. */
-    suspend fun addRepository(input: String) = sourceSwitchMutex.withLock {
+    suspend fun addRepository(input: String) {
+        val repo = sourceSwitchMutex.withLock { addRepositoryLocked(input) } as? RepoSource ?: return
+        installEnabled(repo)
+        mutex.withLock { syncAll() }
+        scope?.launch { autoUpdate(refresh = false, repo) }
+    }
+
+    private suspend fun addRepositoryLocked(input: String): PluginSource? {
         val url = Settings.repoUrl(input) ?: throw IllegalArgumentException("Enter a repository URL or shortcode")
         val prepared = try {
             repo().resolveRepository(url)
@@ -214,7 +252,7 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         if (prepared.url !in urls) {
             settings.update(kotlinx.serialization.json.JsonObject(mapOf(Settings.PLUGIN_REPO_URLS to kotlinx.serialization.json.JsonArray((urls + prepared.url).map { kotlinx.serialization.json.JsonPrimitive(it) }))))
         }
-        switchSourceLocked(prepared)
+        return switchSourceLocked(prepared)
     }
 
     /** Refreshes the repo's index (keeping the saved one when that fails) and installs enabled plugins that are new. */
@@ -222,22 +260,23 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         runCatching { repo.refresh() }.onFailure { log.warn("Plugin repos {}: {}", repo.urls, it.message) }
         mutex.withLock { discover() }
         installEnabled(repo)
-        autoUpdate(refresh = false)
     }
 
     /**
-     * Installs the repo's newer versions of installed plugins when the "update plugins automatically" setting is on
-     * (repo mode only). [refresh] fetches the repo's index first; a failure is logged and retried at the next check.
+     * Installs [repo]'s newer versions of installed plugins when the "update plugins automatically" setting is on
+     * (repo mode only), except those the user rolled back from. [refresh] fetches the repo's index first; a failure is
+     * logged and retried at the next check.
      */
-    private suspend fun autoUpdate(refresh: Boolean) {
-        val repo = source as? RepoSource ?: return
-        if (!settings.bool(Settings.AUTO_UPDATE_PLUGINS)) return
+    private suspend fun autoUpdate(refresh: Boolean, repo: RepoSource? = source as? RepoSource) {
+        if (repo == null || !settings.bool(Settings.AUTO_UPDATE_PLUGINS)) return
         try {
             if (refresh) checkUpdates()
-            val pending = repo.updates()
-            if (pending.isEmpty()) return
+            val pending = repo.autoUpdates()
+            if (pending.isEmpty() || repo.retired) return
             log.info("Updating plugins: {}", pending.joinToString())
-            update(pending).forEach { (name, e) -> log.warn("Couldn't update {}: {}", name, e) }
+            val failed = busy { repo.install(pending, automatic = true) }
+            mutex.withLock { syncAll() }
+            failed.forEach { (name, e) -> log.warn("Couldn't update {}: {}", name, e) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -336,7 +375,8 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         val key = keyOf(jar)
         val mtime = jar.lastModified()
         // Load a private copy: gradle may rewrite the jar while the old class loader still has it open.
-        val copy = File(cacheDir, "${r.id.replace('@', '-')}-$mtime.jar")
+        // Numbered, because the copy of an earlier load of the same jar stays in use for a while (see [unload]).
+        val copy = File(cacheDir, "${r.id.replace('@', '-')}-$mtime-${copies.incrementAndGet()}.jar")
         jar.copyTo(copy, overwrite = true)
         val loader = URLClassLoader("plugin-${r.id}", arrayOf(copy.toURI().toURL()), stubLoader)
         try {
@@ -354,13 +394,14 @@ class PluginHost(private val config: Config, private val settings: Settings) {
             r.runtimeLinkage = null
             r.linkage = runCatching { LinkageCheck.check(copy, loader) }
                 .getOrElse { listOf("Linkage check failed: ${it.message}") }
-            val apis = APIHolder.allProviders.count { it.sourcePlugin == copy.absolutePath }
-            val extractors = extractorApis.count { it.sourcePlugin == copy.absolutePath }
+            val apis = APIHolder.allProviders.withLock { APIHolder.allProviders.count { it.sourcePlugin == copy.absolutePath } }
+            val extractors = extractorApis.withLock { extractorApis.count { it.sourcePlugin == copy.absolutePath } }
             log.info("Loaded {} v{} ({} providers, {} extractors)", r.name, r.info.version, apis, extractors)
             r.linkage.forEach { log.warn("{} won't link: {}", r.name, it) }
         } catch (t: Throwable) {
             removeApis(copy.absolutePath)
             loader.close()
+            copy.delete()
             r.status = Status.ERROR
             r.error = "${t.javaClass.simpleName}: ${t.message}"
             log.warn("Failed to load {}: {}", r.name, r.error, t)
@@ -391,22 +432,32 @@ class PluginHost(private val config: Config, private val settings: Settings) {
         providers().firstOrNull { it.api === api }?.let { noteFailure(it, t) }
     }
 
+    /**
+     * Takes the plugin's APIs away at once, but closes its class loader only after [unloadGraceMs]: a running `loadLinks`
+     * or a stream using its video interceptor may still have classes to load. The delay runs on a daemon thread; copies
+     * left when the JVM exits first go with [cacheDir] at the next start.
+     */
     private fun unload(r: Record) {
         val loaded = r.loaded ?: return
         r.loaded = null
         runCatching { loaded.instance.beforeUnload() }
         removeApis(loaded.filename)
-        loaded.loader.close()
-        File(loaded.filename).delete()
+        val loader = loaded.loader
+        val copy = File(loaded.filename)
+        CompletableFuture.delayedExecutor(unloadGraceMs, TimeUnit.MILLISECONDS).execute {
+            runCatching { loader.close() }
+            copy.delete()
+        }
         log.info("Unloaded {}", r.name)
     }
 
     private fun removeApis(filename: String) {
+        // The list's own `filter` is one locked call; [APIHolder.removePluginMapping] takes another list's lock, so it runs outside this one.
         APIHolder.allProviders.filter { it.sourcePlugin == filename }.forEach {
             APIHolder.allProviders.remove(it)
             APIHolder.removePluginMapping(it)
         }
-        extractorApis.removeAll { it.sourcePlugin == filename }
+        extractorApis.withLock { extractorApis.removeAll { it.sourcePlugin == filename } }
     }
 
     /**
@@ -423,6 +474,7 @@ class PluginHost(private val config: Config, private val settings: Settings) {
                 if (System.currentTimeMillis() - src.checkedAt > REPO_CHECK_MS) {
                     fetchRepo(src)
                     mutex.withLock { syncAll() }
+                    autoUpdate(refresh = false, src)
                     // Offline: don't retry every tick.
                     if (src.error != null) delay(REPO_RETRY_MS)
                 }
@@ -457,6 +509,13 @@ class PluginHost(private val config: Config, private val settings: Settings) {
             }
         }
 
+        /**
+         * How long an unloaded plugin's classes stay loadable. Links it resolved stay on offer for up to 15 minutes
+         * (`LinkService` drops them then), and playing one brings its interceptor into use. A `StreamProxy` target keeps the
+         * interceptor for up to 12 hours after its last request, but a stream loads the classes it needs with its first
+         * requests, so waiting that long would only pile up class loaders and jar copies.
+         */
+        private const val UNLOAD_GRACE_MS = 15 * 60_000L
         private const val REPO_CHECK_MS = 6 * 3600_000L
         private const val REPO_RETRY_MS = 10 * 60_000L
         private val ANNOTATION = "Lcom/lagradost/cloudstream3/plugins/CloudstreamPlugin;".toByteArray()
