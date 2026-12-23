@@ -54,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -170,7 +171,9 @@ fun TitleScreen(provider: String, url: String, onTitle: (String, String) -> Unit
         sayWithView = { text ->
             scope.launch {
                 snackbar.currentSnackbarData?.dismiss()
-                if (snackbar.showSnackbar(text, actionLabel = if (tv) null else "View") == SnackbarResult.ActionPerformed) onDownloads()
+                // A duration, since with an action the default is to stay up and hold back every later message.
+                val result = snackbar.showSnackbar(text, actionLabel = if (tv) null else "View", duration = SnackbarDuration.Long)
+                if (result == SnackbarResult.ActionPerformed) onDownloads()
             }
         },
     ) else null

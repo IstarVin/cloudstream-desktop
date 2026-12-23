@@ -345,8 +345,13 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
 
     suspend fun action(d: DownloadDto, action: String) = api.downloadAction(d.id, action)
 
+    /** A download the server no longer has counts as removed, so retrying after a partial failure gets past it. */
     suspend fun remove(d: DownloadDto, files: Boolean) {
-        api.deleteDownload(d.id, files)
+        try {
+            api.deleteDownload(d.id, files)
+        } catch (e: ApiException) {
+            if (e.code != 404) throw e
+        }
         _list.value = _list.value.filter { it.id != d.id }
     }
 

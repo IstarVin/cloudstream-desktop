@@ -106,12 +106,38 @@ internal fun finishedDownloads(all: List<DownloadDto>): List<List<DownloadDto>> 
 
 private enum class Ask { Delete, Cancel, Remove }
 
+/** Those of [items] that are still finished downloads in [all]: what a delete can still act on. */
+internal fun stillFinished(items: List<DownloadDto>, all: List<DownloadDto>): List<DownloadDto> {
+    val done = all.filter { it.status == "done" }.mapTo(HashSet()) { it.id }
+    return items.filter { it.id in done }
+}
+
+/** Under the 255 bytes a file name may take, leaving room for what Android adds to tell duplicates and unfinished files apart. */
+private const val MAX_NAME_BYTES = 200
+
+/** The longest start of this that is at most [max] bytes of UTF-8, without splitting a character. */
+private fun String.takeUtf8(max: Int): String {
+    var bytes = 0
+    var end = 0
+    while (end < length) {
+        val c = codePointAt(end)
+        bytes += if (c < 0x80) 1 else if (c < 0x800) 2 else if (c < 0x10000) 3 else 4
+        if (bytes > max) break
+        end += Character.charCount(c)
+    }
+    return substring(0, end)
+}
+
 /** The name a finished download gets in the public Downloads folder: the server's file name when it has one, without characters Android's storage rejects. */
 internal fun saveFileName(d: DownloadDto): String {
     val named = d.fileName?.takeIf { it.isNotBlank() }
     val raw = named ?: (if (d.episode != null) "${d.title} - ${d.label()}" else d.label()) + ".mkv"
-    val clean = raw.replace(Regex("[\\u0000-\\u001f\\\\/:*?\"<>|]"), "_").trim().trim('.').take(150)
-    return if (clean.isEmpty() || !clean.contains('.')) "${clean.ifEmpty { "download" }}.mkv" else clean
+    val clean = raw.replace(Regex("[\\u0000-\\u001f\\\\/:*?\"<>|]"), "_").trim().trim('.')
+    // A long tail after a dot is part of the title, not an extension.
+    val dot = clean.lastIndexOf('.').takeIf { it >= 0 && clean.length - it <= 16 }
+    val extension = dot?.let { clean.substring(it) } ?: ".mkv"
+    val stem = (dot?.let { clean.substring(0, it) } ?: clean).takeUtf8(MAX_NAME_BYTES - extension.toByteArray().size).trim()
+    return stem.ifEmpty { "download" } + extension
 }
 
 /** A question about every download an "all" control acts on: stop them all, or clear the failed and stopped ones. */
@@ -303,17 +329,18 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             }
         }
     }
-    /** Deletes every finished download of one title; stays open when the server refuses, so it can be retried. */
-    fun deleteSeries(items: List<DownloadDto>, files: Boolean) {
+    /** Deletes the finished downloads asked about; stays open with the ones left when the server refuses, so it can be retried. */
+    fun deleteSeries(ask: AskDelete, files: Boolean) {
         if (working) return
         working = true
         scope.launch {
             try {
-                val result = downloads.removeMany(items, files)
+                val result = downloads.removeMany(ask.items, files)
                 if (result.error == null) {
                     askingSeries = null
                     say("Deleted ${result.queued} download${if (result.queued == 1) "" else "s"}")
                 } else {
+                    askingSeries = stillFinished(ask.items, downloads.list.value).takeIf { it.isNotEmpty() }?.let { AskDelete(it, ask.title) }
                     if (result.queued > 0) say("Deleted ${result.queued} of ${result.wanted} before it failed: ${result.error.userMessage()}")
                     else say(result.error.userMessage())
                 }
@@ -428,11 +455,11 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             onDismissRequest = dismiss,
             title = { Text(if (ask.title != null) "Delete all ${items.size} downloads of ${ask.title}?" else "Delete ${items.size} download${if (items.size == 1) "" else "s"}?") },
             text = { Text("Delete the videos and their subtitles from the server, or only remove them from this list and keep the files.") },
-            confirmButton = { TextButton(onClick = { deleteSeries(items, true) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Delete files") } },
+            confirmButton = { TextButton(onClick = { deleteSeries(ask, true) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Delete files") } },
             dismissButton = {
                 Row {
                     TextButton(onClick = dismiss, modifier = Modifier.focusRequester(safe).tvFocusIndicator()) { Text("Cancel") }
-                    TextButton(onClick = { deleteSeries(items, false) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Keep files") }
+                    TextButton(onClick = { deleteSeries(ask, false) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Keep files") }
                 }
             },
         )

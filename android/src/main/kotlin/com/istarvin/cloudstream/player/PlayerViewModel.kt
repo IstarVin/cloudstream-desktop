@@ -137,6 +137,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     private var linksJob: Job? = null
     private var pickJob: Job? = null
+    /** Fetches the current link's stream and hands it to the player (see [play]). */
+    private var playJob: Job? = null
+    /** The player holds the current link's stream. While [play] still fetches it, the previous one stays loaded and its events say nothing about the current link. */
+    private var linkLoaded = false
     private var prefetchJob: Job? = null
     private var countdownJob: Job? = null
     private val tried = mutableSetOf<String>()
@@ -170,6 +174,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     init {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
+                if (!linkLoaded) return
                 when (state) {
                     Player.STATE_READY -> {
                         if (_session.value.status == "loading") _session.update { it.copy(status = "playing", message = null) }
@@ -181,6 +186,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (!linkLoaded) return
                 onLinkFailed(error.errorCodeName + (error.cause?.message?.let { ": $it" } ?: ""))
             }
 
@@ -216,6 +222,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         saveProgress(force = true)
         linksJob?.cancel()
         pickJob?.cancel()
+        playJob?.cancel()
+        linkLoaded = false
         prefetchJob?.cancel()
         countdownJob?.cancel()
         player.stop()
@@ -344,18 +352,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         subtitleJob?.cancel()
         val s = _session.value
         val item = s.item ?: return
+        // An earlier switch still fetching would load its stream over this one.
+        playJob?.cancel()
+        linkLoaded = false
         val at = from ?: startAt
         tried.add(link.id)
         playStartedAt = null
         recordedSuccess = false
-        audioPicked = false
-        embeddedPicked = false
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-            .setPreferredAudioLanguages()
-            .build()
         _session.update { it.copy(current = link, status = "loading", message = "Loading ${link.source} ${link.qualityLabel}…", pickSource = false, upNext = null) }
-        viewModelScope.launch {
+        playJob = viewModelScope.launch {
             try {
                 val direct = prefs.player.first().directLinks
                 val stream = api.stream(link.id, direct)
@@ -371,6 +376,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                     .build()
                 val url = api.resolve(stream.url)
                 val media = engine.item(stream, url, subs, metadata, engine.probe(stream, url))
+                // Reset only now: until here the old item is still loaded (and stays if this link fails), and its tracks
+                // would use up the new link's automatic picks.
+                audioPicked = false
+                embeddedPicked = false
+                if (embeddedSubtitleAuto) {
+                    embeddedSubtitleChosen = false
+                    embeddedSubtitleAuto = false
+                }
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .setPreferredAudioLanguages()
+                    .build()
+                linkLoaded = true
                 player.setMediaItem(media, ((at ?: 0.0) * 1000).toLong().coerceAtLeast(0))
                 player.prepare()
                 player.playWhenReady = true
@@ -517,8 +535,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         val key = _session.value.item?.let(::titleKey)
         if (lang != null && key != null) audioChosen = key to lang
         audioPicked = true
+        // The preferred language too, or a re-prepare that loses the override brings the automatic pick's language back.
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+            .setPreferredAudioLanguages(*listOfNotNull(lang).toTypedArray())
             .build()
     }
 

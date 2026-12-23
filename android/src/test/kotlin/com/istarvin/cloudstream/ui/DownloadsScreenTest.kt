@@ -41,4 +41,20 @@ class DownloadsScreenTest {
         assertEquals(listOf("b", "a"), groups.map { it.first().url })
         assertEquals(listOf(3L, 1L), groups[1].map { it.id })
     }
+
+    @Test fun aLongSaveNameIsCutByBytesAndKeepsItsExtension() {
+        fun name(fileName: String) = saveFileName(d(1, "done").copy(fileName = fileName))
+        assertEquals("Show - S1 E2.mp4", name("Show - S1 E2.mp4"))
+        assertEquals("a".repeat(196) + ".mp4", name("a".repeat(300) + ".mp4"))
+        // Three bytes each: 65 fit in what the extension leaves of 200.
+        assertEquals("\u6f22".repeat(65) + ".mkv", name("\u6f22".repeat(150) + ".mkv"))
+        // A surrogate pair is one four-byte character and is never split.
+        assertEquals("a" + "\uD83C\uDFAC".repeat(48) + ".mkv", name("a" + "\uD83C\uDFAC".repeat(80) + ".mkv"))
+        assertEquals("Mr. " + "x".repeat(40) + ".mkv", name("Mr. " + "x".repeat(40)))
+    }
+
+    @Test fun aRetriedDeleteKeepsOnlyWhatIsStillFinished() {
+        val asked = listOf(d(1, "done"), d(2, "done"), d(3, "done"))
+        assertEquals(listOf(2L), stillFinished(asked, listOf(d(2, "done"), d(3, "pending"), d(4, "done"))).map { it.id })
+    }
 }

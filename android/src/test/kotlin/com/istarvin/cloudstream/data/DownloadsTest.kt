@@ -1,6 +1,13 @@
 package com.istarvin.cloudstream.data
 
 import desktop.api.DownloadDto
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -84,5 +91,34 @@ class DownloadsTest {
         assertTrue(list.needsDownload("P", "d"))
         assertTrue(list.needsDownload("P", "new"))
         assertEquals(2L, list.find("P", "b")?.id)
+    }
+
+    /** Removes two downloads against a server that answers every request with [status]. */
+    private fun removeTwo(status: String): BulkResult = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1")).use { server ->
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) server.accept().use { socket ->
+                    val request = socket.getInputStream().bufferedReader()
+                    while (!request.readLine().isNullOrEmpty()) {}
+                    socket.getOutputStream().write("HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                }
+            }
+        }
+        val scope = CoroutineScope(Job())
+        try {
+            val downloads = Downloads(Api(ServerConfig("http://127.0.0.1:${server.localPort}", "t")), scope)
+            runBlocking { downloads.removeMany(listOf(base, base.copy(id = 2)), files = true) }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun aDownloadTheServerNoLongerHasCountsAsRemoved() {
+        val gone = removeTwo("404 Not Found")
+        assertEquals(2, gone.queued)
+        assertNull(gone.error)
+        val refused = removeTwo("500 Internal Server Error")
+        assertEquals(0, refused.queued)
+        assertEquals(500, (refused.error as ApiException).code)
     }
 }
