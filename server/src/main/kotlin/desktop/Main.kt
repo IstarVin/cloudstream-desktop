@@ -15,6 +15,9 @@ import org.slf4j.bridge.SLF4JBridgeHandler
 import java.io.File
 import kotlin.system.exitProcess
 
+/** Held until the process ends; see [ServerLock]. */
+private var serverLock: ServerLock? = null
+
 fun main(args: Array<String>) {
     SLF4JBridgeHandler.removeHandlersForRootLogger()
     SLF4JBridgeHandler.install()
@@ -23,6 +26,12 @@ fun main(args: Array<String>) {
     desktop.download.ToolLedger.file = File(Paths.dataDir, "download-tools.txt")
 
     val config = Config.load()
+    if ((args.firstOrNull() ?: "serve") == "serve") {
+        serverLock = ServerLock.acquire(File(Paths.dataDir, "server.lock")) ?: run {
+            System.err.println("Another cloudstream-desktop server is already running with ${Paths.dataDir}; stop it first.")
+            exitProcess(1)
+        }
+    }
     val db = Database(File(Paths.dataDir, "cloudstream.db"))
     val settings = Settings(db, config.settingDefaults)
     PluginRuntime.configure(config, settings)

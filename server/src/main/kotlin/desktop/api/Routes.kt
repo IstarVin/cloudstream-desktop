@@ -597,6 +597,7 @@ private fun Route.downloadRoutes(s: Services) = route("/downloads") {
     get("/events") {
         call.sse { emit ->
             var last: List<DownloadDto>? = null
+            var sent = System.nanoTime()
             while (true) {
                 // Read the version before the snapshot: an update published in between then still differs from it.
                 val current = s.downloads.items.value
@@ -605,14 +606,20 @@ private fun Route.downloadRoutes(s: Services) = route("/downloads") {
                 if (now != last) {
                     emit("downloads", sseJson.encodeToString(now))
                     last = now
+                    sent = System.nanoTime()
+                } else if (System.nanoTime() - sent >= 15_000_000_000) {
+                    // By time since the last event, not since the last change: changes to rows hidden from the caller send
+                    // nothing, and the client takes a long silence for a dead connection.
+                    emit("ping", "{}")
+                    sent = System.nanoTime()
                 }
-                withTimeoutOrNull(15_000) { s.downloads.items.first { it !== current } } ?: emit("ping", "{}")
+                withTimeoutOrNull(15_000) { s.downloads.items.first { it !== current } }
             }
         }
     }
     post {
         val req = call.receive<DownloadRequest>()
-        call.respond(s.downloads.enqueue(req.provider, req.url, req.data, req.linkId, call.showNsfw(s)))
+        call.respond(s.downloads.enqueue(req.provider, req.url, req.data, req.linkId, call.showNsfw(s), req.replace))
     }
     // Rows hidden from the caller (NSFW) look like they don't exist, for actions as for the list.
     fun ApplicationCall.visibleDownload(): DownloadRow {

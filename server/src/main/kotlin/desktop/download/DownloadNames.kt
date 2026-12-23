@@ -106,6 +106,15 @@ object DownloadNames {
         return files.filter { f -> f.name in controlled || OWN_PARTIAL.matches(f.name.removePrefix("$base.")) }
     }
 
+    /**
+     * The complete videos called [base] in [dir], whoever they belong to: downloading to that name would write into them.
+     * One with an aria2c control file beside it is unfinished and doesn't count. Case is ignored, as some file systems do.
+     */
+    fun finishedVideos(dir: File, base: String): List<File> {
+        val names = dir.list().orEmpty().toSet()
+        return names.filter { it.startsWith("$base.", ignoreCase = true) && OWN_VIDEO.matches(it.substring(base.length + 1)) && "$it.aria2" !in names }.map { File(dir, it) }
+    }
+
     /** Every file belonging to [base] in [dir]: the video, its subtitles and any partial files; not another title that merely starts with it. */
     fun allFiles(dir: File, base: String): List<File> = ownFiles(dir, base)
 }

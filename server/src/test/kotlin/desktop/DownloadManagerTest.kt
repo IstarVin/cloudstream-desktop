@@ -552,6 +552,20 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun aDeleteWhileSubtitlesFinishTakesTheCompleteVideoWhateverItsFileTime() {
+        val fetching = CompletableDeferred<Unit>()
+        val links = FakeLinks(listOf(link("A"))).apply { subtitles = listOf(SubtitleCandidate("English") { fetching.complete(Unit); awaitCancellation() }) }
+        val (m, store) = manager(links, ScriptedEngine(emptyMap()), subtitles = true)
+        val d = m.enqueueBlocking()
+        runBlocking { withTimeout(10_000) { fetching.await() } }
+        val video = root.walk().single { it.extension == "mp4" }
+        assertTrue(video.setLastModified(1_000_000_000_000)) // a file server whose clock is behind
+        runBlocking { m.delete(d.id, files = true) }
+        assertFalse(video.exists())
+        assertNull(store.get(d.id))
+    }
+
+    @Test
     fun aPauseOrStopWhileSubtitlesFinishLeavesTheCompleteVideoDone() {
         for (action in listOf("pause", "cancel")) {
             val links = FakeLinks(listOf(link("A"))).apply { subtitles = listOf(SubtitleCandidate("English") { awaitCancellation() }) }
@@ -699,5 +713,317 @@ class DownloadManagerTest {
         val found = m.finishedForTitle("Prov", "https://site.example/show")
         assertEquals(listOf(1, 3), found.map { it.episode })
         assertEquals(emptyList(), m.finishedForTitle("Other", "https://site.example/show"))
+    }
+
+    private val plain = "Season 1 Episode 2 - Pilot"
+    private val showDir get() = File(root, "TVSeries/Show")
+
+    @Test
+    fun aKeptVideoIsNeverDownloadedInto() {
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), ScriptedEngine(emptyMap()))
+        val first = m.enqueueBlocking()
+        m.await(first.id) { it.status == DownloadRow.DONE }
+        val kept = File(store.get(first.id)!!.filePath!!).apply { writeText("kept") }
+        runBlocking { m.delete(first.id, files = false) }
+        // The name with this row's id is taken too, by a file no row knows about.
+        val id = first.id + 1
+        val keptToo = File(showDir, "$plain [$id].mkv").apply { writeText("kept too") }
+        val again = m.enqueueBlocking()
+        assertEquals(id, again.id)
+        m.await(id) { it.status == DownloadRow.DONE }
+        assertEquals("$plain [$id-2].mp4", File(store.get(id)!!.filePath!!).name)
+        assertEquals("kept", kept.readText())
+        assertEquals("kept too", keptToo.readText())
+    }
+
+    @Test
+    fun aRowFromBeforeNamesWereStoredStillFindsItsPartials() {
+        val store = DownloadStore(Database(dbFile))
+        val row = store.insert(DownloadRow(provider = "Prov", url = "u", data = "ep2", title = "Show", type = "TvSeries", season = 1, episode = 2, episodeName = "Pilot"))
+        store.save(row.copy(status = DownloadRow.DOWNLOADING, linkSignature = link("A").signature))
+        showDir.mkdirs()
+        // aria2c writes into the final name; the control file says it is unfinished.
+        File(showDir, "$plain.mp4").writeText("half")
+        File(showDir, "$plain.mp4.aria2").writeText("control")
+        val (m, _) = manager(FakeLinks(listOf(link("A"))), ScriptedEngine(emptyMap()))
+        m.await(row.id) { it.status == DownloadRow.DONE }
+        assertEquals("$plain.mp4", File(store.get(row.id)!!.filePath!!).name)
+    }
+
+    @Test
+    fun aNameALaterRowAlreadyStoredIsTaken() {
+        val store = DownloadStore(Database(dbFile))
+        fun row(data: String) = DownloadRow(provider = "Prov", url = "u", data = data, title = "Show", type = "TvSeries", season = 1, episode = 2, episodeName = "Pilot")
+        val early = store.insert(row("a"))
+        val late = store.insert(row("b"))
+        store.save(late.copy(status = DownloadRow.PAUSED, folder = "TVSeries/Show", fileBase = plain))
+        val partial = File(showDir.apply { mkdirs() }, "$plain.mp4.part").apply { writeText("late's") }
+        val (m, _) = manager(FakeLinks(listOf(link("A"))), ScriptedEngine(emptyMap()))
+        m.await(early.id) { it.status == DownloadRow.DONE }
+        assertEquals("$plain [${early.id}].mp4", File(store.get(early.id)!!.filePath!!).name)
+        assertTrue(partial.isFile)
+    }
+
+    @Test
+    fun rowsThatNeverStartedNeverDeleteAKeptVideo() {
+        val links = FakeLinks(listOf(link("A"))).apply { ready = CompletableDeferred() } // nothing starts
+        val (m, store) = manager(links, ScriptedEngine(emptyMap()))
+        val files = listOf("$plain.mkv", "$plain.English.srt").map { File(showDir.apply { mkdirs() }, it).apply { writeText("kept") } }
+        val partial = File(showDir, "$plain.mp4.part")
+        val actions = mapOf<String, suspend (Long) -> Unit>(
+            "cancel" to { m.cancel(it) },
+            "cancel twice" to { m.cancel(it); m.cancel(it) },
+            "bulk cancel and clear" to { m.bulk(DownloadManager.CANCEL, listOf(it)); m.bulk(DownloadManager.CLEAR, listOf(it)) },
+            "delete with files" to { m.delete(it, files = true) },
+            "stop, then delete with files" to { m.cancel(it); m.delete(it, files = true) },
+        )
+        for ((name, action) in actions) {
+            partial.writeText("x")
+            val d = m.enqueueBlocking()
+            runBlocking { action(d.id) }
+            files.forEach { assertTrue(it.isFile, "$name deleted ${it.name}") }
+            assertFalse(partial.exists(), "$name left the partial file")
+            store.delete(d.id)
+        }
+    }
+
+    @Test
+    fun replacingAFinishedDownloadDeletesItAndUsesTheRequestedLink() {
+        val links = FakeLinks(listOf(link("A"), link("B")))
+        links.subtitles = listOf(SubtitleCandidate("English") { "srt" to "1".toByteArray() })
+        val (m, store) = manager(links, ScriptedEngine(emptyMap()), subtitles = true)
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.DONE }
+        assertTrue(File(showDir, "$plain.English.srt").isFile)
+        links.subtitles = emptyList()
+        // Without replace a finished item is returned as it is.
+        assertEquals(DownloadRow.DONE, m.enqueueBlocking(linkId = "B").status)
+        val again = runBlocking { m.enqueue("Prov", "https://site.example/show", "ep2", "B", showNsfw = false, replace = true) }
+        assertEquals(d.id, again.id)
+        assertEquals(DownloadRow.PENDING, again.status)
+        assertEquals("B", again.source)
+        m.await(d.id) { it.status == DownloadRow.DONE && it.source == "B" }
+        assertEquals(listOf("$plain.mp4"), showDir.list()!!.toList())
+        assertEquals("B", File(store.get(d.id)!!.filePath!!).readText())
+    }
+
+    @Test
+    fun aReplaceThatFailsValidationLeavesTheFinishedDownloadAlone() {
+        var fail = false
+        val fake = FakeLinks(listOf(link("A")))
+        val links = object : DownloadLinks by fake {
+            override suspend fun describe(provider: String, url: String, data: String, showNsfw: Boolean) =
+                if (fail) error("title is gone") else fake.describe(provider, url, data, showNsfw)
+        }
+        val (m, store) = manager(links, ScriptedEngine(emptyMap()))
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.DONE }
+        val before = store.get(d.id)!!
+        fail = true
+        assertTrue(runCatching { runBlocking { m.enqueue("Prov", "https://site.example/show", "ep2", null, showNsfw = false, replace = true) } }.isFailure)
+        assertEquals(before, store.get(d.id))
+        assertTrue(File(before.filePath!!).isFile)
+    }
+
+    @Test
+    fun requeuingARowWhoseJobIsStillStoppingWaitsForIt() {
+        val requeues = mapOf<String, suspend (DownloadManager, Long) -> Unit>(
+            "resume" to { m, id -> m.resume(id) },
+            "enqueue" to { m, _ -> m.enqueue("Prov", "https://site.example/show", "ep2", null, showNsfw = false) },
+            "bulk resume" to { m, id -> assertEquals(1, m.bulk(DownloadManager.RESUME, listOf(id))) },
+            "bulk retry" to { m, id -> assertEquals(1, m.bulk(DownloadManager.RETRY, listOf(id))) },
+        )
+        for ((name, requeue) in requeues) {
+            val gate = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var runs = 0
+            // The first run takes its time to stop, like aria2c saving its control file.
+            val engine = DownloadEngine { req, _ ->
+                if (++runs == 1) try { gate.complete(Unit); awaitCancellation() } finally {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+                }
+                Outcome.Success(File(req.dir, "${req.baseName}.mp4").also { it.writeText("x") })
+            }
+            val (m, _) = manager(FakeLinks(listOf(link("A"))), engine)
+            val d = m.enqueueBlocking()
+            runBlocking { withTimeout(5_000) { gate.await() } }
+            val stopping = Thread { runBlocking { if (name == "bulk retry") m.cancel(d.id) else m.pause(d.id) } }.apply { start() }
+            Thread.sleep(200)
+            var failure: Throwable? = null
+            val requeuing = Thread { failure = runCatching { runBlocking { requeue(m, d.id) } }.exceptionOrNull() }.apply { start() }
+            Thread.sleep(200)
+            release.complete(Unit)
+            stopping.join(10_000)
+            requeuing.join(10_000)
+            assertNull(failure, name)
+            m.await(d.id) { it.status == DownloadRow.DONE }
+            assertEquals(2, runs, name)
+            runBlocking { m.delete(d.id, files = true) }
+        }
+    }
+
+    @Test
+    fun aCancellationFromPluginCodeIsAnOrdinaryFailure() {
+        val fake = FakeLinks(emptyList())
+        val links = object : DownloadLinks by fake {
+            override suspend fun resolve(row: DownloadRow): Resolved {
+                fake.resolves++
+                throw kotlin.coroutines.cancellation.CancellationException("plugin job cancelled")
+            }
+        }
+        val (m, _) = manager(links, ScriptedEngine(emptyMap()))
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.FAILED }
+        assertEquals(1, fake.resolves)
+    }
+
+    @Test
+    fun aCancellationWhilePreparingALinkMovesOnToTheNext() {
+        val broken = Candidate("A", "A", 1080, "VIDEO", prepare = { throw kotlin.coroutines.cancellation.CancellationException("plugin job cancelled") })
+        val engine = ScriptedEngine(emptyMap())
+        val (m, _) = manager(FakeLinks(listOf(broken, link("B"))), engine)
+        val d = m.enqueueBlocking()
+        m.await(d.id) { it.status == DownloadRow.DONE }
+        assertEquals(listOf("B"), engine.attempts)
+    }
+
+    @Test
+    fun theLatestActionWinsOverARequeueStillWaiting() {
+        val show = "https://site.example/show"
+        val pause: suspend (DownloadManager, Long) -> Unit = { m, id -> m.pause(id) }
+        val cancel: suspend (DownloadManager, Long) -> Unit = { m, id -> m.cancel(id) }
+        val delete: suspend (DownloadManager, Long) -> Unit = { m, id -> m.delete(id, files = true) }
+        val resume: suspend (DownloadManager, Long) -> Unit = { m, id -> m.resume(id) }
+        val enqueue: suspend (DownloadManager, Long) -> Unit = { m, _ -> m.enqueue("Prov", show, "ep2", null, showNsfw = false) }
+        fun bulk(action: String): suspend (DownloadManager, Long) -> Unit = { m, id -> m.bulk(action, listOf(id)) }
+        // The actions in order, and the status they must leave (null: the row is gone).
+        val cases = listOf(
+            listOf(pause, resume, cancel) to DownloadRow.STOPPED,
+            listOf(pause, resume, pause) to DownloadRow.PAUSED,
+            listOf(pause, enqueue, cancel) to DownloadRow.STOPPED,
+            listOf(pause, bulk("resume"), bulk("pause")) to DownloadRow.PAUSED,
+            listOf(cancel, bulk("retry"), bulk("cancel")) to DownloadRow.STOPPED,
+            listOf(pause, enqueue, delete) to null,
+            listOf(pause, resume, delete) to null,
+            listOf(delete, enqueue, delete) to null,
+            listOf(pause, resume, resume) to DownloadRow.DOWNLOADING,
+            listOf(pause, resume, cancel, resume) to DownloadRow.DOWNLOADING,
+        )
+        for ((n, case) in cases.withIndex()) {
+            val (actions, expected) = case
+            val engine = ScriptedEngine(mapOf("A" to listOf("fail-on-release", "hang")))
+            val (m, store) = manager(FakeLinks(listOf(link("A"))), engine)
+            val d = m.enqueueBlocking()
+            runBlocking { withTimeout(5_000) { engine.gates.getOrPut("A") { CompletableDeferred() }.await() } }
+            // The job ignores its cancellation until released, so every action arrives while it is still exiting.
+            val failures = CopyOnWriteArrayList<Throwable>()
+            val calls = actions.map { action ->
+                Thread { runCatching { runBlocking { action(m, d.id) } }.onFailure(failures::add) }.apply { start() }.also { Thread.sleep(100) }
+            }
+            engine.release.complete(Unit)
+            calls.forEach { it.join(10_000) }
+            if (expected == DownloadRow.DOWNLOADING) m.await(d.id) { it.status == expected }
+            Thread.sleep(150) // time for a wrongly requeued row to start
+            assertEquals(expected, store.all().singleOrNull()?.status, "case $n")
+            // A requeue whose row was deleted meanwhile says so; nothing else fails.
+            assertTrue(failures.all { expected == null && it is desktop.api.NotFound }, "case $n: $failures")
+            store.all().forEach { runBlocking { m.delete(it.id, files = true) } }
+        }
+    }
+
+    @Test
+    fun aStoredNameOverAKeptVideoNeverCostsTheVideo() {
+        // Server 0.0.12 stored a name without looking for a video there; with a link the row tried it, but the video is older than the row.
+        val row = DownloadRow(provider = "Prov", url = "u", data = "ep2", title = "Show", type = "TvSeries", season = 1, episode = 2, episodeName = "Pilot")
+        val kept = File(showDir.apply { mkdirs() }, "$plain.mp4")
+        val actions = mapOf<String, suspend (DownloadManager, Long) -> Unit>(
+            "cancel" to { m, id -> m.cancel(id) },
+            "clear" to { m, id -> m.bulk(DownloadManager.CLEAR, listOf(id)) },
+            "delete" to { m, id -> m.delete(id, files = true) },
+            "retry" to { m, id -> m.resume(id); m.await(id) { it.status == DownloadRow.DONE } },
+        )
+        for (signature in listOf(null, link("A").signature)) for ((name, action) in actions) {
+            kept.writeText("kept")
+            if (signature != null) kept.setLastModified(System.currentTimeMillis() - 60_000)
+            val store = DownloadStore(Database(dbFile))
+            val id = store.insert(row).id
+            store.modify(id) { it.copy(status = DownloadRow.FAILED, folder = "TVSeries/Show", fileBase = plain, linkSignature = signature) }
+            val (m, _) = manager(FakeLinks(listOf(link("A"))), ScriptedEngine(emptyMap()))
+            runBlocking { action(m, id) }
+            assertEquals("kept", kept.takeIf { it.isFile }?.readText(), "$name, link $signature")
+            if (store.get(id) != null) runBlocking { m.delete(id, files = true) }
+        }
+    }
+
+    @Test
+    fun stoppingDeletesACompleteVideoTheRowWroteItself() {
+        // yt-dlp's download before the remux: complete, unmarked, and nobody else's.
+        val wrote = CompletableDeferred<File>()
+        val engine = DownloadEngine { req, _ ->
+            wrote.complete(File(req.dir, "${req.baseName}.mp4").also { it.writeText("x") })
+            awaitCancellation()
+        }
+        val (m, _) = manager(FakeLinks(listOf(link("A"))), engine)
+        val d = m.enqueueBlocking()
+        val video = runBlocking { withTimeout(5_000) { wrote.await() } }
+        runBlocking { m.cancel(d.id) }
+        assertFalse(video.exists())
+    }
+
+    @Test
+    fun deletingTheOnlyFileKeepsTheFolderAnotherDownloadIsAboutToUse() {
+        val waiting = CompletableDeferred<File>()
+        val engine = DownloadEngine { req, _ ->
+            if ("[" in req.baseName) { waiting.complete(req.dir); awaitCancellation() }
+            Outcome.Success(File(req.dir, "${req.baseName}.mp4").also { it.writeText("x") })
+        }
+        val (m, _) = manager(FakeLinks(listOf(link("A"))), engine)
+        val first = m.enqueueBlocking("epA")
+        m.await(first.id) { it.status == DownloadRow.DONE }
+        val second = m.enqueueBlocking("epB")
+        val dir = runBlocking { withTimeout(5_000) { waiting.await() } }
+        runBlocking { m.delete(first.id, files = true) }
+        assertEquals(emptyList(), dir.list()?.toList(), "the folder stays, empty")
+        // Its last user takes the folder along.
+        runBlocking { m.cancel(second.id) }
+        assertFalse(dir.exists())
+    }
+
+    @Test
+    fun deletingARunningRowCleansUpBeforeItsNameIsGivenAway() {
+        // Whenever the waiting row of the same name starts, the deleted row and its files must be gone already.
+        var runs = 0
+        val started = CompletableDeferred<Unit>()
+        val leftover = CompletableDeferred<Boolean>()
+        val engine = DownloadEngine { req, _ ->
+            if (++runs == 1) {
+                // Enough fragments that deleting them after the lock was released would overlap the next row's start.
+                repeat(3_000) { File(req.dir, "${req.baseName}.mp4.part-Frag$it").writeText("") }
+                started.complete(Unit)
+                awaitCancellation()
+            }
+            leftover.complete(req.dir.list()!!.any { "Frag" in it })
+            Outcome.Success(File(req.dir, "${req.baseName}.mp4").also { it.writeText("x") })
+        }
+        val (m, store) = manager(FakeLinks(listOf(link("A"))), engine, concurrent = 1)
+        val first = m.enqueueBlocking("epA")
+        val second = m.enqueueBlocking("epB")
+        runBlocking { withTimeout(20_000) { started.await() } }
+        runBlocking { m.delete(first.id, files = true) }
+        assertFalse(runBlocking { withTimeout(10_000) { leftover.await() } })
+        m.await(second.id) { it.status == DownloadRow.DONE }
+        assertTrue(File(store.get(second.id)!!.filePath!!).isFile)
+    }
+
+    @Test
+    fun aFileThatCannotBeDeletedDoesNotHideWhatABulkActionChanged() {
+        val store = DownloadStore(Database(dbFile))
+        val ids = listOf("a", "b").map { store.insert(DownloadRow(provider = "Prov", url = "u", data = it, title = it, type = "Movie")).id }
+        // A path the file system rejects makes every check on it throw.
+        ids.forEach { id -> store.modify(id) { it.copy(status = DownloadRow.FAILED, filePath = "bad\u0000path") } }
+        val (m, _) = manager(FakeLinks(emptyList()), ScriptedEngine(emptyMap()))
+        ids.forEach { id -> m.await(id) { it.status == DownloadRow.FAILED } }
+        assertEquals(2, runBlocking { m.bulk(DownloadManager.CLEAR, ids) })
+        assertTrue(m.items.value.isEmpty())
     }
 }

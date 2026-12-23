@@ -147,7 +147,7 @@ class DownloadStore(private val db: Database) {
 
     /** Puts [ids] first, in that order; the rest keep their relative order after them. */
     fun reorder(ids: List<Long>) = db.transaction {
-        val rest = all().map { it.id }.filterNot { it in ids }
-        (ids.filter { get(it) != null } + rest).forEachIndexed { i, id -> db.update("UPDATE downloads SET position = ? WHERE id = ?", i, id) }
+        val known = all().mapTo(LinkedHashSet()) { it.id }
+        (ids.filter { it in known } + known).distinct().forEachIndexed { i, id -> db.update("UPDATE downloads SET position = ? WHERE id = ?", i, id) }
     }
 }

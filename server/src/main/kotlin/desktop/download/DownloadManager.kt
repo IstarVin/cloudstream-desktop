@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 
 /** A link a download can use, ready to hand to an engine. */
 class Candidate(
@@ -95,6 +96,7 @@ class DownloadManager(
     private val jobs = ConcurrentHashMap<Long, Job>()
     /** The status a cancelled job leaves behind (paused, stopped, or gone when deleted). Absent means shutdown: pending. */
     private val stopAs = ConcurrentHashMap<Long, String>()
+    private val waiters = CopyOnWriteArraySet<Waiter>()
     private val live = ConcurrentHashMap<Long, ToolProgress>()
     /** Rows whose video is complete but still wait on subtitles: a pause/stop arriving then must not undo the finished file. */
     private val finished = ConcurrentHashMap<Long, File>()
@@ -144,63 +146,103 @@ class DownloadManager(
 
     // ---- queue actions ------------------------------------------------------------------------------------------
 
-    suspend fun enqueue(provider: String, url: String, data: String, linkId: String?, showNsfw: Boolean): DownloadDto {
+    /** Queues an item, or returns it as it is when it is running or already downloaded; [replace] downloads a finished one again. */
+    suspend fun enqueue(provider: String, url: String, data: String, linkId: String?, showNsfw: Boolean, replace: Boolean = false): DownloadDto {
         unavailable()?.let { throw IllegalArgumentException(it) }
         val pinned = linkId?.let(links::pinned)
         val described = links.describe(provider, url, data, showNsfw)
+        val withMode = { r: DownloadRow ->
+            if (pinned != null) r.copy(mode = DownloadRow.MODE_MIRROR, pinnedSource = pinned.first, pinnedName = pinned.second, pinnedQuality = pinned.third)
+            else r.copy(mode = DownloadRow.MODE_AUTO, pinnedSource = null, pinnedName = null, pinnedQuality = null)
+        }
+        val waiter = Waiter()
         var row: DownloadRow
-        while (true) {
-            var dying: Job? = null
-            row = mutex.withLock {
-                val existing = store.find(described.provider, described.data)
-                val withMode = { r: DownloadRow ->
-                    if (pinned != null) r.copy(mode = DownloadRow.MODE_MIRROR, pinnedSource = pinned.first, pinnedName = pinned.second, pinnedQuality = pinned.third)
-                    else r.copy(mode = DownloadRow.MODE_AUTO, pinnedSource = null, pinnedName = null, pinnedQuality = null)
+        try {
+            while (true) {
+                var dying: Job? = null
+                row = mutex.withLock {
+                    val existing = store.find(described.provider, described.data)
+                    val onDisk = existing?.status == DownloadRow.DONE && existing.filePath?.let { File(it).isFile } == true
+                    when {
+                        waiter.overruled -> existing ?: throw desktop.api.NotFound("The download was removed")
+                        existing == null -> store.insert(withMode(described))
+                        jobs.containsKey(existing.id) -> existing.also { dying = exiting(it, waiter) }
+                        onDisk && !replace -> existing
+                        else -> {
+                            // Under the same hold of the lock as the reset, so the new download can't start while the old files go.
+                            if (onDisk) deleteFiles(existing)
+                            store.modify(existing.id) { cur ->
+                                // A finished download whose file is gone starts over: its old path, link and target no longer describe anything on disk.
+                                val gone = if (cur.status == DownloadRow.DONE) cur.copy(filePath = null, linkIndex = null, linkSource = null, linkQuality = null,
+                                    linkSignature = null, bytesDone = 0, bytesTotal = 0, folder = null, fileBase = null) else cur
+                                withMode(gone).copy(status = DownloadRow.PENDING, error = null, title = described.title,
+                                    poster = described.poster, episodeName = described.episodeName, dub = described.dub)
+                            } ?: store.insert(withMode(described))
+                        }
+                    }
                 }
-                when {
-                    existing == null -> store.insert(withMode(described))
-                    jobs.containsKey(existing.id) -> existing.also { if (stopAs[it.id] == GONE) dying = jobs[it.id] }
-                    existing.status == DownloadRow.DONE && existing.filePath?.let { File(it).isFile } == true -> existing
-                    else -> store.modify(existing.id) { cur ->
-                        // A finished download whose file is gone starts over: its old path, link and target no longer describe anything on disk.
-                        val gone = if (cur.status == DownloadRow.DONE) cur.copy(filePath = null, linkSignature = null, bytesDone = 0, bytesTotal = 0,
-                            folder = null, fileBase = null) else cur
-                        withMode(gone).copy(status = DownloadRow.PENDING, error = null, title = described.title,
-                            poster = described.poster, episodeName = described.episodeName, dub = described.dub)
-                    } ?: store.insert(withMode(described))
-                }
+                // The row is being paused, stopped or deleted: wait for its job (outside the lock, which the job's end takes) and look
+                // again, so the caller gets a queued row instead of one that is about to stop or vanish.
+                dying?.join() ?: break
             }
-            // The row is being deleted: wait for its job (outside the lock, which the job's end takes) and look again, so the
-            // caller gets a fresh row instead of one that is about to vanish.
-            dying?.join() ?: break
+        } finally {
+            waiters -= waiter
         }
         publish(force = true)
         wake.trySend(Unit)
         return dto(row)
     }
 
+    /**
+     * A resume or enqueue waiting for the job of row [id] to end. A pause, stop or delete issued meanwhile is the newer wish
+     * and [overruled] it. Registered until the call ends, since such an action can also land between the job's end and the next look.
+     */
+    private class Waiter(@Volatile var id: Long = 0) { @Volatile var overruled = false }
+
+    /** Called under the lock by every pause, stop and delete. */
+    private fun overrule(id: Long) = waiters.forEach { if (it.id == id) it.overruled = true }
+
     /** How a cancelled job should end; a delete already under way stays a delete (a later pause or stop must not undo it). */
     private fun markStop(id: Long, status: String) {
-        if (stopAs[id] != GONE) stopAs[id] = status
+        if (stopAs[id] != GONE && stopAs[id] != GONE_WITH_FILES) stopAs[id] = status
     }
 
+    /** [row]'s job when it is only finishing up (told to stop, or its result already written): the row can be queued again once it ends, which [waiter] is registered for. */
+    private fun exiting(row: DownloadRow, waiter: Waiter): Job? =
+        jobs[row.id]?.takeIf { stopAs.containsKey(row.id) || row.status !in DownloadRow.ACTIVE }?.also { waiter.id = row.id; waiters += waiter }
+
     suspend fun pause(id: Long) = act(id) { row ->
+        overrule(id)
         when {
             jobs.containsKey(id) -> { markStop(id, DownloadRow.PAUSED); jobs[id]?.cancel() }
             row.status == DownloadRow.PENDING -> store.modify(id) { it.copy(status = DownloadRow.PAUSED) }
         }
     }
 
-    /** Puts a paused, stopped or failed download back in the queue. */
-    suspend fun resume(id: Long) = act(id) { row ->
-        if (!jobs.containsKey(id) && row.status in setOf(DownloadRow.PAUSED, DownloadRow.STOPPED, DownloadRow.FAILED)) {
-            store.modify(id) { it.copy(status = DownloadRow.PENDING, error = null) }
+    /** Puts a paused, stopped or failed download back in the queue, once a job still pausing or stopping has ended. */
+    suspend fun resume(id: Long) {
+        val waiter = Waiter()
+        try {
+            while (true) {
+                var dying: Job? = null
+                act(id) { row ->
+                    if (waiter.overruled) return@act
+                    dying = exiting(row, waiter)
+                    if (!jobs.containsKey(id) && row.status in setOf(DownloadRow.PAUSED, DownloadRow.STOPPED, DownloadRow.FAILED)) {
+                        store.modify(id) { it.copy(status = DownloadRow.PENDING, error = null) }
+                    }
+                }
+                dying?.join() ?: return
+            }
+        } finally {
+            waiters -= waiter
         }
     }
 
     /** Cloudstream's Stop: ends the download and deletes what it had (partial video and subtitles). */
     suspend fun cancel(id: Long) {
         val job = act(id) { row ->
+            overrule(id)
             if (jobs.containsKey(id)) { markStop(id, DownloadRow.STOPPED); jobs[id]?.cancel() }
             else if (row.status != DownloadRow.DONE) {
                 // Files go (deleted from the row as it was), so the pinned name goes too: a retry picks a fresh one.
@@ -213,20 +255,27 @@ class DownloadManager(
 
     /** Removes the row; with [files], also the video, its subtitles and partial files. */
     suspend fun delete(id: Long, files: Boolean) {
-        // Checked and marked under the mutex, so schedule() can't start a job on a row being deleted.
-        val (row, job) = mutex.withLock {
-            val r = store.get(id) ?: throw desktop.api.NotFound("No download $id")
-            val j = jobs[id]
-            if (j != null) { stopAs[id] = GONE; j.cancel() } else store.delete(id)
-            r to j
+        // Checked, marked and cleaned up under the mutex, so schedule() can't start a job on a row being deleted or give its file name away.
+        val job = mutex.withLock {
+            val row = store.get(id) ?: throw desktop.api.NotFound("No download $id")
+            overrule(id)
+            val running = jobs[id]
+            if (running == null) remove(row, files)
+            else {
+                // Removed by the job's end ([settle]). Asked twice, the files go if either asked for that.
+                stopAs[id] = if (files || stopAs[id] == GONE_WITH_FILES) GONE_WITH_FILES else GONE
+                running.cancel()
+            }
+            running
         }
-        if (job != null) {
-            job.join()
-            mutex.withLock { store.delete(id) }
-        }
-        // Partial files are useless without their row; files=false only keeps what finished.
-        if (files) deleteFiles(row) else if (row.status != DownloadRow.DONE) deletePartials(row)
+        job?.join()
         publish(force = true)
+    }
+
+    /** Drops [row] and its files, or only its partial ones (useless without their row) when [files] is false and it finished. */
+    private fun remove(row: DownloadRow, files: Boolean) {
+        store.delete(row.id)
+        if (files) deleteFiles(row) else if (row.status != DownloadRow.DONE) deletePartials(row)
     }
 
     /**
@@ -236,22 +285,35 @@ class DownloadManager(
      */
     suspend fun bulk(action: String, ids: List<Long>): Int {
         require(action in BULK_ACTIONS) { "Unknown action" }
+        val waiting = mutableMapOf<Long, Waiter>()
+        try {
+            return bulk(action, ids, waiting)
+        } finally {
+            waiters -= waiting.values.toSet()
+        }
+    }
+
+    private suspend fun bulk(action: String, ids: List<Long>, waiting: MutableMap<Long, Waiter>): Int {
         var changed = 0
         val running = mutableListOf<Job>()
         val leftovers = mutableListOf<DownloadRow>()
+        val ending = mutableMapOf<Long, Job>()
         mutex.withLock {
             for (id in ids.distinct()) {
                 val row = store.get(id) ?: continue
+                if (waiting[id]?.overruled == true) continue
+                if (action == PAUSE || action == CANCEL) overrule(id)
                 val job = jobs[id]
+                // Resuming or retrying a row whose job is still pausing or stopping waits for that job, below.
+                val from = when (action) { RESUME -> setOf(DownloadRow.PAUSED); RETRY -> setOf(DownloadRow.FAILED, DownloadRow.STOPPED); else -> emptySet() }
+                if ((stopAs[id] ?: row.status) in from) exiting(row, waiting.getOrPut(id) { Waiter() })?.let { ending[id] = it }
                 val did = when (action) {
                     PAUSE -> when {
                         job != null -> { markStop(id, DownloadRow.PAUSED); job.cancel(); true }
                         row.status == DownloadRow.PENDING -> store.modify(id) { it.copy(status = DownloadRow.PAUSED) } != null
                         else -> false
                     }
-                    RESUME -> job == null && row.status == DownloadRow.PAUSED &&
-                        store.modify(id) { it.copy(status = DownloadRow.PENDING, error = null) } != null
-                    RETRY -> job == null && row.status in setOf(DownloadRow.FAILED, DownloadRow.STOPPED) &&
+                    RESUME, RETRY -> job == null && row.status in from &&
                         store.modify(id) { it.copy(status = DownloadRow.PENDING, error = null) } != null
                     CANCEL -> when {
                         job != null -> { markStop(id, DownloadRow.STOPPED); job.cancel(); running += job; true }
@@ -263,6 +325,7 @@ class DownloadManager(
                         else -> false
                     }
                     CLEAR -> if (job == null && row.status in setOf(DownloadRow.FAILED, DownloadRow.STOPPED)) {
+                        overrule(id)
                         store.delete(id)
                         leftovers += row
                         true
@@ -271,14 +334,18 @@ class DownloadManager(
                 }
                 if (did) changed++
             }
+            // One snapshot for all rows: each row's file name is checked against the others.
+            val all = if (leftovers.isEmpty()) null else store.all()
+            leftovers.forEach { deleteFiles(it, all) }
         }
         // A stopped job deletes its own files as it ends, and takes the lock to do so, so it is awaited outside the lock.
         running.joinAll()
-        // One snapshot for all rows: each row's file name is checked against the others.
-        val all = if (leftovers.isEmpty()) null else store.all()
-        leftovers.forEach { deleteFiles(it, all) }
         publish(force = true)
         wake.trySend(Unit)
+        if (ending.isNotEmpty()) {
+            ending.values.joinAll()
+            changed += bulk(action, ending.keys.toList(), waiting)
+        }
         return changed
     }
 
@@ -295,21 +362,21 @@ class DownloadManager(
     }
 
     /** The finished file of [id], when it is still there and inside the downloads folder. */
-    fun file(id: Long): File? {
-        val row = store.get(id)?.takeIf { it.status == DownloadRow.DONE } ?: return null
-        return row.filePath?.let(::File)?.takeIf { it.isFile && DownloadNames.isInside(root, it) }
-    }
+    fun file(id: Long): File? = store.get(id)?.let(::fileOf)
+
+    private fun fileOf(row: DownloadRow): File? =
+        row.filePath?.takeIf { row.status == DownloadRow.DONE }?.let(::File)?.takeIf { it.isFile && DownloadNames.isInside(root, it) }
 
     fun row(id: Long): DownloadRow? = store.get(id)
 
     /** The finished download of an episode (or movie) whose file is still on disk: what playback uses in place of remote links. */
     fun finished(provider: String, data: String): DownloadRow? =
-        store.find(provider, data)?.takeIf { it.status == DownloadRow.DONE && file(it.id) != null }
+        store.find(provider, data)?.takeIf { fileOf(it) != null }
 
     /** The finished downloads of one title (as the rows store its provider and url) whose files are still on disk, by season then episode. */
     fun finishedForTitle(provider: String, url: String): List<DownloadRow> =
         store.forTitle(provider, url)
-            .filter { it.status == DownloadRow.DONE && file(it.id) != null }
+            .filter { fileOf(it) != null }
             .sortedWith(compareBy({ it.season ?: Int.MAX_VALUE }, { it.episode ?: Int.MAX_VALUE }, { it.id }))
 
     /** Stops running downloads so they resume next start; for the JVM shutdown hook. */
@@ -342,6 +409,8 @@ class DownloadManager(
         store.all().filter { it.status == DownloadRow.PENDING && !jobs.containsKey(it.id) }.take(free).forEach { row ->
             val saved = store.modify(row.id) { it.copy(status = DownloadRow.RESOLVING, error = null).withTarget() } ?: return@forEach
             changed = true
+            // Moved off a name that turned out to be someone else's video: what this row had written beside it goes.
+            if (row.linkSignature != null && row.fileBase != null && row.fileBase != saved.fileBase) deletePartials(row)
             try {
                 // ATOMIC: the body always starts, even when pause/cancel/delete cancels the job first, so run()'s cleanup always runs.
                 jobs[row.id] = scope.launch(start = CoroutineStart.ATOMIC) { run(saved) }
@@ -358,43 +427,49 @@ class DownloadManager(
 
     private suspend fun run(initial: DownloadRow) {
         val id = initial.id
-        var row = initial
+        var cancelled = false
         try {
             currentCoroutineContext().ensureActive()
-            row = download(row)
+            download(initial)
         } catch (e: CancellationException) {
-            // Read, not removed: stopAs stays GONE until the job ends so enqueue can tell the row is being deleted.
-            val next = stopAs[id] ?: DownloadRow.PENDING
-            if (next != GONE) {
-                // A download that finished just as it was cancelled stays done.
-                val file = finished[id]
-                val current = store.modify(id) { cur ->
-                    if (cur.status == DownloadRow.DONE) cur
-                    else if (file != null) done(cur, file)
-                    else cur.copy(status = next, bytesDone = live[id]?.done ?: cur.bytesDone, bytesTotal = live[id]?.total ?: cur.bytesTotal)
-                }
-                if (current != null) row = current
-                if (next == DownloadRow.STOPPED && current?.status == DownloadRow.STOPPED) {
-                    deleteFiles(row)
-                    store.modify(id) { it.copy(bytesDone = 0, linkSignature = null, folder = null, fileBase = null) }
-                }
-            }
+            cancelled = true
             throw e
         } catch (e: Throwable) {
             if (e is VirtualMachineError) throw e
             log.warn("Download {} failed", id, e)
             store.modify(id) { it.copy(status = DownloadRow.FAILED, error = e.message ?: e.javaClass.simpleName) }
         } finally {
-            // stopAs goes too: a pause that lost the race to a finishing download must not mislabel a later shutdown.
-            // A deleted row leaves the store in the same hold of the lock that frees its job, so no enqueue can find it between the two.
-            withContext(NonCancellable) {
-                mutex.withLock {
-                    jobs.remove(id); live.remove(id); finished.remove(id)
-                    if (stopAs.remove(id) == GONE) store.delete(id)
-                }
-            }
+            withContext(NonCancellable) { mutex.withLock { settle(id, cancelled) } }
             publish(force = true)
             wake.trySend(Unit)
+        }
+    }
+
+    /**
+     * Ends the job of row [id] as it was last told to (paused, stopped, deleted). All in the one hold of the lock that frees the
+     * job, so no enqueue finds a row about to vanish, no action is lost, and no other row gets the file name before the files are gone.
+     */
+    private fun settle(id: Long, cancelled: Boolean) {
+        val stop = stopAs.remove(id)
+        try {
+            if (stop == GONE || stop == GONE_WITH_FILES) {
+                // A video already complete (only subtitles were left) is the row's own, whatever its file time says.
+                store.get(id)?.let { row -> remove(finished[id]?.let { done(row, it) } ?: row, files = stop == GONE_WITH_FILES) }
+            } else if (cancelled || stop == DownloadRow.STOPPED) {
+                // A download that finished just as it was cancelled stays done.
+                val file = finished[id]
+                val row = store.modify(id) { cur ->
+                    if (cur.status == DownloadRow.DONE) cur
+                    else if (file != null) done(cur, file)
+                    else cur.copy(status = stop ?: DownloadRow.PENDING, bytesDone = live[id]?.done ?: cur.bytesDone, bytesTotal = live[id]?.total ?: cur.bytesTotal)
+                }
+                if (row?.status == DownloadRow.STOPPED) {
+                    store.modify(id) { it.copy(bytesDone = 0, linkSignature = null, folder = null, fileBase = null) }
+                    deleteFiles(row)
+                }
+            }
+        } finally {
+            jobs.remove(id); live.remove(id); finished.remove(id)
         }
     }
 
@@ -470,24 +545,23 @@ class DownloadManager(
 
     private class TimedOut(what: String) : Exception("Timed out $what")
 
-    /** [block], failing with [TimedOut] (a plain failure, not a cancellation) when it takes longer than [ms]. */
+    /** [block], failing with [TimedOut] (a plain failure, not a cancellation) when it takes longer than [ms] or cancels itself. */
     private suspend fun <T : Any> timed(ms: Long, what: String, block: suspend () -> T): T {
         try {
             return withTimeoutOrNull(ms) { block() } ?: throw TimedOut(what)
-        } catch (e: TimeoutCancellationException) {
-            // Our own job still active: a timeout from inside [block], not the download being cancelled.
-            if (currentCoroutineContext().isActive) throw TimedOut(what) else throw e
+        } catch (e: CancellationException) {
+            // Our own job still active: a timeout or cancellation from inside [block] (plugin code), not the download being cancelled.
+            if (stopping || !currentCoroutineContext().isActive) throw e
+            throw if (e is TimeoutCancellationException) TimedOut(what) else IllegalStateException("Cancelled while $what", e)
         }
     }
 
-    /** Runs [block], turning every failure but cancellation (and an inner timeout) into null. */
+    /** Runs [block], turning every failure but the download's own cancellation into null. */
     private suspend fun <T : Any> softly(block: suspend () -> T?): T? = try {
         block()
-    } catch (e: TimeoutCancellationException) {
-        // Our own job still active: the timeout came from inside [block], not from the download being cancelled.
-        if (currentCoroutineContext().isActive) null else throw e
     } catch (e: CancellationException) {
-        throw e
+        // Our own job still active: it came from inside [block], not from the download being cancelled.
+        if (currentCoroutineContext().isActive) null else throw e
     } catch (e: Exception) {
         log.info("{}", e.toString())
         null
@@ -557,25 +631,43 @@ class DownloadManager(
 
     /**
      * The file name (no extension) a row downloads to. Two rows can name the same file (same title and episode from different
-     * providers); the later one gets its id appended so they never share a path, partial files or subtitles.
+     * providers); the later one gets its id appended so they never share a path, partial files or subtitles. A later row
+     * only counts once its name is stored. With [fresh] a name whose complete video is already in the folder (kept when its
+     * row was removed) is passed over too, since the tools would continue that file.
      */
-    private fun baseFor(row: DownloadRow, all: List<DownloadRow>? = null): String {
-        val plain = DownloadNames.baseName(row.title, row.episodeName, row.season, row.episode)
-        val folder = folderOf(row).lowercase()
-        val taken = (all ?: store.all()).any { o ->
-            o.id < row.id && folderOf(o).lowercase() == folder &&
-                (o.fileBase ?: DownloadNames.baseName(o.title, o.episodeName, o.season, o.episode)).equals(plain, ignoreCase = true)
-        }
-        return if (taken) DownloadNames.withId(plain, row.id) else plain
+    private fun baseFor(row: DownloadRow, all: List<DownloadRow>? = null, fresh: Boolean = false): String {
+        val plain = plainBase(row)
+        val folder = folderOf(row)
+        val others = (all ?: store.all()).filter { it.id != row.id && folderOf(it).equals(folder, ignoreCase = true) }
+            .mapNotNull { (it.fileBase ?: if (it.id < row.id) plainBase(it) else null)?.lowercase() }.toSet()
+        val dir = File(root, folder)
+        val names = sequenceOf(plain, DownloadNames.withId(plain, row.id)) + generateSequence(2) { it + 1 }.map { "$plain [${row.id}-$it]" }
+        return names.first { it.lowercase() !in others && !(fresh && DownloadNames.finishedVideos(dir, it).isNotEmpty()) }
     }
+
+    private fun plainBase(row: DownloadRow) = DownloadNames.baseName(row.title, row.episodeName, row.season, row.episode)
 
     /**
      * [this] with its folder and file name fixed, when it has none yet. They are kept from then on: recomputing them later
      * would orphan the partial files when an earlier row of the same name is deleted (`X [2]` becomes `X`) or a plugin
      * renames the title. Rows from before they were stored get them at their next start, which matches their partials.
+     * A stored name whose complete video isn't this row's (server 0.0.12 didn't check when choosing it) is chosen again.
      */
-    private fun DownloadRow.withTarget(): DownloadRow =
-        if (folder != null && fileBase != null) this else copy(folder = folderOf(this), fileBase = fileBase ?: baseFor(this))
+    private fun DownloadRow.withTarget(): DownloadRow {
+        val target = copy(folder = folderOf(this))
+        return when {
+            fileBase == null -> target.copy(fileBase = baseFor(this, fresh = true))
+            ownsVideos(this, File(root, folderOf(this)), fileBase) -> target
+            else -> target.copy(fileBase = baseFor(this, fresh = true), linkSignature = null, bytesDone = 0)
+        }
+    }
+
+    /**
+     * Whether every complete video called [base] in [dir] can have been written by the unfinished [row]. Its link is stored before
+     * a tool first writes, so without one it wrote nothing; and a video older than the row was there before it.
+     */
+    private fun ownsVideos(row: DownloadRow, dir: File, base: String): Boolean =
+        DownloadNames.finishedVideos(dir, base).all { row.linkSignature != null && it.lastModified() >= row.created }
 
     /** Where the row's files are: beside its finished file when it has one, else where it downloads. */
     private fun locate(row: DownloadRow, all: List<DownloadRow>? = null): Pair<File, String>? = runCatching {
@@ -592,13 +684,25 @@ class DownloadManager(
         DownloadNames.partialFiles(dir, base).forEach { it.delete() }
     }
 
+    /** Deletes what [row] has on disk; called under the lock. A failure is logged, not thrown: the row's change must still be published. */
     private fun deleteFiles(row: DownloadRow, all: List<DownloadRow>? = null) {
-        row.filePath?.let(::File)?.takeIf { DownloadNames.isInside(root, it) }?.delete()
-        val (dir, base) = locate(row, all) ?: return
-        DownloadNames.allFiles(dir, base).forEach { it.delete() }
-        // A title folder left empty goes too, but never the type folder or the root.
-        if (dir.parentFile?.canonicalFile != root.canonicalFile && dir.listFiles()?.isEmpty() == true) dir.delete()
+        try {
+            val video = row.filePath?.let(::File)?.takeIf { DownloadNames.isInside(root, it) }
+            video?.delete()
+            val (dir, base) = locate(row, all) ?: return
+            // An unfinished row that never got to a link only has a name: a complete video there isn't its own.
+            val own = video != null || row.status != DownloadRow.DONE && row.fileBase != null && row.linkSignature != null && ownsVideos(row, dir, base)
+            if (own) DownloadNames.allFiles(dir, base).forEach { it.delete() } else deletePartials(dir, base)
+            // A title folder left empty goes too, but never the type folder or the root, nor one a running download is about to write to.
+            if (dir.parentFile?.canonicalFile != root.canonicalFile && dir.listFiles()?.isEmpty() == true && !inUse(dir, row.id)) dir.delete()
+        } catch (e: Exception) {
+            log.warn("Couldn't delete the files of download {}", row.id, e)
+        }
     }
+
+    /** Whether the running job of a row other than [except] downloads into [dir]; a row's folder is stored before its job starts. */
+    private fun inUse(dir: File, except: Long): Boolean = jobs.keys.filter { it != except }.mapNotNull(store::get)
+        .any { DownloadNames.resolveInside(root, folderOf(it)).path.equals(dir.canonicalPath, ignoreCase = true) }
 
     // ---- state for the UI ---------------------------------------------------------------------------------------
 
@@ -638,6 +742,7 @@ class DownloadManager(
     companion object {
         const val MAX_SUBTITLES = 3
         private const val GONE = "gone"
+        private const val GONE_WITH_FILES = "gone with files"
         const val PAUSE = "pause"
         const val RESUME = "resume"
         const val RETRY = "retry"

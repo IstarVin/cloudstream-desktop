@@ -198,4 +198,22 @@ class DownloadPartsTest {
         assertEquals(7, store.get(a.id)!!.bytesDone)
         assertNull(store.modify(12345) { it })
     }
+
+    @Test
+    fun onlyACompleteVideoOfThatNameCountsAsFinished() {
+        val dir = createTempDirectory().toFile()
+        listOf("Kept.mkv", "Half.mp4", "Half.mp4.aria2", "Part.mp4.part", "Part.f137.mp4", "Subs.English.srt", "Longer.Name.mkv").forEach { File(dir, it).writeText("x") }
+        for (base in listOf("Kept", "kept")) assertEquals(listOf(File(dir, "Kept.mkv")), DownloadNames.finishedVideos(dir, base))
+        for (base in listOf("Half", "Part", "Subs", "Longer", "Missing")) assertEquals(emptyList(), DownloadNames.finishedVideos(dir, base), base)
+        assertEquals(emptyList(), DownloadNames.finishedVideos(File(dir, "nowhere"), "Kept"))
+    }
+
+    @Test
+    fun reorderPutsTheGivenRowsFirstAndSkipsUnknownOnes() {
+        val store = DownloadStore(Database(File(createTempDirectory().toFile(), "d.db")))
+        val (a, b, c, d) = listOf("a", "b", "c", "d").map { store.insert(DownloadRow(provider = "P", url = "u", data = it, title = "T")).id }
+        store.reorder(listOf(d, 999, b, d))
+        assertEquals(listOf(d, b, a, c), store.all().map { it.id })
+        assertEquals(listOf(0, 1, 2, 3), store.all().map { it.position })
+    }
 }

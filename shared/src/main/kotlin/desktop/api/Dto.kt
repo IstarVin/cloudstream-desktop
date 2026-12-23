@@ -481,13 +481,17 @@ data class DownloadDto(
     val updated: Long,
 )
 
-/** Starts a download of one episode or movie. With [linkId] (from /api/links) that link is downloaded, as Cloudstream's "download mirror". */
+/**
+ * Starts a download of one episode or movie. With [linkId] (from /api/links) that link is downloaded, as Cloudstream's "download mirror".
+ * An item already downloaded is left as it is unless [replace] is set: then its file is deleted and it downloads again.
+ */
 @Serializable
 data class DownloadRequest(
     val provider: String,
     val url: String,
     val data: String,
     val linkId: String? = null,
+    val replace: Boolean = false,
 )
 
 /**
