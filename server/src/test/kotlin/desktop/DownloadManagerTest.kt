@@ -553,12 +553,14 @@ class DownloadManagerTest {
 
     @Test
     fun aDeleteWhileSubtitlesFinishTakesTheCompleteVideoWhateverItsFileTime() {
-        val fetching = CompletableDeferred<Unit>()
-        val links = FakeLinks(listOf(link("A"))).apply { subtitles = listOf(SubtitleCandidate("English") { fetching.complete(Unit); awaitCancellation() }) }
+        val links = FakeLinks(listOf(link("A"))).apply { subtitles = listOf(SubtitleCandidate("English") { awaitCancellation() }) }
         val (m, store) = manager(links, ScriptedEngine(emptyMap()), subtitles = true)
         val d = m.enqueueBlocking()
-        runBlocking { withTimeout(10_000) { fetching.await() } }
-        val video = root.walk().single { it.extension == "mp4" }
+        // Subtitles are fetched beside the video, so only the file shows that the video is through.
+        val video = File(root, "TVSeries/Show/Season 1 Episode 2 - Pilot.mp4")
+        runBlocking { withTimeout(5_000) { while (!video.exists()) kotlinx.coroutines.delay(10) } }
+        Thread.sleep(200)
+        assertEquals(DownloadRow.DOWNLOADING, store.get(d.id)!!.status)
         assertTrue(video.setLastModified(1_000_000_000_000)) // a file server whose clock is behind
         runBlocking { m.delete(d.id, files = true) }
         assertFalse(video.exists())
