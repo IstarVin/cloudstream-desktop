@@ -2,7 +2,7 @@ package desktop.player
 
 /**
  * Language names and codes as they appear on tracks and subtitles ("ja", "jpn", "Japanese", "ja-JP", "JA · Japanese"),
- * reduced to one ISO 639-1 code. web/src/lib/player/languages.ts repeats this table; keep them in step
+ * reduced to one ISO 639-1 code. web/src/lib/player/audio.ts repeats this table; keep them in step
  * (testdata/audio-cases.json covers both).
  */
 object Languages {
@@ -53,12 +53,16 @@ object Languages {
     private val codes = table.keys
     private val aliases: Map<String, String> = table.flatMap { (code, names) -> names.map { it to code } }.toMap()
     private val words = Regex("[\\p{L}\\p{N}]+")
+    /** Ends the code in a tag or label: "en-US", "en - CC", "en (SDH)", "en.forced". */
+    private val codeEnd = Regex("[-_.,/|·(\\[]")
+    /** The number that tells same-language entries apart ("EN 2"). */
+    private val counter = Regex("\\s*[0-9]+$")
 
     /** The ISO 639-1 code for a language [code] ("jpn", "ja-JP", "zh_Hans", "Japanese") and/or a free-text [label]. */
     fun normalize(code: String?, label: String? = null): String? {
         val tag = code?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "und" && it != "mul" && it != "zxx" }
         if (tag != null) {
-            val primary = tag.split('-', '_').first()
+            val primary = tag.split(codeEnd, 2).first().trim().replace(counter, "")
             if (primary in codes) return primary
             aliases[primary]?.let { return it }
             // A whole name or a label ("Japanese (Dub)") given as the language.
@@ -90,7 +94,7 @@ data class AudioTrackInfo(
 
 /**
  * Which audio track to start with: the one in the title's original language, as films are meant to be heard, unless
- * the viewer chose the dub. web/src/lib/player/rules.ts (pickAudio) repeats this rule; keep them in step.
+ * the viewer chose the dub. web/src/lib/player/audio.ts (pickAudio) repeats this rule; keep them in step.
  */
 object AudioPreference {
     private val animeTypes = setOf("anime", "animemovie", "ova")
@@ -124,11 +128,13 @@ object AudioPreference {
 
     private val originalLabel = Regex("(^|[^\\p{L}])(original|orig|vo)([^\\p{L}]|$)", RegexOption.IGNORE_CASE)
     private val dubLabel = Regex("(^|[^\\p{L}])(dub|dubbed|dubbing|dublado|doblaje)([^\\p{L}]|$)", RegexOption.IGNORE_CASE)
+    /** Tags that name the languages a release was dubbed into ("Hindi Dubbed", "Dual Audio Hindi"), not where it comes from. */
+    private val dubTag = Regex("(^|[^\\p{L}])(dub|dubbed|dubbing|dublado|doblaje|dual|multi)([^\\p{L}]|$)", RegexOption.IGNORE_CASE)
     private val auxiliaryLabel = Regex("commentary|audio description|descriptive|visually impaired|(^|[^\\p{L}])ad([^\\p{L}]|$)", RegexOption.IGNORE_CASE)
 
     /** The language a title was made in, as far as its type and tags say; null when they don't. */
     fun originalLanguage(type: String?, tags: List<String>): String? {
-        val hinted = tags.firstNotNullOfOrNull { tag -> originHints.firstOrNull { (re, _) -> re.containsMatchIn(tag) }?.second }
+        val hinted = tags.filterNot(dubTag::containsMatchIn).firstNotNullOfOrNull { tag -> originHints.firstOrNull { (re, _) -> re.containsMatchIn(tag) }?.second }
         if (hinted != null) return hinted
         return if (type?.lowercase() in animeTypes) "ja" else null
     }
@@ -182,7 +188,7 @@ object EmbeddedSubtitlePreference {
 
     /**
      * The index of the English track to show, or null. A full track is timed to the very file being played, so it
-     * beats any side-loaded one; for a dub only a forced one (signs and songs) is wanted. web/src/lib/player/rules.ts
+     * beats any side-loaded one; for a dub only a forced one (signs and songs) is wanted. web/src/lib/player/audio.ts
      * (pickEmbeddedSub) repeats this rule; keep them in step.
      */
     fun pick(tracks: List<EmbeddedSubInfo>, dubbed: Boolean): Int? {

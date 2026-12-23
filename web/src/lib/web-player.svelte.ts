@@ -593,12 +593,19 @@ class WebPlayer {
   /** Shows a side-loaded subtitle, fetching it first if needed. */
   async selectSubtitle(sub: Subtitle, chosen = true) {
     if (chosen && !this.chosenSubs.includes(sub.id)) this.chosenSubs.push(sub.id);
+    const link = this.current;
     try {
       await this.loadSub(sub);
     } catch (e) {
       this.message = e instanceof Error ? e.message : String(e);
       return;
     }
+    // An automatic pick gives way to whatever was shown or turned off while it was being fetched.
+    if (
+      !this.chosenSubs.includes(sub.id) &&
+      (this.current !== link || this.subtitle || this.subtitlesOff || this.embeddedSub >= 0)
+    )
+      return;
     this.subtitle = sub.id;
     this.subtitleAuto = !chosen && !this.chosenSubs.includes(sub.id);
     this.subtitlesOff = false;

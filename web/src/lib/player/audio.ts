@@ -69,6 +69,10 @@ const STRONG_SHORT = new Set([
   "rus",
 ]);
 const WORDS = /[\p{L}\p{N}]+/gu;
+/** Ends the code in a tag or label: "en-US", "en - CC", "en (SDH)", "en.forced". */
+const CODE_END = /[-_.,/|·([]/;
+/** The number that tells same-language entries apart ("EN 2"). */
+const COUNTER = /\s*[0-9]+$/;
 
 /** The first word of [text] that is a language name; short or ambiguous aliases never count in a sentence. */
 function fromWords(text: string): string | null {
@@ -83,7 +87,7 @@ function fromWords(text: string): string | null {
 export function normalizeLanguage(code?: string | null, label?: string | null): string | null {
   const tag = code?.trim().toLowerCase();
   if (tag && tag !== "und" && tag !== "mul" && tag !== "zxx") {
-    const primary = tag.split(/[-_]/)[0];
+    const primary = tag.split(CODE_END, 1)[0].trim().replace(COUNTER, "");
     if (primary in TABLE) return primary;
     const alias = ALIASES.get(primary);
     if (alias) return alias;
@@ -164,12 +168,15 @@ const DUB_TARGETS = new Set([
 
 const ORIGINAL_LABEL = word("original|orig|vo");
 const DUB_LABEL = word("dub|dubbed|dubbing|dublado|doblaje");
+/** Tags that name the languages a release was dubbed into ("Hindi Dubbed", "Dual Audio Hindi"), not where it comes from. */
+const DUB_TAG = word("dub|dubbed|dubbing|dublado|doblaje|dual|multi");
 const AUXILIARY_LABEL =
   /commentary|audio description|descriptive|visually impaired|(^|[^\p{L}])ad([^\p{L}]|$)/iu;
 
 /** The language a title was made in, as far as its type and tags say; null when they don't. */
 export function originalLanguage(type: string | null | undefined, tags: string[]): string | null {
   for (const tag of tags) {
+    if (DUB_TAG.test(tag)) continue;
     const hit = ORIGIN_HINTS.find(([re]) => re.test(tag));
     if (hit) return hit[1];
   }

@@ -195,10 +195,16 @@ async function attachHls(
     Hls.Events.AUDIO_TRACKS_UPDATED,
     Hls.Events.AUDIO_TRACK_SWITCHED,
     Hls.Events.LEVEL_SWITCHED,
-    Hls.Events.SUBTITLE_TRACKS_UPDATED,
     Hls.Events.SUBTITLE_TRACK_SWITCH,
   ])
     hls.on(ev, () => cb.onTracks());
+  // hls.js applies its own subtitle choice (none) right after this event, which would undo one made inside it.
+  let destroyed = false;
+  hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () =>
+    queueMicrotask(() => {
+      if (!destroyed) cb.onTracks();
+    }),
+  );
   hls.subtitleDisplay = false;
   hls.subtitleTrack = -1;
   hls.loadSource(stream.url);
@@ -243,6 +249,7 @@ async function attachHls(
       hls.subtitleDisplay = id >= 0;
     },
     destroy() {
+      destroyed = true;
       hls.destroy();
       video.removeAttribute("src");
       video.load();

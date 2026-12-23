@@ -16,7 +16,16 @@
     { "code": null, "label": "Enhanced", "expected": null },
     { "code": "Spanish (English subs)", "expected": "es" },
     { "code": "mar", "expected": "mr" },
-    { "code": null, "label": "Hindi (Dub)", "expected": "hi" }
+    { "code": null, "label": "Hindi (Dub)", "expected": "hi" },
+    { "code": "en - CC", "expected": "en" },
+    { "code": "en - SDH", "expected": "en" },
+    { "code": "en (SDH)", "expected": "en" },
+    { "code": "en [OpenSubtitles]", "expected": "en" },
+    { "code": "EN 2", "expected": "en" },
+    { "code": "en.forced", "expected": "en" },
+    { "code": "English2", "expected": "en" },
+    { "code": "No subtitles", "expected": null },
+    { "code": "Enhanced", "expected": null }
   ],
   "original": [
     { "name": "anime defaults to Japanese", "type": "Anime", "tags": ["Action"], "expected": "ja" },
@@ -27,6 +36,9 @@
     { "name": "Bollywood is Hindi", "type": "Movie", "tags": ["Bollywood"], "expected": "hi" },
     { "name": "no hint", "type": "Movie", "tags": ["Action", "Thriller"], "expected": null },
     { "name": "Japan inside a longer word doesn't count", "type": "Movie", "tags": ["Japanese-style"], "expected": "ja" },
+    { "name": "a dub tag isn't the origin", "type": "Anime", "tags": ["Hindi Dubbed"], "expected": "ja" },
+    { "name": "neither is a dual audio tag", "type": "Movie", "tags": ["Dual Audio Hindi"], "expected": null },
+    { "name": "an origin tag still counts beside a dub tag", "type": "Anime", "tags": ["Tamil Dub", "Donghua"], "expected": "zh" },
     { "name": "no type no tags", "type": null, "tags": [], "expected": null }
   ],
   "audio": [
