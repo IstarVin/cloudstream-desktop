@@ -433,4 +433,38 @@ class StreamProxyTest {
             }
         }
     }
+
+    /** ffmpeg asks for every segment with `Range: bytes=0-`, and some CDNs answer that with a 206 of the whole file. */
+    @Test
+    fun aDisguisedSegmentServedAsOneFullRangeIsStrippedToo() {
+        val ts = tsPackets(3)
+        val file = tinyPng + ts
+        LocalServer { ex ->
+            when (ex.requestURI.path) {
+                "/full" -> ex.respond(206, file, "image/png", mapOf("Content-Range" to "bytes 0-${file.size - 1}/${file.size}", "Accept-Ranges" to "bytes"))
+                "/plain" -> ex.respond(200, file, "image/png", mapOf("Accept-Ranges" to "bytes"))
+                "/part" -> ex.respond(206, file, "image/png", mapOf("Content-Range" to "bytes 0-${file.size - 1}/99999", "Accept-Ranges" to "bytes"))
+                else -> ex.respond(404, "")
+            }
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                for (path in listOf("/full", "/plain")) {
+                    val res = client.get(proxy.register("${upstream.url}$path", emptyMap(), null)) { header(HttpHeaders.Range, "bytes=0-") }
+                    assertEquals(200, res.status.value, path)
+                    assertContentEquals(ts, res.readRawBytes(), path)
+                    assertEquals("video/mp2t", res.headers[HttpHeaders.ContentType], path)
+                    assertEquals(ts.size.toString(), res.headers[HttpHeaders.ContentLength], path)
+                    assertEquals(null, res.headers[HttpHeaders.ContentRange], path)
+                    assertEquals(null, res.headers[HttpHeaders.AcceptRanges], path)
+                }
+                val part = client.get(proxy.register("${upstream.url}/part", emptyMap(), null)) { header(HttpHeaders.Range, "bytes=0-${file.size - 1}") }
+                assertEquals(206, part.status.value)
+                assertContentEquals(file, part.readRawBytes(), "a real part keeps its bytes")
+                assertEquals("bytes 0-${file.size - 1}/99999", part.headers[HttpHeaders.ContentRange])
+                assertEquals("bytes", part.headers[HttpHeaders.AcceptRanges])
+            }
+        }
+    }
 }

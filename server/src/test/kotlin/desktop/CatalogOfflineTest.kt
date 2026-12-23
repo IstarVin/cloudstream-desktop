@@ -119,6 +119,21 @@ class CatalogOfflineTest {
     }
 
     @Test
+    fun `offline playback only takes data of the title it was checked for`() {
+        val movie = episode(3).copy(url = "https://gone.example/movie", type = "Movie", season = null, episode = null, episodeName = null, data = "movie-data")
+        val hidden = movie.copy(id = 4, url = "https://gone.example/hidden", data = "hidden-data", nsfw = true)
+        val c = catalog(rows = listOf(episode(1), episode(2), movie, hidden))
+        assertEquals("A Show", c.offlinePlayable("Gone", "https://gone.example/show", "ep2")?.name)
+        assertEquals("movie-data", c.offlinePlayable("Gone", movie.url, "movie-data")?.movieData)
+        assertEquals("hidden-data", c.offlinePlayable("Gone", hidden.url, "hidden-data")?.movieData)
+        for (visible in listOf("https://gone.example/show", movie.url)) {
+            assertFalse(c.checkPlayable("Gone", visible, nsfw = false))
+            assertNull(c.offlinePlayable("Gone", visible, "hidden-data"), visible)
+        }
+        assertNull(c.offlinePlayable("Gone", "https://gone.example/none", "ep1"))
+    }
+
+    @Test
     fun `a failed load falls back, is not cached, and real details return when the site recovers`() = runBlocking {
         val api = FlakyApi()
         val row = episode(1).copy(provider = "Flaky", url = "u", type = "Movie", season = null, episode = null, episodeName = null, data = "movie-data")

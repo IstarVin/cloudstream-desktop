@@ -220,10 +220,15 @@ class StreamProxy(scope: CoroutineScope? = null) {
                 respondDocument(call, rewriteMpd(text, res.request.url.toString(), token))
                 return
             }
-            for (h in listOf(HttpHeaders.ContentRange, HttpHeaders.AcceptRanges)) res.header(h)?.let { call.response.header(h, it) }
             // Some hosts hide MPEG-TS segments behind a tiny PNG (served as image/png) so they pass for images; tools
             // would then read the whole stream as a picture. The picture is dropped and the segment served as video.
-            val disguise = if (res.code == 200 && type.startsWith("image/", true)) withContext(Dispatchers.IO) { disguisedImageLength(body.source()) } else 0L
+            // ffmpeg asks for segments with `bytes=0-`, so the whole file may also come as a 206.
+            val whole = res.code == 200 || res.code == 206 && coversWholeFile(res.header(HttpHeaders.ContentRange))
+            val disguise = if (whole && type.startsWith("image/", true)) withContext(Dispatchers.IO) { disguisedImageLength(body.source()) } else 0L
+            // Upstream byte positions don't match what's served once the picture is gone, so no ranges are offered then.
+            if (disguise == 0L) {
+                for (h in listOf(HttpHeaders.ContentRange, HttpHeaders.AcceptRanges)) res.header(h)?.let { call.response.header(h, it) }
+            }
             val servedType = if (disguise > 0) "video/mp2t" else type
             val length = body.contentLength().takeIf { it >= 0 }?.let { it - disguise }
             val cenc = if (target.key != null && res.isSuccessful) {
@@ -235,7 +240,7 @@ class StreamProxy(scope: CoroutineScope? = null) {
             handedOff = true
             call.respondOutputStream(
                 contentType = safeType(servedType),
-                status = HttpStatusCode.fromValue(res.code),
+                status = if (disguise > 0) HttpStatusCode.OK else HttpStatusCode.fromValue(res.code),
                 contentLength = length,
             ) {
                 // mpv drops connections when it seeks or switches streams; that isn't an error.
@@ -514,6 +519,13 @@ class StreamProxy(scope: CoroutineScope? = null) {
         /** What [embeddedSubtitles] answers for a stream that isn't a Matroska file. */
         val NOT_MATROSKA = MkvSubtitles()
         private val CONTENT_RANGE = Regex("""bytes (\d+)-""")
+        private val FULL_CONTENT_RANGE = Regex("""bytes 0-(\d+)/(\d+)""")
+
+        /** [contentRange] runs from the file's first byte to its last. */
+        private fun coversWholeFile(contentRange: String?): Boolean {
+            val (last, size) = contentRange?.let { FULL_CONTENT_RANGE.matchEntire(it.trim()) }?.destructured ?: return false
+            return (last.toLongOrNull() ?: return false) + 1 == size.toLongOrNull()
+        }
 
         private val SUBTITLES_ATTR = Regex(""",SUBTITLES="[^"]*"""")
         private val TEXT_SUBTITLE = Regex("""URI="[^"?]+\.(vtt|srt)(\?[^"]*)?"""", RegexOption.IGNORE_CASE)

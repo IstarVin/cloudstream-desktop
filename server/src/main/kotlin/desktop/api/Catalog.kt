@@ -204,6 +204,13 @@ class Catalog internal constructor(
     }
 
     /**
+     * The offline title at [url] when [data] is its movie or one of its episodes, else null. Visibility is checked per
+     * title, so [data] from another title must not play through this one.
+     */
+    fun offlinePlayable(provider: String, url: String, data: String): Details? =
+        offlineDetails(provider, url, nsfw = true)?.takeIf { d -> d.movieData == data || d.episodes.any { it.data == data } }
+
+    /**
      * Whether the caller may play [url] of [name]: the provider's own visibility when it's loaded, otherwise whether a
      * downloaded copy of the title is visible. Returns whether the title is NSFW; throws [NotFound] when neither applies.
      */

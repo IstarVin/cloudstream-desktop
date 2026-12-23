@@ -138,7 +138,7 @@ class Playback(
             throw e
         } catch (e: Exception) {
             localOnly = true
-            catalog.offlineRow(req.provider, req.data, nsfw = true)?.let { catalog.offlineDetails(req.provider, req.url, nsfw = true) } ?: throw e
+            catalog.offlinePlayable(req.provider, req.url, req.data) ?: throw e
         }
         if (localOnly) log.info("Playing {} from its download: {} couldn't load it", req.data, req.provider)
         val item = if (details.movieData == req.data || details.episodes.isEmpty()) {
