@@ -9,9 +9,10 @@ import {
 import { normalizeLanguage, originalLanguage, pickAudio, pickEmbeddedSub } from "./player/audio";
 import { prefs } from "./player/prefs.svelte";
 import {
-  autoPick,
+  autoPickAudible,
   currentSkip,
   orderSubtitles,
+  playsSilently,
   PREFETCH_FRACTION,
   preferredLanguage,
   rankedLinks,
@@ -68,6 +69,9 @@ const MIME_FORMATS: Record<string, SubtitleFormat> = {
   "application/ttml+xml": "ttml",
 };
 
+/** Half-second ticks of playback before a file without decoded audio counts as silent. */
+const SOUND_CHECK_TICKS = 3;
+
 type Status = "resolving" | "loading" | "playing" | "error" | "ended";
 
 /**
@@ -113,6 +117,8 @@ class WebPlayer {
   upNext = $state<number | null>(null);
   /** Asks the screen to open the source picker (auto-play is off, or every link failed). */
   pickSource = $state(false);
+  /** The link plays without sound because this browser can't decode its audio, and no other link was better. */
+  noSound = $state(false);
 
   video: HTMLVideoElement | null = null;
   private engine: Engine | null = null;
@@ -127,6 +133,14 @@ class WebPlayer {
   private startAt: number | null = null;
   private playStartedAt: number | null = null;
   private recordedSuccess = false;
+  /** Ticks the current link has played, until its sound has been checked; null once it has. */
+  private soundTicks: number | null = 0;
+  /** The current link was chosen by auto-play, so it may be swapped for one with sound. */
+  private autoPicked = false;
+  /** Links of this episode found to be silent here, best first. */
+  private silentLinks: Link[] = [];
+  /** Sources that had a silent link, remembered for the title's other episodes. */
+  private silentSources = new Set<string>();
   /** Whether an MKV's own subtitle has been considered for showing, for the current link. */
   private embeddedPicked = false;
   /** Whether the audio track has been chosen for the current link. */
@@ -281,8 +295,10 @@ class WebPlayer {
     this.saveProgress(true);
     this.reset();
     const prev = this.item?.details;
-    if (prev?.provider !== item.details.provider || prev?.url !== item.details.url)
+    if (prev?.provider !== item.details.provider || prev?.url !== item.details.url) {
       this.audioChosen = null;
+      this.silentSources.clear();
+    }
     this.chosenSubs = [...(opts.subs ?? [])];
     const session = ++this.session;
     this.item = item;
@@ -338,6 +354,8 @@ class WebPlayer {
     this.prefetch = undefined;
     this.detach();
     this.tried.clear();
+    this.silentLinks = [];
+    this.noSound = false;
     this.skipped.clear();
     this.skipsRequested = false;
     for (const s of this.loadedSubs) if (s.src) URL.revokeObjectURL(s.src);
@@ -363,18 +381,22 @@ class WebPlayer {
   private autoPick(fallback: boolean) {
     clearInterval(this.pickTimer);
     const run = () => {
-      const pick = autoPick(
+      const pick = autoPickAudible(
         sources.links,
         this.profile,
         new Set(this.failed),
         this.tried,
         sources.done,
         fallback,
+        { sources: this.silentSources, links: this.silentLinks.length },
       );
       if (pick === null) return;
       clearInterval(this.pickTimer);
-      if (pick !== "none") {
-        void this.play(pick);
+      // Every other link failed or was silent too: the best silent one still beats no video.
+      const link =
+        pick === "none" ? this.silentLinks.find((l) => !this.failed.includes(l.id)) : pick;
+      if (link) {
+        void this.play(link, undefined, pick !== "none");
         return;
       }
       this.status = "error";
@@ -402,8 +424,11 @@ class WebPlayer {
     run();
   }
 
-  /** Plays [link], from the current position when switching sources mid-episode. */
-  async play(link: Link, from?: number) {
+  /**
+   * Plays [link], from the current position when switching sources mid-episode. [auto] when auto-play chose it, so it
+   * may move on to another link if this one has no sound here.
+   */
+  async play(link: Link, from?: number, auto = false) {
     clearInterval(this.pickTimer);
     const item = this.item;
     if (!item) return;
@@ -414,6 +439,9 @@ class WebPlayer {
     this.recordedSuccess = false;
     this.embeddedPicked = false;
     this.audioPicked = false;
+    this.soundTicks = 0;
+    this.autoPicked = auto;
+    this.noSound = false;
     this.current = link;
     this.status = "loading";
     this.message = `Loading ${link.source} ${link.qualityLabel}…`;
@@ -463,6 +491,36 @@ class WebPlayer {
       ? `Link failed, trying ${next.source} ${next.qualityLabel}…`
       : "Link failed, waiting for more links…";
     this.autoPick(true);
+  }
+
+  /**
+   * hls.js and dash.js report audio they can't play, but a plain file with only Dolby or DTS tracks just plays without
+   * sound. Auto-play moves on to the next link then; one the viewer picked stays, with a notice. The source's record is
+   * left alone, since the same link works in mpv and may on the phone.
+   */
+  private checkSound(v: HTMLVideoElement) {
+    if (this.soundTicks == null || this.engine?.kind !== "native") return;
+    if (++this.soundTicks < SOUND_CHECK_TICKS) return;
+    this.soundTicks = null;
+    const link = this.current;
+    if (!link || !playsSilently(v as Parameters<typeof playsSilently>[0])) return;
+    this.recordedSuccess = true;
+    this.silentSources.add(link.source);
+    if (!this.silentLinks.some((l) => l.id === link.id)) this.silentLinks.push(link);
+    if (!this.autoPicked) {
+      this.noSound = true;
+      return;
+    }
+    console.info(`Link ${link.source} has no audio this browser can play; looking for another`);
+    if (this.position > 5) this.startAt = this.position;
+    this.detach();
+    this.status = "resolving";
+    this.message = "No sound from this source, trying another…";
+    this.autoPick(true);
+  }
+
+  dismissNoSound() {
+    this.noSound = false;
   }
 
   private syncTracks() {
@@ -693,6 +751,8 @@ class WebPlayer {
         if (this.current) api.reportLink(this.current.id, true).catch(() => {});
       }
       this.saveProgress();
+      if (!this.buffering) this.checkSound(v);
+      if (!this.engine) return;
     }
     const mode = this.settings?.skip_segments ?? "prompt";
     if (dur > 0 && !this.skipsRequested) {

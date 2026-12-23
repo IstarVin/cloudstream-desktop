@@ -692,6 +692,20 @@
         >
       {/if}
 
+      {#if p.noSound}
+        <div class="card no-sound" role="status">
+          <b>No sound from this source</b>
+          <small
+            >This browser can't play its audio format, probably Dolby or DTS. Try another source, or
+            play it on the desktop player.</small
+          >
+          <div class="row">
+            <button class="btn primary" onclick={openSources}>Sources</button>
+            <button class="btn" onclick={() => p.dismissNoSound()}>Dismiss</button>
+          </div>
+        </div>
+      {/if}
+
       {#if p.upNext != null}
         <div class="card up-next">
           <small>Up next in {p.upNext}</small>
@@ -1130,14 +1144,21 @@
   .card.error .row {
     justify-content: center;
   }
+  .no-sound {
+    left: 16px;
+  }
   .up-next {
     right: 16px;
+  }
+  .no-sound,
+  .up-next {
     bottom: 120px;
     width: min(300px, calc(100% - 32px));
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
+  .no-sound small,
   .up-next small {
     color: var(--muted);
   }

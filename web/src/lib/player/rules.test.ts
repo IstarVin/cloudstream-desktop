@@ -2,8 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { Link } from "../types";
 import {
   autoPick,
+  autoPickAudible,
   currentSkip,
+  MAX_SILENT_LINKS,
   orderSubtitles,
+  playsSilently,
   scrubPosition,
   subtitleMatchesSource,
 } from "./rules";
@@ -49,6 +52,42 @@ describe("autoPick", () => {
       id: "b",
     });
     expect(autoPick(links, undefined, new Set(), new Set(["a", "b"]), true, true)).toBe("none");
+  });
+});
+
+describe("silent links", () => {
+  const from = (id: string, source: string, quality: number) => link(id, quality, { source });
+  const links = [from("a1", "A", 2160), from("a2", "A", 1080), from("b1", "B", 480)];
+  const pick = (tried: string[], done: boolean, silent = ["A"], count = 1) =>
+    autoPickAudible(links, undefined, new Set(), new Set(tried), done, true, {
+      sources: new Set(silent),
+      links: count,
+    });
+
+  it("changes nothing while no link was silent", () => {
+    expect(pick([], true, [], 0)).toMatchObject({ id: "a1" });
+  });
+
+  it("prefers other sources, then the silent source's other links once all are in", () => {
+    expect(pick(["a1"], false)).toMatchObject({ id: "b1" });
+    expect(pick(["a1", "b1"], false)).toBeNull();
+    expect(pick(["a1", "b1"], true)).toMatchObject({ id: "a2" });
+    expect(pick(["a1", "a2", "b1"], true)).toBe("none");
+  });
+
+  it("gives up after a few", () => {
+    expect(pick(["a1"], true, ["A"], MAX_SILENT_LINKS)).toBe("none");
+  });
+
+  it("needs a decoded picture and no decoded audio", () => {
+    const counts = (audio?: number, video?: number) => ({
+      webkitAudioDecodedByteCount: audio,
+      webkitVideoDecodedByteCount: video,
+    });
+    expect(playsSilently(counts(0, 9900))).toBe(true);
+    expect(playsSilently(counts(12453, 9921))).toBe(false);
+    expect(playsSilently(counts(0, 0))).toBe(false);
+    expect(playsSilently(counts())).toBe(false);
   });
 });
 

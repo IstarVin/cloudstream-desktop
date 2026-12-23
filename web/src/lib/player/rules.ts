@@ -41,6 +41,40 @@ export function autoPick(
   return done && !best ? "none" : null;
 }
 
+/** Silent links auto-play tries before it settles for the first one. */
+export const MAX_SILENT_LINKS = 5;
+
+/**
+ * [autoPick] once some links turned out to have audio this browser can't decode. A source's files are mostly encoded
+ * alike, so links from the other sources go first, and it gives up after a few rather than walking through them all.
+ */
+export function autoPickAudible(
+  links: Link[],
+  profile: SourceProfile | undefined,
+  failed: Set<string>,
+  tried: Set<string>,
+  done: boolean,
+  fallback: boolean,
+  silent: { sources: Set<string>; links: number },
+): Link | null | "none" {
+  if (silent.links >= MAX_SILENT_LINKS) return "none";
+  const others = links.filter((l) => !silent.sources.has(l.source));
+  const pick = autoPick(others, profile, failed, tried, done, fallback);
+  return pick === "none" ? autoPick(links, profile, failed, tried, done, fallback) : pick;
+}
+
+/**
+ * Whether a file is playing its picture without any audio. Browsers have no decoder for Dolby or DTS tracks and, for a
+ * plain file, report no error. Muting doesn't matter: a muted track is still decoded. Firefox has no such counters, so
+ * there it's never known.
+ */
+export function playsSilently(video: {
+  webkitAudioDecodedByteCount?: number;
+  webkitVideoDecodedByteCount?: number;
+}): boolean {
+  return video.webkitAudioDecodedByteCount === 0 && (video.webkitVideoDecodedByteCount ?? 0) > 0;
+}
+
 const sourceLabel = /[([]([^()[\]]+)[)\]]\s*$/;
 
 /** Source labels are supplied by some aggregate providers as a suffix, e.g. "English (Reanime)". */
