@@ -125,6 +125,7 @@ import desktop.api.BookmarkRequest
 import desktop.api.Details
 import desktop.api.Episode
 import desktop.api.ProgressRequest
+import desktop.player.NextUp
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.needsDownload
 import kotlinx.coroutines.launch
@@ -135,19 +136,6 @@ import java.util.Date
 fun episodeTitle(e: Episode, index: Int): String {
     val num = listOfNotNull(e.season?.let { "S$it" }, e.episode?.let { "E$it" }).joinToString("")
     return listOf(num, e.name.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Episode ${index + 1}" }
-}
-
-/** The episode to resume: the last one in progress, else the first unwatched after the last watched one. */
-fun nextUp(eps: List<Episode>): Episode? {
-    eps.lastOrNull { it.progress?.let { p -> !p.watched && p.position > 30 } == true }?.let { return it }
-    val lastWatched = eps.indexOfLast { it.progress?.watched == true }
-    return eps.getOrNull(lastWatched + 1) ?: eps.firstOrNull()
-}
-
-/** The dub an anime's episodes are shown in: the chosen one, else Subbed, else the first. */
-fun activeDub(d: Details, chosen: String?): String? {
-    val dubs = d.episodes.mapNotNull { it.dub }.distinct()
-    return chosen?.takeIf { it in dubs } ?: dubs.firstOrNull { it == "Subbed" } ?: dubs.firstOrNull()
 }
 
 private const val EpisodesPerPage = 20
@@ -230,7 +218,9 @@ fun TitleScreen(
             }
             is Load.Ok -> {
                 val d = l.value
-                val dub = activeDub(d, dubChoice)
+                // Settled once, when the page opens: marking or playing an episode must not swap the list under the viewer.
+                val opened = remember(provider, url) { NextUp.defaultDub(d.episodes) }
+                val dub = (dubChoice ?: opened)?.takeIf { x -> d.episodes.any { it.dub == x } } ?: NextUp.defaultDub(d.episodes)
                 val episodes = d.episodes.filter { dub == null || it.dub == dub }
                 TitleContent(
                     d, episodes, dub,
@@ -331,7 +321,7 @@ private fun TitleContent(
 ) {
     val dubs = d.episodes.mapNotNull { it.dub }.distinct()
     val seasons = episodes.map { it.season }.distinct()
-    val next = nextUp(episodes)
+    val next = NextUp.pick(episodes)
     var season by rememberSaveable(d.provider, d.url, dub) { mutableStateOf(next?.season ?: seasons.firstOrNull()) }
     var filter by rememberSaveable(d.provider, d.url, dub) { mutableStateOf("") }
     var page by rememberSaveable(d.provider, d.url, dub, season, filter) { mutableIntStateOf(0) }

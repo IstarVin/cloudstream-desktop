@@ -26,13 +26,66 @@
       "expected": "e1"
     },
     {
-      "name": "prefers the subbed episodes",
+      "name": "opens subbed while nothing is watched",
+      "episodes": [{ "data": "d1", "dub": "Dubbed" }, { "data": "d2", "dub": "Dubbed" }, { "data": "s1", "dub": "Subbed" }],
+      "expected": "s1"
+    },
+    {
+      "name": "opens the version last watched",
       "episodes": [
-        { "data": "d1", "dub": "Dubbed", "progress": { "position": 1200, "watched": true } },
-        { "data": "s1", "dub": "Subbed" },
-        { "data": "d2", "dub": "Dubbed" }
+        { "data": "d1", "dub": "Dubbed", "progress": { "position": 1200, "watched": true, "updated": 2 } },
+        { "data": "d2", "dub": "Dubbed" },
+        { "data": "s1", "dub": "Subbed", "progress": { "position": 1200, "watched": true, "updated": 1 } },
+        { "data": "s2", "dub": "Subbed" }
+      ],
+      "expected": "d2"
+    },
+    {
+      "name": "the version last watched is the newest, not the furthest along",
+      "episodes": [
+        { "data": "d1", "dub": "Dubbed", "progress": { "position": 1200, "watched": true, "updated": 1 } },
+        { "data": "d2", "dub": "Dubbed", "progress": { "position": 1200, "watched": true, "updated": 2 } },
+        { "data": "d3", "dub": "Dubbed" },
+        { "data": "s1", "dub": "Subbed", "progress": { "position": 600, "watched": false, "updated": 3 } },
+        { "data": "s2", "dub": "Subbed" }
       ],
       "expected": "s1"
+    },
+    {
+      "name": "an episode in progress counts for its version",
+      "episodes": [
+        { "data": "d1", "dub": "Dubbed", "progress": { "position": 600, "watched": false, "updated": 1 } },
+        { "data": "s1", "dub": "Subbed" }
+      ],
+      "expected": "d1"
+    },
+    {
+      "name": "barely started doesn't change the version",
+      "episodes": [
+        { "data": "d1", "dub": "Dubbed", "progress": { "position": 1200, "watched": true, "updated": 1 } },
+        { "data": "d2", "dub": "Dubbed" },
+        { "data": "s1", "dub": "Subbed", "progress": { "position": 10, "watched": false, "updated": 2 } }
+      ],
+      "expected": "d2"
+    },
+    {
+      "name": "a watched mark taken back doesn't change the version",
+      "episodes": [
+        { "data": "d1", "dub": "Dubbed", "progress": { "position": 1200, "watched": true, "updated": 1 } },
+        { "data": "d2", "dub": "Dubbed" },
+        { "data": "s1", "dub": "Subbed", "progress": { "position": 0, "watched": false, "updated": 2 } }
+      ],
+      "expected": "d2"
+    },
+    {
+      "name": "versions that share an episode's progress open subbed",
+      "episodes": [
+        { "data": "e1", "dub": "Dubbed", "progress": { "position": 1200, "watched": true, "updated": 1 } },
+        { "data": "d2", "dub": "Dubbed" },
+        { "data": "e1", "dub": "Subbed", "progress": { "position": 1200, "watched": true, "updated": 1 } },
+        { "data": "s2", "dub": "Subbed" }
+      ],
+      "expected": "s2"
     },
     {
       "name": "falls back to the first audio version",

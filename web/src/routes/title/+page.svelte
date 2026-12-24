@@ -50,6 +50,7 @@
     client.invalidateQueries({ queryKey: ["details", provider, url] });
   });
 
+  /** The audio version on screen: the one the page opened with, or the one picked since. */
   let dubChoice = $state<{ title: string; value: string } | null>(null);
   const titleKey = $derived(JSON.stringify([provider, url]));
   const dub = $derived(dubChoice?.title === titleKey ? dubChoice.value : null);
@@ -59,6 +60,13 @@
     ...new Set((d?.episodes ?? []).map((e) => e.dub).filter((x): x is string => !!x)),
   ]);
   const activeDub = $derived(dub && dubs.includes(dub) ? dub : defaultDub(d?.episodes ?? []));
+  // A title opens in the version last watched and stays in it: marking or playing an episode must not swap the list
+  // under the viewer. A cached copy can be older than what was watched since, so this waits for the visit's own answer.
+  $effect(() => {
+    if (dub || !d || !details.isFetchedAfterMount) return;
+    const value = defaultDub(d.episodes);
+    if (value) dubChoice = { title: titleKey, value };
+  });
   const byDub = $derived((d?.episodes ?? []).filter((e) => !activeDub || e.dub === activeDub));
   const resumeEp = $derived(nextUp(byDub));
   const nothingToPlay = $derived(!!d && !d.movieData && !d.episodes.length && d.kind !== "torrent");

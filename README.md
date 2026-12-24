@@ -20,6 +20,7 @@ and watch progress together across desktop, phone, tablet, and Android TV.
   the native Android app. Install the web UI as a PWA for its own app window and launcher icon.
 - **Keep your place.** Resume playback, pick up from Continue watching, track watched
   episodes, and organize titles into Watching, Planned, Completed, and Dropped lists.
+  A title opens in the subbed or dubbed version you watched last.
   History, library, and progress are stored on the server in SQLite.
 - **Choose better sources.** Seven named priority profiles rank sources and video quality.
   Auto-play selects a suitable link while others keep resolving; automatic fallback tries

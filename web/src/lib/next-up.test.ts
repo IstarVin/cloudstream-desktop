@@ -19,7 +19,7 @@ describe("next up", () => {
             runtime: null,
             dub: "dub" in e ? e.dub : null,
             progress:
-              "progress" in e && e.progress ? { ...e.progress, duration: 1500, updated: 0 } : null,
+              "progress" in e && e.progress ? { duration: 1500, updated: 0, ...e.progress } : null,
           }) as Episode,
       );
       const dub = defaultDub(eps);

@@ -97,22 +97,27 @@ object Watched {
     fun watched(position: Double, duration: Double) = duration > 0 && position >= duration * FRACTION
 }
 
-/** Which episode "Play" starts from a title, as the web title page does (`nextUp` in web/src/routes/title/+page.svelte). */
+/** Which episode "Play" starts from a title. web/src/lib/next-up.ts mirrors it; testdata/next-up-cases.json keeps the two in step. */
 object NextUp {
-    /** The audio version shown by default: "Subbed" when there is one, else the first; null when episodes have none. */
+    /** Far enough in to resume; a few seconds of an episode opened by mistake don't count. */
+    private fun inProgress(p: desktop.api.Progress) = !p.watched && p.position > 30
+
+    /** The audio version a title opens in: the one last watched, else "Subbed", else the first; null when episodes have none. */
     fun defaultDub(episodes: List<desktop.api.Episode>): String? {
-        val dubs = episodes.mapNotNull { it.dub }.distinct()
-        return dubs.firstOrNull { it == "Subbed" } ?: dubs.firstOrNull()
+        fun lastWatched(dub: String): Long =
+            episodes.filter { it.dub == dub }.mapNotNull { it.progress }.filter { it.watched || inProgress(it) }.maxOfOrNull { it.updated } ?: -1
+        // The first of equals wins: nothing is watched yet, or the versions share their episodes' data and so their progress.
+        return episodes.mapNotNull { it.dub }.distinct().sortedByDescending { it == "Subbed" }.maxByOrNull { lastWatched(it) }
     }
 
     /** The last episode in progress, else the first unwatched one after the last watched one, else the first. */
     fun pick(episodes: List<desktop.api.Episode>): desktop.api.Episode? {
-        episodes.lastOrNull { e -> e.progress.let { it != null && !it.watched && it.position > 30 } }?.let { return it }
+        episodes.lastOrNull { e -> e.progress?.let(::inProgress) == true }?.let { return it }
         val lastWatched = episodes.indexOfLast { it.progress?.watched == true }
         return episodes.getOrNull(lastWatched + 1) ?: episodes.firstOrNull()
     }
 
-    /** The `data` to play for a title: the movie's, else the next-up episode's in the default audio version. */
+    /** The `data` to play for a title: the movie's, else the next-up episode's in the audio version the title opens in. */
     fun data(details: desktop.api.Details): String? {
         if (details.episodes.isEmpty()) return details.movieData
         val dub = defaultDub(details.episodes)

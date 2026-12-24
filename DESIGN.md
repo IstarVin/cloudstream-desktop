@@ -48,7 +48,7 @@ Use 8-unit spacing steps with 4-unit refinements. Artwork and source selectors h
 | No web equivalent (a browser opens one server by its URL) | Server button beside the Home heading once two servers are saved: icon on phones and tablets, icon and name on TV |
 | Web dialogs and source pickers | Material bottom sheets; focus-contained dialogs on TV |
 
-Android layout decisions use available window/pane width, not device model. Title details use one scrolling column with episodes below the show information on all window sizes and TV. Preserve predictive Back transitions, scroll restoration, touch refresh, system/keyboard insets and TV focus outlines. Do not copy web hover interactions onto touch screens.
+Android layout decisions use available window/pane width, not device model. Title details use one scrolling column with episodes below the show information on all window sizes and TV. A title opens in the audio version last watched, on the web too, and stays in it while it is open: a mark or a play must not swap the list. Preserve predictive Back transitions, scroll restoration, touch refresh, system/keyboard insets and TV focus outlines. Do not copy web hover interactions onto touch screens.
 
 ## Component rules
 
