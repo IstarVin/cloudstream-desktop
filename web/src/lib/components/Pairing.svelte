@@ -236,7 +236,8 @@
     max-width: 420px;
   }
   .brand {
-    margin-bottom: 24px;
+    /* The cloud, not the empty edge around it, lines up with the text. */
+    margin: 0 0 24px -7px;
   }
   h1 {
     font-size: clamp(26px, 5vw, 32px);

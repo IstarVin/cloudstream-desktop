@@ -68,7 +68,7 @@
       drag = null;
       onscrub?.(null);
     }}
-    onkeydown={(e) => e.stopPropagation()}
+    onkeydown={(e) => e.key === "Tab" || e.key === "Escape" || e.stopPropagation()}
   />
 </div>
 

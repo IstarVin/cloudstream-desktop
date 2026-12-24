@@ -1,11 +1,14 @@
 <script lang="ts">
+  import LoadError from "#lib/components/LoadError.svelte";
   import Poster from "#lib/components/Poster.svelte";
   import { searchState } from "#lib/search-state.svelte";
+  import { typeLabel } from "#lib/type-label";
   import type { SearchItem } from "#lib/types";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { RefreshCw, Search } from "@lucide/svelte";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
 
   const st = searchState;
   const provider = $derived(page.url.searchParams.get("provider") || "");
@@ -24,6 +27,24 @@
   );
   const resultCount = $derived(visible.reduce((total, group) => total + group.items.length, 0));
   const submittedQuery = $derived(urlQuery().trim());
+  const filtered = $derived(!!st.type && !!st.results.length);
+  const unfinished = $derived(!st.answered.length || st.lost);
+  const again = () => st.run(submittedQuery, provider, true);
+
+  // Two rows of each provider's matches until asked for the rest.
+  const phone = new MediaQuery("max-width: 599px");
+  const limit = $derived(phone.current ? 6 : 12);
+
+  async function toggle(name: string, button: HTMLElement) {
+    if (!st.expanded.includes(name)) {
+      st.expanded.push(name);
+      return;
+    }
+    st.expanded = st.expanded.filter((p) => p !== name);
+    // The list above the button just shrank; stay with it.
+    await tick();
+    button.scrollIntoView({ block: "nearest" });
+  }
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -35,6 +56,15 @@
       if (q) params.set("q", q);
       goto(`/search?${params}`, { replace: true });
     }
+  }
+
+  /** Emptying the box starts over instead of leaving the last results under it. */
+  function emptied(e: Event & { currentTarget: HTMLInputElement }) {
+    if (!e.currentTarget.value && urlQuery())
+      goto(provider ? `/search?${new URLSearchParams({ provider })}` : "/search", {
+        replace: true,
+        reset: false,
+      });
   }
 
   $effect(() => {
@@ -59,6 +89,7 @@
       type="search"
       placeholder={provider ? `Search ${provider}` : "Search every provider"}
       bind:value={st.draft}
+      oninput={emptied}
       enterkeyhint="search"
       aria-label="Search"
     />
@@ -112,21 +143,37 @@
     {/if}
   </div>
 
+  {#if st.lost && visible.length}
+    <LoadError title="The connection was lost before every provider had answered" onretry={again} />
+  {/if}
+
   {#each visible as r (r.provider)}
+    {@const all = st.expanded.includes(r.provider)}
     <h2 class="section-title">
       {r.provider} <span class="count">{r.items.length}</span>
     </h2>
     <div class="results-grid">
-      {#each r.items as item (item.url)}
+      {#each all ? r.items : r.items.slice(0, limit) as item (item.url)}
         <Poster
           provider={item.provider}
           url={item.url}
           name={item.name}
           poster={item.poster}
-          meta={[item.year, item.type].filter(Boolean).join(" · ")}
+          meta={[item.year, item.type && typeLabel(item.type)].filter(Boolean).join(" · ")}
         />
       {/each}
     </div>
+    {#if r.items.length > limit}
+      <button
+        class="link-btn more"
+        type="button"
+        aria-expanded={all}
+        onclick={(e) => toggle(r.provider, e.currentTarget)}
+        >{all ? "Show fewer" : `Show all ${r.items.length}`}<span class="sr-only">
+          from {r.provider}</span
+        ></button
+      >
+    {/if}
   {/each}
 
   {#if !st.searching && !page.url.searchParams.get("q")}
@@ -141,27 +188,40 @@
     <div class="empty search-empty">
       <Search size={32} strokeWidth={1.8} aria-hidden="true" />
       <h2>
-        {st.errors.length && !st.results.length ? "Search couldn’t finish" : "No matching titles"}
+        {#if filtered}
+          No matching titles
+        {:else if unfinished}
+          Search couldn’t finish
+        {:else}
+          No titles match “{submittedQuery}”
+        {/if}
       </h2>
       <p>
-        {st.type && st.results.length
-          ? `Try another content type or show all results.`
-          : st.errors.length && !st.results.length
-            ? "A provider couldn’t be reached. Try your search again."
-            : "Try a different title or check the spelling."}
+        {filtered
+          ? "Try another content type or show all results."
+          : !unfinished
+            ? "Check the spelling or try fewer words."
+            : st.lost
+              ? "Couldn’t reach the server. Check your connection and try again."
+              : st.errors.length
+                ? "No provider answered. Try your search again."
+                : "No provider answered. Check that a plugin is on."}
       </p>
-      {#if st.type}
+      {#if filtered}
         <button class="btn" onclick={() => (st.type = null)}>Show all results</button>
-      {:else if st.errors.length}
-        <button class="btn" onclick={() => st.run(submittedQuery, provider, true)}
+      {:else if unfinished || st.errors.length}
+        <button class="btn" onclick={again}
           ><RefreshCw size={16} aria-hidden="true" /> Try again</button
         >
+        {#if unfinished && !st.lost && !st.errors.length}
+          <a class="btn" href="/settings/plugins">Open plugins</a>
+        {/if}
       {/if}
     </div>
   {/if}
 
   {#if st.errors.length && !st.searching}
-    <details class="errors">
+    <details class={["errors", { centered: !visible.length }]}>
       <summary
         >{st.errors.length}
         {st.errors.length === 1 ? "provider" : "providers"} failed</summary
@@ -220,9 +280,12 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+  /* The padding keeps the focus ring from being clipped by the scrolling row. */
   .filters {
-    margin-top: 20px;
+    margin: 16px -4px 0;
+    padding: 4px;
     gap: 8px;
+    scroll-padding-inline: 4px;
   }
   .search-submit {
     display: inline-flex;
@@ -264,6 +327,10 @@
     --card-w: 100%;
     min-width: 0;
   }
+  /* "2019 · Anime movie" doesn't fit one line of a narrow card. */
+  .results-grid :global(.meta) {
+    white-space: normal;
+  }
   .search-empty {
     max-width: 480px;
     margin-inline: auto;
@@ -275,6 +342,19 @@
   }
   .search-empty p {
     font-size: 14px;
+  }
+  .search-empty h2 {
+    overflow-wrap: anywhere;
+  }
+  .search-empty .btn + .btn {
+    margin-left: 8px;
+  }
+  .more {
+    margin-top: 8px;
+  }
+  .errors.centered {
+    margin-top: 0;
+    text-align: center;
   }
   .count {
     color: var(--faint);
@@ -295,6 +375,13 @@
   .errors div {
     overflow-wrap: anywhere;
   }
+  @media (max-width: 599px) {
+    /* Narrow enough for three across, so six titles make two rows. */
+    .results-grid {
+      grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+      gap: 20px 12px;
+    }
+  }
   @media (min-width: 900px) {
     .results-grid {
       grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
@@ -307,10 +394,6 @@
     }
     .search-submit span {
       display: none;
-    }
-    .filters {
-      flex-wrap: wrap;
-      overflow: visible;
     }
   }
 </style>

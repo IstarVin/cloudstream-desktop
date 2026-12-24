@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { mergeHomeRows, nextHomePage } from "./home";
+import { homeEmptyState, mergeHomeRows, nextHomePage } from "./home";
 import type { HomePage, SearchItem } from "./types";
 
 const item = (url: string, provider = "Demo"): SearchItem => ({
@@ -55,5 +55,37 @@ describe("home pagination", () => {
     const second = page([item("one")]);
     second.rows.push({ name: "Trailers", horizontal: true, items: [item("one")] });
     expect(nextHomePage(second, [first, second], 2)).toBe(3);
+  });
+});
+
+describe("an empty home", () => {
+  const idle = { building: false };
+  const repos = { mode: "repo" as const, repoUrls: ["https://example.com/repo.json"] };
+  const plugin = (
+    enabled: boolean,
+    status: "loaded" | "error" | "disabled" | "missing",
+    error: string | null = null,
+  ) => ({ enabled, status, error });
+
+  it("is still loading until everything has answered and nothing is building", () => {
+    expect(homeEmptyState(undefined, [], repos)).toBe("loading");
+    expect(homeEmptyState(idle, undefined, repos)).toBe("loading");
+    expect(homeEmptyState({ building: true }, [], repos)).toBe("loading");
+    expect(homeEmptyState(idle, [plugin(true, "missing")], repos)).toBe("loading");
+  });
+
+  it("says what is missing first", () => {
+    expect(homeEmptyState(idle, [], { mode: "repo", repoUrls: [] })).toBe("no-repos");
+    expect(homeEmptyState(idle, [], repos)).toBe("no-plugins");
+    expect(homeEmptyState(idle, [], { mode: "dev", repoUrls: [] })).toBe("no-plugins");
+    expect(homeEmptyState(idle, [plugin(false, "disabled")], repos)).toBe("none-enabled");
+  });
+
+  it("tells plugins that failed from ones without a home page", () => {
+    expect(homeEmptyState(idle, [plugin(true, "error", "boom")], repos)).toBe("failed");
+    expect(homeEmptyState(idle, [plugin(true, "missing", "Not downloaded yet")], repos)).toBe(
+      "failed",
+    );
+    expect(homeEmptyState(idle, [plugin(true, "loaded")], repos)).toBe("no-home");
   });
 });

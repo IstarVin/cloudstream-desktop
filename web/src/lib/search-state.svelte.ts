@@ -6,6 +6,12 @@ class SearchState {
   results = $state<{ provider: string; items: SearchItem[] }[]>([]);
   errors = $state<{ provider: string; error: string }[]>([]);
   searching = $state(false);
+  /** The connection to the server broke before the search was over. */
+  lost = $state(false);
+  /** Providers that replied, with or without matches. */
+  answered = $state<string[]>([]);
+  /** Providers whose whole list is shown rather than the first rows. */
+  expanded = $state<string[]>([]);
   type = $state<string | null>(null);
   draft = $state("");
   private key: string | null = null;
@@ -19,16 +25,23 @@ class SearchState {
     this.key = key;
     this.results = [];
     this.errors = [];
+    this.answered = [];
+    this.expanded = [];
     this.searching = false;
+    this.lost = false;
     if (!q.trim()) return true;
     this.searching = true;
     this.stop = streamSearch(
       q.trim(),
       {
         results: (p, items) => {
-          if (items.length) this.results.push({ provider: p, items });
+          this.answered.push(p);
+          // Some providers repeat a title; the list is keyed by URL.
+          const unique = [...new Map(items.map((i) => [i.url, i])).values()];
+          if (unique.length) this.results.push({ provider: p, items: unique });
         },
         error: (p, error) => this.errors.push({ provider: p, error }),
+        lost: () => (this.lost = true),
         done: () => (this.searching = false),
       },
       provider || undefined,
@@ -43,7 +56,10 @@ class SearchState {
     this.key = null;
     this.results = [];
     this.errors = [];
+    this.answered = [];
+    this.expanded = [];
     this.searching = false;
+    this.lost = false;
   }
 }
 

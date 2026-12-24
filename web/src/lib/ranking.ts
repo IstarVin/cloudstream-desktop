@@ -5,7 +5,7 @@ export const AUTO_QUALITY = 400;
 
 /** In enum order, so nearest-quality ties match Cloudstream's Kotlin implementation. */
 export const QUALITIES = [
-  { value: 400, label: "Auto / unknown", priority: 4 },
+  { value: 400, label: "Auto or unknown", priority: 4 },
   { value: 144, label: "144p", priority: 0 },
   { value: 240, label: "240p", priority: 2 },
   { value: 360, label: "360p", priority: 3 },
@@ -13,7 +13,7 @@ export const QUALITIES = [
   { value: 720, label: "720p", priority: 5 },
   { value: 1080, label: "1080p", priority: 6 },
   { value: 1440, label: "1440p", priority: 7 },
-  { value: 2160, label: "2160p / 4K", priority: 8 },
+  { value: 2160, label: "4K (2160p)", priority: 8 },
 ];
 
 /** The source of the link the server adds for a downloaded episode (`SourceProfile.DOWNLOADED_SOURCE`). */
@@ -84,10 +84,4 @@ export function compareLinks(a: Link, b: Link, profile?: SourceProfile): number 
     b.score - a.score ||
     a.order - b.order
   );
-}
-
-/** A source's record for the sheet: "worked 8 of 10", or "new" before it has played. */
-export function sourceRecord(l: Pick<Link, "successes" | "failures">): string {
-  const total = l.successes + l.failures;
-  return total ? `worked ${l.successes} of ${total}` : "new";
 }

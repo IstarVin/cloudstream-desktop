@@ -62,7 +62,8 @@
         >
           <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
           <span class="name">{target.label}</span>
-          {#if target.busy}<span class="busy">In use</span>{/if}
+          {#if target.disabled}<span class="busy">{target.busy ? "In use" : "Not available"}</span
+            >{/if}
           {#if playTarget.effective === target.id}<Check
               size={18}
               strokeWidth={2}
@@ -120,8 +121,6 @@
     padding: 8px 10px 6px;
     font-size: 13px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   .opt {

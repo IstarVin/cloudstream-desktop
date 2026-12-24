@@ -23,9 +23,20 @@
   const loaded = $derived(new Set(p.loadedSubs.map((s) => s.id)));
   let current = $state<HTMLElement | null>(null);
   $effect(() => current?.scrollIntoView({ block: "center" }));
+
+  /** Takes focus when the panel opens and hands it back to its button when it closes. */
+  function holdFocus(node: HTMLElement) {
+    const opener = document.activeElement;
+    node.focus({ preventScroll: true });
+    return () =>
+      queueMicrotask(() => {
+        if (opener instanceof HTMLElement && document.activeElement === document.body)
+          opener.focus({ preventScroll: true });
+      });
+  }
 </script>
 
-<div class="panel" role="dialog" aria-label={title} tabindex="-1">
+<div class="panel" role="dialog" aria-label={title} tabindex="-1" {@attach holdFocus}>
   <header>
     <h2>{title}</h2>
     <button class="close" onclick={onclose} aria-label="Close"
@@ -141,6 +152,9 @@
     z-index: 5;
     animation: in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
+  .panel:focus {
+    outline: none;
+  }
   @keyframes in {
     from {
       opacity: 0;
@@ -158,19 +172,17 @@
     margin: 0;
   }
   h3 {
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--faint);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
     margin: 16px 8px 6px;
   }
   h3:first-child {
     margin-top: 4px;
   }
   .close {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     display: grid;
     place-items: center;
     border-radius: 50%;

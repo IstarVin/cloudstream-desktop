@@ -1,13 +1,27 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import HomeShelf from "./HomeShelf.svelte";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { homePagesOptions, mergeHomeRows } from "../home";
   import type { HomeSection } from "../types";
   import InfiniteLoader from "./InfiniteLoader.svelte";
+  import LoadError from "./LoadError.svelte";
   import LoadingSkeleton from "./LoadingSkeleton.svelte";
   import Poster from "./Poster.svelte";
 
-  let { provider, section }: { provider: string; section: HomeSection } = $props();
+  let {
+    provider,
+    section,
+    eager = false,
+    onresult,
+  }: {
+    provider: string;
+    section: HomeSection;
+    /** Fetch now, wherever the row is on the page. */
+    eager?: boolean;
+    /** The error message once it has failed, null once it has loaded, undefined while neither. */
+    onresult?: (error: string | null | undefined) => void;
+  } = $props();
 
   // Fetch the first page only when the section approaches the viewport.
   let visible = $state(false);
@@ -27,9 +41,14 @@
 
   const row = createInfiniteQuery(() => ({
     ...homePagesOptions(provider, section.index),
-    enabled: visible,
+    enabled: visible || eager,
   }));
   const rows = $derived(mergeHomeRows(row.data?.pages ?? []));
+
+  $effect(() => {
+    const result = row.data ? null : row.isError ? row.error.message : undefined;
+    untrack(() => onresult?.(result));
+  });
 
   function loadMore() {
     if (row.hasNextPage && !row.isFetching) void row.fetchNextPage({ cancelRefetch: false });
@@ -67,29 +86,13 @@
   {:else}
     <h2 class="section-title">{section.name}</h2>
     {#if row.isError}
-      <div class="row-error">
-        <p class="muted">Couldn't load this row: {row.error?.message}</p>
-        <button class="btn" onclick={() => row.refetch()}>Try again</button>
-      </div>
+      <LoadError
+        title="Couldn't load this row"
+        message={row.error?.message}
+        onretry={() => row.refetch()}
+      />
     {:else}
       <LoadingSkeleton horizontal={section.horizontal} />
     {/if}
   {/if}
 </section>
-
-<style>
-  .row-error {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 16px;
-    padding: 20px;
-    background: var(--surface);
-    border-radius: var(--radius);
-  }
-  .row-error p {
-    flex: 1;
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-</style>

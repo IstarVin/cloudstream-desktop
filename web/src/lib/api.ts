@@ -266,6 +266,8 @@ export function streamSearch(
   handlers: {
     results: (provider: string, items: SearchItem[]) => void;
     error: (provider: string, error: string) => void;
+    /** The server couldn't be reached, or stopped answering before the end; `done` follows. */
+    lost?: () => void;
     done: () => void;
   },
   provider?: string,
@@ -284,6 +286,7 @@ export function streamSearch(
       handlers.error(d.provider, d.error);
     } else {
       es.close();
+      handlers.lost?.();
       handlers.done();
     }
   });

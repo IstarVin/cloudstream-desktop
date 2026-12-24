@@ -28,6 +28,7 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import { onDestroy, tick, untrack } from "svelte";
   import { formatTime } from "../../api";
+  import { cast } from "../../cast.svelte";
   import { player } from "../../player.svelte";
   import { playerGestures } from "../../player/gestures";
   import { loadLocal, prefs, saveLocal, type ResizeMode } from "../../player/prefs.svelte";
@@ -124,8 +125,17 @@
     controls = true;
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!p.paused && !panel && p.status === "playing") controls = false;
+      if (!p.paused && !panel && !sources.open && p.status === "playing") hideControls();
     }, 1000);
+  }
+  /** Hidden controls are inert, so focus moves to the player first; a control reached by keyboard stays on screen. */
+  function hideControls() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest(".chrome") && root?.contains(active)) {
+      if (active.matches(":focus-visible")) return;
+      root.focus({ preventScroll: true });
+    }
+    controls = false;
   }
   $effect(() => {
     // Speed holds and swipe-seeks keep the picture clear, even while the video is paused.
@@ -134,7 +144,8 @@
       clearTimeout(hideTimer);
       return;
     }
-    if (p.paused || panel || p.status !== "playing") {
+    // Under the sheet they stay too: its button has to be there to take focus back.
+    if (p.paused || panel || sources.open || p.status !== "playing") {
       controls = true;
       clearTimeout(hideTimer);
     } else if (controls) poke();
@@ -192,8 +203,8 @@
         p.toggle();
         poke();
       } else if (controls && !p.paused) {
-        controls = false;
         clearTimeout(hideTimer);
+        hideControls();
       } else poke();
     },
     doubleCenter(pointer) {
@@ -400,13 +411,86 @@
 
   function expand() {
     if (swallowClick) return;
+    fromMini = true;
     void setMinimized(false);
+  }
+
+  // ---- focus: into the player while it covers the page, back to what opened it afterwards ----------------------
+
+  let shown: "closed" | "mini" | "full" = "closed";
+  let fromMini = false;
+  /** The last thing focused outside the player and any dialog. */
+  let opener: HTMLElement | null = null;
+
+  function noteFocus(e: FocusEvent) {
+    const t = e.target;
+    if (shown !== "full" && t instanceof HTMLElement && !t.closest("dialog") && !root?.contains(t))
+      opener = t;
+  }
+
+  $effect(() => {
+    const next = !p.open ? "closed" : p.minimized ? "mini" : "full";
+    if (next === shown) return;
+    const was = shown;
+    shown = next;
+    if (next === "full") controls = true;
+    void tick().then(() => placeFocus(was, next));
+  });
+
+  function placeFocus(was: typeof shown, now: typeof shown) {
+    if (now === "full") {
+      const play = root?.querySelector<HTMLElement>(".icon.play:not(:disabled)");
+      (play ?? root)?.focus({ preventScroll: true });
+      return;
+    }
+    // Don't pull focus away from the page when the floating window goes on its own.
+    if (was !== "full" && document.activeElement !== document.body) return;
+    const usable = opener?.isConnected && opener.getClientRects().length;
+    const back = usable && !(now === "mini" && fromMini) ? opener : null;
+    fromMini = false;
+    (
+      back ??
+      (now === "mini"
+        ? root?.querySelector<HTMLElement>(".mini-hit")
+        : document.getElementById("main-content"))
+    )?.focus({ preventScroll: true });
+  }
+
+  /** Tab goes round the player's controls (or the open panel's) instead of leaving them. */
+  async function cycleFocus(back: boolean) {
+    if (!controls) {
+      controls = true;
+      await tick();
+    }
+    poke();
+    const scope = root?.querySelector<HTMLElement>(".panel") ?? root;
+    if (!scope) return;
+    const items = [...scope.querySelectorAll<HTMLElement>("button, input, select, a[href]")].filter(
+      (el) => !el.matches(":disabled") && !el.closest("[inert]") && el.getClientRects().length,
+    );
+    if (back) items.reverse();
+    const from = document.activeElement;
+    const side = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const next =
+      from && scope.contains(from)
+        ? items.find((el) => el !== from && from.compareDocumentPosition(el) & side)
+        : undefined;
+    (next ?? items[0])?.focus();
   }
 
   function onKey(e: KeyboardEvent) {
     if (!p.open || p.minimized || sources.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    // A question on top (such as a device asking to sign in) handles its own keys.
+    if (document.querySelector("dialog:modal")) return;
+    if (e.key === "Tab") {
+      // The "tap to start" button for a cast lies outside the player and has to stay reachable.
+      if (cast.needsTap) return;
+      e.preventDefault();
+      void cycleFocus(e.shiftKey);
+      return;
+    }
     const t = e.target as HTMLElement | null;
-    if (t?.closest("input, select, textarea, [contenteditable]")) return;
+    if (e.key !== "Escape" && t?.closest("input, select, textarea, [contenteditable]")) return;
     const handled = () => {
       e.preventDefault();
       poke();
@@ -516,7 +600,10 @@
 </script>
 
 <svelte:window onkeydown={onKey} onpagehide={() => p.saveOnExit()} onresize={fitDock} />
-<svelte:document onfullscreenchange={() => (fullscreen = !!document.fullscreenElement)} />
+<svelte:document
+  onfocusin={noteFocus}
+  onfullscreenchange={() => (fullscreen = !!document.fullscreenElement)}
+/>
 
 {#if p.open}
   <div
@@ -534,6 +621,7 @@
     bind:this={root}
     role="region"
     aria-label="Video player"
+    tabindex="-1"
     onpointermove={(e) => e.pointerType === "mouse" && !holding && poke()}
     bind:clientWidth={box.w}
     bind:clientHeight={box.h}
@@ -831,18 +919,28 @@
               value={pref.muted ? 0 : pref.volume}
               aria-label="Volume"
               oninput={(e) => setVolume(Number(e.currentTarget.value))}
-              onkeydown={(e) => e.stopPropagation()}
+              onkeydown={(e) => e.key === "Tab" || e.key === "Escape" || e.stopPropagation()}
             />
             <span class="spacer"></span>
-            <button class="action" onclick={() => (panel = panel === "speed" ? null : "speed")}
+            <button
+              class="action"
+              onclick={() => (panel = panel === "speed" ? null : "speed")}
+              aria-label={p.rate === 1 ? "Speed" : `Speed: ${p.rate}×`}
+              aria-expanded={panel === "speed"}
+              title="Speed"
               ><Gauge size={19} strokeWidth={1.8} aria-hidden="true" /><span
                 >{p.rate === 1 ? "Speed" : `${p.rate}×`}</span
               ></button
             >
-            <button class="action" onclick={openSources}
+            <button class="action" onclick={openSources} aria-label="Sources" title="Sources"
               ><Layers size={19} strokeWidth={1.8} aria-hidden="true" /><span>Sources</span></button
             >
-            <button class="action" onclick={() => (panel = panel === "tracks" ? null : "tracks")}
+            <button
+              class="action"
+              onclick={() => (panel = panel === "tracks" ? null : "tracks")}
+              aria-label="Audio & subs"
+              aria-expanded={panel === "tracks"}
+              title="Audio & subs"
               ><Captions size={19} strokeWidth={1.8} aria-hidden="true" /><span
                 >Audio &amp; subs</span
               ></button
@@ -863,6 +961,9 @@
               <button
                 class="action"
                 onclick={() => (panel = panel === "episodes" ? null : "episodes")}
+                aria-label="Episodes"
+                aria-expanded={panel === "episodes"}
+                title="Episodes"
                 ><ListVideo size={19} strokeWidth={1.8} aria-hidden="true" /><span>Episodes</span
                 ></button
               >
@@ -902,6 +1003,10 @@
   }
   .player.idle {
     cursor: none;
+  }
+  /* The player itself holds focus while its controls are hidden; a ring around the whole screen says nothing. */
+  .player:focus {
+    outline: none;
   }
   .stage {
     position: absolute;
@@ -1032,6 +1137,15 @@
     color: inherit;
     font: inherit;
     font-variant-numeric: inherit;
+  }
+  /* A taller target upwards only; the seek bar is right below. */
+  .time-toggle {
+    position: relative;
+  }
+  .time-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -24px 0 0 -8px;
   }
   .time-toggle:hover {
     color: #fff;
@@ -1298,6 +1412,12 @@
     backdrop-filter: blur(6px);
     transition: background-color 150ms ease;
   }
+  /* A 44px target around the 32px circle. */
+  .mini-close::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
   .mini-close:hover {
     background: rgb(0 0 0 / 0.8);
   }
@@ -1328,8 +1448,8 @@
     font-size: 11.5px;
   }
   .mini-bar .icon {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .mini-line {
     position: absolute;
@@ -1362,6 +1482,21 @@
   @media (max-width: 700px) {
     .action:not(.size) span {
       display: none;
+    }
+    .action {
+      justify-content: center;
+      min-width: 44px;
+      min-height: 44px;
+    }
+    /* One row for all of them, even on the narrowest phones. */
+    .actions {
+      flex-wrap: nowrap;
+      gap: 0;
+    }
+    .actions > button {
+      flex: 0 1 44px;
+      min-width: 0;
+      padding: 0;
     }
     .volume {
       display: none;

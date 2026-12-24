@@ -1,6 +1,30 @@
 import { infiniteQueryOptions } from "@tanstack/svelte-query";
 import { api } from "./api";
-import type { HomePage, HomeRow } from "./types";
+import type { HomePage, HomeRow, PluginInfo, PluginSource, Status } from "./types";
+
+export type HomeEmpty =
+  | "loading"
+  | "no-repos"
+  | "no-plugins"
+  | "none-enabled"
+  | "failed"
+  | "no-home";
+
+/** Why Home has no source to show. Anything not fetched yet counts as still loading. */
+export function homeEmptyState(
+  status: Pick<Status, "building"> | undefined,
+  plugins: Pick<PluginInfo, "enabled" | "status" | "error">[] | undefined,
+  source: Pick<PluginSource, "mode" | "repoUrls"> | undefined,
+): HomeEmpty {
+  if (!status || !plugins || !source || status.building) return "loading";
+  const enabled = plugins.filter((p) => p.enabled);
+  // At startup an enabled plugin is "missing", with no reason yet, until it has been loaded.
+  if (enabled.some((p) => p.status === "missing" && !p.error)) return "loading";
+  if (source.mode === "repo" && !source.repoUrls.length) return "no-repos";
+  if (!plugins.length) return "no-plugins";
+  if (!enabled.length) return "none-enabled";
+  return enabled.some((p) => p.status === "loaded") ? "no-home" : "failed";
+}
 
 export function mergeHomeRows(pages: HomePage[]): HomeRow[] {
   const rows = new Map<string, HomeRow>();

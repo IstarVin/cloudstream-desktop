@@ -37,11 +37,11 @@
           <b>{c.host}</b>
           <small>
             {#if c.solving}
-              Pass the check in the Chromium window on the desktop{c.kind === "page"
+              Pass the check in the Chromium window on the server's screen{c.kind === "page"
                 ? ", then close the tab"
                 : ""}.
             {:else}
-              {what(c)}. Solving opens it in a window on the desktop.
+              {what(c)}. Solving opens it in a window on the server's screen.
             {/if}
           </small>
         </div>
@@ -68,6 +68,10 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  /* The cast button floats over the top right corner. */
+  :global(.cast-top) ~ .checks {
+    padding-right: 64px;
   }
   .check {
     display: flex;

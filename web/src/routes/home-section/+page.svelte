@@ -4,6 +4,7 @@
   import { ArrowLeft } from "@lucide/svelte";
   import { homePagesOptions, mergeHomeRows } from "#lib/home";
   import Poster from "#lib/components/Poster.svelte";
+  import LoadError from "#lib/components/LoadError.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import InfiniteLoader from "#lib/components/InfiniteLoader.svelte";
 
@@ -54,10 +55,12 @@
   {:else if titles.isPending}
     <LoadingSkeleton />
   {:else if titles.isError && !titles.data}
-    <div class="empty">
-      <p>Couldn't load this section: {titles.error?.message}</p>
-      <button class="btn" onclick={() => titles.refetch()}>Try again</button>
-    </div>
+    <LoadError
+      block
+      title="Couldn't load this section"
+      message={titles.error?.message}
+      onretry={() => titles.refetch()}
+    />
   {:else}
     <div class={["poster-grid", { horizontal }]} aria-busy={titles.isFetchingNextPage}>
       {#each items as item (JSON.stringify([item.provider, item.url]))}

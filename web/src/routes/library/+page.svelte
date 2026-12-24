@@ -1,15 +1,29 @@
+<script module lang="ts">
+  // Coming back from a title returns to the view that was left.
+  let lastTab: "history" | "bookmarks" = "history";
+</script>
+
 <script lang="ts">
   import { api } from "#lib/api";
+  import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
+  import LoadError from "#lib/components/LoadError.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import Poster from "#lib/components/Poster.svelte";
+  import { timeLeft, watchedAgo } from "#lib/history-format";
+  import { entryKey, HistoryRemovals } from "#lib/history-removal.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import { BOOKMARK_LISTS } from "#lib/types";
-  import { Bookmark, CircleAlert, History, RefreshCw, Search, Trash2, X } from "@lucide/svelte";
+  import { BOOKMARK_LISTS, type HistoryEntry } from "#lib/types";
+  import { Bookmark, History, Search, Trash2, X } from "@lucide/svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { onDestroy, tick, untrack } from "svelte";
 
-  let tab = $state<"history" | "bookmarks">("history");
+  let tab = $state(lastTab);
+  $effect(() => {
+    lastTab = tab;
+  });
+  let asking = $state(false);
   let clearing = $state(false);
-  let clearDialog: HTMLDialogElement;
+  let historyGrid = $state<HTMLElement>();
   const client = useQueryClient();
   const history = createQuery(() => ({
     queryKey: ["history"],
@@ -21,35 +35,66 @@
   }));
   const activeQuery = $derived(tab === "history" ? history : bookmarks);
 
-  async function forget(provider: string, url: string) {
-    await api.deleteHistory(provider, url).catch(toasts.error);
-    client.invalidateQueries({ queryKey: ["history"] });
-    client.invalidateQueries({ queryKey: ["continue"] });
+  const refreshHistory = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: ["history"] }),
+      client.invalidateQueries({ queryKey: ["continue"] }),
+    ]);
+
+  const removals = new HistoryRemovals<HistoryEntry>({
+    toast: (entry, undo) =>
+      toasts.show(
+        "Removed from history",
+        false,
+        { label: "Undo", onclick: undo },
+        { detail: entry.title },
+      ),
+    dismiss: (id) => toasts.dismiss(id),
+    remove: async ({ provider, url }, unloading) => {
+      // keepalive lets the request outlive the page.
+      if (unloading)
+        await fetch(`/api/history?${new URLSearchParams({ provider, url })}`, {
+          method: "DELETE",
+          keepalive: true,
+        });
+      else await api.deleteHistory(provider, url);
+      await refreshHistory();
+    },
+    failed: toasts.error,
+  });
+  $effect(() => {
+    const open = toasts.items.map((t) => t.id);
+    untrack(() => removals.settle(open));
+  });
+  onDestroy(() => removals.flush());
+
+  const watched = $derived((history.data ?? []).filter((h) => !removals.hides(h)));
+
+  async function forget(entry: HistoryEntry, index: number) {
+    removals.add(entry);
+    // The button that had focus is gone with its entry.
+    await tick();
+    const buttons = historyGrid?.querySelectorAll<HTMLButtonElement>(".forget");
+    buttons?.[Math.min(index, buttons.length - 1)]?.focus({ preventScroll: true });
   }
 
   async function clearHistory() {
     clearing = true;
     try {
       await api.clearHistory();
-      clearDialog.close();
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ["history"] }),
-        client.invalidateQueries({ queryKey: ["continue"] }),
-      ]);
+      removals.discard();
+      asking = false;
+      await refreshHistory();
     } catch (error) {
       toasts.error(error);
     } finally {
       clearing = false;
     }
   }
-
-  const ago = (t: number) => {
-    const m = Math.round((Date.now() - t) / 60000);
-    if (m < 60) return `${m} min ago`;
-    if (m < 1440) return `${Math.round(m / 60)} h ago`;
-    return new Date(t).toLocaleDateString();
-  };
 </script>
+
+<svelte:head><title>Library · Cloudstream</title></svelte:head>
+<svelte:window onpagehide={() => removals.flush(true)} />
 
 <div class="page">
   <div class="page-heading">
@@ -74,49 +119,44 @@
   {#if activeQuery.isPending}
     <div class="library-loading"><LoadingSkeleton /></div>
   {:else if activeQuery.isError}
-    <div class="empty library-empty" role="status">
-      <CircleAlert size={32} strokeWidth={1.8} aria-hidden="true" />
-      <h2>Couldn’t load your {tab}</h2>
-      <p>{activeQuery.error.message}</p>
-      <button class="btn" onclick={() => activeQuery.refetch()}
-        ><RefreshCw size={17} aria-hidden="true" /> Try again</button
-      >
-    </div>
+    <LoadError
+      block
+      title={`Couldn’t load your ${tab}`}
+      message={activeQuery.error.message}
+      onretry={() => activeQuery.refetch()}
+    />
   {:else if tab === "history"}
-    {#if history.data?.length}
+    {#if watched.length}
       <div class="history-actions">
-        <div class="history-label">
-          <h2>Recently watched</h2>
-          <p>Your viewing history</p>
-        </div>
-        <button class="clear-trigger" onclick={() => clearDialog.showModal()} disabled={clearing}>
+        <h2 class="section-title">Recently watched <span class="muted">{watched.length}</span></h2>
+        <button class="clear-trigger" onclick={() => (asking = true)} disabled={clearing}>
           <Trash2 size={16} strokeWidth={1.8} aria-hidden="true" /> Clear all
         </button>
       </div>
-      <div class="grid history-grid">
-        {#each history.data as h (h.provider + h.url)}
+      <div class="grid history-grid" bind:this={historyGrid}>
+        {#each watched as h, i (entryKey(h))}
           <div class="cell">
             <Poster
               provider={h.provider}
               url={h.url}
               name={h.title}
               poster={h.poster}
-              meta={h.episodeLabel ?? ""}
+              meta={[h.episodeLabel, timeLeft(h.position, h.duration)].filter(Boolean).join(" · ")}
+              note={`${h.provider} · ${watchedAgo(h.lastWatched)}`}
               progress={h.duration ? (h.position ?? 0) / h.duration : null}
               horizontal
-              showProvider
+              row
             />
-            <p class="watched-at">{ago(h.lastWatched)}</p>
             <button
               class="forget"
-              onclick={() => forget(h.provider, h.url)}
+              onclick={() => forget(h, i)}
               aria-label="Remove {h.title} from history"
               ><X size={16} strokeWidth={1.8} aria-hidden="true" /></button
             >
           </div>
         {/each}
       </div>
-    {:else if history.isSuccess}
+    {:else}
       <div class="empty library-empty">
         <History size={32} strokeWidth={1.8} aria-hidden="true" />
         <h2>Your story starts here</h2>
@@ -155,30 +195,21 @@
   {/if}
 </div>
 
-<dialog
-  bind:this={clearDialog}
-  class="clear-dialog"
-  aria-labelledby="clear-title"
-  aria-describedby="clear-description"
-  oncancel={(event) => {
-    if (clearing) event.preventDefault();
-  }}
->
-  <div class="dialog-icon">
-    <Trash2 size={21} strokeWidth={1.8} aria-hidden="true" />
-  </div>
-  <h2 id="clear-title">Clear watch history?</h2>
-  <p id="clear-description">
-    This removes all titles from your history and deletes their saved watch progress. Your bookmarks
-    will stay in your library.
-  </p>
-  <div class="dialog-actions">
-    <button class="btn" onclick={() => clearDialog.close()} disabled={clearing}>Cancel</button>
-    <button class="btn clear-confirm" onclick={clearHistory} disabled={clearing}>
-      {clearing ? "Clearing…" : "Clear history"}
-    </button>
-  </div>
-</dialog>
+{#if asking}
+  <ConfirmDialog
+    title="Clear watch history?"
+    confirm="Clear history"
+    busyLabel="Clearing…"
+    busy={clearing}
+    onconfirm={clearHistory}
+    oncancel={() => (asking = false)}
+  >
+    <p>
+      This removes all titles from your history and deletes their saved watch progress. Your
+      bookmarks will stay in your library.
+    </p>
+  </ConfirmDialog>
+{/if}
 
 <style>
   .seg {
@@ -197,6 +228,9 @@
     border-radius: 999px;
     font-weight: 600;
     color: var(--muted);
+  }
+  .seg button:hover:not(.on) {
+    color: var(--text);
   }
   .seg button.on {
     background: var(--surface-3);
@@ -217,11 +251,6 @@
     gap: 24px 16px;
     --card-w-h: 100%;
   }
-  .watched-at {
-    margin: 3px 0 0;
-    color: var(--muted);
-    font-size: 12px;
-  }
   .library-empty {
     max-width: 440px;
     margin: 24px auto 0;
@@ -238,20 +267,14 @@
   }
   .history-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    margin-top: 28px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--line);
+    gap: 0 16px;
+    margin: 24px 0 12px;
   }
-  .history-label h2 {
-    font-size: 18px;
-  }
-  .history-label p {
-    margin: 3px 0 0;
-    color: var(--muted);
-    font-size: 13px;
+  .history-actions h2 {
+    margin: 0;
   }
   .clear-trigger {
     display: inline-flex;
@@ -259,6 +282,8 @@
     justify-content: center;
     gap: 8px;
     min-height: 44px;
+    /* Stays against the right edge when it wraps on the narrowest phones. */
+    margin: 0 -12px 0 auto;
     padding: 0 12px;
     border-radius: var(--radius-sm);
     color: var(--muted);
@@ -270,53 +295,9 @@
     background: var(--surface-2);
     color: var(--text);
   }
-  .clear-dialog {
-    width: min(440px, calc(100% - 32px));
-    max-width: none;
-    padding: 24px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: 0 20px 60px rgb(0 0 0 / 0.45);
-  }
-  .clear-dialog::backdrop {
-    background: rgb(0 0 0 / 0.7);
-  }
-  .dialog-icon {
-    display: grid;
-    place-items: center;
-    width: 42px;
-    height: 42px;
-    margin-bottom: 18px;
-    border-radius: var(--radius-sm);
-    color: var(--danger);
-    background: rgb(255 97 112 / 0.12);
-  }
-  .clear-dialog h2 {
-    font-size: 21px;
-  }
-  .clear-dialog p {
-    margin: 10px 0 24px;
-    color: var(--muted);
-    font-size: 14px;
-    line-height: 1.55;
-  }
-  .dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-  }
-  .clear-confirm {
-    background: var(--danger);
-    border-color: transparent;
-    color: #260a0d;
-  }
-  .clear-confirm:hover:not(:disabled) {
-    background: #ff7a86;
-  }
   .cell {
     position: relative;
+    min-width: 0;
   }
   .forget {
     position: absolute;
@@ -330,9 +311,41 @@
     background: rgb(0 0 0 / 0.6);
     opacity: 0.85;
   }
+  .forget:hover {
+    opacity: 1;
+    background: rgb(0 0 0 / 0.85);
+  }
   @media (min-width: 900px) {
     .grid {
       grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    }
+  }
+  /* Phones list history as compact rows; the remove button sits beside the text, not on the artwork. */
+  @media (max-width: 599px) {
+    .grid.history-grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 14px;
+      margin-top: 0;
+    }
+    .history-grid .cell {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .history-grid .cell :global(.card) {
+      flex: 1;
+      min-width: 0;
+    }
+    .forget {
+      position: static;
+      flex: 0 0 44px;
+      margin-right: -10px;
+      background: none;
+      color: var(--muted);
+    }
+    .forget:hover {
+      background: var(--surface-2);
+      color: var(--text);
     }
   }
 </style>

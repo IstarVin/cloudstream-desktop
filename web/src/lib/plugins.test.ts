@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   filterPlugins,
-  groupPlugins,
   hasUpdate,
   hostOf,
   linkWarning,
   needsAttention,
+  otherProviders,
+  pluginCount,
+  repositories,
+  switchOutcome,
 } from "./plugins";
 import type { PluginInfo, PluginSource } from "./types";
 
@@ -96,36 +99,69 @@ describe("filterPlugins", () => {
   });
 });
 
-describe("groupPlugins", () => {
+describe("repositories", () => {
   const a = plugin({ id: "a", repo: "https://one.test/repo.json" });
   const b = plugin({ id: "b", repo: "https://two.test/repo.json" });
   const orphan = plugin({ id: "c", repo: "https://gone.test/repo.json" });
 
-  it("returns one unlabelled group in dev mode", () => {
-    expect(groupPlugins([a, b], source({ mode: "dev" }))).toEqual([
-      { key: "all", label: "", plugins: [a, b] },
-    ]);
-  });
-
-  it("groups by repo in priority order, drops empty repos and collects the rest under Other", () => {
+  it("lists every repository in priority order, even without plugins, and the rest at the end", () => {
+    const urls = [
+      "https://two.test/repo.json",
+      "https://empty.test/repo.json",
+      "https://one.test/repo.json",
+    ];
     const src = source({
       repos: [
-        { url: "https://two.test/repo.json", name: "Two" },
-        { url: "https://empty.test/repo.json" },
-        { url: "https://one.test/repo.json" },
+        { url: urls[0], name: "Two" },
+        { url: urls[1], error: "Not found" },
       ],
     });
-    expect(groupPlugins([a, b, orphan], src)).toEqual([
-      { key: "https://two.test/repo.json", label: "Two", plugins: [b] },
-      { key: "https://one.test/repo.json", label: "one.test", plugins: [a] },
-      { key: "other", label: "Other", plugins: [orphan] },
+    expect(
+      repositories(urls, [a, b, orphan], src).map((r) => [r.name, r.error, r.plugins]),
+    ).toEqual([
+      ["Two", undefined, [b]],
+      ["empty.test", "Not found", []],
+      ["one.test", undefined, [a]],
+      ["Other plugins", undefined, [orphan]],
     ]);
   });
 
-  it("falls back to repoUrls before the repos are read", () => {
-    const src = source({ repoUrls: ["https://one.test/repo.json"] });
-    expect(groupPlugins([a], src)).toEqual([
-      { key: "https://one.test/repo.json", label: "one.test", plugins: [a] },
+  it("works before the source is read", () => {
+    expect(repositories(["https://one.test/repo.json"], [], undefined)).toMatchObject([
+      { name: "one.test", plugins: [] },
     ]);
+  });
+});
+
+describe("plugin rows", () => {
+  it("counts the plugins that are on", () => {
+    expect(pluginCount([])).toBe("No plugins");
+    expect(pluginCount([plugin({})])).toBe("1 plugin on");
+    expect(pluginCount([plugin({}), plugin({ enabled: false })])).toBe("1 of 2 plugins on");
+    expect(pluginCount([plugin({}), plugin({})])).toBe("All 2 plugins on");
+  });
+
+  it("names providers only when they say more than the plugin", () => {
+    expect(otherProviders(plugin({ name: "KissKH", providers: ["Kisskh"] }))).toEqual([]);
+    expect(otherProviders(plugin({ name: "Pack", providers: ["One", "Two"] }))).toEqual([
+      "One",
+      "Two",
+    ]);
+  });
+});
+
+describe("switchOutcome", () => {
+  it("waits until the plugin has loaded or unloaded", () => {
+    expect(switchOutcome(plugin({ enabled: false, status: "disabled" }), true, false)).toBeNull();
+    expect(switchOutcome(plugin({ status: "missing" }), true, true)).toBeNull();
+    expect(switchOutcome(plugin({ enabled: false, status: "loaded" }), false, false)).toBeNull();
+    expect(switchOutcome(plugin({}), true, false)).toBe(true);
+    expect(switchOutcome(plugin({ enabled: false, status: "disabled" }), false, false)).toBe(true);
+  });
+
+  it("has failed when the plugin can't load or is gone", () => {
+    expect(switchOutcome(plugin({ status: "error", error: "Bad jar" }), true, false)).toBe(false);
+    expect(switchOutcome(plugin({ status: "missing" }), true, false)).toBe(false);
+    expect(switchOutcome(undefined, true, false)).toBe(false);
   });
 });

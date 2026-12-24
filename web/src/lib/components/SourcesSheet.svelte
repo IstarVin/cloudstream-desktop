@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import { api } from "../api";
   import { modal } from "../dialog";
+  import { count, recordText, streamType } from "../link-text";
   import { playTarget } from "../play-target.svelte";
   import { player } from "../player.svelte";
   import { orderSubtitles } from "../player/rules";
@@ -14,11 +15,11 @@
     groupLinks,
     linkPriority,
     linkVisible,
-    sourceRecord,
   } from "../ranking";
   import { downloads } from "../downloads.svelte";
   import { sources } from "../sources.svelte";
   import { webPlayer } from "../web-player.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import SourceProfiles from "./SourceProfiles.svelte";
 
   const settings = createQuery(() => ({
@@ -62,19 +63,25 @@
   let subsOpen = $state(false);
   // Cloudstream's "download mirror": these links can be downloaded on the server (plain files and HLS, no DRM).
   $effect(() => (sources.open ? untrack(() => downloads.useWhileVisible()) : undefined));
+  /** The download waiting for a yes to replace the file that's already there. */
+  let replacing = $state<{ target: NonNullable<typeof sources.target>; linkId: string } | null>(
+    null,
+  );
   /** Downloads one link; when the item is already downloaded, replaces the file only after asking. */
-  async function downloadLink(t: NonNullable<typeof sources.target>, linkId: string) {
+  function downloadLink(t: NonNullable<typeof sources.target>, linkId: string) {
     if (downloads.isStarting(t.provider, t.data)) return;
-    const replace = downloads.find(t.provider, t.data)?.status === "done";
-    if (
-      replace &&
-      !confirm(
-        "Replace the downloaded file with this source? The current file is deleted before the new one downloads.",
-      )
-    )
-      return;
-    await downloads.start(t, linkId, replace);
+    if (downloads.find(t.provider, t.data)?.status === "done") replacing = { target: t, linkId };
+    else void downloads.start(t, linkId);
   }
+  function replaceFile() {
+    const r = replacing;
+    replacing = null;
+    if (r) void downloads.start(r.target, r.linkId, true);
+  }
+  // A question left open goes with the sheet.
+  $effect(() => {
+    if (!sources.open) replacing = null;
+  });
   const downloadable = (l: (typeof sources.links)[number]) =>
     l.playable &&
     !l.drm &&
@@ -183,7 +190,7 @@
             >{sources.error}</span
           >
         {:else}
-          <span>{visible.length} links from {groups.length} sources</span>
+          <span>{count(visible.length, "link")} from {count(groups.length, "source")}</span>
         {/if}
         {#if visible.length < sources.links.length}<span
             >{sources.links.length - visible.length} hidden by profile</span
@@ -203,7 +210,7 @@
           <div class="group-name">
             <span>{g.source}</span>
             <span class={["record", { good: g.links[0].score > 0.6, poor: g.links[0].score < 0.4 }]}
-              >{sourceRecord(g.links[0])}</span
+              >{recordText(g.links[0])}</span
             >
           </div>
           {#each g.links as l (l.id)}
@@ -225,7 +232,7 @@
                     <span class={["q", { hd: l.quality >= 720 && l.quality !== AUTO_QUALITY }]}
                       >{l.qualityLabel}</span
                     >
-                    <span class="type">{l.type} · priority {linkPriority(l, profile)}</span>
+                    <span class="type">{streamType(l.type)}</span>
                     {#if failed.has(l.id) && l.id !== currentLink}
                       <span class="tag bad">Failed</span>
                     {:else if l.id === currentLink}
@@ -247,7 +254,7 @@
                       ? l.playable
                         ? " · ClearKey"
                         : " · DRM (unsupported)"
-                      : ""}</span
+                      : ""} · priority {linkPriority(l, profile)}</span
                   >
                 </span>
               </button>
@@ -292,6 +299,17 @@
       </div>
     {/if}
   </dialog>
+
+  {#if replacing}
+    <ConfirmDialog
+      title="Replace the downloaded file?"
+      confirm="Replace file"
+      onconfirm={replaceFile}
+      oncancel={() => (replacing = null)}
+    >
+      <p>The current file is deleted before this source starts downloading.</p>
+    </ConfirmDialog>
+  {/if}
 {/if}
 
 <style>
@@ -418,17 +436,13 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--faint);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
     padding: 20px 8px 8px;
   }
   .record {
     font-weight: 500;
-    text-transform: none;
-    letter-spacing: 0;
     font-size: 12px;
   }
   .record.good {
@@ -558,10 +572,8 @@
   }
   .type {
     flex-shrink: 0;
-    font-size: 11.5px;
-    color: var(--faint);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 12px;
+    color: var(--muted);
   }
   .link :global(svg) {
     flex-shrink: 0;
@@ -575,6 +587,7 @@
     align-items: center;
     gap: 8px;
     width: 100%;
+    min-height: 44px;
     padding: 8px 0;
     font-weight: 600;
   }

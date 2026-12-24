@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { api, ApiError } from "./api";
 import { toasts } from "./toast.svelte";
 import {
+  bulkActions,
   bulkTargets,
   downloadFraction,
   downloadLabel,
@@ -9,6 +10,8 @@ import {
   downloadStatusText,
   formatBytes,
   formatEta,
+  queueTitle,
+  rowLabel,
 } from "./downloads.svelte";
 import type { Download } from "./types";
 
@@ -286,5 +289,41 @@ describe("bulkTargets", () => {
     expect(ids("retry")).toEqual(["failed", "stopped"]);
     expect(ids("cancel")).toEqual(["pending", "resolving", "downloading", "paused"]);
     expect(ids("clear")).toEqual(["failed", "stopped"]);
+  });
+});
+
+const inState = (...statuses: Download["status"][]) =>
+  statuses.map((status, id) => ({ ...base, id, status }));
+
+describe("bulkActions", () => {
+  it("offers only what would change something, with stopping last", () => {
+    expect(bulkActions(inState("paused", "failed")).map((a) => a.action)).toEqual([
+      "resume",
+      "retry",
+      "clear",
+      "cancel",
+    ]);
+    expect(bulkActions(inState("downloading")).map((a) => a.action)).toEqual(["pause", "cancel"]);
+    expect(bulkActions(inState("done"))).toEqual([]);
+  });
+});
+
+describe("queueTitle", () => {
+  it("only says in progress when nothing has failed or stopped", () => {
+    expect(queueTitle(inState("downloading", "pending", "paused"))).toBe("In progress");
+    expect(queueTitle(inState("failed", "failed"))).toBe("Failed");
+    expect(queueTitle(inState("stopped"))).toBe("Stopped");
+    expect(queueTitle(inState("failed", "stopped"))).toBe("Failed or stopped");
+    expect(queueTitle(inState("paused", "failed"))).toBe("Not finished");
+  });
+});
+
+describe("rowLabel", () => {
+  it("says Movie instead of repeating the title", () => {
+    const movie = { ...base, title: "Dune", season: null, episode: null, episodeName: null };
+    expect(rowLabel(movie)).toBe("Movie");
+    expect(rowLabel({ ...movie, episodeName: "Dune" })).toBe("Movie");
+    expect(rowLabel({ ...movie, episodeName: "Director's cut" })).toBe("Director's cut");
+    expect(rowLabel({ ...movie, season: 1, episode: 2, episodeName: "Two" })).toBe("S1 E2 · Two");
   });
 });

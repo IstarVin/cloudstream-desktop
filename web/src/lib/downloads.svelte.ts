@@ -36,6 +36,23 @@ export function bulkTargets(list: readonly Download[], action: DownloadBulkActio
   return list.filter((d) => BULK_STATUSES[action].has(d.status));
 }
 
+/** The "all" controls that would do something, in the order they're offered; stopping everything comes last. */
+export function bulkActions(list: readonly Download[]) {
+  return (["pause", "resume", "retry", "clear", "cancel"] as const)
+    .map((action) => ({ action, targets: bulkTargets(list, action) }))
+    .filter((a) => a.targets.length);
+}
+
+/** The heading over the unfinished downloads, which doesn't call failed ones "in progress". */
+export function queueTitle(list: readonly Download[]): string {
+  const all = (test: (s: DownloadStatus) => boolean) => list.every((d) => test(d.status));
+  if (all((s) => s === "failed")) return "Failed";
+  if (all((s) => s === "stopped")) return "Stopped";
+  if (all((s) => s === "failed" || s === "stopped")) return "Failed or stopped";
+  if (all((s) => ACTIVE.has(s) || s === "paused")) return "In progress";
+  return "Not finished";
+}
+
 const BULK_DONE: Record<DownloadBulkAction, string> = {
   pause: "Paused",
   resume: "Resumed",
@@ -81,6 +98,12 @@ export function downloadLabel(d: Download): string {
     .filter(Boolean)
     .join(" ");
   return d.episodeName ? `${where} · ${d.episodeName}` : where;
+}
+
+/** {@link downloadLabel} for a row that already shows the title: a movie is just "Movie". */
+export function rowLabel(d: Download): string {
+  const movie = d.episode == null && (!d.episodeName || d.episodeName === d.title);
+  return movie ? "Movie" : downloadLabel(d);
 }
 
 export function downloadStatusText(d: Download): string {

@@ -93,6 +93,8 @@
   const followDownloads = $derived(!!authed && downloads.tools?.enabled === true);
   $effect(() => (followDownloads ? untrack(() => downloads.useWhileVisible()) : undefined));
   const activeDownloads = $derived(downloads.activeCount);
+  /** The browser player covers the page, so nothing behind it can be focused or read. */
+  const covered = $derived(webPlayer.open && !webPlayer.minimized);
 
   const nav = [
     { href: "/", label: "Home", icon: House },
@@ -121,45 +123,47 @@
   <Pairing notice={claimError} />
 {:else if authed}
   <QueryClientProvider {client}>
-    <a class="skip-link" href="#main-content">Skip to content</a>
-    <div class={["shell", { "with-bar": player.active }]}>
-      <nav aria-label="Main">
-        <a class="brand" href="/" aria-label="Cloudstream Desktop, go to Home">
-          <span class="brand-icon"
-            ><Play size={20} fill="currentColor" strokeWidth={1.8} aria-hidden="true" /></span
-          >
-          <span class="brand-name">Cloudstream<span>Desktop</span></span>
-        </a>
-        {#each nav as n (n.href)}
-          <a
-            class={[
-              "nav-link",
-              { active: isActive(n.href), "nav-settings": n.href === "/settings" },
-            ]}
-            href={isActive(n.href) ? n.href : tabUrl(n.href)}
-            aria-current={isActive(n.href) ? "page" : undefined}
-          >
-            <span class="nav-icon"
-              ><n.icon size={22} strokeWidth={1.8} aria-hidden="true" />
-              {#if n.href === "/downloads" && activeDownloads > 0}
-                <span class="nav-badge" aria-hidden="true">{activeDownloads}</span>
-              {/if}
-            </span>
-            <span>{n.label}</span>
-            {#if n.href === "/downloads" && activeDownloads > 0}
-              <span class="sr-only">, {activeDownloads} active</span>
-            {/if}
-            <span class="nav-indicator" aria-hidden="true"></span>
+    <div inert={covered}>
+      <a class="skip-link" href="#main-content">Skip to content</a>
+      <div class={["shell", { "with-bar": player.active }]}>
+        <nav aria-label="Main">
+          <a class="brand" href="/" aria-label="Cloudstream Desktop, go to Home">
+            <span class="brand-icon"
+              ><Play size={20} fill="currentColor" strokeWidth={1.8} aria-hidden="true" /></span
+            >
+            <span class="brand-name">Cloudstream<span>Desktop</span></span>
           </a>
-        {/each}
-      </nav>
-      <main id="main-content" tabindex="-1">
-        <CastButton class="cast-top" />
-        <BrowserChecks />
-        {@render children()}
-      </main>
+          {#each nav as n (n.href)}
+            <a
+              class={[
+                "nav-link",
+                { active: isActive(n.href), "nav-settings": n.href === "/settings" },
+              ]}
+              href={isActive(n.href) ? n.href : tabUrl(n.href)}
+              aria-current={isActive(n.href) ? "page" : undefined}
+            >
+              <span class="nav-icon"
+                ><n.icon size={22} strokeWidth={1.8} aria-hidden="true" />
+                {#if n.href === "/downloads" && activeDownloads > 0}
+                  <span class="nav-badge" aria-hidden="true">{activeDownloads}</span>
+                {/if}
+              </span>
+              <span>{n.label}</span>
+              {#if n.href === "/downloads" && activeDownloads > 0}
+                <span class="sr-only">, {activeDownloads} active</span>
+              {/if}
+              <span class="nav-indicator" aria-hidden="true"></span>
+            </a>
+          {/each}
+        </nav>
+        <main id="main-content" tabindex="-1">
+          <CastButton class="cast-top" />
+          <BrowserChecks />
+          {@render children()}
+        </main>
+      </div>
+      <NowPlaying />
     </div>
-    <NowPlaying />
     <WebPlayer />
     {#if cast.needsTap && webPlayer.open}
       <button class="cast-tap" onclick={() => cast.tapToPlay()}>
@@ -465,7 +469,7 @@
     flex: none;
     place-items: center;
     min-width: 44px;
-    height: 36px;
+    height: 44px;
     padding: 0 12px;
     border: 0;
     border-radius: var(--radius-sm);
@@ -488,8 +492,8 @@
     display: grid;
     flex: none;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);

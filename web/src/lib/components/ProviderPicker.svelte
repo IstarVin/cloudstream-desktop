@@ -90,6 +90,12 @@
     close();
   }
 
+  /** Opens the list from elsewhere on the page. */
+  export function show() {
+    if (!open) toggle();
+    trigger?.scrollIntoView({ block: "nearest" });
+  }
+
   function readFilters(): string[] {
     try {
       const saved: unknown = JSON.parse(localStorage.getItem("home-provider-categories") ?? "[]");
@@ -169,7 +175,7 @@
         aria-hidden="true"
       />
     </button>
-    <a class="manage" href="/settings">Manage plugins</a>
+    <a class="manage" href="/settings/plugins">Manage plugins</a>
   </div>
 
   {#if open}
@@ -253,18 +259,15 @@
           >
         </div>
       {/if}
+      <a class="manage-row" href="/settings/plugins">Manage plugins</a>
     </div>
   {/if}
 </section>
 
 <style>
-  .provider-picker {
-    margin-bottom: 28px;
-  }
   .toolbar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 16px;
   }
   .source-trigger {
@@ -277,7 +280,7 @@
     padding: 10px 12px;
     text-align: left;
     background: var(--surface-2);
-    border: 1px solid transparent;
+    border: 1px solid var(--line);
     border-radius: var(--radius);
   }
   .source-trigger:hover,
@@ -329,15 +332,20 @@
     transform: rotate(180deg);
   }
   .manage {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
     color: var(--muted);
     font-size: 13px;
     white-space: nowrap;
-    padding-block: 12px;
   }
   .manage:hover {
     color: var(--text);
     text-decoration: underline;
     text-underline-offset: 4px;
+  }
+  .manage-row {
+    display: none;
   }
   .filters {
     display: flex;
@@ -484,17 +492,26 @@
     }
   }
   @media (max-width: 599px) {
-    .toolbar {
-      align-items: stretch;
-      flex-direction: column;
-      gap: 0;
-    }
     .source-trigger {
       width: 100%;
+      padding-block: 6px;
+    }
+    .source-trigger .source-icon {
+      flex-basis: 34px;
+      height: 34px;
     }
     .manage {
-      align-self: flex-end;
-      padding-block: 8px;
+      display: none;
+    }
+    .manage-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      margin-top: 8px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 14px;
     }
     .filters {
       gap: 6px;

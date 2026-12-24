@@ -50,11 +50,7 @@
 {:else if variant === "home"}
   <div role="status" aria-label="Loading home">
     <div aria-hidden="true">
-      {#if showProviders}<div class="chips">
-          <div class="bone chip-placeholder"></div>
-          <div class="bone chip-placeholder"></div>
-          <div class="bone chip-placeholder"></div>
-        </div>{/if}
+      {#if showProviders}<div class="bone source"></div>{/if}
       <div class="bone heading"></div>
       {@render cards()}
       <div class="bone heading"></div>
@@ -106,18 +102,14 @@
     height: 10px;
     margin-top: 8px;
   }
-  .chips,
   .buttons {
     display: flex;
     gap: 8px;
   }
-  .chip-placeholder {
-    width: 92px;
-    height: 34px;
-    border-radius: 999px;
-  }
-  .chip-placeholder:nth-child(2) {
-    width: 110px;
+  .source {
+    width: min(100%, 360px);
+    height: 62px;
+    border-radius: var(--radius);
   }
   .heading {
     width: 156px;
@@ -188,6 +180,10 @@
     }
   }
   @media (max-width: 599px) {
+    .source {
+      width: 100%;
+      height: 50px;
+    }
     .detail-head {
       align-items: flex-start;
       gap: 16px;

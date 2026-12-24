@@ -16,6 +16,7 @@
   import { formatTime } from "../api";
   import { downloads } from "../downloads.svelte";
   import type { Details, Episode } from "../types";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import DownloadButton from "./DownloadButton.svelte";
 
   let {
@@ -132,15 +133,29 @@
       : null,
   );
 
-  async function downloadSeason() {
+  /** What "Download all" is asking about; a long series can be more than a thousand downloads. */
+  let asking = $state<{
+    from: { provider: string; url: string };
+    data: string[];
+    season: string | null;
+  } | null>(null);
+  const askedCount = $derived(
+    asking ? `${asking.data.length} episode${asking.data.length === 1 ? "" : "s"}` : "",
+  );
+
+  function askDownload() {
     if (!downloadFrom || !toDownload.length) return;
-    const n = toDownload.length;
-    if (n > 12 && !confirm(`Download ${n} episodes of ${seasonName(activeSeason)} on the server?`))
-      return;
-    await downloads.startMany(
-      downloadFrom,
-      toDownload.map(({ episode }) => episode.data),
-    );
+    asking = {
+      from: downloadFrom,
+      data: toDownload.map(({ episode }) => episode.data),
+      season: seasonNumbers.length > 1 ? seasonName(activeSeason) : null,
+    };
+  }
+
+  function downloadAsked() {
+    const a = asking;
+    asking = null;
+    if (a) void downloads.startMany(a.from, a.data);
   }
 
   function seasonName(n: number) {
@@ -223,12 +238,38 @@
         <span class="count">{episodes.length}</span>
       </h2>
       <p>
-        {watched} of {inSeason.length} watched{seasonNumbers.length > 1
-          ? ` in ${seasonName(activeSeason)}`
-          : ""}
+        {#if queuing}
+          Queuing {queuing.done}/{queuing.total}…
+        {:else}
+          {watched} of {inSeason.length} watched{seasonNumbers.length > 1
+            ? ` in ${seasonName(activeSeason)}`
+            : ""}
+        {/if}
       </p>
     </div>
-    {#if audio}{@render audio(resetFilters)}{/if}
+    <div class="episode-tools">
+      {#if downloadFrom}
+        {@const what = seasonNumbers.length > 1 ? "Download season" : "Download all"}
+        <button
+          class="download-all"
+          onclick={askDownload}
+          disabled={!downloads.available || !toDownload.length || downloads.bulkBusy}
+          aria-busy={!!queuing}
+          aria-label={what}
+          title={!downloads.available
+            ? downloads.unavailableReason
+            : toDownload.length
+              ? `Download ${toDownload.length} episode${toDownload.length === 1 ? "" : "s"} on the server`
+              : held
+                ? `Nothing new to queue: ${held}. Retry or resume them in Downloads`
+                : "Everything here is already downloaded or queued"}
+        >
+          <Download size={17} strokeWidth={1.8} aria-hidden="true" />
+          <span>{what}</span>
+        </button>
+      {/if}
+      {#if audio}{@render audio(resetFilters)}{/if}
+    </div>
   </div>
 
   <div class="toolbar">
@@ -262,49 +303,29 @@
         bind:value={search}
       />
     </div>
+  </div>
+
+  <div class="list-heading">
+    <!-- The season picker already names a season, and the heading already says "Episodes". -->
+    <span class="list-label" aria-live="polite"
+      >{query
+        ? `${filtered.length} matching episode${filtered.length === 1 ? "" : "s"}`
+        : seasonNumbers.length > 1 || activeSeason === 0
+          ? ""
+          : seasonName(activeSeason)}</span
+    >
+    {#if filtered.length > PAGE_SIZE}{@render pagination()}{/if}
     {#if nextEpisode}
-      <button class="find-next" onclick={findNext}
-        ><ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" /> Jump to next episode</button
+      <button class="find-next" onclick={findNext} aria-label="Jump to next episode"
+        ><ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
+        <span>Jump to next <span class="long">episode</span></span></button
       >
     {/if}
   </div>
 
-  <div class="list-heading">
-    <div class="list-title">
-      <span aria-live="polite"
-        >{query
-          ? `${filtered.length} matching episode${filtered.length === 1 ? "" : "s"}`
-          : seasonName(activeSeason)}</span
-      >
-      {#if downloadFrom}
-        <button
-          class="download-all"
-          onclick={downloadSeason}
-          disabled={!downloads.available || !toDownload.length || downloads.bulkBusy}
-          aria-busy={!!queuing}
-          title={!downloads.available
-            ? downloads.unavailableReason
-            : toDownload.length
-              ? `Download ${toDownload.length} episode${toDownload.length === 1 ? "" : "s"} on the server`
-              : held
-                ? `Nothing new to queue: ${held}. Retry or resume them in Downloads`
-                : "Everything here is already downloaded or queued"}
-        >
-          <Download size={15} strokeWidth={1.8} aria-hidden="true" />
-          {#if queuing}
-            Queuing {queuing.done}/{queuing.total}…
-          {:else}
-            {seasonNumbers.length > 1 ? "Download season" : "Download all"}
-          {/if}
-        </button>
-      {/if}
-    </div>
-    {#if filtered.length > PAGE_SIZE}{@render pagination()}{/if}
-  </div>
-
   {#if visible.length}
     <ol class="episodes" start={offset + 1}>
-      {#each visible as { episode: e, index } (e.data)}
+      {#each visible as { episode: e, index } (`${index}:${e.data}`)}
         {@const p = e.progress}
         {@const playing = isPlaying(e.data)}
         {@const next = e.data === nextEpisode?.data}
@@ -400,10 +421,27 @@
   {/if}
 </section>
 
+{#if asking}
+  <ConfirmDialog
+    title="Download {askedCount}?"
+    confirm="Download {askedCount}"
+    danger={false}
+    onconfirm={downloadAsked}
+    oncancel={() => (asking = null)}
+  >
+    <p>
+      {asking.season
+        ? `Every episode of ${asking.season} that isn't downloaded or queued yet is saved on the server.`
+        : "Every episode that isn't downloaded or queued yet is saved on the server."}
+    </p>
+  </ConfirmDialog>
+{/if}
+
 <style>
   .episode-browser {
     margin-top: 40px;
-    scroll-margin-top: 24px;
+    /* Scrolled to from a page button, the heading stops below the floating cast button. */
+    scroll-margin-top: 64px;
   }
   .episode-browser:focus {
     outline: none;
@@ -474,7 +512,7 @@
   }
   .episode-search input {
     width: 100%;
-    min-height: 42px;
+    min-height: 44px;
     padding: 0;
     border: 0;
     background: none;
@@ -482,6 +520,14 @@
   }
   .episode-search input:focus-visible {
     outline: none;
+  }
+  .episode-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-left: auto;
   }
   .find-next {
     display: inline-flex;
@@ -498,31 +544,35 @@
     text-underline-offset: 4px;
   }
   .list-heading {
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 66px;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    min-height: 60px;
+    padding-block: 8px;
     color: var(--muted);
     font-size: 13px;
   }
-  .list-title {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    min-width: 0;
+  .list-label {
+    margin-right: auto;
+  }
+  /* Out of the row's spacing while it says nothing, but still there to announce what a search finds. */
+  .list-label:empty {
+    position: absolute;
   }
   .download-all {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
+    min-width: 44px;
     min-height: 44px;
-    padding: 0 4px;
-    color: var(--accent);
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    color: var(--muted);
     font-size: 13px;
   }
   .download-all:hover:not(:disabled) {
-    text-decoration: underline;
-    text-underline-offset: 4px;
+    background: var(--surface-2);
+    color: var(--text);
   }
   .download-all:disabled {
     opacity: 0.4;
@@ -747,16 +797,24 @@
   }
   @media (max-width: 599px) {
     .episode-browser {
-      margin-top: 30px;
+      margin-top: 20px;
     }
     h2 {
       font-size: 20px;
     }
+    h2 :global(svg),
+    .download-all span {
+      display: none;
+    }
+    .toolbar {
+      margin-top: 12px;
+    }
     .toolbar {
       gap: 8px;
     }
-    .season-picker {
-      flex: 0 1 132px;
+    .season-picker,
+    .episode-search {
+      flex: 1 1 100%;
       min-width: 0;
     }
     .season-picker select {
@@ -765,14 +823,17 @@
       padding-inline: 8px;
     }
     .episode-search {
-      min-width: 120px;
       max-width: none;
     }
     .episode-search input {
       font-size: 16px;
     }
-    .find-next {
-      margin-left: 0;
+    .find-next .long,
+    .list-heading .page-total {
+      display: none;
+    }
+    .list-label:not(:empty) {
+      flex-basis: 100%;
     }
     .episode {
       gap: 10px;
@@ -798,10 +859,6 @@
     }
     .thumb.compact .number {
       font-size: 18px;
-    }
-    .list-heading {
-      flex-wrap: wrap;
-      padding-block: 12px;
     }
     .list-footer {
       flex-wrap: wrap;

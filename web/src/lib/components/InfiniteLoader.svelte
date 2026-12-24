@@ -37,10 +37,12 @@
         ><span class="spinner" aria-hidden="true"></span> Loading more titles…</span
       >
     {:else}
-      {#if error}<p class="load-error" role="alert">
-          Couldn't load more titles: {error}
-        </p>{/if}
+      {#if error}<p class="load-error" role="alert">Couldn't load more titles</p>{/if}
       <button class="btn" onclick={onloadmore}>{error ? "Try again" : "Load more"}</button>
+      {#if error}<details>
+          <summary>Details</summary>
+          <p>{error}</p>
+        </details>{/if}
     {/if}
   </div>
 {/if}
@@ -73,5 +75,22 @@
   .load-error {
     margin: 0;
     color: var(--danger);
+  }
+  details {
+    max-width: 100%;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+  }
+  summary {
+    min-height: 44px;
+    padding-block: 12px;
+    cursor: pointer;
+  }
+  details p {
+    margin: 0;
+    max-height: 120px;
+    overflow: auto;
+    overflow-wrap: anywhere;
   }
 </style>

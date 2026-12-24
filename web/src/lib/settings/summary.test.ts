@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { BrowserStatus, PluginInfo, PluginSource, Settings } from "../types";
+import {
+  autoplaySummary,
+  browserSummary,
+  desktopPlayerSummary,
+  devicesSummary,
+  downloadsSummary,
+  generalSummary,
+  pluginsSummary,
+  prioritySummary,
+  subtitleSummary,
+} from "./summary";
+
+const repo = (over: Partial<PluginSource> = {}): PluginSource => ({
+  mode: "repo",
+  devPath: "",
+  devAvailable: false,
+  repoUrls: ["https://example.org/repo.json"],
+  checkedAt: 0,
+  updates: [],
+  ...over,
+});
+const plugins = (...states: [enabled: boolean, status: PluginInfo["status"]][]) =>
+  states.map(([enabled, status], i) => ({ id: `P${i}`, enabled, status }) as PluginInfo);
+
+describe("settings summaries", () => {
+  it("names the device and says when casting is off", () => {
+    expect(generalSummary("Firefox on Linux", true).text).toBe("Firefox on Linux");
+    expect(generalSummary("Firefox on Linux", false).text).toBe("Firefox on Linux · Casting off");
+  });
+
+  it("describes subtitles", () => {
+    expect(subtitleSummary({ subtitleScale: 1.15, subtitleBackground: true }).text).toBe(
+      "115% · Dark box",
+    );
+  });
+
+  it("counts plugins, updates and failures", () => {
+    const list = plugins([true, "loaded"], [true, "error"], [false, "disabled"]);
+    expect(pluginsSummary(list, repo({ updates: ["P0"] }))).toEqual({
+      text: "2 of 3 on · 1 update · 1 failed",
+    });
+    expect(pluginsSummary(undefined, repo())).toBeNull();
+  });
+
+  it("points at what a new server needs next", () => {
+    expect(pluginsSummary([], repo({ repoUrls: [] }))?.tone).toBe("accent");
+    expect(pluginsSummary(plugins([false, "disabled"]), repo())).toEqual({
+      text: "None of 1 turned on",
+      tone: "accent",
+    });
+  });
+
+  it("says which auto-play is on", () => {
+    const s = { autoplay_best: true, autoplay_next: true, skip_segments: "prompt" } as Settings;
+    expect(autoplaySummary(s).text).toBe("Auto-play on · Offers to skip intros");
+    expect(autoplaySummary({ ...s, autoplay_next: false, skip_segments: "off" }).text).toBe(
+      "Plays the best link",
+    );
+    expect(autoplaySummary({ ...s, autoplay_best: false, autoplay_next: false }).text).toBe(
+      "Auto-play off · Offers to skip intros",
+    );
+  });
+
+  it("shows the active profile, or that it has unsaved changes", () => {
+    const s = { source_profile: 2, source_profiles: [{ id: 2, name: "Anime" }] } as Settings;
+    expect(prioritySummary(s, false)).toEqual({ text: "Anime" });
+    expect(prioritySummary(s, true).tone).toBe("accent");
+  });
+
+  it("warns when downloads can't run", () => {
+    const s = { download_concurrent: 2, download_subtitles: true } as Settings;
+    expect(downloadsSummary(s, undefined).text).toBe("2 at once · With subtitles");
+    expect(downloadsSummary(s, { enabled: true, ytDlp: null, aria2c: null })).toEqual({
+      text: "Needs yt-dlp and aria2c",
+      tone: "danger",
+    });
+    expect(downloadsSummary(s, { enabled: false }).text).toBe("Turned off on the server");
+  });
+
+  it("covers a server without mpv or Chromium", () => {
+    expect(desktopPlayerSummary({ proxy_all: false }, { mpvAvailable: false }).text).toBe(
+      "Not available on this server",
+    );
+    const browser = { executable: null, configuredMode: "headless" } as BrowserStatus;
+    expect(browserSummary(browser)?.tone).toBe("danger");
+    expect(
+      browserSummary({
+        ...browser,
+        executable: "/usr/bin/chromium",
+        running: true,
+        clearances: ["a.example", "b.example"],
+      })?.text,
+    ).toBe("Headless · Running · 2 saved checks");
+  });
+
+  it("counts signed-in devices", () => {
+    expect(devicesSummary(undefined)).toBeNull();
+    expect(devicesSummary([{ id: "1" }] as never)?.text).toBe("1 device signed in");
+  });
+});

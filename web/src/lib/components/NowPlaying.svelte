@@ -17,6 +17,7 @@
   } from "@lucide/svelte";
   import { formatTime, titleHref } from "../api";
   import { modal } from "../dialog";
+  import { trackName } from "../link-text";
   import { player } from "../player.svelte";
   import { sources } from "../sources.svelte";
   import { toasts } from "../toast.svelte";
@@ -104,15 +105,6 @@
   const skipLabel = $derived(
     s.skip ? `Skip ${{ op: "opening", ed: "ending", recap: "recap" }[s.skip.type]}` : null,
   );
-
-  function trackLabel(t: {
-    id: number;
-    title: string | null;
-    lang: string | null;
-    external: boolean;
-  }) {
-    return [t.lang?.toUpperCase(), t.title].filter(Boolean).join(" · ") || `Track ${t.id}`;
-  }
 </script>
 
 {#if player.active}
@@ -315,8 +307,8 @@
               onchange={(e) => cmd("track", { type: "audio", id: e.currentTarget.value })}
               disabled={!canControl || !s.audioTracks.length}
             >
-              {#each s.audioTracks as t (t.id)}<option value={String(t.id)} selected={t.selected}
-                  >{trackLabel(t)}</option
+              {#each s.audioTracks as t, i (t.id)}<option value={String(t.id)} selected={t.selected}
+                  >{trackName(t.title, t.lang, i + 1)}</option
                 >{/each}
               {#if !s.audioTracks.length}<option>No audio tracks</option>{/if}
             </select>
@@ -332,8 +324,8 @@
               <option value="no" selected={!s.subTracks.some((t) => t.selected)}
                 >Subtitles off</option
               >
-              {#each s.subTracks as t (t.id)}<option value={String(t.id)} selected={t.selected}
-                  >{trackLabel(t)}</option
+              {#each s.subTracks as t, i (t.id)}<option value={String(t.id)} selected={t.selected}
+                  >{trackName(t.title, t.lang, i + 1, "Subtitle")}</option
                 >{/each}
             </select>
           </label>
@@ -418,6 +410,13 @@
     gap: 10px;
     padding-left: 8px;
     text-align: left;
+  }
+  /* Inside the bar, which clips anything drawn outside it, and above the progress line. */
+  .info:focus-visible {
+    position: relative;
+    z-index: 1;
+    outline-offset: -4px;
+    border-radius: 13px var(--radius-sm) var(--radius-sm) 13px;
   }
   .info img {
     width: 40px;

@@ -4,12 +4,10 @@
 
   let {
     title,
-    description,
     href,
     children,
   }: {
     title: string;
-    description?: string;
     href?: string;
     children: Snippet;
   } = $props();
@@ -46,10 +44,7 @@
 
 <section class="shelf" aria-labelledby="{id}-heading">
   <div class="heading">
-    <div class="heading-text">
-      <h2 id="{id}-heading">{title}</h2>
-      {#if description}<p>{description}</p>{/if}
-    </div>
+    <h2 id="{id}-heading">{title}</h2>
     <div class="actions">
       {#if href}<a class="view-all" {href} aria-label={`View all ${title}`}
           >View all <ChevronRight size={16} aria-hidden="true" /></a
@@ -87,19 +82,12 @@
     gap: 16px;
     margin-bottom: 14px;
   }
-  .heading-text {
-    min-width: 0;
-  }
   h2 {
+    min-width: 0;
     font-size: clamp(20px, 2vw, 24px);
     font-weight: 650;
     letter-spacing: -0.025em;
     overflow-wrap: anywhere;
-  }
-  p {
-    margin: 5px 0 0;
-    color: var(--muted);
-    font-size: 13px;
   }
   .actions,
   .arrows {

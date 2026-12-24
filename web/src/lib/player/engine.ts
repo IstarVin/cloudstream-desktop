@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { trackName } from "../link-text";
 import type { ConvertInfo, EmbeddedTrack, Stream } from "../types";
 import { ConvertedStream } from "./converted";
 import { clearKeyHls } from "./hls-clearkey";
@@ -71,9 +72,6 @@ function clearKeyLicense(kidHex: string, keyHex: string) {
   });
 }
 
-const trackLabel = (lang?: string | null, name?: string | null, fallback = "Track") =>
-  [lang?.toUpperCase(), name].filter(Boolean).join(" · ") || fallback;
-
 export async function attach(
   video: HTMLVideoElement,
   stream: Stream,
@@ -105,9 +103,7 @@ function videoErrors(video: HTMLVideoElement, cb: EngineCallbacks) {
 }
 
 const mkvLabel = (t: EmbeddedTrack, i: number) =>
-  [trackLabel(t.lang, t.name, `Subtitle ${i + 1}`), t.forced && "(forced)"]
-    .filter(Boolean)
-    .join(" ");
+  [trackName(t.name, t.lang, i + 1, "Subtitle"), t.forced && "(forced)"].filter(Boolean).join(" ");
 
 /** The parts of an engine that show an MKV's own subtitles; without [mkv] there are none. */
 const mkvEngine = (
@@ -129,7 +125,7 @@ const mkvEngine = (
 export const convertedTracks = (info: ConvertInfo, selected: number): AudioTrack[] =>
   info.audio.map((t, i) => ({
     id: t.index,
-    label: trackLabel(t.lang, t.title, `Audio ${i + 1}`),
+    label: trackName(t.title, t.lang, i + 1),
     selected: t.index === selected,
     lang: t.lang ?? undefined,
     default: t.default,
@@ -281,7 +277,7 @@ async function attachHls(
     audioTracks: () =>
       hls.audioTracks.map((t, i) => ({
         id: i,
-        label: trackLabel(t.lang, t.name, `Audio ${i + 1}`),
+        label: trackName(t.name, t.lang, i + 1),
         selected: i === hls.audioTrack,
         lang: t.lang || undefined,
         default: t.default,
@@ -305,7 +301,7 @@ async function attachHls(
     embeddedSubs: () =>
       hls.subtitleTracks.map((t, i) => ({
         id: i,
-        label: trackLabel(t.lang, t.name, `Subtitle ${i + 1}`),
+        label: trackName(t.name, t.lang, i + 1, "Subtitle"),
         lang: t.lang || undefined,
         default: t.default,
         forced: t.forced,
@@ -389,7 +385,7 @@ async function attachDash(
       const current = player.getCurrentTrackFor("audio");
       return audio().map((t, i) => ({
         id: i,
-        label: trackLabel(t.lang, t.labels?.[0]?.text, `Audio ${i + 1}`),
+        label: trackName(t.labels?.[0]?.text, t.lang, i + 1),
         selected: t === current || (!!current && t.id === current.id),
         lang: t.lang ?? undefined,
         main: roles(t).includes("main"),
@@ -418,7 +414,7 @@ async function attachDash(
     embeddedSubs: () =>
       texts().map((t, i) => ({
         id: i,
-        label: trackLabel(t.lang, t.labels?.[0]?.text, `Subtitle ${i + 1}`),
+        label: trackName(t.labels?.[0]?.text, t.lang, i + 1, "Subtitle"),
         lang: t.lang ?? undefined,
         forced: roles(t).some((r) => r.includes("forced")),
       })),

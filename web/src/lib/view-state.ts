@@ -3,7 +3,7 @@
 const scrolls = new Map<string, number>();
 const tabUrls = new Map<string, string>();
 
-export const urlKey = (url: URL) => url.pathname + url.search;
+export const urlKey = (url: Pick<URL, "pathname" | "search">) => url.pathname + url.search;
 
 export function saveScroll(url: URL) {
   scrolls.set(urlKey(url), window.scrollY);

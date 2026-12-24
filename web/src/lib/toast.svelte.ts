@@ -27,8 +27,8 @@ class Toasts {
   private timers = new Map<number, { handle: ReturnType<typeof setTimeout>; due: number }>();
   private left = new Map<number, number>();
 
-  /** A toast with an action stays a little longer, so there is time to reach it. */
-  show(text: string, error = false, action?: ToastAction, opts: ToastOptions = {}) {
+  /** Returns the toast's id. One with an action stays a little longer, so there is time to reach it. */
+  show(text: string, error = false, action?: ToastAction, opts: ToastOptions = {}): number {
     const id = this.next++;
     const duration = error || action ? 6000 : 3000;
     this.items.push({
@@ -42,6 +42,7 @@ class Toasts {
       held: [],
     });
     this.arm(id, duration);
+    return id;
   }
 
   private arm(id: number, ms: number) {

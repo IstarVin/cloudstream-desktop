@@ -9,6 +9,7 @@
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
   import { toasts } from "#lib/toast.svelte";
+  import { typeLabel } from "#lib/type-label";
   import { BOOKMARK_LISTS, type Details, type Episode } from "#lib/types";
   import { page } from "$app/state";
   import {
@@ -20,6 +21,7 @@
     Film,
     Play,
     RefreshCw,
+    Search,
     Star,
     Volume2,
   } from "@lucide/svelte";
@@ -59,6 +61,7 @@
   const activeDub = $derived(dub && dubs.includes(dub) ? dub : defaultDub(d?.episodes ?? []));
   const byDub = $derived((d?.episodes ?? []).filter((e) => !activeDub || e.dub === activeDub));
   const resumeEp = $derived(nextUp(byDub));
+  const nothingToPlay = $derived(!!d && !d.movieData && !d.episodes.length && d.kind !== "torrent");
   function play(det: Details, data: string, label: string | null) {
     sources.play({
       provider: det.provider,
@@ -116,24 +119,32 @@
 
 {#if details.isPending}
   <LoadingSkeleton variant="title" />
-{:else if details.isError}
-  <div class="page">
-    <div class="empty">
-      <p>Couldn't load this title.</p>
-      <p class="muted">{details.error.message}</p>
-      {#if /^https?:\/\//.test(url)}
-        <p class="muted failed-url">{provider} · {url}</p>
-      {/if}
+{:else if details.isError && !d}
+  <div class="page detail">
+    <button class="back" onclick={() => history.back()} aria-label="Go back"
+      ><ArrowLeft size={18} strokeWidth={1.8} aria-hidden="true" /></button
+    >
+    <div class="empty load-error">
+      <h1>Couldn't load this title</h1>
+      <p>The source didn't answer, or the page is no longer there.</p>
       <div class="empty-actions">
-        <button class="btn" onclick={() => details.refetch()}
-          ><RefreshCw size={18} strokeWidth={1.8} aria-hidden="true" /> Retry</button
+        <button class="btn primary" onclick={() => details.refetch()}
+          ><RefreshCw size={18} strokeWidth={1.8} aria-hidden="true" /> Try again</button
         >
+        <a class="btn" href="/search"
+          ><Search size={18} strokeWidth={1.8} aria-hidden="true" /> Search other sources</a
+        >
+      </div>
+      <details>
+        <summary>Details</summary>
+        <p>{details.error?.message}</p>
+        <p>{provider} · {url}</p>
         {#if /^https?:\/\//.test(url)}
-          <a class="btn" href={url} target="_blank" rel="noreferrer"
-            ><ExternalLink size={18} strokeWidth={1.8} aria-hidden="true" /> Open original page</a
+          <a class="link-btn" href={url} target="_blank" rel="noreferrer"
+            ><ExternalLink size={16} strokeWidth={1.8} aria-hidden="true" /> Open original page</a
           >
         {/if}
-      </div>
+      </details>
     </div>
   </div>
 {:else if d}
@@ -176,37 +187,60 @@
           {/if}
         </div>
         {#if d.tags.length}<div class="tags">
-            {d.tags.slice(0, 6).join(" · ")}
+            {d.tags.slice(0, 6).map(typeLabel).join(" · ")}
           </div>{/if}
 
         <div class="actions">
-          {#if d.movieData}
-            {@const p = d.movieProgress}
-            <button class="btn primary" onclick={() => play(d, d.movieData!, null)}>
-              <Play size={18} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
-              {p && !p.watched && p.position > 30
-                ? `Resume ${formatTime(p.position)}`
-                : d.kind === "live"
-                  ? "Watch live"
-                  : "Play"}
-            </button>
-            {#if d.kind !== "live" && downloads.tools?.enabled}
-              <DownloadButton provider={d.provider} url={d.url} data={d.movieData} label={d.name} />
-            {/if}
-          {:else if resumeEp}
-            {@const i = byDub.indexOf(resumeEp)}
-            <button
-              class="btn primary"
-              onclick={() => play(d, resumeEp.data, episodeLabel(resumeEp, i))}
+          {#if nothingToPlay}
+            <p class="nothing">
+              <strong>Nothing to play here yet</strong>
+              <span
+                >{d.kind === "movie" || d.kind === "live"
+                  ? "This source has no video for it."
+                  : "This source lists no episodes for it."}</span
+              >
+            </p>
+            <a class="btn primary" href="/search?q={encodeURIComponent(d.name)}"
+              ><Search size={18} strokeWidth={1.8} aria-hidden="true" /> Search other sources</a
             >
-              <Play size={18} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
-              {resumeEp.progress && !resumeEp.progress.watched && resumeEp.progress.position > 30
-                ? "Resume"
-                : "Play"}
-              {episodeLabel({ ...resumeEp, name: null }, i)}
-            </button>
-          {:else if d.kind === "torrent"}
-            <span class="muted">Torrents aren't supported.</span>
+          {:else}
+            <div class="play-row">
+              {#if d.movieData}
+                {@const p = d.movieProgress}
+                <button class="btn primary" onclick={() => play(d, d.movieData!, null)}>
+                  <Play size={18} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
+                  {p && !p.watched && p.position > 30
+                    ? `Resume ${formatTime(p.position)}`
+                    : d.kind === "live"
+                      ? "Watch live"
+                      : "Play"}
+                </button>
+                {#if d.kind !== "live" && downloads.tools?.enabled}
+                  <DownloadButton
+                    provider={d.provider}
+                    url={d.url}
+                    data={d.movieData}
+                    label={d.name}
+                  />
+                {/if}
+              {:else if resumeEp}
+                {@const i = byDub.indexOf(resumeEp)}
+                <button
+                  class="btn primary"
+                  onclick={() => play(d, resumeEp.data, episodeLabel(resumeEp, i))}
+                >
+                  <Play size={18} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
+                  {resumeEp.progress &&
+                  !resumeEp.progress.watched &&
+                  resumeEp.progress.position > 30
+                    ? "Resume"
+                    : "Play"}
+                  {episodeLabel({ ...resumeEp, name: null }, i)}
+                </button>
+              {:else if d.kind === "torrent"}
+                <span class="muted">Torrents aren't supported.</span>
+              {/if}
+            </div>
           {/if}
           <label class={["bm", { saved: !!d.bookmarked }]}>
             <span class="bm-icon"
@@ -448,6 +482,29 @@
     padding-inline: 20px;
     line-height: 1.3;
   }
+  .play-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  /* Beside Play, the download control is a button of its own rather than a loose icon. */
+  .play-row :global(.download) {
+    width: 48px;
+    height: 48px;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+  }
+  .nothing {
+    display: grid;
+    flex-basis: 100%;
+    gap: 2px;
+    margin: 0;
+  }
+  .nothing span {
+    color: var(--muted);
+    font-size: 14px;
+  }
   .bm {
     position: relative;
     display: inline-flex;
@@ -626,10 +683,13 @@
       height: 360px;
       background-position: center top;
     }
+    .detail {
+      padding-top: 12px;
+    }
     .back {
       width: 44px;
       height: 44px;
-      margin-bottom: 20px;
+      margin-bottom: 8px;
     }
     .head {
       display: grid;
@@ -679,6 +739,9 @@
       text-align: center;
       padding: 10px;
     }
+    .play-row .btn {
+      flex: 1;
+    }
     .bm {
       display: flex;
       min-width: 0;
@@ -697,9 +760,12 @@
       right: 10px;
     }
     .plot {
-      margin-top: 24px;
+      margin-top: 20px;
       font-size: 15px;
       line-height: 1.65;
+    }
+    .plot-measure {
+      height: 2lh;
     }
     .detail .section-title {
       margin-top: 30px;
@@ -764,9 +830,27 @@
   .source-link:hover {
     text-decoration: underline;
   }
-  .failed-url {
+  .load-error {
+    max-width: 520px;
+    margin: 0 auto;
+    padding-top: 8px;
+  }
+  .load-error h1 {
+    color: var(--text);
+    font-size: 22px;
+  }
+  .load-error > p {
+    margin: 10px 0 20px;
+  }
+  .load-error details {
+    margin-top: 16px;
     overflow-wrap: anywhere;
-    font-size: 0.85em;
+    font-size: 13px;
+  }
+  .load-error summary {
+    min-height: 44px;
+    align-content: center;
+    cursor: pointer;
   }
   .empty-actions {
     display: flex;

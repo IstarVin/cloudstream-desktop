@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import shared from "../../../testdata/ranking-cases.json";
 import priorities from "../../../testdata/source-priority-cases.json";
-import { compareLinks, linkPriority, linkVisible, sourceRecord } from "./ranking";
+import { compareLinks, linkPriority, linkVisible } from "./ranking";
 import type { Link, SourceProfile } from "./types";
 
 const link = (l: (typeof shared.cases)[number]["links"][number]): Link => ({
@@ -73,9 +73,4 @@ describe("link ranking", () => {
       ).toEqual(c.expected);
     });
   }
-
-  it("describes a source's record", () => {
-    expect(sourceRecord({ successes: 0, failures: 0 })).toBe("new");
-    expect(sourceRecord({ successes: 8, failures: 2 })).toBe("worked 8 of 10");
-  });
 });

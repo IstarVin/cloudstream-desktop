@@ -11,9 +11,13 @@ export type RepoAction = (
   fn: () => Promise<PluginSource | { failed: Record<string, string>; source: PluginSource }>,
 ) => Promise<void>;
 
-export interface PluginGroup {
-  key: string;
-  label: string;
+/** One repository with what the server has from it (repo mode). */
+export interface Repository {
+  url: string;
+  name: string;
+  iconUrl?: string | null;
+  /** Why its index couldn't be read on the last check. */
+  error?: string | null;
   plugins: PluginInfo[];
 }
 
@@ -66,17 +70,55 @@ export function filterPlugins(
   });
 }
 
-/** Repo mode: the plugins under a heading per repo, in priority order, then "Other". Dev mode: one unlabelled list. */
-export function groupPlugins(plugins: PluginInfo[], src: PluginSource | undefined): PluginGroup[] {
-  if (src?.mode !== "repo") return [{ key: "all", label: "", plugins }];
-  const repos = src.repos ?? src.repoUrls.map((url) => ({ url, name: null }));
-  const groups = repos.map((r) => ({
-    key: r.url,
-    label: r.name || hostOf(r.url),
-    plugins: plugins.filter((p) => p.repo === r.url),
-  }));
-  const known = new Set(repos.map((r) => r.url));
-  const other = plugins.filter((p) => !p.repo || !known.has(p.repo));
-  if (other.length) groups.push({ key: "other", label: "Other", plugins: other });
-  return groups.filter((g) => g.plugins.length);
+/** The key of the group holding plugins whose repository isn't in the list any more. */
+export const OTHER_REPOSITORY = "other";
+
+/** Every repository of [urls] in priority order with its plugins, then the plugins that belong to none of them. */
+export function repositories(
+  urls: string[],
+  plugins: PluginInfo[],
+  src: PluginSource | undefined,
+): Repository[] {
+  const list: Repository[] = urls.map((url) => {
+    const info = src?.repos?.find((r) => r.url === url);
+    return {
+      url,
+      name: info?.name || hostOf(url),
+      iconUrl: info?.iconUrl,
+      error: info?.error,
+      plugins: plugins.filter((p) => p.repo === url),
+    };
+  });
+  const other = plugins.filter((p) => !p.repo || !urls.includes(p.repo));
+  if (other.length) list.push({ url: OTHER_REPOSITORY, name: "Other plugins", plugins: other });
+  return list;
+}
+
+/** "9 of 14 plugins on", for a repository's row and page. */
+export function pluginCount(plugins: PluginInfo[]): string {
+  if (!plugins.length) return "No plugins";
+  const on = plugins.filter((p) => p.enabled).length;
+  const noun = plugins.length === 1 ? "plugin" : "plugins";
+  return on === plugins.length
+    ? `${on === 1 ? "1" : `All ${on}`} ${noun} on`
+    : `${on} of ${plugins.length} ${noun} on`;
+}
+
+/** A plugin's providers, unless it only has one that repeats its own name. */
+export const otherProviders = (p: PluginInfo): string[] =>
+  p.providers.length === 1 && p.providers[0].toLowerCase() === p.name.toLowerCase()
+    ? []
+    : p.providers;
+
+/** Whether switching a plugin [on] or off has worked; `null` while the server is still loading or unloading it. */
+export function switchOutcome(
+  p: PluginInfo | undefined,
+  on: boolean,
+  building: boolean,
+): boolean | null {
+  if (!p) return false;
+  if (p.enabled !== on) return null;
+  if (!on) return p.status === "disabled" ? true : null;
+  if (p.status === "loaded") return true;
+  return p.status === "error" || (p.status === "missing" && !building) ? false : null;
 }

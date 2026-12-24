@@ -1,17 +1,28 @@
 <script lang="ts">
-  import { createQuery } from "@tanstack/svelte-query";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
   import { api, titleHref } from "#lib/api";
-  import { Layers, Search, Settings2 } from "@lucide/svelte";
+  import { Layers, Search } from "@lucide/svelte";
   import HomeShelf from "#lib/components/HomeShelf.svelte";
   import HomeRow from "#lib/components/HomeRow.svelte";
+  import LoadError from "#lib/components/LoadError.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import Poster from "#lib/components/Poster.svelte";
   import ProviderPicker from "#lib/components/ProviderPicker.svelte";
+  import { homeEmptyState, type HomeEmpty } from "#lib/home";
+  import { player } from "#lib/player.svelte";
+  import { sources } from "#lib/sources.svelte";
+  import type { ContinueEntry } from "#lib/types";
+  import { webPlayer } from "#lib/web-player.svelte";
 
+  const client = useQueryClient();
   const providers = createQuery(() => ({
     queryKey: ["providers"],
     queryFn: api.providers,
     staleTime: 30_000,
+    // Keeps looking while there is nothing to show, so plugins appear as they load.
+    refetchInterval: (query) =>
+      query.state.data?.some((p) => p.hasMainPage) === false ? 4000 : false,
   }));
   const status = createQuery(() => ({
     queryKey: ["status"],
@@ -19,10 +30,60 @@
     refetchInterval: 4000,
   }));
   const continueQ = createQuery(() => ({ queryKey: ["continue"], queryFn: api.continueWatching }));
+  // Something can be resumed from here, so progress moves while this page stays open. Derived, so that position
+  // ticks don't refetch.
+  const playback = $derived(
+    `${webPlayer.open}\n${player.state.data}\n${player.state.status === "idle"}`,
+  );
+  $effect(() => {
+    void playback;
+    untrack(
+      () => void client.invalidateQueries({ queryKey: ["continue"] }, { cancelRefetch: false }),
+    );
+  });
 
   const withHome = $derived((providers.data ?? []).filter((p) => p.hasMainPage));
+  const nothing = $derived(providers.isSuccess && !withHome.length);
+  const plugins = createQuery(() => ({
+    queryKey: ["plugins"],
+    queryFn: api.plugins,
+    enabled: nothing,
+    refetchInterval: 4000,
+  }));
+  const pluginSource = createQuery(() => ({
+    queryKey: ["plugin-source"],
+    queryFn: api.pluginSource,
+    enabled: nothing,
+    refetchInterval: 4000,
+  }));
+  const emptyState = $derived(homeEmptyState(status.data, plugins.data, pluginSource.data));
+  const emptyError = $derived(status.error ?? plugins.error ?? pluginSource.error);
+  const EMPTY_COPY: Record<Exclude<HomeEmpty, "loading">, { title: string; text: string }> = {
+    "no-repos": {
+      title: "Add a repository to start browsing",
+      text: "Plugins come from the repositories you add.",
+    },
+    "no-plugins": {
+      title: "No plugins found",
+      text: "Open plugins to check where they come from.",
+    },
+    "none-enabled": {
+      title: "Turn on a plugin to start browsing",
+      text: "None of your plugins is on yet.",
+    },
+    failed: {
+      title: "Your plugins couldn’t load",
+      text: "Open plugins to see what went wrong.",
+    },
+    "no-home": {
+      title: "Nothing to browse",
+      text: "The plugins that are on have no home page. Search still works with them.",
+    },
+  };
+
   let chosen = $state<string | null>(read());
   const current = $derived(withHome.find((p) => p.name === chosen) ?? withHome[0]);
+  let picker = $state<ReturnType<typeof ProviderPicker>>();
 
   function read() {
     try {
@@ -40,15 +101,50 @@
     }
   }
 
+  function resume(c: ContinueEntry) {
+    void sources.play({
+      provider: c.provider,
+      url: c.url,
+      data: c.episodeData,
+      title: c.title,
+      label: c.episodeLabel,
+    });
+  }
+
   const sections = createQuery(() => ({
     queryKey: ["home-sections", current?.name],
     queryFn: () => api.homeSections(current!.name),
     enabled: !!current,
     staleTime: 10 * 60_000,
   }));
+
+  /** How each row turned out: its error, or null once loaded. Keyed by source and section. */
+  let results = $state<Record<string, string | null | undefined>>({});
+  const resultKey = (index: number) => JSON.stringify([current?.name, index]);
+  const outcomes = $derived((sections.data ?? []).map((s) => results[resultKey(s.index)]));
+  const allFailed = $derived(!!outcomes.length && outcomes.every((o) => typeof o === "string"));
+  // Once a row has failed and none has worked, the rest are asked too, to tell a bad row from a dead source.
+  const probe = $derived(
+    outcomes.some((o) => typeof o === "string") && !outcomes.some((o) => o === null),
+  );
+
+  function retrySource() {
+    void sections.refetch();
+    void client.refetchQueries({ queryKey: ["home-pages", current?.name] });
+  }
 </script>
 
 <svelte:head><title>Home · Cloudstream</title></svelte:head>
+
+{#snippet broken(message: string)}
+  <LoadError
+    block
+    title={`${current?.name} isn’t responding properly`}
+    {message}
+    onretry={retrySource}
+    onchange={() => picker?.show()}
+  />
+{/snippet}
 
 <div class="page home">
   <div class="top">
@@ -71,7 +167,7 @@
         <button type="submit" aria-label="Submit search">Search</button>
       </form>
     {/if}
-    {#if status.data?.building}<span class="building"
+    {#if status.data?.building && !nothing}<span class="building"
         ><span class="spinner"></span> Building plugins…</span
       >{/if}
   </div>
@@ -79,28 +175,41 @@
   {#if providers.isPending}
     <LoadingSkeleton variant="home" />
   {:else if providers.isError}
-    <div class="empty">
-      <p>Couldn't load sources: {providers.error.message}</p>
-      <button class="btn" onclick={() => providers.refetch()}>Try again</button>
-    </div>
-  {:else if !withHome.length}
-    <div class="empty">
-      <Layers size={32} strokeWidth={1.8} aria-hidden="true" />
-      <p>No providers loaded yet.</p>
-      <p class="muted">
-        Plugins build in the background on first start. Check the plugin settings for errors.
-      </p>
-      <a class="btn" href="/settings"
-        ><Settings2 size={17} strokeWidth={1.8} aria-hidden="true" /> Open settings</a
-      >
+    <LoadError
+      block
+      title="Couldn’t load sources"
+      message={providers.error.message}
+      onretry={() => providers.refetch()}
+    />
+  {:else if nothing && emptyError}
+    <LoadError
+      block
+      title="Couldn’t check your plugins"
+      message={emptyError.message}
+      onretry={() => {
+        void status.refetch();
+        void plugins.refetch();
+        void pluginSource.refetch();
+      }}
+    />
+  {:else if nothing}
+    <div class="empty nothing" role="status">
+      {#if emptyState === "loading"}
+        <span class="spinner" aria-hidden="true"></span>
+        <h2>Loading your plugins…</h2>
+        <p>This can take a few minutes the first time.</p>
+      {:else}
+        <Layers size={32} strokeWidth={1.8} aria-hidden="true" />
+        <h2>{EMPTY_COPY[emptyState].title}</h2>
+        <p>{EMPTY_COPY[emptyState].text}</p>
+        <a class="btn primary" href="/settings/plugins">Open plugins</a>
+      {/if}
     </div>
   {:else}
-    <div class="source-band">
-      <ProviderPicker providers={withHome} {current} onchoose={choose} />
-    </div>
+    <ProviderPicker bind:this={picker} providers={withHome} {current} onchoose={choose} />
 
     {#if continueQ.data?.length}
-      <HomeShelf title="Continue watching" description="Pick up where you left off.">
+      <HomeShelf title="Continue watching">
         {#each continueQ.data as c (c.provider + c.url)}
           <Poster
             provider={c.provider}
@@ -112,6 +221,7 @@
             href={titleHref(c.provider, c.url)}
             horizontal
             showProvider
+            onplay={() => resume(c)}
           />
         {/each}
       </HomeShelf>
@@ -120,21 +230,31 @@
     {#if current}
       {#key current.name}
         {#if sections.data}
-          {#each sections.data as s (s.index)}
-            <HomeRow provider={current.name} section={s} />
-          {:else}
-            <div class="empty">
-              <h2>No collections available</h2>
-              <p class="muted">Try another source to find something to watch.</p>
-              <button class="btn" onclick={() => sections.refetch()}>Refresh collections</button>
-            </div>
-          {/each}
-        {:else if sections.isError}
-          <div class="empty">
-            <h2>Couldn’t load collections</h2>
-            <p class="muted">{sections.error?.message}</p>
-            <button class="btn" onclick={() => sections.refetch()}>Try again</button>
+          {#if allFailed}
+            {@render broken(outcomes[0]!)}
+          {/if}
+          <div hidden={allFailed}>
+            {#each sections.data as s (s.index)}
+              <HomeRow
+                provider={current.name}
+                section={s}
+                eager={probe}
+                onresult={(error) => (results[resultKey(s.index)] = error)}
+              />
+            {:else}
+              <div class="empty">
+                <h2>No collections available</h2>
+                <p class="muted">Try another source to find something to watch.</p>
+                <div class="empty-actions">
+                  <button class="btn" onclick={() => sections.refetch()}>Refresh collections</button
+                  >
+                  <button class="btn" onclick={() => picker?.show()}>Change source</button>
+                </div>
+              </div>
+            {/each}
           </div>
+        {:else if sections.isError}
+          {@render broken(sections.error.message)}
         {:else}
           <LoadingSkeleton variant="home" showProviders={false} />
         {/if}
@@ -148,26 +268,8 @@
     --card-w: 156px;
     --card-w-h: 280px;
   }
-  .source-band {
-    padding: 18px 20px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-  }
-  .source-band :global(.provider-picker) {
-    margin-bottom: 0;
-  }
-  .page-heading h1 {
-    font-size: clamp(32px, 4vw, 48px);
-    letter-spacing: -0.035em;
-    font-weight: 700;
-  }
-  .page-heading p {
-    margin-top: 8px;
-  }
   @media (min-width: 900px) {
     .home {
-      padding-top: 48px;
       --card-w: 176px;
       --card-w-h: 304px;
     }
@@ -176,9 +278,6 @@
     .home {
       --card-w: 140px;
       --card-w-h: 248px;
-    }
-    .source-band {
-      padding: 12px;
     }
   }
 
@@ -189,6 +288,8 @@
     margin-bottom: 28px;
     justify-content: space-between;
     gap: 12px;
+    /* Keeps the search form clear of the cast button floating in the corner. */
+    padding-right: max(0px, calc(68px - clamp(28px, 4vw, 64px)));
   }
   .page-heading {
     margin-bottom: 0;
@@ -215,6 +316,7 @@
     flex: 1;
     width: 100%;
     min-width: 0;
+    min-height: 44px;
     padding: 0;
     border: 0;
     outline: 0;
@@ -224,7 +326,7 @@
     outline: 0;
   }
   .browse-search button {
-    min-height: 38px;
+    min-height: 44px;
     padding: 0 12px;
     border-radius: 5px;
     color: var(--accent-ink);
@@ -235,10 +337,23 @@
   .browse-search button:hover {
     filter: brightness(1.08);
   }
+  @media (max-width: 899px) {
+    .top {
+      padding-right: 52px;
+    }
+  }
   @media (max-width: 599px) {
+    /* Search has its own tab in the bottom bar, and the titles should start near the top. */
+    .top {
+      margin-bottom: 14px;
+      padding-right: 0;
+    }
+    .page-heading p,
     .browse-search {
-      width: 100%;
-      margin-left: 0;
+      display: none;
+    }
+    .page-heading .page-title {
+      margin-bottom: 0;
     }
   }
   .building {
@@ -251,5 +366,26 @@
   .building .spinner {
     width: 14px;
     height: 14px;
+  }
+  .nothing {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    max-width: 440px;
+    margin: 24px auto 0;
+  }
+  .nothing h2 {
+    color: var(--text);
+    font-size: 20px;
+  }
+  .nothing p {
+    margin: 0;
+  }
+  .empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
   }
 </style>
