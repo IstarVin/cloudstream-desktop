@@ -104,7 +104,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable data object HomeRoute
-@Serializable data class SearchRoute(val q: String = "")
+/** Searches every source, or only [provider]. */
+@Serializable data class SearchRoute(val q: String = "", val provider: String? = null)
 @Serializable data object LibraryRoute
 @Serializable data object DownloadsRoute
 /** The settings: the list of pages, or a [page] of it ([SettingsPage.id]) down to one [repo] or [plugin]. */
@@ -450,8 +451,8 @@ private fun MainScaffold(
                                         // Over Home, so Back returns to it.
                                         onManage = { nav.navigate(SettingsRoute(SettingsPage.Plugins.id)) },
                                         onSwitchServer = onSwitchServer,
-                                        onSearch = { query ->
-                                            nav.navigate(SearchRoute(query)) {
+                                        onSearch = { query, source ->
+                                            nav.navigate(SearchRoute(query, source)) {
                                                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                                                 launchSingleTop = true
                                             }
@@ -459,7 +460,10 @@ private fun MainScaffold(
                                     )
                                 }
                             }
-                            composable<SearchRoute> { Screen(railFocus, { onRail }) { SearchScreen(initial = it.toRoute<SearchRoute>().q, onTitle = toTitle) } }
+                            composable<SearchRoute> {
+                                val r = it.toRoute<SearchRoute>()
+                                Screen(railFocus, { onRail }) { SearchScreen(initial = r.q, initialSource = r.provider, onTitle = toTitle) }
+                            }
                             composable<LibraryRoute> { Screen(railFocus, { onRail }) { LibraryScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
                             composable<DownloadsRoute> { Screen(railFocus, { onRail }) { DownloadsScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
                             composable<SettingsRoute> { settings ->

@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
@@ -217,7 +218,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 @Composable
-fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onSearch: (String) -> Unit = {}) {
+fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
     val vm: HomeViewModel = viewModel()
     val providers by vm.providers.collectAsState()
     val provider by vm.provider.collectAsState()
@@ -228,7 +229,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     val categories by vm.categories.collectAsState()
     val tv = LocalTv.current
     val expanded = LocalCatalogLayout.current.expanded
-    // A phone: Search has its own tab, and the titles should start near the top.
+    // A phone: the titles should start near the top, so searching the source is a button beside its name.
     val compact = !expanded && !tv
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -285,14 +286,14 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                         ServerButton(onSwitchServer)
                         if (expanded && !tv) RemoteTextField(
                             value = query, onValueChange = { query = it },
-                            placeholder = { Text("Search titles…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            placeholder = { Text(provider?.let { "Search $it" } ?: "Search titles…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.muted) },
                             trailingIcon = {
-                                Button(shape = MaterialTheme.shapes.small, onClick = { onSearch(query.trim()) }, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
+                                Button(shape = MaterialTheme.shapes.small, onClick = { onSearch(query.trim(), provider) }, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { onSearch(query.trim()) }),
+                            keyboardActions = KeyboardActions(onSearch = { onSearch(query.trim(), provider) }),
                             modifier = Modifier.width(320.dp),
                         )
                         CastButton()
@@ -309,6 +310,9 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                             onClick = { picking = true },
                             modifier = (if (compact) Modifier.weight(1f) else Modifier.width(360.dp)).tvRemembersFocus("source"),
                         )
+                        if (!expanded || tv) provider?.let { source ->
+                            SearchSourceButton(source, Modifier.tvRemembersFocus("search-source")) { onSearch("", source) }
+                        }
                         // A phone finds it inside the picker.
                         if (!compact) TextButton(onClick = onManage, modifier = Modifier.tvFocusIndicator(), colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted)) { Text("Manage plugins") }
                     }
@@ -390,6 +394,20 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 vm.choose(it)
             },
         )
+    }
+}
+
+/** Searches only the source being browsed; the Search tab asks all of them. As tall as the source selector. */
+@Composable
+private fun SearchSourceButton(source: String, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = Palette.surface2,
+        contentColor = Palette.muted,
+        modifier = modifier.size(if (LocalTv.current) 58.dp else 54.dp).tvFocusIndicator(MaterialTheme.shapes.medium),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, "Search $source") }
     }
 }
 

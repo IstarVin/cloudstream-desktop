@@ -56,8 +56,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -85,38 +89,41 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     val retrying = MutableStateFlow<Set<String>>(emptySet())
     var lastQuery by mutableStateOf("")
         private set
+    /** The only source asked, or null for all of them. */
+    private var lastSource: String? = null
     private var job: Job? = null
     private val retries = mutableListOf<Job>()
 
     init {
         // A change to this device's NSFW choice changes which providers are searched.
-        viewModelScope.launch { api.showNsfwChoice.drop(1).collect { if (lastQuery.isNotEmpty()) search(lastQuery) } }
+        viewModelScope.launch { api.showNsfwChoice.drop(1).collect { if (lastQuery.isNotEmpty()) search(lastQuery, lastSource) } }
     }
 
-    /** Searches every provider; results arrive per provider over SSE. */
-    fun search(q: String) {
+    /** Searches every provider, or only [source]; results arrive per provider over SSE. */
+    fun search(q: String, source: String?) {
         val query = q.trim()
         if (query.isEmpty()) return
         reset()
         lastQuery = query
+        lastSource = source
         searching.value = true
         job = viewModelScope.launch {
             try {
-                collect(query, only = null)
+                collect(query, only = source)
             } finally {
                 if (currentCoroutineContext().isActive) searching.value = false
             }
         }
     }
 
-    /** Asks one failed source again, leaving the others (and a search still running) alone. "Search" asks all of them. */
+    /** Asks one failed source again, leaving the others (and a search still running) alone. "Search" repeats the whole search. */
     fun retry(provider: String) {
         if (provider in retrying.value) return
         retrying.update { it + provider }
         retries += viewModelScope.launch {
             val failure = errors.value.firstOrNull { it.first == provider }
             try {
-                collect(lastQuery, provider.takeUnless { it == "Search" })
+                collect(lastQuery, if (provider == "Search") lastSource else provider)
                 // It answered: what is listed is no longer true, unless it has just failed again.
                 errors.update { e -> e.filterNot { it === failure } }
             } finally {
@@ -166,8 +173,9 @@ private val TYPE_GROUPS = linkedMapOf(
     "Live" to setOf("Live"),
 )
 
+/** Searches every source, or with [initialSource] only that one until the user asks for all of them. */
 @Composable
-fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
+fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (String, String) -> Unit) {
     val vm: SearchViewModel = viewModel()
     val prefs = LocalContext.current.app.prefs
     val scope = rememberCoroutineScope()
@@ -175,6 +183,7 @@ fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
     // A phone keeps the field and filters at hand; a TV, or a phone on its side, has no height to spare for that.
     val pinned = !tv && !LocalCatalogLayout.current.short
     var query by rememberSaveable { mutableStateOf(initial.ifEmpty { vm.lastQuery }) }
+    var source by rememberSaveable { mutableStateOf(initialSource) }
     var type by rememberSaveable { mutableStateOf<String?>(null) }
     val results by vm.results.collectAsState()
     val errors by vm.errors.collectAsState()
@@ -197,8 +206,14 @@ fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
         if (text.isBlank()) return
         query = text
         keyboard?.hide()
-        vm.search(text)
+        vm.search(text, source)
         scope.launch { prefs.addRecentSearch(text) }
+    }
+    /** Asks every source for what is in the field. The button that does this goes with it. */
+    fun searchAll() {
+        keepFocus()
+        source = null
+        run(query)
     }
     fun edit(text: String) {
         query = text
@@ -208,13 +223,13 @@ fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
         }
     }
 
-    LaunchedEffect(initial) { if (initial.isNotBlank() && initial == query && initial != vm.lastQuery) vm.search(initial) }
+    LaunchedEffect(initial) { if (initial.isNotBlank() && initial == query && initial != vm.lastQuery) vm.search(initial, source) }
 
     val visible = results.map { (p, items) -> p to items.filter { type == null || it.type in TYPE_GROUPS.getValue(type!!) } }
         .filter { it.second.isNotEmpty() }
     val searched = vm.lastQuery.isNotEmpty()
-    /** The search itself didn't get through, rather than one source. */
-    val broken = errors.firstOrNull { it.first == "Search" }
+    /** The search itself didn't get through, rather than one source of many. */
+    val broken = errors.firstOrNull { it.first == "Search" || it.first == source }
 
     LaunchedEffect(retried, retrying, errors) {
         val source = retried ?: return@LaunchedEffect
@@ -229,12 +244,21 @@ fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
         retried = null
     }
 
+    // Opened to search one source, with nothing typed yet: a phone goes straight to typing.
+    var typing by rememberSaveable { mutableStateOf(!tv && initialSource != null && initial.isBlank()) }
+
     val bar: @Composable () -> Unit = {
+        LaunchedEffect(Unit) {
+            if (typing) {
+                typing = false
+                field.requestFocus()
+            }
+        }
         Box(Modifier.fillMaxWidth().background(Palette.bg)) {
             Column(Modifier.padding(bottom = if (searched) 12.dp else 0.dp)) {
                 RemoteTextField(
                     query, ::edit,
-                    placeholder = { Text("Search every provider", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text(source?.let { "Search $it" } ?: "Search every provider", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     // A remote can't reach buttons inside the field: there the keyboard's search key does it.
                     leadingIcon = {
                         if (tv) Icon(Icons.Rounded.Search, null, tint = Palette.muted)
@@ -246,8 +270,11 @@ fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { run(query) }),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp).focusRequester(field).semantics { contentDescription = "Search all sources" },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp).focusRequester(field)
+                        .then(if (initialSource != null) Modifier.tvInitialFocus() else Modifier)
+                        .semantics { contentDescription = source?.let { "Search $it" } ?: "Search all sources" },
                 )
+                source?.let { SearchScope(it, ::searchAll) }
                 if (searched) TypeFilters(type) { type = it }
             }
             // In the space under the filters, so that nothing moves when it goes.
@@ -257,7 +284,7 @@ fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "heading") {
-            ScreenHeading("Search", subtitle = "Find a title across your providers.".takeUnless { searched }, bottom = 8.dp) { CastButton() }
+            ScreenHeading("Search", subtitle = (source?.let { "Find a title on $it." } ?: "Find a title across your providers.").takeUnless { searched }, bottom = 8.dp) { CastButton() }
         }
         if (pinned) stickyHeader(key = "bar") { bar() } else item(key = "bar") { bar() }
         // Nothing is counted when the search itself failed.
@@ -324,9 +351,9 @@ fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
             }
         }
         if (broken != null) item(key = "broken") {
-            LoadError("Couldn't search", broken.second, { vm.retry(broken.first) }, busy = broken.first in retrying)
+            LoadError(source?.let { "Couldn't search $it" } ?: "Couldn't search", broken.second, { retried = broken.first; vm.retry(broken.first) }, busy = broken.first in retrying)
         }
-        val failed = errors.filter { it.first != "Search" }
+        val failed = errors.filter { it.first != "Search" && it.first != source }
         if (failed.isNotEmpty()) {
             item(key = "failed") { SectionTitle("Sources that didn't answer", Modifier.padding(start = Gutter, end = Gutter, top = 24.dp, bottom = 4.dp)) }
             items(failed, key = { "err-" + it.first }) { (provider, error) ->
@@ -336,6 +363,27 @@ fun SearchScreen(initial: String, onTitle: (String, String) -> Unit) {
                 )
             }
         }
+    }
+}
+
+/** The one source being searched, and the way to all of them. */
+@Composable
+private fun SearchScope(source: String, onAll: () -> Unit) {
+    // As wide as the field above, so a remote passing between it and the filters stops here.
+    Row(
+        Modifier.fillMaxWidth().focusGroup().padding(start = Gutter, end = Gutter - 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            buildAnnotatedString {
+                append("Searching in ")
+                withStyle(SpanStyle(color = Palette.text, fontWeight = FontWeight.SemiBold)) { append(source) }
+            },
+            Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        TextButton(shape = MaterialTheme.shapes.small, onClick = onAll, modifier = Modifier.tvFocusIndicator()) { Text("Search all sources") }
     }
 }
 
