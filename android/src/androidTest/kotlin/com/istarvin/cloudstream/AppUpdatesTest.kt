@@ -1,12 +1,19 @@
 package com.istarvin.cloudstream
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import com.istarvin.cloudstream.ui.AppUpdateContent
+import com.istarvin.cloudstream.ui.AppUpdateDialog
+import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.update.AndroidRelease
+import com.istarvin.cloudstream.update.ReleaseAsset
+import com.istarvin.cloudstream.update.ReleaseNotes
 import com.istarvin.cloudstream.update.UpdateState
 import org.junit.Assert.assertEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -72,5 +79,33 @@ class AppUpdatesTest {
         compose.onNodeWithText("Installed version").assertExists()
         compose.onNodeWithText("Check for updates").assertIsEnabled()
         captureTvScreen("app-updates")
+    }
+
+    @Test fun changelogOpensOlderVersions() {
+        compose.setContent { AppTheme { SettingsScreen(onUnpair = {}, onPickServer = {}, onAddServer = {}) } }
+        compose.onNodeWithTag("settings-list").performScrollToNode(hasText("App updates"))
+        compose.onNodeWithText("App updates").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("What's new").fetchSemanticsNodes().isNotEmpty() }
+        captureTvScreen("changelog")
+        val change = hasText("Audio starts in the title's original language", substring = true)
+        compose.onNodeWithTag("settings-content").performScrollToNode(hasText("Version 0.0.14"))
+        compose.onNode(change).assertDoesNotExist()
+        compose.onNodeWithText("Version 0.0.14").performClick()
+        compose.onNode(change).assertExists()
+        captureTvScreen("changelog-older")
+    }
+
+    @Test fun updateDialogShowsEveryNewVersionAndStartsOnItsButton() {
+        val release = AndroidRelease("android-v0.3.0", assets = listOf(ReleaseAsset("cloudstream-android-0.3.0.apk", "https://example.com", 4194304)))
+        val notes = listOf(ReleaseNotes("0.3.0", "## Added\n\n- **Changelog** in the app"), ReleaseNotes("0.2.0", "## Fixed\n\n- A `crash`"))
+        compose.setContent {
+            AppTheme { CompositionLocalProvider(LocalTv provides true) { AppUpdateDialog(release, notes, ready = false, onDismiss = {}, onConfirm = {}) } }
+        }
+        compose.onNodeWithText("Changelog in the app").assertExists()
+        compose.onNodeWithText("Version 0.2.0").assertExists()
+        compose.onNodeWithText("A crash").assertExists()
+        compose.waitForIdle()
+        captureTvScreen("app-update-dialog")
+        compose.onNodeWithText("Download update").assertIsFocused()
     }
 }

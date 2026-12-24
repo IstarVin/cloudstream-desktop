@@ -68,6 +68,35 @@ android {
     }
 }
 
+/** Puts the Android release notes in the app, for the changelog under Settings > App updates. */
+abstract class BundleReleaseNotes : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val notes: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun bundle() {
+        files.sync {
+            from(notes)
+            into(output.dir("release-notes"))
+        }
+    }
+}
+
+val bundleReleaseNotes = tasks.register<BundleReleaseNotes>("bundleReleaseNotes") {
+    notes.from(rootProject.fileTree("release-notes") { include("android-v*.md") })
+}
+
+androidComponents {
+    onVariants { it.sources.assets?.addGeneratedSourceDirectory(bundleReleaseNotes, BundleReleaseNotes::output) }
+}
+
 kotlin {
     jvmToolchain(jvmVersion)
     compilerOptions {

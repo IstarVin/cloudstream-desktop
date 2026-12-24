@@ -39,16 +39,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.istarvin.cloudstream.app
+import com.istarvin.cloudstream.update.AndroidRelease
+import com.istarvin.cloudstream.update.ReleaseNotes
 import com.istarvin.cloudstream.update.UpdateState
 import java.util.Locale
 
@@ -102,27 +107,12 @@ internal fun AppUpdatePrompts() {
     LaunchedEffect(requested) { if (requested > answered) { answered = requested; showPrompt = true } }
     val available = state as? UpdateState.Available
     val ready = state as? UpdateState.Ready
+    val newer by updater.newer.collectAsState()
     if (showPrompt && (available != null || ready != null)) {
         val release = available?.release ?: ready!!.release
-        AlertDialog(
-            onDismissRequest = { showPrompt = false },
-            title = { Text(if (ready != null) "Update ready to install" else "Update available") },
-            text = {
-                Column(Modifier.sizeIn(maxHeight = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Cloudstream ${release.version}")
-                    Text(if (ready != null) "The download is complete and verified. Android will ask you to confirm installation."
-                        else "Download ${formatUpdateSize(release.apk()!!.size)} in the app, then install the update.")
-                    if (!release.body.isNullOrBlank()) Text(release.body, style = MaterialTheme.typography.bodyMedium)
-                    if (ready != null && !context.packageManager.canRequestPackageInstalls()) {
-                        Text("First, allow Cloudstream to install apps on the next screen. Return here to continue.")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { if (ready != null) requestInstall() else { showPrompt = false; updater.download(release) } },
-                    modifier = Modifier.tvFocusIndicator()) { Text(if (ready != null) "Install update" else "Download update") }
-            },
-            dismissButton = { TextButton(onClick = { showPrompt = false }, modifier = Modifier.tvFocusIndicator()) { Text("Later") } },
+        AppUpdateDialog(
+            release, newer, ready = ready != null, onDismiss = { showPrompt = false },
+            onConfirm = { if (ready != null) requestInstall() else { showPrompt = false; updater.download(release) } },
         )
     }
     installError?.let { message ->
@@ -133,10 +123,51 @@ internal fun AppUpdatePrompts() {
     }
 }
 
+/** Offers to download [release], or to install it once it is [ready], and shows what it and the versions before it changed. */
+@Composable
+internal fun AppUpdateDialog(release: AndroidRelease, newer: List<ReleaseNotes>, ready: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val context = LocalContext.current
+    val confirm = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (ready) "Update ready to install" else "Update available") },
+        text = {
+            // The notes can take a remote's focus to be scrolled, but it starts on the button.
+            InitialTvFocus(confirm)
+            Column(Modifier.sizeIn(maxHeight = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Cloudstream ${release.version}")
+                Text(if (ready) "The download is complete and verified. Android will ask you to confirm installation."
+                    else "Download ${formatUpdateSize(release.apk()!!.size)} in the app, then install the update.")
+                if (ready && !context.packageManager.canRequestPackageInstalls()) {
+                    Text("First, allow Cloudstream to install apps on the next screen. Return here to continue.")
+                }
+                newer.forEach { notes ->
+                    Column {
+                        // Only an update over several versions has to say what came with which.
+                        if (newer.size > 1) Text(
+                            "Version ${notes.version}", style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(start = notesInset(), bottom = 8.dp).semantics { heading() },
+                        )
+                        ReleaseNotesText(notes.text)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.focusRequester(confirm).tvFocusIndicator()) { Text(if (ready) "Install update" else "Download update") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) { Text("Later") } },
+    )
+}
+
 @Composable
 internal fun UpdatesPage() {
     val updater = LocalContext.current.app.updater
     val state by updater.state.collectAsState()
+    val notes by updater.notes.collectAsState()
+    val newer by updater.newer.collectAsState()
+    // The versions opened or closed by hand; otherwise only the newest one is open.
+    var opened by rememberSaveable { mutableStateOf(mapOf<String, Boolean>()) }
     SettingsPageFrame(SettingsPage.Updates.title) {
         block {
             AppUpdateContent(
@@ -154,6 +185,14 @@ internal fun UpdatesPage() {
                 onInstall = updater::showInstallPrompt,
                 onCancel = updater::cancelDownload,
             )
+        }
+        if (notes.isNotEmpty()) longGroup(notes, { "notes:${it.version}" }, label = "What's new") { version ->
+            val open = opened[version.version] ?: (version == notes.first())
+            val new = newer.any { it.version == version.version }
+            ReleaseNotesRow(
+                version, if (new) "Not installed yet" else if (version.version == updater.installedVersion) "Installed" else null,
+                if (new) Tone.Accent else Tone.Plain, open,
+            ) { opened = opened + (version.version to !open) }
         }
     }
     AppUpdatePrompts()

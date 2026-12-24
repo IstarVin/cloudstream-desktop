@@ -16,7 +16,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Response
@@ -34,6 +39,9 @@ internal sealed interface UpdateState {
     data class Failed(val message: String, val release: AndroidRelease? = null) : UpdateState
 }
 
+/** The assets folder that the build copies `release-notes/android-v*.md` into. */
+private const val NOTES = "release-notes"
+
 /** Application-owned: checks/downloads survive navigation and Activity recreation. No paired-server credentials. */
 internal class AppUpdater(private val context: Context, private val scope: CoroutineScope) {
     private val client = OkHttpClient.Builder()
@@ -49,13 +57,23 @@ internal class AppUpdater(private val context: Context, private val scope: Corou
     private val installed = context.packageManager.getPackageInfo(context.packageName, 0)
     val installedVersion: String = installed.versionName.orEmpty()
     private val directory = File(context.filesDir, "updates")
+    private val mutableNewer = MutableStateFlow<List<ReleaseNotes>>(emptyList())
+    /** What the versions after the installed one changed, as of the last check. Newest first. */
+    val newer = mutableNewer.asStateFlow()
+    /** Every version's notes, newest first. The app carries those up to its own version, so they show offline too. */
+    val notes = combine(flow { emit(bundledNotes()) }.flowOn(Dispatchers.IO), newer, ::changelog)
+        .stateIn(scope, SharingStarted.Lazily, emptyList())
+
+    private fun bundledNotes(): List<ReleaseNotes> = context.assets.list(NOTES).orEmpty().map { name ->
+        ReleaseNotes(name.removePrefix("android-v").removeSuffix(".md"), context.assets.open("$NOTES/$name").bufferedReader().use { it.readText() })
+    }
 
     fun check() {
         if (job?.isActive == true) return
         mutableState.value = UpdateState.Checking
         job = scope.launch {
             try {
-                val latest = withContext(Dispatchers.IO) {
+                val releases = withContext(Dispatchers.IO) {
                     val releases = mutableListOf<AndroidRelease>()
                     var page = 1
                     do {
@@ -67,10 +85,12 @@ internal class AppUpdater(private val context: Context, private val scope: Corou
                         if (batch.size < 100) break
                         check(page <= 20) { "Too many releases to check. Try again later." }
                     } while (true)
-                    newestAndroidRelease(releases)
+                    releases
                 }
+                val latest = newestAndroidRelease(releases)
                 check(latest != null) { "No stable Android release is published yet. Please try again later." }
                 check(versionParts(installedVersion) != null) { "This build has an unsupported version: $installedVersion." }
+                mutableNewer.value = notesSince(installedVersion, releases)
                 mutableState.value = if (compareVersions(latest.version, installedVersion) > 0)
                     UpdateState.Available(latest) else UpdateState.Current
             } catch (e: CancellationException) {
