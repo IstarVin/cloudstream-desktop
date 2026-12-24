@@ -1,6 +1,7 @@
 <script lang="ts">
   import LoadError from "#lib/components/LoadError.svelte";
   import Poster from "#lib/components/Poster.svelte";
+  import SearchField from "#lib/components/SearchField.svelte";
   import { searchState } from "#lib/search-state.svelte";
   import { typeLabel } from "#lib/type-label";
   import type { SearchItem } from "#lib/types";
@@ -59,8 +60,8 @@
   }
 
   /** Emptying the box starts over instead of leaving the last results under it. */
-  function emptied(e: Event & { currentTarget: HTMLInputElement }) {
-    if (!e.currentTarget.value && urlQuery())
+  function emptied() {
+    if (urlQuery())
       goto(provider ? `/search?${new URLSearchParams({ provider })}` : "/search", {
         replace: true,
         reset: false,
@@ -83,26 +84,14 @@
       {provider ? `Find a title on ${provider}.` : "Find a title across your providers."}
     </p>
   </div>
-  <form class="box" onsubmit={submit} role="search">
-    <Search size={20} strokeWidth={1.8} aria-hidden="true" />
-    <input
-      type="search"
-      placeholder={provider ? `Search ${provider}` : "Search every provider"}
-      bind:value={st.draft}
-      oninput={emptied}
-      enterkeyhint="search"
-      aria-label="Search"
-    />
-    <button
-      class="search-submit"
-      type="submit"
-      disabled={!st.draft.trim()}
-      aria-label="Submit search"
-    >
-      <Search size={18} strokeWidth={1.8} aria-hidden="true" />
-      <span>Search</span>
-    </button>
-  </form>
+  <SearchField
+    large
+    bind:value={st.draft}
+    label="Search"
+    placeholder={provider ? `Search ${provider}` : "Search every provider"}
+    onsubmit={submit}
+    onempty={emptied}
+  />
 
   {#if provider}
     <div class="search-scope">
@@ -234,34 +223,6 @@
 </div>
 
 <style>
-  .box {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 6px 6px 6px 16px;
-    color: var(--muted);
-  }
-  .box:focus-within {
-    border-color: var(--accent);
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
-  }
-  .box input:focus-visible {
-    outline: none;
-  }
-  .box input {
-    flex: 1;
-    border: 0;
-    background: none;
-    min-width: 0;
-    width: 100%;
-    height: 44px;
-    padding: 0;
-    font-size: 16px;
-  }
   .search-scope {
     display: flex;
     align-items: center;
@@ -286,28 +247,6 @@
     padding: 4px;
     gap: 8px;
     scroll-padding-inline: 4px;
-  }
-  .search-submit {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    flex-shrink: 0;
-    min-height: 44px;
-    padding-inline: 16px;
-    border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 650;
-    font-size: 14px;
-  }
-  .search-submit:hover:not(:disabled) {
-    filter: brightness(1.06);
-  }
-  .search-submit:disabled {
-    background: var(--surface-3);
-    color: var(--muted);
-    cursor: default;
   }
   .search-status {
     display: flex;
@@ -385,15 +324,6 @@
   @media (min-width: 900px) {
     .results-grid {
       grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
-    }
-  }
-  @media (max-width: 599px) {
-    .search-submit {
-      width: 44px;
-      padding: 0;
-    }
-    .search-submit span {
-      display: none;
     }
   }
 </style>

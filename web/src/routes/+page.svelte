@@ -2,13 +2,14 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
   import { api, titleHref } from "#lib/api";
-  import { Layers, Search } from "@lucide/svelte";
+  import { Layers } from "@lucide/svelte";
   import HomeShelf from "#lib/components/HomeShelf.svelte";
   import HomeRow from "#lib/components/HomeRow.svelte";
   import LoadError from "#lib/components/LoadError.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import Poster from "#lib/components/Poster.svelte";
   import ProviderPicker from "#lib/components/ProviderPicker.svelte";
+  import SearchField from "#lib/components/SearchField.svelte";
   import { homeEmptyState, type HomeEmpty } from "#lib/home";
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
@@ -83,6 +84,7 @@
 
   let chosen = $state<string | null>(read());
   const current = $derived(withHome.find((p) => p.name === chosen) ?? withHome[0]);
+  let query = $state("");
   let picker = $state<ReturnType<typeof ProviderPicker>>();
 
   function read() {
@@ -153,19 +155,11 @@
       <p>Your next watch starts here.</p>
     </div>
     {#if current}
-      <form class="browse-search" action="/search" role="search">
-        <Search size={19} strokeWidth={1.8} aria-hidden="true" />
-        <input type="hidden" name="provider" value={current.name} />
-        <input
-          type="search"
-          name="q"
-          aria-label={`Search ${current.name}`}
-          placeholder={`Search ${current.name}`}
-          enterkeyhint="search"
-          required
-        />
-        <button type="submit" aria-label="Submit search">Search</button>
-      </form>
+      <div class="browse-search">
+        <SearchField bind:value={query} label={`Search ${current.name}`} action="/search">
+          <input type="hidden" name="provider" value={current.name} />
+        </SearchField>
+      </div>
     {/if}
     {#if status.data?.building && !nothing}<span class="building"
         ><span class="spinner"></span> Building plugins…</span
@@ -295,47 +289,8 @@
     margin-bottom: 0;
   }
   .browse-search {
-    display: flex;
-    align-items: center;
-    gap: 10px;
     width: min(100%, 380px);
-    min-height: 48px;
     margin-left: auto;
-    padding: 4px 4px 4px 14px;
-    color: var(--muted);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-  }
-  .browse-search:focus-within {
-    border-color: var(--accent);
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-  .browse-search input {
-    flex: 1;
-    width: 100%;
-    min-width: 0;
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    outline: 0;
-    background: transparent;
-  }
-  .browse-search input:focus-visible {
-    outline: 0;
-  }
-  .browse-search button {
-    min-height: 44px;
-    padding: 0 12px;
-    border-radius: 5px;
-    color: var(--accent-ink);
-    background: var(--accent);
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .browse-search button:hover {
-    filter: brightness(1.08);
   }
   @media (max-width: 899px) {
     .top {
