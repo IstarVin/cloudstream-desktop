@@ -4,7 +4,6 @@ import desktop.auth.Auth
 import desktop.auth.authRoutes
 import desktop.cast.DeviceHub
 import desktop.cdp.Chromium
-import desktop.cdp.Clearances
 import desktop.compat.DesktopContext
 import desktop.compat.PrefsCodec
 import desktop.config.Settings
@@ -382,7 +381,7 @@ fun Route.apiRoutes(s: Services) {
             call.respond(browserStatus())
         }
         delete("/browser/clearances") {
-            Clearances.hosts.remove(call.param("host"))
+            Chromium.forget(call.param("host"))
             call.respond(browserStatus())
         }
 

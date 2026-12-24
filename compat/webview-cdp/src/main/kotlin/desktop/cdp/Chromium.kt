@@ -23,17 +23,22 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.Cookie
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -97,17 +102,20 @@ object Chromium {
     class Tab internal constructor(private val conn: CdpConnection, val targetId: String, val sessionId: String) {
         internal val events = Channel<CdpEvent>(Channel.UNLIMITED)
 
+        /** Called with the parameters of every session this tab auto-attaches. Runs on the socket's thread: hand it off. */
+        @Volatile internal var onAttached: ((JsonObject) -> Unit)? = null
+
         suspend fun send(method: String, params: JsonObject = CdpConnection.EMPTY) = conn.send(method, params, sessionId)
 
         /** Sends to one of this tab's child sessions (an out-of-process iframe or a worker it auto-attached). */
         suspend fun sendTo(session: String, method: String, params: JsonObject = CdpConnection.EMPTY) = conn.send(method, params, session)
 
-        suspend fun navigate(url: String, referrer: String? = null) {
+        /** Returns why the page couldn't be loaded (`net::ERR_…`), or null once it has started to. */
+        suspend fun navigate(url: String, referrer: String? = null): String? =
             send("Page.navigate", buildJsonObject {
                 put("url", url)
                 referrer?.let { put("referrer", it) }
-            })
-        }
+            })["errorText"]?.jsonPrimitive?.contentOrNull
 
         /** Runs [expression] in the page and returns its value (promises are awaited). */
         suspend fun evaluate(expression: String): JsonElement? =
@@ -163,6 +171,8 @@ object Chromium {
 
     fun configure(o: Options) {
         options = o
+        browserOnly.clear()
+        resting.clear()
         o.dataDir.mkdirs()
         Clearances.load(File(o.dataDir, "clearances.json"))
         Clearances.userAgent?.let { WebViewResolver.webViewUserAgent = it }
@@ -183,7 +193,11 @@ object Chromium {
         clearances = Clearances.hosts.keys.sorted(),
     )
 
-    fun stop() = runBlocking { lock.withLock { browser?.let(::shutdown) } }
+    /** Stops the browser. The next one (in another mode, perhaps) may try every check again. */
+    fun stop() {
+        resting.clear()
+        runBlocking { lock.withLock { browser?.let(::shutdown) } }
+    }
 
     // ---- tabs --------------------------------------------------------------------------------------------------
 
@@ -242,7 +256,10 @@ object Chromium {
             else -> {
                 val tab = e.sessionId?.let { b.tabs[it] } ?: return
                 // Sessions a tab auto-attaches (Target.setAutoAttach) route to the same tab, tagged with their own id.
-                if (e.method == "Target.attachedToTarget") e.params["sessionId"]?.jsonPrimitive?.content?.let { b.tabs[it] = tab }
+                if (e.method == "Target.attachedToTarget") {
+                    e.params["sessionId"]?.jsonPrimitive?.content?.let { b.tabs[it] = tab }
+                    tab.onAttached?.invoke(e.params)
+                }
                 tab.events.trySend(e)
             }
         }
@@ -309,14 +326,15 @@ object Chromium {
                 env["DISPLAY"] = display
                 args += "--ozone-platform=x11"
             }
-            Mode.HEADED -> if (System.getenv("WAYLAND_DISPLAY").isNullOrBlank() && System.getenv("DISPLAY").isNullOrBlank()) {
+            Mode.HEADED -> if (!hasDisplay()) {
                 throw ChromiumUnavailableException("No display for a visible browser window (DISPLAY/WAYLAND_DISPLAY unset)")
             }
         }
         args += "about:blank"
 
         log.info("Starting Chromium ($exe, ${mode.id})")
-        if (File("/.dockerenv").exists() && System.getenv("TZ").isNullOrBlank() && java.time.ZoneId.systemDefault().id in UTC_IDS) {
+        // Asks for the zone, not for TZ: docker-compose.yml sets TZ to UTC when the user hasn't chosen one.
+        if (inContainer() && java.time.ZoneId.systemDefault().id in UTC_IDS) {
             log.warning("Chromium runs in the UTC timezone. Cloudflare rejects a browser whose timezone doesn't match its IP's location: set the TZ environment variable on the container (e.g. TZ=Asia/Manila)")
         }
         val pb = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(File(o.dataDir, "chromium.log"))
@@ -394,6 +412,11 @@ object Chromium {
         runCatching { File("/proc/${h.pid()}/cmdline").readText().replace('\u0000', ' ') }.getOrNull()
             ?: h.info().commandLine().orElse("")
 
+    /** Whether a window can be shown here, for the visible mode and for passing a check by hand. */
+    private fun hasDisplay() = !System.getenv("WAYLAND_DISPLAY").isNullOrBlank() || !System.getenv("DISPLAY").isNullOrBlank()
+
+    private fun inContainer() = !System.getenv("CLOUDSTREAM_CONTAINER").isNullOrEmpty() || File("/.dockerenv").exists()
+
     private suspend fun startXvfb(): Pair<Process, String> {
         val exe = which("Xvfb") ?: throw ChromiumUnavailableException("Xvfb isn't installed: install it or pick another browser mode")
         val n = (99..199).first { !File("/tmp/.X11-unix/X$it").exists() && !File("/tmp/.X$it-lock").exists() }
@@ -451,7 +474,8 @@ object Chromium {
     /** Cookies Chromium would send to [url]. Starts Chromium when [start] is set; otherwise empty if it isn't running. */
     suspend fun cookies(url: String, start: Boolean = false): Map<String, String> {
         val b = if (start) ensure(false) else browser?.takeIf { it.alive } ?: return emptyMap()
-        return jar(b, url).associate { it["name"]!!.jsonPrimitive.content to it["value"]!!.jsonPrimitive.content }
+        // One name can be there twice, partitioned and not; the one that expires last is the newer.
+        return jar(b, url).sortedBy { it.text("expires")?.toDoubleOrNull() ?: 0.0 }.associate { it.text("name")!! to it.text("value")!! }
     }
 
     /** The cookies in [b]'s jar that it would send to [url], as CDP reports them (with `partitionKey` where set). */
@@ -498,20 +522,24 @@ object Chromium {
 
     /** Applies a `Set-Cookie`-style [header] for [url] (as `CookieManager.setCookie` does). */
     suspend fun setCookie(url: String, header: String) {
+        val target = url.toHttpUrl()
+        val parsed = Cookie.parse(target, header) ?: return
         val b = ensure(false)
-        val parts = header.split(';').map { it.trim() }.filter { it.isNotEmpty() }
-        val (name, value) = parts.firstOrNull()?.split('=', limit = 2)?.takeIf { it.size == 2 } ?: return
-        val attrs = parts.drop(1).associate { p -> p.substringBefore('=').trim().lowercase() to p.substringAfter('=', "").trim() }
         val cookie = buildJsonObject {
-            put("name", name.trim())
-            put("value", value.trim())
+            put("name", parsed.name)
+            put("value", parsed.value)
             put("url", url)
-            attrs["domain"]?.takeIf { it.isNotEmpty() }?.let { put("domain", it) }
-            put("path", attrs["path"]?.ifEmpty { null } ?: "/")
-            if ("secure" in attrs) put("secure", true)
-            if ("httponly" in attrs) put("httpOnly", true)
-            val maxAge = attrs["max-age"]?.toLongOrNull()
-            if (maxAge != null) put("expires", if (maxAge <= 0) 1.0 else System.currentTimeMillis() / 1000.0 + maxAge)
+            if (!parsed.hostOnly) put("domain", parsed.domain)
+            put("path", parsed.path)
+            if (parsed.secure) put("secure", true)
+            if (parsed.httpOnly) put("httpOnly", true)
+            SAME_SITE[parsed.sameSite?.lowercase()]?.let { put("sameSite", it) }
+            // A time in the past removes the cookie, but only one with the same partition.
+            if (parsed.persistent) put("expires", (parsed.expiresAt / 1000.0).coerceAtLeast(1.0))
+            if (header.split(';').drop(1).any { it.trim().equals("Partitioned", true) }) putJsonObject("partitionKey") {
+                put("topLevelSite", "${target.scheme}://${target.topPrivateDomain() ?: target.host}")
+                put("hasCrossSiteAncestor", false)
+            }
         }
         b.conn.send("Storage.setCookies", buildJsonObject { put("cookies", buildJsonArray { add(cookie) }) })
     }
@@ -547,7 +575,12 @@ object Chromium {
         // it contradicts navigator.platform and the real version, and (without client hints) empties
         // navigator.userAgentData, so Turnstile fails and the clearance wouldn't match the one replayed over HTTP.
         // A plugin's own choice is still honoured.
-        userAgent?.takeIf { it != USER_AGENT }?.let { tab.send("Network.setUserAgentOverride", buildJsonObject { put("userAgent", it) }) }
+        val ownAgent = userAgent?.takeIf { it != USER_AGENT }?.let { buildJsonObject { put("userAgent", it) } }
+        ownAgent?.let { tab.send("Network.setUserAgentOverride", it) }
+        // Android's WebView reports the requests of every frame. Here an iframe from another site (most embedded
+        // players) and a worker have a session of their own, held until its requests are watched too.
+        tab.onAttached = { params -> scope.launch { watchChild(tab, params, ownAgent) } }
+        tab.send("Target.setAutoAttach", AUTO_ATTACH)
         val skip = setOf("user-agent", "cookie", "referer", "host")
         val extra = request.headers.filter { it.first.lowercase() !in skip }
         if (extra.isNotEmpty()) tab.send("Network.setExtraHTTPHeaders", buildJsonObject {
@@ -599,6 +632,24 @@ object Chromium {
         fixed to seen
     }
 
+    /** Watches the requests of a frame or worker [tab] just attached, then lets it start. */
+    private suspend fun watchChild(tab: Tab, params: JsonObject, userAgent: JsonObject?) {
+        val child = params.text("sessionId") ?: return
+        // Each on its own: a worker lacks some of these, and must be let go whatever happens.
+        runCatching { tab.sendTo(child, "Network.enable") }
+        userAgent?.let { runCatching { tab.sendTo(child, "Network.setUserAgentOverride", it) } }
+        runCatching { tab.sendTo(child, "Target.setAutoAttach", AUTO_ATTACH) }
+        runCatching { tab.sendTo(child, "Runtime.runIfWaitingForDebugger") }
+    }
+
+    private val AUTO_ATTACH = buildJsonObject {
+        put("autoAttach", true)
+        put("waitForDebuggerOnStart", true)
+        put("flatten", true)
+    }
+
+    private val SAME_SITE = mapOf("strict" to "Strict", "lax" to "Lax", "none" to "None")
+
     private fun toRequest(r: JsonObject): Request? = runCatching {
         val url = r["url"]!!.jsonPrimitive.content
         if (!url.startsWith("http")) return null
@@ -617,72 +668,225 @@ object Chromium {
 
     // ---- Cloudflare ------------------------------------------------------------------------------------------
 
-    /**
-     * Cookies that pass the Cloudflare check on [url]'s host: a clearance another request just earned, a background
-     * solve in Chromium, or (failing that) a manual solve from the UI while the request waits. Null if none came.
-     * [stale] is a clearance the site just refused.
-     *
-     * There is one background solve per host, and it outlives the request that started it: plugins give a source
-     * only seconds, and a solve cancelled halfway would leave nothing for the next request.
-     */
-    suspend fun solveCloudflare(url: String, stale: Map<String, String>?, canceled: () -> Boolean): Map<String, String>? {
-        val host = URI(url).host
-        fresh(host, stale)?.let { return it }
-        if (stale != null && Clearances.hosts[host] == stale) Clearances.hosts.remove(host)
-        val solve = solves.compute(host) { _, running ->
-            running?.takeIf { it.isActive } ?: scope.async { backgroundSolve(url, host, stale?.get(CLEARANCE)) }
-        }!!
-        val first = poll(options.solveTimeoutMs + 10_000, canceled) {
-            fresh(host, stale) ?: NO_COOKIES.takeIf { solve.isCompleted }
-        } ?: return null // the caller gave up; the solve carries on
-        if (first.isNotEmpty()) return first
-        // The background solve failed and listed the check: wait for someone to pass it by hand.
-        return poll(options.manualWaitMs, canceled) { fresh(host, stale) }
+    /** How a host's check ended. */
+    sealed interface CheckResult {
+        /** The browser earned cookies that plain HTTP can replay with its user agent. */
+        class Cleared(val cookies: Map<String, String>) : CheckResult
+
+        /** The site lets the browser in without a clearance (ouo.io): only [fetch] gets through, nothing can be replayed. */
+        data object BrowserOnly : CheckResult
+
+        /** There is no check to pass: the site turns the browser away as well, or the browser can't be used or reach it. */
+        data object Refused : CheckResult
+
+        /** Not passed in time, or not waited for. */
+        data object Unsolved : CheckResult
     }
 
-    private suspend fun backgroundSolve(url: String, host: String, refused: String?): Map<String, String>? {
+    /**
+     * Gets past the Cloudflare check on [url]'s host: with a clearance another request just earned, a background solve
+     * in Chromium, or (failing that) a manual solve from the UI while the request waits. [stale] is a clearance the
+     * site just refused.
+     *
+     * There is one background solve per host, and it outlives the request that started it: plugins give a source
+     * only seconds, and a solve cancelled halfway would leave nothing for the next request. After one that failed,
+     * the host is left alone for a while ([rest]).
+     */
+    suspend fun solveCloudflare(url: String, stale: Map<String, String>?, canceled: () -> Boolean): CheckResult {
+        val host = URI(url).host
+        if (stale != null && Clearances.hosts[host] == stale) Clearances.hosts.remove(host)
+        // Decided inside compute, where no solve for this host can start or finish: one that just did has left its result.
+        val solve = solves.compute(host) { _, running ->
+            running?.takeIf { it.isActive } ?: when {
+                // A second solve would discard the clearance someone is earning by hand.
+                fresh(host, stale) != null || isResting(host) || byHand(host) { it.solving } -> null
+                else -> scope.async { backgroundSolve(url, host, stale?.get(CLEARANCE)) }
+            }
+        }
+        if (solve != null) {
+            // When the caller gives up, the solve carries on.
+            val result = awaitUnless(canceled, solve) ?: return CheckResult.Unsolved
+            if (result != CheckResult.Unsolved || !hasDisplay()) return result
+        } else {
+            fresh(host, stale)?.let { return it }
+            if (!byHand(host) { it.solving }) return CheckResult.Unsolved
+        }
+        // Wait for someone to pass it by hand, for as long as it is on offer.
+        poll(options.manualWaitMs, { canceled() || !byHand(host) }) { fresh(host, stale) }?.let { return it }
+        return fresh(host, stale) ?: if (isBrowserOnly(host)) CheckResult.BrowserOnly else CheckResult.Unsolved
+    }
+
+    private suspend fun backgroundSolve(url: String, host: String, refused: String?): CheckResult {
         log.info("Solving the Cloudflare check for $host in Chromium")
         val start = System.currentTimeMillis()
-        val solved = try {
-            withTab { tab ->
+        try {
+            val result = withTab { tab ->
                 // A solve only runs after the site refused what we had, so a clearance still in Chromium's jar is
                 // spent; left there, it would look solved at once. If one can't be removed it is still never accepted.
                 val spent = dropClearances(tab, url) + listOfNotNull(refused)
                 if (options.mode != Mode.HEADED) runCatching { tab.send("Page.bringToFront") }
-                tab.navigate(url)
-                var earned: Map<String, String>? = null
-                suspend fun check() = earnedClearance(url, spent).also { earned = it } != null
-                if (options.autoClick) ChallengeAssist.assist(tab, options.solveTimeoutMs, ::check)
-                else poll(options.solveTimeoutMs, { false }) { if (check()) earned else null }
-                earned
+                // Aborted isn't a failure: it is what a file download looks like here.
+                tab.navigate(url)?.takeIf { it != "net::ERR_ABORTED" }?.let { error ->
+                    log.info("Chromium couldn't load $host: $error")
+                    return@withTab CheckResult.Refused
+                }
+                coroutineScope {
+                    val assist = if (options.autoClick) launch { ChallengeAssist.assist(tab, options.solveTimeoutMs) { false } } else null
+                    watchCheck(tab, url, spent, options.solveTimeoutMs).also { assist?.cancel() }
+                }
             }
+            val took = "%.1f s".format((System.currentTimeMillis() - start) / 1000.0)
+            when (result) {
+                is CheckResult.Cleared -> log.info("Passed the Cloudflare check for $host in $took")
+                CheckResult.BrowserOnly -> log.info("$host lets Chromium in without a clearance ($took): its requests go through the browser")
+                CheckResult.Refused -> log.info("There is no check to pass for $host: Chromium doesn't get in either ($took)")
+                CheckResult.Unsolved -> log.info("The Cloudflare check for $host needs a manual solve")
+            }
+            settle(host, url, result)
+            return result
         } catch (e: ChromiumUnavailableException) {
             log.warning("Can't solve the Cloudflare check for $host: ${e.message}")
-            return null
+            return CheckResult.Refused
         } catch (e: Exception) {
-            // Without this the Deferred just fails: nothing is logged and no check is listed, while the request that
-            // started it still waits out manualWaitMs for a manual solve nobody is offered.
+            // Without this the Deferred just fails: nothing is logged and no check is listed.
             log.warning("The Cloudflare solve for $host failed: $e")
-            null
+            settle(host, url, CheckResult.Unsolved)
+            return CheckResult.Unsolved
         } finally {
+            // Last: a request that finds no solve running must find its result, or it would start another.
             solves.remove(host)
         }
-        if (solved != null) {
-            log.info("Passed the Cloudflare check for $host in ${(System.currentTimeMillis() - start) / 1000} s")
-            Clearances.hosts[host] = solved
-            removeChallenges("cloudflare", host)
-        } else {
-            log.info("The Cloudflare check for $host needs a manual solve")
-            addChallenge("cloudflare", url)
+    }
+
+    /** Keeps what a check's [result] means for the next requests to [host]. */
+    private fun settle(host: String, url: String, result: CheckResult) {
+        when (result) {
+            is CheckResult.Cleared -> Clearances.hosts[host] = result.cookies
+            CheckResult.BrowserOnly -> setBrowserOnly(host)
+            CheckResult.Refused -> rest(host)
+            CheckResult.Unsolved -> {
+                rest(host)
+                addChallenge("cloudflare", url)
+            }
         }
-        return solved
+        if (result is CheckResult.Cleared || result == CheckResult.BrowserOnly) {
+            resting.remove(host)
+            removeChallenges("cloudflare", host)
+        }
+    }
+
+    /**
+     * Watches [tab] load [url] until its check is decided. [spent] are clearances the site has refused, which don't
+     * count. With [stayWhenRefused] a refusal is left on screen for whoever is looking at the window.
+     */
+    private suspend fun watchCheck(tab: Tab, url: String, spent: Set<String>, timeoutMs: Long, stayWhenRefused: Boolean = false): CheckResult {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var nextLook = 0L
+        var letIn = 0L
+        while (true) {
+            if (System.currentTimeMillis() >= nextLook) {
+                earnedClearance(url, spent)?.let { return CheckResult.Cleared(it) }
+                nextLook = System.currentTimeMillis() + JAR_POLL_MS
+            }
+            val now = System.currentTimeMillis()
+            // A page that isn't a check can still earn a clearance with a script it runs, so that gets a moment.
+            if (letIn != 0L && now - letIn >= GRACE_MS) return CheckResult.BrowserOnly
+            if (now >= deadline) return CheckResult.Unsolved
+            val e = tab.next(minOf(nextLook, deadline) - now) ?: continue
+            when {
+                e === Tab.CLOSED -> return CheckResult.Unsolved
+                e.method == "Network.responseReceivedExtraInfo" ->
+                    if (e.params["headers"]?.jsonObject.orEmpty().any { (k, v) -> k.equals("Set-Cookie", true) && CLEARANCE in v.jsonPrimitive.content }) nextLook = 0
+                e.method == "Network.responseReceived" && e.params.text("type") == "Document" && e.params.text("frameId") == tab.targetId ->
+                    // A copy from an earlier visit says nothing about what the site answers now.
+                    if (e.params["response"]?.jsonObject?.get("fromDiskCache")?.jsonPrimitive?.booleanOrNull == true) {
+                        tab.send("Page.reload", buildJsonObject { put("ignoreCache", true) })
+                    } else when (judge(tab, e.params)) {
+                        CheckResult.BrowserOnly -> letIn = System.currentTimeMillis()
+                        CheckResult.Refused -> if (!stayWhenRefused) return CheckResult.Refused
+                        else -> letIn = 0
+                    }
+            }
+        }
+    }
+
+    /** What the page's own document says: let in, turned away, or (Unsolved) still being checked. */
+    private suspend fun judge(tab: Tab, params: JsonObject): CheckResult {
+        val response = params["response"]?.jsonObject ?: return CheckResult.Unsolved
+        val headers = response["headers"]?.jsonObject.orEmpty().entries.associate { it.key.lowercase() to it.value.jsonPrimitive.content }
+        if (headers["cf-mitigated"].equals("challenge", true)) return CheckResult.Unsolved
+        if (response["status"]?.jsonPrimitive?.intOrNull !in REFUSALS || headers["server"]?.startsWith("cloudflare", true) != true) return CheckResult.BrowserOnly
+        // Older checks don't say so in a header, but their page does. Its text is there once it has loaded.
+        val html = poll(3_000, { false }) {
+            runCatching { tab.send("Network.getResponseBody", buildJsonObject { put("requestId", params.text("requestId")) }).text("body") }.getOrNull()
+        } ?: return CheckResult.Unsolved
+        return if (CHECK_PAGE.any { it in html }) CheckResult.Unsolved else CheckResult.Refused
     }
 
     private fun fresh(host: String, stale: Map<String, String>?) =
-        Clearances.hosts[host]?.takeIf { it != stale && CLEARANCE in it }
+        Clearances.hosts[host]?.takeIf { it != stale && CLEARANCE in it }?.let { CheckResult.Cleared(it) }
 
-    private val solves = ConcurrentHashMap<String, Deferred<Map<String, String>?>>()
-    private val NO_COOKIES = emptyMap<String, String>()
+    private val solves = ConcurrentHashMap<String, Deferred<CheckResult>>()
+
+    private const val JAR_POLL_MS = 500L
+    private const val GRACE_MS = 1_500L
+    private val REFUSALS = setOf(403, 429, 503)
+    private val CHECK_PAGE = listOf("_cf_chl_opt", "cf-chl-", "challenge-form")
+
+    // ---- hosts plain HTTP can't get through to -----------------------------------------------------------------
+
+    /** Until when a host's requests go straight to the browser, before plain HTTP gets another try. */
+    private val browserOnly = ConcurrentHashMap<String, Long>()
+
+    fun isBrowserOnly(host: String) = (browserOnly[host] ?: 0L) > System.currentTimeMillis()
+
+    fun setBrowserOnly(host: String) {
+        browserOnly[host] = System.currentTimeMillis() + BROWSER_ONLY_MS
+    }
+
+    /** Sends [request] from the browser (see [BrowserFetch]) and returns its answer. Null if it couldn't, or was [canceled]. */
+    suspend fun fetch(request: Request, canceled: () -> Boolean): Response? {
+        val answer = scope.async {
+            runCatching { withTab { tab -> BrowserFetch.send(tab, request) } }
+                .onFailure { log.info("Chromium couldn't fetch from ${request.url.host}: ${it.message}") }.getOrNull()
+        }
+        // Nothing is left to cancel when it has finished, with or without an answer.
+        return awaitUnless(canceled, answer).also { answer.cancel() }
+    }
+
+    /** A host whose check failed: until when it is left alone, and how many times in a row it has. */
+    private class Rest(val until: Long, val failures: Int)
+    private val resting = ConcurrentHashMap<String, Rest>()
+
+    private fun isResting(host: String) = (resting[host]?.until ?: 0L) > System.currentTimeMillis()
+
+    /** Another try right after a failed one fails too, holds up every request that waits for it, and looks like an attack. */
+    private fun rest(host: String) {
+        resting.compute(host) { _, last ->
+            val failures = (last?.failures ?: 0) + 1
+            Rest(System.currentTimeMillis() + (REST_MS shl (failures - 1).coerceAtMost(2)), failures)
+        }
+    }
+
+    /** Starts over with [host]: no clearance, and nothing remembered about how its checks went. */
+    fun forget(host: String) {
+        Clearances.hosts.remove(host)
+        browserOnly.remove(host)
+        resting.remove(host)
+    }
+
+    private const val BROWSER_ONLY_MS = 30 * 60_000L
+    /** Doubles with every failure in a row, up to 8 minutes. */
+    private const val REST_MS = 2 * 60_000L
+
+    /** [job]'s result as soon as it is there; null once the caller is [canceled]. The job itself isn't stopped. */
+    private suspend fun <T> awaitUnless(canceled: () -> Boolean, job: Deferred<T>): T? {
+        while (!canceled()) {
+            withTimeoutOrNull(250) { job.join() }
+            if (job.isCompleted) return job.await()
+        }
+        return null
+    }
 
     private suspend fun <T> poll(timeoutMs: Long, canceled: () -> Boolean, check: suspend () -> T?): T? {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -703,6 +907,10 @@ object Chromium {
         }
     }
 
+    /** Whether [host]'s check is listed for a manual solve (and [matches]). */
+    private fun byHand(host: String, matches: (Challenge) -> Boolean = { true }) =
+        _challenges.value.any { it.kind == "cloudflare" && it.host == host && matches(it) }
+
     private fun removeChallenges(kind: String, host: String) {
         _challenges.update { list -> list.filterNot { it.kind == kind && it.host == host } }
     }
@@ -718,12 +926,12 @@ object Chromium {
 
     /**
      * Opens [id]'s page in a visible window (switching Chromium to one if it runs headless). A Cloudflare check is
-     * done once its clearance cookie appears; a page check once the tab is closed. Returns without waiting.
+     * done once the site lets the browser in; a page check once the tab is closed. Returns without waiting.
      */
     fun solveManually(id: String) {
         val challenge = _challenges.value.firstOrNull { it.id == id } ?: throw IllegalArgumentException("No such check")
         if (challenge.solving) return
-        if (System.getenv("WAYLAND_DISPLAY").isNullOrBlank() && System.getenv("DISPLAY").isNullOrBlank()) {
+        if (!hasDisplay()) {
             throw IllegalArgumentException("A manual check needs a display on the server; this server has no DISPLAY or WAYLAND_DISPLAY")
         }
         _challenges.update { list -> list.map { if (it.id == id) it.copy(solving = true) else it } }
@@ -735,19 +943,12 @@ object Chromium {
                     val spent = if (challenge.kind == "cloudflare") dropClearances(tab, challenge.url) else emptySet()
                     tab.navigate(challenge.url)
                     runCatching { tab.send("Page.bringToFront") }
-                    val deadline = System.currentTimeMillis() + 10 * 60_000L
-                    while (System.currentTimeMillis() < deadline) {
-                        if (challenge.kind == "cloudflare") {
-                            earnedClearance(challenge.url, spent)?.let {
-                                Clearances.hosts[challenge.host] = it
-                                solved = true
-                                return@withTab
-                            }
-                        }
-                        if (tab.next(1000) === Tab.CLOSED) {
-                            solved = challenge.kind == "page"
-                            return@withTab
-                        }
+                    if (challenge.kind == "cloudflare") {
+                        val result = watchCheck(tab, challenge.url, spent, MANUAL_SOLVE_MS, stayWhenRefused = true)
+                        solved = result is CheckResult.Cleared || result == CheckResult.BrowserOnly
+                        if (solved) settle(challenge.host, challenge.url, result)
+                    } else {
+                        solved = poll(MANUAL_SOLVE_MS, { false }) { true.takeIf { tab.next(1000) === Tab.CLOSED } } ?: false
                     }
                 }
             } catch (e: Exception) {
@@ -759,6 +960,8 @@ object Chromium {
             }
         }
     }
+
+    private const val MANUAL_SOLVE_MS = 10 * 60_000L
 
     /** Blocking forms for the plugin-facing classes (CookieManager, interceptors). */
     fun cookiesBlocking(url: String, start: Boolean) = runBlocking { cookies(url, start) }

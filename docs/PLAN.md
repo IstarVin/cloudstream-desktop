@@ -111,9 +111,30 @@ video/audio output. Phase 10 (v1.3) is implemented; its StreamCorner check is st
   - Tabs get focus emulation, so a check in a background tab sees a focused page.
   - mkvbase.site's check passes headless in about 4 s here both before and after (a real GPU, a home IP), so the
     Phase 8 failure didn't reproduce on this host; the site's origin was answering 522. `LIVE_MKVBASE=1` runs it.
-  - *Still open:* a clearance replayed over OkHttp can be refused where Cloudflare binds it to the browser's TLS
-    fingerprint; a fallback that fetches through the browser would cover it. `xvfb` as an automatic second attempt before
-    a manual check needs a way to restart Chromium without killing other requests' tabs.
+  - *Still open:* `xvfb` as an automatic second attempt before a manual check needs a way to restart Chromium without
+    killing other requests' tabs.
+- *Checks that a replayed clearance doesn't settle, 24 December 2026* (`CloudflareKiller`, `Chromium`, `BrowserFetch`).
+  The live server's journal showed hosts solved again seconds after they passed, and hosts that never pass:
+  - *filecrypt.cc was solved for every request.* OkHttp replaces a request's `Cookie` header with its cookie jar's cookies
+    as soon as the jar holds one for the URL. MkvDrama's client has a jar, so filecrypt's `PHPSESSID` pushed the
+    clearance out. The clearance now goes into such a jar too. Three requests need one solve; without the fix the
+    second one gets a 403.
+  - *ouo.io waited 45 s for a cookie that never comes.* It challenged plain HTTP, but let Chromium in without a
+    clearance (status 200, no `cf_clearance`). A solve now watches the page's own document, not only the cookie jar, and
+    ends as one of: cleared, browser only, refused (a block, or a page Chromium can't load) or unsolved.
+  - *Requests through the browser* (`BrowserFetch`) cover those hosts, and a clearance that is refused over OkHttp right
+    after it was issued. The request is a `fetch()` from a blank page on the site's own origin, which CDP answers itself,
+    so nothing else of the site loads. It takes 0.2–0.4 s on top of the site's own time. The host stays on this route
+    for 30 minutes. Answers over 32 MB are not passed through.
+  - A check behind a redirect is solved for the host that asks for it (a site's old domain leading to its new one).
+  - After a failed check the host is left alone for 2 minutes, doubling up to 8. Every request used to start a new 45 s
+    try, and on a server without a display each then waited 2 more minutes for a manual solve nobody could do.
+  - `WebViewResolver` sees the requests of cross-site iframes and workers. Chromium runs those in sessions of their own,
+    so an embedded player's playlist was never found. GoPlay's Turnstile passes as fast with them attached (5.6 s).
+  - The click on a compact Turnstile (150x140) missed: its checkbox is above the middle, 32 px from the top like in the
+    other sizes.
+  - `BrowserPassTest` runs these against a fake Cloudflare. `LIVE_FILECRYPT=1` and `LIVE_OUO=1` use the real sites, and
+    `HEADED=1` tests a manual solve (it opens a window, so run it under Xvfb).
 
 **Phase 9 results (v1.2, repo mode)**
 

@@ -6,6 +6,8 @@ import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.network.WebViewResolver
 import desktop.cdp.Chromium
 import desktop.cdp.Clearances
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
 import org.junit.jupiter.api.AfterAll
@@ -79,7 +81,8 @@ class ChromiumTest {
 
     /**
      * Cloudflare's documented test site key that always shows the checkbox (`3x00000000000000000000FF`). Without a
-     * click it never passes. Needs the network (challenges.cloudflare.com); skipped without it.
+     * click it never passes. The compact widget is taller, with the checkbox above its middle, where the click used to
+     * land. Needs the network (challenges.cloudflare.com); skipped without it.
      */
     @Test
     fun anInteractiveTurnstileCheckboxIsClicked() {
@@ -89,19 +92,21 @@ class ChromiumTest {
         )
         LocalServer { ex ->
             when (ex.requestURI.path) {
-                "/" -> ex.respond(200, """
+                "/normal", "/compact" -> ex.respond(200, """
                     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
                     <div style="height:120px"></div>
-                    <div class="cf-turnstile" data-sitekey="3x00000000000000000000FF" data-callback="ok"></div>
+                    <div class="cf-turnstile" data-size="${ex.requestURI.path.drop(1)}" data-sitekey="3x00000000000000000000FF" data-callback="ok"></div>
                     <script>function ok(t) { fetch("/solved?t=" + encodeURIComponent(t)) }</script>
                 """.trimIndent())
                 else -> ex.respond(200, "{}", "application/json")
             }
         }.use { server ->
-            val (solved, _) = runBlocking {
-                WebViewResolver(Regex("/solved"), userAgent = null, timeout = 40_000).resolveUsingWebView("${server.url}/")
+            val solved = runBlocking {
+                listOf("normal", "compact").map { size ->
+                    async { size to WebViewResolver(Regex("/solved"), userAgent = null, timeout = 40_000).resolveUsingWebView("${server.url}/$size").first }
+                }.awaitAll()
             }
-            assertNotNull(solved, "the widget's callback ran, so its checkbox was clicked")
+            solved.forEach { (size, request) -> assertNotNull(request, "the $size widget's callback ran, so its checkbox was clicked") }
         }
     }
 

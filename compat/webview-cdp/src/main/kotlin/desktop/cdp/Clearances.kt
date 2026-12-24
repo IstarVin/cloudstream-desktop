@@ -7,6 +7,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -58,6 +60,9 @@ object Clearances {
         })
         f.parentFile.mkdirs()
         val tmp = File(f.parentFile, f.name + ".tmp")
+        // Cookies are credentials: like sessions.json, only for the owner to read (and before anything is in the file).
+        tmp.delete()
+        runCatching { Files.createFile(tmp.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))) }
         tmp.writeText(root.toString())
         tmp.renameTo(f)
     }

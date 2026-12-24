@@ -32,6 +32,9 @@ internal object ChallengeAssist {
     private const val RETRY_MS = 7_000L
     private const val MAX_CLICKS = 3
 
+    /** The middle of the checkbox's row, from the top of the widget. */
+    private const val CHECKBOX_Y = 32.5
+
     private const val WIDGET_HOST = "challenges.cloudflare.com"
 
     /**
@@ -97,7 +100,8 @@ internal object ChallengeAssist {
         // The iframe is empty until the widget has drawn; clicking then would miss the checkbox.
         if (w < 100 || h < 40) return false
         val x = quad[0] + (if (w >= 200) 30.0 else 22.0) + Random.nextDouble(-3.0, 3.0)
-        val y = quad[1] + h / 2 + Random.nextDouble(-4.0, 4.0)
+        // Its row is at the top in every size; the compact widget (150x140) has the logo and links below it.
+        val y = quad[1] + CHECKBOX_Y + Random.nextDouble(-4.0, 4.0)
 
         // Arrive from somewhere else, the way a pointer does, before pressing.
         mouse(tab, "mouseMoved", x - Random.nextDouble(60.0, 140.0), y - Random.nextDouble(15.0, 40.0))
