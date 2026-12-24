@@ -6,56 +6,56 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,23 +63,30 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.text.style.TextAlign
-import androidx.navigation.NavDestination
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -92,6 +99,7 @@ import com.istarvin.cloudstream.data.PlayTargets
 import com.istarvin.cloudstream.data.SavedServer
 import com.istarvin.cloudstream.data.ServerConfig
 import com.istarvin.cloudstream.data.SharedLinks
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -99,7 +107,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class SearchRoute(val q: String = "")
 @Serializable data object LibraryRoute
 @Serializable data object DownloadsRoute
-@Serializable data object SettingsRoute
+/** The settings: the list of pages, or a [page] of it ([SettingsPage.id]) down to one [repo] or [plugin]. */
+@Serializable data class SettingsRoute(val page: String? = null, val repo: String? = null, val plugin: String? = null)
 @Serializable data class SectionRoute(val provider: String, val section: Int, val row: String, val name: String)
 @Serializable data class TitleRoute(val provider: String, val url: String)
 
@@ -219,7 +228,23 @@ private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
     if (adding) AddServerDialog(onAdded = ::use, onDismiss = { adding = false })
 }
 
-private data class Tab(val label: String, val icon: ImageVector, val route: Any)
+private data class Tab(val label: String, val icon: ImageVector, val route: Any) {
+    /** Whether [entry] is this tab's first screen, not one opened from it. */
+    fun isRoot(entry: NavBackStackEntry) = entry.destination.hasRoute(route::class) && !entry.isDetail()
+}
+
+/** Screens opened over another one, which Back returns to. */
+private fun NavBackStackEntry.isDetail(): Boolean =
+    destination.hasRoute<TitleRoute>() || destination.hasRoute<SectionRoute>() ||
+        (destination.hasRoute<SettingsRoute>() && toRoute<SettingsRoute>().page != null)
+
+private val Tabs = listOf(
+    Tab("Home", Icons.Rounded.Home, HomeRoute),
+    Tab("Search", Icons.Rounded.Search, SearchRoute()),
+    Tab("Library", Icons.Rounded.VideoLibrary, LibraryRoute),
+    Tab("Downloads", Icons.Rounded.Download, DownloadsRoute),
+    Tab("Settings", Icons.Rounded.Settings, SettingsRoute()),
+)
 
 /** The Downloads tab's icon, with the number of downloads still going on a badge (none at 0). */
 @Composable
@@ -248,6 +273,8 @@ private fun MainScaffold(
 ) {
     val nav = rememberNavController()
     val context = LocalContext.current
+    // Every settings page works on the same state, and it outlives the pages: this server's own scope.
+    val settingsOwner = checkNotNull(LocalViewModelStoreOwner.current)
     // A shared page link opens that title through the provider whose site it is on.
     LaunchedEffect(sharedLink) {
         val link = sharedLink ?: return@LaunchedEffect
@@ -262,15 +289,14 @@ private fun MainScaffold(
         }
         onSharedLinkHandled()
     }
-    val tabs = listOf(
-        Tab("Home", Icons.Rounded.Home, HomeRoute),
-        Tab("Search", Icons.Rounded.Search, SearchRoute()),
-        Tab("Library", Icons.Rounded.VideoLibrary, LibraryRoute),
-        Tab("Downloads", Icons.Rounded.Download, DownloadsRoute),
-        Tab("Settings", Icons.Rounded.Settings, SettingsRoute),
-    )
     val entry by nav.currentBackStackEntryAsState()
-    val dest = entry?.destination
+    // The tab the open screen belongs to. A title or section keeps the tab it was opened from, also after a restart.
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(entry) {
+        val e = entry ?: return@LaunchedEffect
+        val own = Tabs.indexOfFirst { e.destination.hasRoute(it.route::class) }
+        if (own >= 0) tab = own else tab = e.savedStateHandle["tab"] ?: tab.also { e.savedStateHandle["tab"] = it }
+    }
     // The Downloads badge needs the live list while the app is on screen (the screen itself shares the same stream).
     val downloads = context.app.downloads
     val scope = rememberCoroutineScope()
@@ -279,20 +305,47 @@ private fun MainScaffold(
         val release = downloads.use(scope)
         onStopOrDispose { release() }
     }
-    fun open(route: Any) {
-        if (nav.currentDestination?.hasRoute(route::class) == true) return
-        nav.navigate(route) {
+    fun open(target: Tab, restore: Boolean = target.route != HomeRoute) {
+        nav.navigate(target.route) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
             // Home always returns to the catalog, even when its saved stack contains a title.
-            restoreState = route != HomeRoute
+            restoreState = restore
+        }
+    }
+    /** Choosing the open tab goes back to its first screen. */
+    fun choose(target: Tab) {
+        if (target != Tabs[tab]) return open(target)
+        while (nav.currentBackStackEntry?.let(target::isRoot) == false) {
+            // Opened from another tab's shortcut, so its first screen isn't below it.
+            if (nav.previousBackStackEntry == null || !nav.popBackStack()) return open(target, restore = false)
         }
     }
     val toTitle: (String, String) -> Unit = { provider, url -> nav.navigate(TitleRoute(provider, url)) }
     val tv = LocalTv.current
-    val initialFocus = remember { FocusRequester() }
-    InitialTvFocus(initialFocus)
-    val wide = tv || LocalWindowInfo.current.containerSize.width >= with(LocalDensity.current) { 600.dp.roundToPx() }
+    val railFocus = remember { FocusRequester() }
+    val contentFocus = remember { FocusRequester() }
+    var onRail by remember { mutableStateOf(false) }
+    var anyFocus by remember { mutableStateOf(false) }
+    val window = LocalWindowInfo.current
+    InitialTvFocus(railFocus)
+    // Back on the rail can change the tab; the remote's focus goes along.
+    LaunchedEffect(tab) { if (tv && onRail) railFocus.requestFocus() }
+    // What had the focus can go away under the remote, such as a finished download. Start again in the content.
+    LaunchedEffect(tv, anyFocus, window.isWindowFocused) {
+        if (!tv || anyFocus || !window.isWindowFocused) return@LaunchedEffect
+        // A screen that just opened places it by itself first, and one that still loads may have nothing to focus yet.
+        repeat(50) {
+            delay(200)
+            if (contentFocus.requestFocus()) return@LaunchedEffect
+        }
+        railFocus.requestFocus()
+    }
+    val windowSize = with(LocalDensity.current) { window.containerSize.toSize().toDpSize() }
+    val wide = tv || windowSize.width >= 600.dp
+    // A phone on its side: no room for a full rail and large headings.
+    val short = !tv && windowSize.height < 480.dp
+    val narrowRail = tv || short
     val slideDistance = with(LocalDensity.current) { 32.dp.roundToPx() }
     val forwardOffset = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -slideDistance else slideDistance
     val edgeMargin = with(LocalDensity.current) { 8.dp.roundToPx() }
@@ -303,61 +356,64 @@ private fun MainScaffold(
             if (!wide) Column {
                 HorizontalDivider(color = Palette.line)
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().selectableGroup().padding(vertical = 6.dp)) {
-                    tabs.forEach { tab ->
-                        val selected = dest?.hasRoute(tab.route::class) == true
-                        val description = tabDescription(tab, activeDownloads)
+                    Tabs.forEachIndexed { index, item ->
+                        val selected = index == tab
+                        val description = tabDescription(item, activeDownloads)
                         Column(
                             Modifier.weight(1f).clip(MaterialTheme.shapes.small)
-                                .selectable(selected, role = Role.Tab, onClick = { open(tab.route) })
+                                .selectable(selected, role = Role.Tab, onClick = { choose(item) })
                                 .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
                                 .padding(vertical = 6.dp).heightIn(min = 48.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Box(Modifier.size(40.dp, 28.dp).background(if (selected) Palette.accentSoft else ComposeColor.Transparent, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
-                                TabIcon(tab, activeDownloads, if (selected) Palette.accent else Palette.muted, 22.dp)
+                                TabIcon(item, activeDownloads, if (selected) Palette.accent else Palette.muted, 22.dp)
                             }
-                            Text(
-                                tab.label, style = MaterialTheme.typography.labelMedium, color = if (selected) Palette.accent else Palette.muted,
-                                modifier = if (description != null) Modifier.clearAndSetSemantics { } else Modifier,
-                            )
+                            BarLabel(item.label, if (selected) Palette.accent else Palette.muted, if (description != null) Modifier.clearAndSetSemantics { } else Modifier)
                         }
                     }
                 }
             }
         },
     ) { padding ->
-        Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+        Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().onFocusChanged { anyFocus = it.hasFocus }) {
             if (wide) Column(
-                Modifier.width(if (tv) 96.dp else 200.dp).fillMaxHeight()
-                    .background(Palette.surface).verticalScroll(rememberScrollState())
-                    .selectableGroup().padding(horizontal = if (tv) 8.dp else 12.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.width(if (tv) 96.dp else if (short) 88.dp else 200.dp).fillMaxHeight()
+                    .background(Palette.surface).onFocusChanged { onRail = it.hasFocus }
+                    // Coming from the content lands on the open tab, whatever is level with it.
+                    .then(if (tv) Modifier.focusProperties { onEnter = { railFocus.requestFocus() } }.focusGroup() else Modifier)
+                    .verticalScroll(rememberScrollState())
+                    .selectableGroup().padding(horizontal = if (narrowRail) 8.dp else 12.dp, vertical = if (short) 8.dp else 24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (short) 2.dp else 8.dp),
             ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (tv) Arrangement.Center else Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = Palette.accent, modifier = Modifier.size(24.dp))
-                    if (!tv) Text("Cloudstream", style = MaterialTheme.typography.titleMedium)
+                if (!short) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (tv) Arrangement.Center else Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.PlayArrow, null, tint = Palette.accent, modifier = Modifier.size(24.dp))
+                        if (!tv) Text("Cloudstream", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(12.dp))
-                tabs.forEach { tab ->
-                    val selected = dest?.hasRoute(tab.route::class) == true
-                    val description = tabDescription(tab, activeDownloads)
+                Tabs.forEachIndexed { index, item ->
+                    val selected = index == tab
+                    val description = tabDescription(item, activeDownloads)
                     val itemModifier =
                         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
                             .background(if (selected) Palette.accentSoft else ComposeColor.Transparent)
-                            .then(if (tab == tabs.first()) Modifier.focusRequester(initialFocus) else Modifier)
+                            .then(if (selected) Modifier.focusRequester(railFocus) else Modifier)
                             .tvFocusIndicator(shape = MaterialTheme.shapes.small)
-                            .selectable(selected, role = Role.Tab, onClick = { open(tab.route) })
+                            .selectable(selected, role = Role.Tab, onClick = { choose(item) })
                             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
-                            .heightIn(min = 52.dp).padding(horizontal = if (tv) 6.dp else 14.dp, vertical = 12.dp)
+                            .heightIn(min = 52.dp).padding(horizontal = if (narrowRail) 2.dp else 14.dp, vertical = if (short) 6.dp else 12.dp)
                     val itemContent: @Composable () -> Unit = {
-                        TabIcon(tab, activeDownloads, if (selected) Palette.accent else Palette.muted, if (tv) 24.dp else 22.dp)
-                        Text(tab.label, style = MaterialTheme.typography.labelLarge, color = if (selected) Palette.accent else Palette.muted,
-                            textAlign = if (tv) TextAlign.Center else TextAlign.Start,
-                            modifier = if (description != null) Modifier.clearAndSetSemantics { } else Modifier)
+                        val color = if (selected) Palette.accent else Palette.muted
+                        val label = if (description != null) Modifier.clearAndSetSemantics { } else Modifier
+                        TabIcon(item, activeDownloads, color, if (tv) 24.dp else 22.dp)
+                        if (narrowRail) BarLabel(item.label, color, label)
+                        else Text(item.label, label, color, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
-                    if (tv) {
+                    if (narrowRail) {
                         Column(itemModifier, horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)) { itemContent() }
                     } else {
@@ -369,49 +425,72 @@ private fun MainScaffold(
             if (wide) VerticalDivider(color = Palette.line)
             // Peer tabs crossfade; details move along a shared axis, reversed for Back. A back gesture previews the
             // pop with Android's predictive-back motion (the detail shrinks away) and the same motion commits it.
-            val pushes = { d: NavDestination? -> d?.hasRoute<TitleRoute>() == true || d?.hasRoute<SectionRoute>() == true }
             BoxWithConstraints(
                 Modifier.weight(1f).fillMaxHeight()
                     .then(if (tv) Modifier.padding(horizontal = 24.dp, vertical = 12.dp) else Modifier),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                CompositionLocalProvider(LocalCatalogLayout provides CatalogLayout(expanded = maxWidth >= 720.dp, television = tv)) {
+                CompositionLocalProvider(LocalCatalogLayout provides CatalogLayout(expanded = maxWidth >= 720.dp, television = tv, short = short)) {
                     Column(Modifier.widthIn(max = 1400.dp).fillMaxSize().padding(horizontal = if (maxWidth >= 900.dp) 20.dp else 0.dp)) {
                         BrowserChecks()
                         NavHost(
-                            nav, startDestination = HomeRoute, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().focusGroup(),
-                            enterTransition = { motion.enter(detail = pushes(targetState.destination)) },
-                            exitTransition = { motion.exit(detail = pushes(targetState.destination)) },
-                            popEnterTransition = { motion.enter(detail = pushes(initialState.destination), back = true) },
-                            popExitTransition = { motion.exit(detail = pushes(initialState.destination), back = true) },
-                            predictivePopEnterTransition = { motion.predictiveEnter(detail = pushes(initialState.destination)) },
-                            predictivePopExitTransition = { edge -> motion.predictiveExit(detail = pushes(initialState.destination), swipeEdge = edge) },
+                            nav, startDestination = HomeRoute, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().focusRequester(contentFocus).focusGroup(),
+                            enterTransition = { motion.enter(detail = targetState.isDetail()) },
+                            exitTransition = { motion.exit(detail = targetState.isDetail()) },
+                            popEnterTransition = { motion.enter(detail = initialState.isDetail(), back = true) },
+                            popExitTransition = { motion.exit(detail = initialState.isDetail(), back = true) },
+                            predictivePopEnterTransition = { motion.predictiveEnter(detail = initialState.isDetail()) },
+                            predictivePopExitTransition = { edge -> motion.predictiveExit(detail = initialState.isDetail(), swipeEdge = edge) },
                         ) {
                             composable<HomeRoute> {
-                                HomeScreen(
-                                    onTitle = toTitle,
-                                    onSection = { p, s, row, name -> nav.navigate(SectionRoute(p, s, row, name)) },
-                                    onManage = { open(SettingsRoute) },
-                                    onSwitchServer = onSwitchServer,
-                                    onSearch = { query ->
-                                        nav.navigate(SearchRoute(query)) {
-                                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                )
+                                Screen(railFocus, { onRail }) {
+                                    HomeScreen(
+                                        onTitle = toTitle,
+                                        onSection = { p, s, row, name -> nav.navigate(SectionRoute(p, s, row, name)) },
+                                        // Over Home, so Back returns to it.
+                                        onManage = { nav.navigate(SettingsRoute(SettingsPage.Plugins.id)) },
+                                        onSwitchServer = onSwitchServer,
+                                        onSearch = { query ->
+                                            nav.navigate(SearchRoute(query)) {
+                                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                    )
+                                }
                             }
-                            composable<SearchRoute> { SearchScreen(initial = it.toRoute<SearchRoute>().q, onTitle = toTitle) }
-                            composable<LibraryRoute> { LibraryScreen(onTitle = toTitle, onBrowse = { open(HomeRoute) }) }
-                            composable<DownloadsRoute> { DownloadsScreen(onTitle = toTitle, onBrowse = { open(HomeRoute) }) }
-                            composable<SettingsRoute> { SettingsScreen(onUnpair = onUnpair, onPickServer = onPickServer, onAddServer = onAddServer) }
+                            composable<SearchRoute> { Screen(railFocus, { onRail }) { SearchScreen(initial = it.toRoute<SearchRoute>().q, onTitle = toTitle) } }
+                            composable<LibraryRoute> { Screen(railFocus, { onRail }) { LibraryScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
+                            composable<DownloadsRoute> { Screen(railFocus, { onRail }) { DownloadsScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
+                            composable<SettingsRoute> { settings ->
+                                val vm = viewModel(settingsOwner) { SettingsViewModel(context.app) }
+                                // Two quick taps must not open a page twice, or leave two.
+                                val ready = { settings.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
+                                Screen(railFocus.takeUnless { settings.isDetail() }, { onRail }) {
+                                    SettingsScreen(
+                                        onUnpair = onUnpair, onPickServer = onPickServer, onAddServer = onAddServer,
+                                        route = settings.toRoute(),
+                                        onOpen = { if (ready()) nav.navigate(it) }, onBack = { if (ready()) nav.popBackStack() },
+                                        vm = vm,
+                                    )
+                                }
+                            }
                             composable<SectionRoute> {
                                 val r = it.toRoute<SectionRoute>()
-                                SectionScreen(r.provider, r.section, r.row, r.name, onTitle = toTitle, onBack = { nav.popBackStack() })
+                                Screen(null, { onRail }) { SectionScreen(r.provider, r.section, r.row, r.name, onTitle = toTitle, onBack = { nav.popBackStack() }) }
                             }
                             composable<TitleRoute> {
                                 val r = it.toRoute<TitleRoute>()
-                                TitleScreen(r.provider, r.url, onTitle = toTitle, onBack = { nav.popBackStack() }, onDownloads = { nav.navigate(DownloadsRoute) { launchSingleTop = true } })
+                                Screen(null, { onRail }) {
+                                    // Downloads and Search open over the title, so Back returns to it.
+                                    TitleScreen(
+                                        r.provider, r.url,
+                                        onTitle = toTitle,
+                                        onBack = { nav.popBackStack() },
+                                        onDownloads = { nav.navigate(DownloadsRoute) { launchSingleTop = true } },
+                                        onSearch = { query -> nav.navigate(SearchRoute(query)) { launchSingleTop = true } },
+                                    )
+                                }
                             }
                         }
                         // The remote for the device this one plays on, like the web UI's now-playing bar.
@@ -421,4 +500,17 @@ private fun MainScaffold(
             }
         }
     }
+}
+
+/**
+ * One destination. It remembers what a remote was on, so coming back lands there again. On a tab ([rail] given) Back
+ * first goes to the rail, which then leads out of the app.
+ */
+@Composable
+private fun Screen(rail: FocusRequester?, onRail: () -> Boolean, content: @Composable () -> Unit) {
+    val memory = rememberSaveable(saver = FocusMemory.Saver) { FocusMemory() }
+    // Opened from the rail, which keeps the focus so the remote can go on to the next tab.
+    remember(memory) { memory.also { it.placed = onRail() } }
+    if (rail != null) BackHandler(enabled = LocalTv.current && !onRail()) { rail.requestFocus() }
+    CompositionLocalProvider(LocalFocusMemory provides memory, content = content)
 }

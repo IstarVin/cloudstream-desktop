@@ -57,4 +57,22 @@ class DownloadsScreenTest {
         val asked = listOf(d(1, "done"), d(2, "done"), d(3, "done"))
         assertEquals(listOf(2L), stillFinished(asked, listOf(d(2, "done"), d(3, "pending"), d(4, "done"))).map { it.id })
     }
+
+    /** The cases of web/src/lib/downloads.test.ts. */
+    @Test fun theQueueIsOnlyInProgressWhenNothingHasFailedOrStopped() {
+        fun title(vararg statuses: String) = queueTitle(statuses.mapIndexed { i, s -> d(i + 1L, s) })
+        assertEquals("In progress", title("downloading", "pending", "paused"))
+        assertEquals("Failed", title("failed", "failed"))
+        assertEquals("Stopped", title("stopped"))
+        assertEquals("Failed or stopped", title("failed", "stopped"))
+        assertEquals("Not finished", title("paused", "failed"))
+    }
+
+    @Test fun aMovieRowSaysMovieInsteadOfRepeatingTheTitle() {
+        val movie = d(1, "done").copy(title = "Dune")
+        assertEquals("Movie", rowLabel(movie))
+        assertEquals("Movie", rowLabel(movie.copy(episodeName = "Dune")))
+        assertEquals("Director's cut", rowLabel(movie.copy(episodeName = "Director's cut")))
+        assertEquals("S1 E2 · Two", rowLabel(movie.copy(season = 1, episode = 2, episodeName = "Two")))
+    }
 }

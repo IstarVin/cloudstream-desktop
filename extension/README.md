@@ -26,7 +26,7 @@ The setup page opens after installing (later, use the toolbar button):
 1. Enter the server's address, the same one you open the web UI at.
 2. Firefox: choose **Allow access to all sites** (Chrome grants it at install).
 3. Choose **Sign in**, open the approval page, and approve the code as you would for a TV. The extension keeps
-   its own session, listed under **Settings → Account & devices → Signed-in devices** in the web UI, where you can revoke it.
+   its own session, listed under **Settings → Devices and sign-in → Signed-in devices** in the web UI, where you can revoke it.
 
 The server must have sign-in configured (see the main README). Providers are refreshed every 30 minutes, or from
 the popup's refresh button.

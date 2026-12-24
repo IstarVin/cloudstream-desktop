@@ -51,6 +51,9 @@ class AuthFlowTest {
                 } }
                 compose.onNodeWithText("Server address").performTextInput(server.url("/").toString())
                 compose.onNodeWithText("Continue").performClick()
+                // A password is safe to send to this address, so a phone offers that first.
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("Sign in on another device").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("Sign in on another device").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("ABC 234").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("private-device-secret").assertDoesNotExist()
                 captureTvScreen("phone-sign-in-code")

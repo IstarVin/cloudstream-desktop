@@ -1,7 +1,8 @@
 package com.istarvin.cloudstream.ui
 
 import android.app.Application
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -19,10 +21,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Refresh
@@ -35,10 +38,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Surface
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -62,6 +79,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import desktop.api.ContinueEntry
 import desktop.api.HomeSection
+import desktop.api.PluginDto
+import desktop.api.PluginSourceDto
 import desktop.api.ProviderDto
 import desktop.api.StatusDto
 import com.istarvin.cloudstream.app
@@ -88,6 +107,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val continueWatching = MutableStateFlow<List<ContinueEntry>>(emptyList())
     val status = MutableStateFlow<StatusDto?>(null)
     val refreshing = MutableStateFlow(false)
+    /** Only fetched while there is nothing to browse, to say why. */
+    val plugins = MutableStateFlow<List<PluginDto>?>(null)
+    val pluginSource = MutableStateFlow<PluginSourceDto?>(null)
+    val checkError = MutableStateFlow<String?>(null)
+    /** The collections failed and are being asked for again; they stay as they are meanwhile. */
+    var retrying by mutableStateOf(false)
+        private set
+
+    private val nothingToBrowse get() = providers.value is Load.Ok && provider.value == null
 
     init {
         viewModelScope.launch { categories.value = ContentTypes.normalize(prefs.homeCategories.first()) }
@@ -101,7 +129,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 val wasBuilding = status.value?.building == true
                 status.value = s
                 if (s != null && wasBuilding && !s.building) load()
-                delay(if (s?.building == true) 4000 else 30_000)
+                // Keeps looking while there is nothing to show, so plugins appear as they load.
+                else if (nothingToBrowse) {
+                    if (runCatching { api.providers() }.getOrNull()?.any { it.hasMainPage } == true) load() else checkPlugins()
+                }
+                delay(if (s?.building == true || providers.value !is Load.Ok || provider.value == null) 4000 else 30_000)
             }
         }
     }
@@ -115,11 +147,45 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val withHome = list.filter { it.hasMainPage }
             val chosen = withHome.firstOrNull { it.name == saved } ?: withHome.firstOrNull()
             choose(chosen?.name, remember = false)
+            if (chosen == null) checkPlugins()
         } catch (e: Exception) {
             providers.value = Load.Failed(e.userMessage())
         }
-        runCatching { continueWatching.value = api.continueWatching() }
+        refreshContinue().join()
         refreshing.value = false
+    }
+
+    /** What was watched moves on while Home is left open behind the player. */
+    fun refreshContinue() = viewModelScope.launch {
+        runCatching { continueWatching.value = api.continueWatching() }
+    }
+
+    private suspend fun checkPlugins() {
+        runCatching {
+            plugins.value = api.plugins()
+            pluginSource.value = api.pluginSource()
+        }.fold({ checkError.value = null }, { checkError.value = it.userMessage() })
+    }
+
+    fun retrySections() {
+        val p = provider.value ?: return
+        if (retrying) return
+        retrying = true
+        sectionJob = viewModelScope.launch {
+            try {
+                sections.value = fetchSections(p)
+            } finally {
+                retrying = false
+            }
+        }
+    }
+
+    private suspend fun fetchSections(name: String): Load<List<HomeSection>> = try {
+        Load.Ok(api.homeSections(name))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Load.Failed(e.userMessage())
     }
 
     fun choose(name: String?, remember: Boolean = true) {
@@ -134,15 +200,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (remember) viewModelScope.launch { prefs.setHomeProvider(server, name) }
         sections.value = Load.Loading
-        sectionJob = viewModelScope.launch {
-            sections.value = try {
-                Load.Ok(api.homeSections(name))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Load.Failed(e.userMessage())
-            }
-        }
+        sectionJob = viewModelScope.launch { sections.value = fetchSections(name) }
     }
 
     fun setCategories(ids: Set<String>) {
@@ -169,107 +227,154 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     val refreshing by vm.refreshing.collectAsState()
     val categories by vm.categories.collectAsState()
     val tv = LocalTv.current
+    val expanded = LocalCatalogLayout.current.expanded
+    // A phone: Search has its own tab, and the titles should start near the top.
+    val compact = !expanded && !tv
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
     var query by rememberSaveable { mutableStateOf("") }
     var picking by rememberSaveable { mutableStateOf(false) }
+    var resuming by remember { mutableStateOf<String?>(null) }
 
-    @Composable
-    fun HomeSearch(modifier: Modifier) {
-        RemoteTextField(
-            value = query, onValueChange = { query = it },
-            placeholder = { Text("Search titles…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.muted) },
-            trailingIcon = {
-                Button(shape = MaterialTheme.shapes.small, onClick = { onSearch(query.trim()) }, modifier = Modifier.padding(end = 6.dp).tvFocusIndicator(), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch(query.trim()) }),
-            modifier = modifier,
-        )
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshContinue() }
+
+    /** Plays where the episode was left, without going through the title's page. */
+    fun resume(entry: ContinueEntry) {
+        if (resuming != null) return
+        resuming = entry.provider + entry.url
+        scope.launch {
+            try {
+                val details = context.app.api.details(entry.provider, entry.url)
+                playEpisode(context, scope, details, entry.episodeData) { snackbar.showSnackbar(it) }
+                resuming = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                resuming = null
+                snackbar.showSnackbar("Couldn't play ${entry.title}: ${e.userMessage()}")
+            }
+        }
     }
 
-    HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            item {
-                ScreenHeading("Home", subtitle = "Your next watch starts here.") {
-                    if (tv) {
-                        IconButton(onClick = { vm.load() }, enabled = !refreshing, modifier = Modifier.tvFocusIndicator()) {
-                            Icon(Icons.Rounded.Refresh, "Refresh home")
+    val feed = (sections as? Load.Ok)?.value.orEmpty()
+    // A dead source fails row by row. Once one has failed and none has worked, the rest are asked too, to tell the two apart.
+    val probe by remember(feed) {
+        derivedStateOf {
+            val pagers = feed.map { vm.pages[it.index] }
+            pagers.any { it?.error != null } && pagers.none { it != null && it.pages.isNotEmpty() }
+        }
+    }
+    val allFailed by remember(feed) {
+        derivedStateOf { feed.isNotEmpty() && feed.all { s -> vm.pages[s.index].let { it != null && it.pages.isEmpty() && it.error != null } } }
+    }
+    LaunchedEffect(probe, feed) { if (probe) feed.forEach { if (vm.pages[it.index] == null) vm.loadSection(it.index) } }
+    // Nothing from any plugin has a home page: there is no source to choose, only the reason to give.
+    val nothing = providers is Load.Ok && provider == null
+
+    Box(Modifier.fillMaxSize()) {
+        HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "heading") {
+                    ScreenHeading("Home", subtitle = "Your next watch starts here.".takeUnless { compact }, bottom = 12.dp.takeIf { compact }) {
+                        if (tv) {
+                            IconButton(onClick = { vm.load() }, modifier = Modifier.tvFocusIndicator()) {
+                                Icon(Icons.Rounded.Refresh, "Refresh home")
+                            }
                         }
+                        ServerButton(onSwitchServer)
+                        if (expanded && !tv) RemoteTextField(
+                            value = query, onValueChange = { query = it },
+                            placeholder = { Text("Search titles…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.muted) },
+                            trailingIcon = {
+                                Button(shape = MaterialTheme.shapes.small, onClick = { onSearch(query.trim()) }, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { onSearch(query.trim()) }),
+                            modifier = Modifier.width(320.dp),
+                        )
+                        CastButton()
                     }
-                    ServerButton(onSwitchServer)
-                    if (LocalCatalogLayout.current.expanded) HomeSearch(Modifier.width(320.dp))
-                    CastButton()
                 }
-                if (!LocalCatalogLayout.current.expanded) HomeSearch(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 20.dp))
-                Surface(
-                    Modifier.fillMaxWidth().padding(horizontal = Gutter),
-                    color = Palette.surface, shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, Palette.line),
-                ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!nothing) item(key = "source") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = Gutter),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         SourceSelector(
                             current = (providers as? Load.Ok)?.value?.firstOrNull { it.name == provider },
                             onClick = { picking = true },
-                            modifier = if (LocalCatalogLayout.current.expanded) Modifier.width(360.dp) else Modifier.weight(1f),
+                            modifier = (if (compact) Modifier.weight(1f) else Modifier.width(360.dp)).tvRemembersFocus("source"),
                         )
-                        if (LocalCatalogLayout.current.expanded) {
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = onManage, modifier = Modifier.tvFocusIndicator(), colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted)) { Text("Manage plugins") }
-                        } else IconButton(onClick = onManage, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.Extension, "Manage plugins", tint = Palette.muted) }
+                        // A phone finds it inside the picker.
+                        if (!compact) TextButton(onClick = onManage, modifier = Modifier.tvFocusIndicator(), colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted)) { Text("Manage plugins") }
                     }
                 }
-            }
-            if (tv && refreshing) {
-                item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Gutter)) }
-            }
-            status?.takeIf { it.building }?.let { s ->
-                item {
-                    Column(Modifier.padding(horizontal = Gutter, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Loading plugins… ${s.loaded} of ${s.plugins} ready", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-                        LinearProgressIndicator(progress = { if (s.plugins > 0) s.loaded / s.plugins.toFloat() else 0f }, modifier = Modifier.fillMaxWidth())
-                    }
+                if (tv && refreshing) {
+                    item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Gutter)) }
                 }
-            }
-            if (cont.isNotEmpty()) {
-                item {
-                    Text(
-                        "Continue watching",
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(start = Gutter, end = Gutter, top = 16.dp, bottom = 8.dp).semantics { heading() },
-                    )
-                }
-                item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(cont, key = { it.provider + it.url }) { c ->
-                            ContinueWatchingCard(c, onClick = { onTitle(c.provider, c.url) })
+                status?.takeIf { it.building && !nothing }?.let { s ->
+                    item(key = "building") {
+                        Column(Modifier.padding(horizontal = Gutter, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Loading plugins… ${s.loaded} of ${s.plugins} ready", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                            LinearProgressIndicator(progress = { if (s.plugins > 0) s.loaded / s.plugins.toFloat() else 0f }, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
-            }
-            when (val p = providers) {
-                is Load.Failed -> item { ErrorBox(p.message, onRetry = { vm.load() }) }
-                Load.Loading -> item { CatalogLoading() }
-                is Load.Ok -> when (val s = sections) {
-                    Load.Loading -> item { CatalogLoading() }
-                    is Load.Failed -> item { ErrorBox(s.message, onRetry = { vm.choose(provider) }) }
-                    is Load.Ok -> {
-                        if (s.value.isEmpty()) item {
-                            EmptyState(
-                                Icons.Rounded.VideoLibrary,
-                                if (provider == null) "Start with a source" else "No collections available",
-                                if (provider == null) "Enable a plugin with a home page to start browsing." else "This source has no home collections right now. Try another source.",
-                                actionLabel = if (provider == null) "Manage plugins" else "Change source",
-                                onAction = if (provider == null) onManage else ({ picking = true }),
-                            )
+                if (cont.isNotEmpty() && !nothing) {
+                    item(key = "continue-title") {
+                        SectionTitle("Continue watching", Modifier.padding(start = Gutter, end = Gutter, top = 16.dp, bottom = 4.dp))
+                    }
+                    item(key = "continue") {
+                        Shelf {
+                            items(cont, key = { it.provider + it.url }) { c ->
+                                ContinueWatchingCard(
+                                    c, Modifier.tvRemembersFocus("continue:${c.provider}:${c.url}"),
+                                    onPlay = if (tv) null else ({ resume(c) }),
+                                    playBusy = resuming == c.provider + c.url,
+                                    onClick = { onTitle(c.provider, c.url) },
+                                )
+                            }
                         }
-                        items(s.value, key = { "section-${it.index}" }) { section ->
-                            HomeSectionRows(vm, section, onTitle = onTitle, onMore = { row -> onSection(provider!!, section.index, row, section.name) })
+                    }
+                }
+                when (val p = providers) {
+                    is Load.Failed -> item(key = "failed") { LoadError("Couldn't load sources", p.message, { vm.load() }, busy = refreshing) }
+                    Load.Loading -> item(key = "loading") { CatalogLoading() }
+                    is Load.Ok -> if (nothing) {
+                        item(key = "nothing") { NothingToBrowse(vm, onManage) }
+                    } else when (val s = sections) {
+                        Load.Loading -> item(key = "loading") { CatalogLoading() }
+                        is Load.Failed -> item(key = "failed") {
+                            LoadError(FEED_FAILED, s.message, { vm.retrySections() }, busy = vm.retrying, onChange = { picking = true })
+                        }
+                        is Load.Ok -> if (s.value.isEmpty()) {
+                            item(key = "empty") {
+                                EmptyState(
+                                    Icons.Rounded.VideoLibrary, "No collections available", "Try another source to find something to watch.",
+                                    actionLabel = "Change source", onAction = { picking = true },
+                                )
+                            }
+                        } else if (allFailed) {
+                            item(key = "failed") {
+                                LoadError(
+                                    FEED_FAILED, vm.pages[s.value.first().index]?.error, { s.value.forEach { vm.loadSection(it.index) } },
+                                    busy = s.value.any { vm.pages[it.index]?.loading == true }, onChange = { picking = true },
+                                )
+                            }
+                        } else {
+                            items(s.value, key = { "section-${it.index}" }) { section ->
+                                HomeSectionRows(vm, section, onTitle = onTitle, onMore = { row -> onSection(provider!!, section.index, row, section.name) })
+                            }
                         }
                     }
                 }
             }
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
 
     if (picking) {
@@ -288,6 +393,33 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     }
 }
 
+private const val FEED_FAILED = "Couldn't load this source's home page"
+
+@Composable
+private fun NothingToBrowse(vm: HomeViewModel, onManage: () -> Unit) {
+    val status by vm.status.collectAsState()
+    val plugins by vm.plugins.collectAsState()
+    val source by vm.pluginSource.collectAsState()
+    val error by vm.checkError.collectAsState()
+    val refreshing by vm.refreshing.collectAsState()
+    val why = homeEmptyState(status, plugins, source)
+    val failed = error
+    if (failed != null) {
+        LoadError("Couldn't check your plugins", failed, { vm.load() }, busy = refreshing)
+    } else if (why == HomeEmpty.Loading) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 40.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator()
+            Text(why.title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            val progress = status?.takeIf { it.building }?.let { "${it.loaded} of ${it.plugins} ready. " }.orEmpty()
+            Text(progress + why.text, style = MaterialTheme.typography.bodyMedium, color = Palette.muted, textAlign = TextAlign.Center)
+        }
+    } else EmptyState(Icons.Rounded.Extension, why.title, why.text, actionLabel = "Open plugins", onAction = onManage)
+}
+
 /** Focus-driven scrolling on TV must never enter the touch refresh gesture handler. */
 @Composable
 internal fun HomeRefreshContainer(isRefreshing: Boolean, onRefresh: () -> Unit, content: @Composable () -> Unit) {
@@ -302,82 +434,134 @@ internal fun HomeRefreshContainer(isRefreshing: Boolean, onRefresh: () -> Unit, 
 
 /** Landscape artwork, metadata and an edge progress track, matching the web shelf. */
 @Composable
-private fun ContinueWatchingCard(entry: ContinueEntry, onClick: () -> Unit) {
-    val progress = if (entry.duration.isFinite() && entry.duration > 0 && entry.position.isFinite()) {
-        (entry.position / entry.duration).toFloat().coerceIn(0f, 1f)
-    } else null
-    val remaining = if (progress != null) remainingLabel(entry.position, entry.duration) else null
+private fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPlay: (() -> Unit)?, playBusy: Boolean, onClick: () -> Unit) {
+    val progress = watchedFraction(entry.position, entry.duration)
     Poster(
-        title = entry.title, poster = entry.poster,
+        title = entry.title, poster = entry.poster, modifier = modifier,
         width = LocalCatalogLayout.current.landscapeWidth, aspect = 16f / 9f,
-        subtitle = listOfNotNull(entry.provider, entry.episodeLabel, remaining).joinToString(" · "),
+        subtitle = listOfNotNull(entry.provider, entry.episodeLabel, timeLeft(entry.position, entry.duration)).joinToString(" · "),
         reserveTextSpace = true,
-        progress = progress, onClick = onClick,
+        progress = progress, onPlay = onPlay, playBusy = playBusy,
+        playLabel = listOfNotNull("Resume ${entry.title}", entry.episodeLabel).joinToString(", "),
+        onClick = onClick,
     )
 }
+
+/** Where a "Try again" that has worked was, so the remote stays there once what it asked for appears. */
+internal fun Modifier.arrivingFocus(active: Boolean, onArrived: () -> Unit): Modifier = composed {
+    if (!active || !LocalTv.current) return@composed this
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(requester) {
+        withFrameNanos { }
+        requester.requestFocus()
+        onArrived()
+    }
+    focusRequester(requester)
+}
+
+/** How many titles a shelf on TV loads before it leaves the rest to its "See all" card. */
+private const val TvShelfTitles = 30
 
 @Composable
 private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (String, String) -> Unit, onMore: (String) -> Unit) {
     val provider by vm.provider.collectAsState()
     LaunchedEffect(section.index, provider) { vm.loadSection(section.index) }
     val pager = vm.pages[section.index]
+    var retried by remember(provider) { mutableStateOf(false) }
     when {
         pager == null || (pager.pages.isEmpty() && pager.error == null) -> Column(Modifier.padding(Gutter)) {
             SectionTitle(section.name)
             PosterPlaceholders()
         }
-        pager.pages.isEmpty() && pager.error != null -> Column(Modifier.padding(Gutter)) {
+        pager.pages.isEmpty() -> Column(Modifier.padding(start = Gutter, end = Gutter, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle(section.name)
-            Text(pager.error.orEmpty(), color = Palette.muted, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { vm.loadSection(section.index) }, modifier = Modifier.tvFocusIndicator()) { Text("Retry") }
+            LoadError("Couldn't load this row", pager.error, { retried = true; vm.loadSection(section.index) }, block = false, busy = pager.loading)
         }
-        else -> pager.rows.filter { it.items.isNotEmpty() }.forEach { row ->
+        else -> pager.rows.filter { it.items.isNotEmpty() }.forEachIndexed { at, row ->
             key(provider, section.index, row.name) {
+                val tv = LocalTv.current
                 val list = rememberLazyListState()
                 val nearEnd by remember { derivedStateOf {
                     val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index
                     last != null && last >= list.layoutInfo.totalItemsCount - 4
                 } }
-                LaunchedEffect(nearEnd, pager.pages.size) {
-                    if (nearEnd && pager.error == null) vm.loadSection(section.index, more = true)
+                // With a remote the way to the rest is the card at the end, which an endless shelf would never reach.
+                val full = tv && row.items.size >= TvShelfTitles
+                LaunchedEffect(nearEnd, pager.pages.size, full) {
+                    if (nearEnd && !full && pager.error == null) vm.loadSection(section.index, more = true)
                 }
+                // The first title a retry at the end of the shelf brings, if it has been asked for.
+                var arriveAt by remember { mutableStateOf<Int?>(null) }
+                val width = if (row.horizontal) LocalCatalogLayout.current.landscapeWidth else LocalCatalogLayout.current.posterWidth
+                val aspect = if (row.horizontal) 16f / 9f else 2f / 3f
                 Column(Modifier.padding(top = 16.dp)) {
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = Gutter, end = Gutter, bottom = 8.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = Gutter, end = Gutter),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(row.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted), onClick = { onMore(row.name) }, modifier = (Modifier.heightIn(min = 48.dp).semantics { contentDescription = "See all ${row.name}" }).tvFocusIndicator()) {
-                            Text("See all")
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                        // A remote passes over it here; on TV it is the last card of the shelf instead.
+                        if (!tv) {
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted), onClick = { onMore(row.name) }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "See all ${row.name}" }) {
+                                Text("See all")
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
-                    LazyRow(state = list, contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(row.items, key = { it.provider + it.url }) { item ->
+                    Shelf(state = list) {
+                        itemsIndexed(row.items, key = { _, it -> it.provider + it.url }) { index, item ->
                             Poster(
                                 item.name, item.poster,
+                                modifier = Modifier.arrivingFocus(index == arriveAt || (retried && at == 0 && index == 0)) { arriveAt = null; retried = false }
+                                    .tvRemembersFocus("${section.index}:${row.name}:${item.provider}:${item.url}"),
                                 headers = item.posterHeaders,
-                                width = if (row.horizontal) LocalCatalogLayout.current.landscapeWidth else LocalCatalogLayout.current.posterWidth,
-                                aspect = if (row.horizontal) 16f / 9f else 2f / 3f,
+                                width = width,
+                                aspect = aspect,
                                 subtitle = item.year?.toString(),
                                 reserveTextSpace = true,
                                 badge = item.quality,
                                 onClick = { onTitle(item.provider, item.url) },
                             )
                         }
-                        if (pager.loading) item(key = "loading") { Loading(Modifier.width(96.dp)) }
+                        if (pager.loading && pager.error == null) item(key = "loading") { Loading(Modifier.width(96.dp)) }
                         pager.error?.let { message ->
                             item(key = "retry") {
-                                Column(Modifier.width(200.dp)) {
-                                    Text(message, color = Palette.muted, style = MaterialTheme.typography.bodySmall)
-                                    TextButton(onClick = { vm.loadSection(section.index, more = true) }, modifier = Modifier.tvFocusIndicator()) { Text("Retry") }
-                                }
+                                LoadError(
+                                    "Couldn't load more", message,
+                                    { arriveAt = row.items.size; vm.loadSection(section.index, more = true) },
+                                    Modifier.width(240.dp).padding(CardInset), block = false, busy = pager.loading,
+                                )
                             }
+                        }
+                        if (tv) item(key = "see-all") {
+                            SeeAllCard(row.name, width, aspect, Modifier.tvRemembersFocus("all:${section.index}:${row.name}")) { onMore(row.name) }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** The end of a shelf on TV: the same size as the titles before it. */
+@Composable
+private fun SeeAllCard(row: String, width: Dp, aspect: Float, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.width(width).clip(MaterialTheme.shapes.medium).tvFocusIndicator(MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "See all $row" }
+            .padding(CardInset),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().aspectRatio(aspect).clip(MaterialTheme.shapes.medium).background(Palette.surface2),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = Palette.muted)
+            Text("See all", style = MaterialTheme.typography.titleSmall)
+        }
+        // The two title lines the posters reserve, so the focus ring is the same height.
+        Text("", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, minLines = 2)
     }
 }

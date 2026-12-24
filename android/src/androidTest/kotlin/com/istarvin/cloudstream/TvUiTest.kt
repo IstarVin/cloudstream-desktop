@@ -16,6 +16,7 @@ import desktop.api.ProviderDto
 import org.junit.Assert.assertFalse
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Button
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -39,6 +41,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import com.istarvin.cloudstream.ui.AdaptiveSheet
 import com.istarvin.cloudstream.ui.AppTheme
+import com.istarvin.cloudstream.ui.LoadError
 import com.istarvin.cloudstream.ui.PairScreen
 import com.istarvin.cloudstream.ui.Poster
 import com.istarvin.cloudstream.ui.tvFocusIndicator
@@ -122,10 +125,11 @@ class TvUiTest {
         var saved = 1f
         compose.setContent {
             TestTheme {
+                // As wide as the settings rows around it: the focus search favours what is centred on where it comes from.
                 Column {
-                    Button(onClick = {}) { Text("Before slider") }
+                    Button(onClick = {}, Modifier.fillMaxWidth()) { Text("Before slider") }
                     SubtitleSize(PlayerPrefs()) { saved = it }
-                    Button(onClick = {}) { Text("After slider") }
+                    Button(onClick = {}, Modifier.fillMaxWidth()) { Text("After slider") }
                 }
             }
         }
@@ -161,6 +165,7 @@ class TvUiTest {
                 )
             }
         }
+        compose.onNodeWithText("Example source").assertIsFocused()
         compose.onNodeWithContentDescription("Find a source by name, plugin or language")
             .performSemanticsAction(SemanticsActions.RequestFocus)
         compose.runOnIdle { assertFalse(imeVisible) }
@@ -168,6 +173,35 @@ class TvUiTest {
         compose.onNodeWithText("Example source").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.onNodeWithText("Example source").performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals("Example source", picked) }
+    }
+
+    @Test fun sourcePickerStartsOnTheCurrentSourceFarDownTheList() {
+        compose.setContent {
+            TestTheme {
+                ProviderPicker(
+                    providers = (10..39).map { ProviderDto("Source $it", "Plugin", "https://example.com", "en", listOf("Movie"), false, true, null) },
+                    selected = "Source 30", categories = emptySet(), onCategories = {}, onDismiss = {}, onPick = {}, onManage = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Source 30").assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test fun failureKeepsItsMessageBehindDetailsAndItsButtonWhileTrying() {
+        val busy = mutableStateOf(false)
+        var tries = 0
+        compose.setContent {
+            TestTheme { LoadError("Couldn't load this row", "HTTP 503", { tries++; busy.value = true }, block = false, busy = busy.value) }
+        }
+        compose.onNodeWithText("HTTP 503").assertDoesNotExist()
+        compose.onNodeWithText("Try again").performSemanticsAction(SemanticsActions.RequestFocus)
+        compose.onNodeWithText("Try again").performKeyInput { pressKey(Key.DirectionCenter) }
+        // The same button, still focused, and a second press is ignored.
+        compose.onNodeWithText("Trying again…").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(1, tries) }
+        compose.onNodeWithText("Trying again…").performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithText("Details").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("HTTP 503").assertIsDisplayed()
     }
 
     @Test fun signInStartsWithServerAddressAndRemoteFocus() {

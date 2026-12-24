@@ -4,29 +4,25 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,33 +31,44 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.update.UpdateState
 import java.util.Locale
 
-/** Kept outside the lazy settings item so permission callbacks and prompts survive tab changes. */
+/** Kept outside the page's lazy items, so permission callbacks and prompts survive scrolling. */
 @Composable
 internal fun AppUpdatePrompts() {
     val context = LocalContext.current
     val updater = context.app.updater
     val state by updater.state.collectAsState()
     var showPrompt by rememberSaveable { mutableStateOf(false) }
+    // What the prompt was last shown for, so turning the screen doesn't ask again.
+    var asked by rememberSaveable { mutableStateOf<String?>(null) }
     var installError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state) {
-        if ((state as? UpdateState.Available)?.prompt == true || state is UpdateState.Ready) showPrompt = true
+        val question = when (val s = state) {
+            is UpdateState.Available -> if (s.prompt) "download ${s.release.version}" else null
+            is UpdateState.Ready -> "install ${s.release.version}"
+            else -> null
+        }
+        if (question != null && question != asked) { asked = question; showPrompt = true }
     }
 
     fun install() {
@@ -91,7 +98,8 @@ internal fun AppUpdatePrompts() {
 
     // The inline Install button can reopen this prompt after the installer is dismissed.
     val requested by updater.installPrompt.collectAsState()
-    LaunchedEffect(requested) { if (requested > 0) showPrompt = true }
+    var answered by rememberSaveable { mutableIntStateOf(updater.installPrompt.value) }
+    LaunchedEffect(requested) { if (requested > answered) { answered = requested; showPrompt = true } }
     val available = state as? UpdateState.Available
     val ready = state as? UpdateState.Ready
     if (showPrompt && (available != null || ready != null)) {
@@ -126,24 +134,29 @@ internal fun AppUpdatePrompts() {
 }
 
 @Composable
-internal fun AppUpdateSettings() {
+internal fun UpdatesPage() {
     val updater = LocalContext.current.app.updater
     val state by updater.state.collectAsState()
-    AppUpdateContent(
-        installedVersion = updater.installedVersion,
-        state = state,
-        onCheck = updater::check,
-        onDownload = {
-            val release = when (val current = state) {
-                is UpdateState.Available -> current.release
-                is UpdateState.Failed -> current.release
-                else -> null
-            }
-            release?.let(updater::download)
-        },
-        onInstall = updater::showInstallPrompt,
-        onCancel = updater::cancelDownload,
-    )
+    SettingsPageFrame(SettingsPage.Updates.title) {
+        block {
+            AppUpdateContent(
+                installedVersion = updater.installedVersion,
+                state = state,
+                onCheck = updater::check,
+                onDownload = {
+                    val release = when (val current = state) {
+                        is UpdateState.Available -> current.release
+                        is UpdateState.Failed -> current.release
+                        else -> null
+                    }
+                    release?.let(updater::download)
+                },
+                onInstall = updater::showInstallPrompt,
+                onCancel = updater::cancelDownload,
+            )
+        }
+    }
+    AppUpdatePrompts()
 }
 
 @Composable
@@ -155,106 +168,59 @@ internal fun AppUpdateContent(
     onInstall: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val busy = state is UpdateState.Checking || state is UpdateState.Downloading
-    val statusColor = when (state) {
-        UpdateState.Current -> Palette.good
-        is UpdateState.Failed -> colors.error
-        else -> colors.primary
-    }
     val title = when (state) {
-        UpdateState.Idle -> "Keep Cloudstream up to date"
+        UpdateState.Idle -> null
         UpdateState.Checking -> "Checking for updates…"
         UpdateState.Current -> "You're up to date."
-        is UpdateState.Available -> "Update available"
-        is UpdateState.Downloading -> "Downloading update…"
-        is UpdateState.Ready -> "Ready to install"
-        is UpdateState.Failed -> if (state.release != null) "Couldn't download update" else "Couldn't check for updates"
+        is UpdateState.Available -> "Version ${state.release.version} is available"
+        is UpdateState.Downloading -> "Downloading version ${state.release.version}…"
+        is UpdateState.Ready -> "Version ${state.release.version} is ready to install"
+        is UpdateState.Failed -> if (state.release != null) "Couldn't download the update" else "Couldn't check for updates"
     }
-    val detail = when (state) {
-        UpdateState.Idle -> "Check for stable Android releases on GitHub."
-        UpdateState.Checking -> "Checking for stable Android releases on GitHub."
-        UpdateState.Current -> "You're running the latest stable Android release."
-        is UpdateState.Available -> "Version ${state.release.version} is available."
-        is UpdateState.Downloading -> "Downloading ${state.release.version}…"
-        is UpdateState.Ready -> "Version ${state.release.version} is ready to install."
-        is UpdateState.Failed -> state.message
+    SettingsGroup(note = "Updates come from this app's stable releases on GitHub, and download and install here.") {
+        row { ValueRow("Installed version", installedVersion) }
+        if (title != null) row {
+            UpdateStatus(
+                title, (state as? UpdateState.Failed)?.message, busy = state is UpdateState.Checking,
+                icon = when (state) {
+                    UpdateState.Current -> Icons.Rounded.CheckCircleOutline
+                    is UpdateState.Failed -> Icons.Rounded.ErrorOutline
+                    else -> Icons.Rounded.SystemUpdate
+                },
+                tint = when (state) {
+                    UpdateState.Current -> Palette.good
+                    is UpdateState.Failed -> Palette.danger
+                    else -> Palette.accent
+                },
+                progress = (state as? UpdateState.Downloading)?.let { it.received to it.total },
+            )
+        }
+        if (state is UpdateState.Ready) row { ActionRow("Install update", icon = Icons.Rounded.SystemUpdate, tone = Tone.Accent, onClick = onInstall) }
+        if (state is UpdateState.Available) row { ActionRow("Download update", icon = Icons.Rounded.Download, tone = Tone.Accent, onClick = onDownload) }
+        if (state is UpdateState.Failed && state.release != null) row { ActionRow("Retry download", icon = Icons.Rounded.Download, tone = Tone.Accent, onClick = onDownload) }
+        if (state is UpdateState.Downloading) row { ActionRow("Cancel download", onClick = onCancel) }
+        else row { ActionRow("Check for updates", busy = state is UpdateState.Checking, onClick = onCheck) }
     }
-    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceContainer) {
-            Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Surface(shape = MaterialTheme.shapes.medium, color = statusColor.copy(alpha = 0.12f)) {
-                    Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                        if (busy) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                        else Icon(
-                            when (state) {
-                                UpdateState.Current -> Icons.Rounded.CheckCircleOutline
-                                is UpdateState.Failed -> Icons.Rounded.ErrorOutline
-                                is UpdateState.Available -> Icons.Rounded.Download
-                                else -> Icons.Rounded.SystemUpdate
-                            },
-                            contentDescription = null,
-                            tint = statusColor,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                }
-                Column(
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(title, style = MaterialTheme.typography.titleLarge)
-                    Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                }
-                if (state is UpdateState.Downloading) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LinearProgressIndicator(
-                            progress = { (state.received.toFloat() / state.total.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text("${formatUpdateSize(state.received)} of ${formatUpdateSize(state.total)}",
-                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    }
-                }
-                if (state is UpdateState.Downloading) {
-                    TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) {
-                        Text("Cancel download")
-                    }
-                } else {
-                    val download = state is UpdateState.Available || (state is UpdateState.Failed && state.release != null)
-                    Button(
-                        shape = MaterialTheme.shapes.small,
-                        onClick = when {
-                            state is UpdateState.Ready -> onInstall
-                            download -> onDownload
-                            else -> onCheck
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator(),
-                    ) {
-                        Text(when {
-                            state is UpdateState.Ready -> "Install update"
-                            state is UpdateState.Failed && download -> "Retry download"
-                            download -> "Download update"
-                            state is UpdateState.Checking -> "Checking…"
-                            else -> "Check for updates"
-                        })
-                    }
-                    if (download || state is UpdateState.Ready) {
-                        TextButton(onClick = onCheck, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) {
-                            Text("Check for updates")
-                        }
-                    }
-                }
-                HorizontalDivider(color = colors.outlineVariant)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Installed version:", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                    Text(installedVersion, style = MaterialTheme.typography.titleSmall)
-                }
+}
+
+/** What the updater is doing or found, with a bar while it downloads ([progress]: bytes received and in total). */
+@Composable
+private fun UpdateStatus(title: String, detail: String?, busy: Boolean, icon: ImageVector, tint: Color, progress: Pair<Long, Long>?) {
+    Row(
+        Modifier.fillMaxWidth().clip(LocalRowShape.current).background(Palette.surface).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else Icon(icon, null, Modifier.size(24.dp), tint = tint)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+            if (progress != null) {
+                val (received, total) = progress
+                LinearProgressIndicator(progress = { (received.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                Text("${formatUpdateSize(received)} of ${formatUpdateSize(total)}", style = MaterialTheme.typography.bodySmall.merge(TabularNumbers), color = Palette.muted)
             }
         }
-        Text("Updates download directly in the app.",
-            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     }
 }
 

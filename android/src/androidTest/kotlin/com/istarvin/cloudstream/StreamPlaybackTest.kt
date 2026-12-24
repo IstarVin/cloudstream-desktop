@@ -4,6 +4,7 @@ package com.istarvin.cloudstream
 
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import androidx.test.core.app.ActivityScenario
@@ -32,7 +33,8 @@ class StreamPlaybackTest {
                 engine.player.addListener(object : Player.Listener {
                     override fun onRenderedFirstFrame() { frames.incrementAndGet() }
                 })
-                engine.player.setMediaItem(engine.item(StreamDto(url!!, "M3U8", proxied = true), url, emptyList(), "Stream check"))
+                engine.player.setMediaItem(engine.item(StreamDto(url!!, "M3U8", proxied = true), url, emptyList(),
+                    MediaMetadata.Builder().setTitle("Stream check").build()))
                 engine.player.prepare()
                 engine.player.play()
             }

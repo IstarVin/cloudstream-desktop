@@ -38,6 +38,8 @@ data class ServerSettings(
     @SerialName("download_subtitles") val downloadSubtitles: Boolean = true,
     /** Install newer versions of installed plugins on their own (repo mode). */
     @SerialName("auto_update_plugins") val autoUpdatePlugins: Boolean = true,
+    /** Ids of the plugins that are turned on. */
+    @SerialName("enabled_plugins") val enabledPlugins: List<String> = emptyList(),
 ) {
     val activeProfile: SourceProfile get() = sourceProfiles.firstOrNull { it.id == sourceProfile } ?: SourceProfile(sourceProfile)
 }

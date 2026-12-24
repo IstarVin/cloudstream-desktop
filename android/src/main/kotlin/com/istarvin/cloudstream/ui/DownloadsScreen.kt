@@ -1,5 +1,17 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import android.Manifest
 import android.app.DownloadManager
 import android.content.pm.PackageManager
@@ -14,12 +26,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,9 +40,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -39,7 +51,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -84,6 +95,7 @@ import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.ActiveDownloadStatuses
 import com.istarvin.cloudstream.data.BulkAction
 import com.istarvin.cloudstream.data.targets
+import com.istarvin.cloudstream.data.formatBytes
 import com.istarvin.cloudstream.data.fraction
 import com.istarvin.cloudstream.data.label
 import com.istarvin.cloudstream.data.statusName
@@ -103,6 +115,19 @@ internal fun finishedDownloads(all: List<DownloadDto>): List<List<DownloadDto>> 
     all.filter { it.status == "done" }.groupBy { it.provider to it.url }.values
         .map { items -> items.sortedWith(compareBy<DownloadDto>({ it.season ?: 0 }, { it.episode ?: 0 })) }
         .sortedByDescending { items -> items.maxOf { it.updated } }
+
+/** What to call the unfinished list, so a list of failures doesn't read "In progress" (as web/src/lib/downloads.svelte.ts). */
+internal fun queueTitle(queue: List<DownloadDto>): String = when {
+    queue.all { it.status == "failed" } -> "Failed"
+    queue.all { it.status == "stopped" } -> "Stopped"
+    queue.all { it.status == "failed" || it.status == "stopped" } -> "Failed or stopped"
+    queue.all { it.status in ActiveDownloadStatuses || it.status == "paused" } -> "In progress"
+    else -> "Not finished"
+}
+
+/** A queue row already names its title, so a movie says "Movie" instead of saying it twice. */
+internal fun rowLabel(d: DownloadDto): String =
+    if (d.episode == null && (d.episodeName.isNullOrEmpty() || d.episodeName == d.title)) "Movie" else d.label()
 
 private enum class Ask { Delete, Cancel, Remove }
 
@@ -163,7 +188,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     val loaded by downloads.loaded.collectAsState()
     val connected by downloads.connected.collectAsState()
     val denied by downloads.denied.collectAsState()
-    val tools by downloads.tools.collectAsState()
+    val serverTools by downloads.tools.collectAsState()
     // Follow the list only while this screen is on screen: a player in front of the app stops it too.
     LifecycleStartEffect(Unit) {
         val release = downloads.use(scope)
@@ -196,6 +221,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     val tv = LocalTv.current
     val selectToggle = remember { FocusRequester() }
     val barFocus = remember { FocusRequester() }
+    val firstRow = remember { FocusRequester() }
     fun toggleSelecting() { selecting = !selecting; selected = emptySet() }
     fun pick(d: DownloadDto) { selected = if (d.id in selected) selected - d.id else selected + d.id }
     /** The bar's first button never goes away, so TV focus has somewhere to land when the button that was pressed does. */
@@ -213,12 +239,19 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         }
         if (selecting && loaded && list.isEmpty()) selecting = false
     }
-    // Leaving selection puts TV focus back on the toggle that started it (the bar it was on is gone).
+    // Selecting starts on the first row, ready to tick; leaving it goes back to the button that started it.
     var wasSelecting by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     LaunchedEffect(selecting) {
-        if (!selecting && wasSelecting && tv) {
+        if (tv && selecting != wasSelecting) {
             withFrameNanos { }
-            runCatching { selectToggle.requestFocus() }
+            val target = if (selecting) firstRow else selectToggle
+            // The button is gone from a list that was scrolled far down; it is back once the top is showing.
+            if (runCatching { target.requestFocus() }.getOrDefault(false) != true) {
+                listState.scrollToItem(0)
+                withFrameNanos { }
+                runCatching { target.requestFocus() }
+            }
         }
         wasSelecting = selecting
     }
@@ -362,238 +395,224 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (selecting) 220.dp else 32.dp)) {
-            item { ScreenHeading("Downloads", subtitle = "Episodes and movies saved on the server. They keep downloading when you close the app.") { CastButton() } }
-            if (loaded && !connected) item { Notice("Lost the connection to the server. Reconnecting…") }
-            if (tools != null && !downloads.available) item { Notice(downloads.unavailableReason()) }
-            if (list.isNotEmpty() || selecting) item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
-                    OutlinedButton(
-                        onClick = ::toggleSelecting, shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.heightIn(min = 48.dp).focusRequester(selectToggle).tvFocusIndicator(),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = if (selecting) Palette.accent else MaterialTheme.colorScheme.onSurface),
-                    ) {
-                        Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (selecting) "Done selecting" else "Select")
+    // Only what applies to something in the queue right now.
+    val bulkActions = listOfNotNull(
+        pausable.takeIf { it.isNotEmpty() }?.let { MenuAction("Pause all", Icons.Rounded.Pause) { bulk(BulkAction.Pause, it) } },
+        resumable.takeIf { it.isNotEmpty() }?.let { MenuAction("Resume all", Icons.Rounded.PlayArrow) { bulk(BulkAction.Resume, it) } },
+        retryable.takeIf { it.isNotEmpty() }?.let { MenuAction("Retry failed", Icons.Rounded.Refresh) { bulk(BulkAction.Retry, it) } },
+        clearable.takeIf { it.isNotEmpty() }?.let { MenuAction("Clear failed", Icons.Rounded.Delete) { clearFailed() } },
+        stoppable.takeIf { it.isNotEmpty() }?.let { MenuAction("Stop all", Icons.Rounded.Close, danger = true) { askingAll = AskAll(BulkAction.Stop) } },
+    )
+    val tools: @Composable (List<MenuAction>) -> Unit = { actions ->
+        OutlinedButton(
+            onClick = ::toggleSelecting, shape = MaterialTheme.shapes.small,
+            modifier = Modifier.heightIn(min = 48.dp).focusRequester(selectToggle).tvFocusIndicator(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        ) {
+            Icon(Icons.Rounded.Checklist, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Select")
+        }
+        if (actions.isNotEmpty()) MoreActions(actions)
+    }
+    val firstPickable = queue.firstOrNull()?.id ?: finished.firstOrNull()?.firstOrNull()?.id
+    fun entry(d: DownloadDto) = if (d.id == firstPickable) Modifier.focusRequester(firstRow) else Modifier
+
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        // The bar sits below the list, not over it, so every row can be reached and a remote can move between the two.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
+                item { ScreenHeading("Downloads", subtitle = "Episodes and movies saved on the server. They keep downloading when you close the app.") { CastButton() } }
+                if (loaded && !connected) item { Notice("Lost the connection to the server. Reconnecting…") }
+                if (serverTools != null && !downloads.available) item { Notice(downloads.unavailableReason()) }
+
+                if (queue.isNotEmpty()) {
+                    item(key = "queue-head") { SectionHead(queueTitle(queue), queue.size) { if (!selecting) tools(bulkActions) } }
+                    items(queue, key = { "q" + it.id }) { d ->
+                        QueueRow(
+                            d, canMoveFirst = d.status == "pending" && pendingIds.firstOrNull() != d.id,
+                            selecting = selecting, picked = d.id in selected, onPick = { pick(d) },
+                            onOpen = { onTitle(d.provider, d.url) },
+                            onFirst = { first(d) },
+                            onAction = { act(d, it) },
+                            onStop = { if (d.status == "stopped" || d.status == "failed") removeRow(d) else asking = d to Ask.Cancel },
+                            modifier = entry(d),
+                        )
                     }
                 }
-            }
-
-            if (queue.isNotEmpty()) {
-                item { SectionTitle("In progress · ${queue.size}", Modifier.padding(horizontal = Gutter, vertical = 8.dp)) }
-                item {
-                    BulkControls(
-                        working = working,
-                        pausable = pausable.size, resumable = resumable.size, retryable = retryable.size, clearable = clearable.size, stoppable = stoppable.size,
-                        onPause = { bulk(BulkAction.Pause, pausable) },
-                        onResume = { bulk(BulkAction.Resume, resumable) },
-                        onRetry = { bulk(BulkAction.Retry, retryable) },
-                        onClear = ::clearFailed,
-                        onStop = { askingAll = AskAll(BulkAction.Stop) },
-                    )
+                if (finished.isNotEmpty()) {
+                    item(key = "finished-head") { SectionHead("Downloaded") { if (!selecting && queue.isEmpty()) tools(emptyList()) } }
+                    for (group in finished) {
+                        val head = group.first()
+                        item(key = "g" + head.provider + head.url) { GroupHead(head, onOpen = { onTitle(head.provider, head.url) }, onDeleteAll = if (group.size > 1 && !selecting) ({ askingSeries = AskDelete(group, head.title) }) else null) }
+                        items(group, key = { "d" + it.id }) { d -> FinishedRow(d, playing = playingId == d.id, selecting = selecting, picked = d.id in selected, onPick = { pick(d) }, onPlay = { play(d) }, onSave = { saveToDevice(d) }, onDelete = { asking = d to Ask.Delete }, modifier = entry(d)) }
+                    }
                 }
-                items(queue, key = { "q" + it.id }) { d ->
-                    QueueRow(
-                        d, canMoveFirst = d.status == "pending" && pendingIds.firstOrNull() != d.id,
-                        selecting = selecting, picked = d.id in selected, onPick = { pick(d) },
-                        onOpen = { onTitle(d.provider, d.url) },
-                        onFirst = { first(d) },
-                        onAction = { act(d, it) },
-                        onStop = { if (d.status == "stopped" || d.status == "failed") removeRow(d) else asking = d to Ask.Cancel },
+                if (!loaded) item {
+                    when {
+                        denied -> ErrorBox("The server no longer accepts this device. Sign in again to see your downloads.", onRetry = downloads::retry)
+                        !connected -> ErrorBox(UNREACHABLE, onRetry = downloads::retry)
+                        else -> Loading()
+                    }
+                }
+                else if (queue.isEmpty() && finished.isEmpty()) item {
+                    EmptyState(
+                        Icons.Rounded.Download, "Nothing downloaded yet",
+                        "Use the download button on an episode, a movie or a source to save it on the server. Links are picked with your download profile in Settings.",
+                        actionLabel = "Browse titles", onAction = onBrowse,
                     )
                 }
             }
-            if (finished.isNotEmpty()) {
-                item { SectionTitle("Downloaded", Modifier.padding(horizontal = Gutter).padding(top = 24.dp, bottom = 8.dp)) }
-                for (group in finished) {
-                    val head = group.first()
-                    item(key = "g" + head.provider + head.url) { GroupHead(head, onOpen = { onTitle(head.provider, head.url) }, onDeleteAll = if (group.size > 1 && !selecting) ({ askingSeries = AskDelete(group, head.title) }) else null) }
-                    items(group, key = { "d" + it.id }) { d -> FinishedRow(d, playing = playingId == d.id, selecting = selecting, picked = d.id in selected, onPick = { pick(d) }, onPlay = { play(d) }, onSave = { saveToDevice(d) }, onDelete = { asking = d to Ask.Delete }) }
-                }
-            }
-            if (!loaded) item {
-                when {
-                    denied -> ErrorBox("The server no longer accepts this device. Sign in again to see your downloads.", onRetry = downloads::retry)
-                    !connected -> ErrorBox(UNREACHABLE, onRetry = downloads::retry)
-                    else -> Loading()
-                }
-            }
-            else if (queue.isEmpty() && finished.isEmpty()) item {
-                EmptyState(
-                    Icons.Rounded.Download, "Nothing downloaded yet",
-                    "Use the download button on an episode, a movie or a source to save it on the server. Links are picked with your download profile in Settings.",
-                    actionLabel = "Browse titles", onAction = onBrowse,
-                )
-            }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
-        Column(Modifier.align(Alignment.BottomCenter)) {
-            SnackbarHost(snackbar)
-            if (selecting) SelectionBar(
-                count = selected.size, working = working, focus = barFocus,
-                pausable = chosenPausable.size, resumable = chosenResumable.size, retryable = chosenRetryable.size,
-                clearable = chosenClearable.size, stoppable = chosenStoppable.size, deletable = chosenDone.size,
-                onSelectAll = { selected = list.mapTo(HashSet()) { it.id } },
-                onClear = { selected = emptySet() },
-                onPause = { bulk(BulkAction.Pause, chosenPausable) { scope.launch { refocusBar() } } },
-                onResume = { bulk(BulkAction.Resume, chosenResumable) { scope.launch { refocusBar() } } },
-                onRetry = { bulk(BulkAction.Retry, chosenRetryable) { scope.launch { refocusBar() } } },
-                onRemove = ::clearChosen,
-                onStop = { askingAll = AskAll(BulkAction.Stop, selected) },
-                onDelete = { askingSeries = AskDelete(chosenDone, null) },
-            )
-        }
+        if (selecting) SelectionBar(
+            count = selected.size, total = list.size, focus = barFocus,
+            pausable = chosenPausable.size, resumable = chosenResumable.size, retryable = chosenRetryable.size,
+            clearable = chosenClearable.size, stoppable = chosenStoppable.size, deletable = chosenDone.size,
+            onSelectAll = { selected = list.mapTo(HashSet()) { it.id } },
+            onSelectNone = { selected = emptySet() },
+            onDone = ::toggleSelecting,
+            onPause = { bulk(BulkAction.Pause, chosenPausable) { scope.launch { refocusBar() } } },
+            onResume = { bulk(BulkAction.Resume, chosenResumable) { scope.launch { refocusBar() } } },
+            onRetry = { bulk(BulkAction.Retry, chosenRetryable) { scope.launch { refocusBar() } } },
+            onRemove = ::clearChosen,
+            onStop = { askingAll = AskAll(BulkAction.Stop, selected) },
+            onDelete = { askingSeries = AskDelete(chosenDone, null) },
+        )
     }
 
     askingSeries?.let { ask ->
-        val items = ask.items
-        val dismiss = { if (!working) askingSeries = null }
-        val safe = remember { FocusRequester() }
-        InitialTvFocus(safe)
-        AlertDialog(
-            onDismissRequest = dismiss,
-            title = { Text(if (ask.title != null) "Delete all ${items.size} downloads of ${ask.title}?" else "Delete ${items.size} download${if (items.size == 1) "" else "s"}?") },
-            text = { Text("Delete the videos and their subtitles from the server, or only remove them from this list and keep the files.") },
-            confirmButton = { TextButton(onClick = { deleteSeries(ask, true) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Delete files") } },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = dismiss, modifier = Modifier.focusRequester(safe).tvFocusIndicator()) { Text("Cancel") }
-                    TextButton(onClick = { deleteSeries(ask, false) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Keep files") }
-                }
-            },
-        )
+        val n = ask.items.size
+        ConfirmDialog(
+            if (ask.title != null) "Delete all $n downloads of ${ask.title}?" else "Delete $n download${if (n == 1) "" else "s"}?",
+            "Delete the videos and their subtitles from the server, or only remove them from this list and keep the files.",
+            "Delete files", onDismiss = { if (!working) askingSeries = null },
+            other = "Keep files", onOther = { deleteSeries(ask, false) }, busy = working,
+        ) { deleteSeries(ask, true) }
     }
 
     askingAll?.let { all ->
         val targets = all.targets(list)
         val n = targets.size
-        val noun = "$n download${if (n == 1) "" else "s"}"
+        val noun = if (n == 1) "download" else "downloads"
         val dismiss = { if (!working) askingAll = null }
-        val stop = all.action == BulkAction.Stop
-        val safe = remember { FocusRequester() }
-        InitialTvFocus(safe)
-        AlertDialog(
-            onDismissRequest = dismiss,
-            title = { Text(if (stop) "Stop $noun?" else "Remove $n failed or stopped download${if (n == 1) "" else "s"}?") },
-            text = {
-                Text(
-                    if (stop) (if (all.ids != null) "The selected downloads that are running, waiting or paused stop" else "Everything that is running, waiting or paused stops") +
-                        ", and what it has saved so far is deleted from the server. Finished downloads are not touched."
-                    else "They are removed from this list and the parts that were saved are deleted from the server.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { bulk(all.action, targets) { askingAll = null } }, enabled = !working, modifier = Modifier.tvFocusIndicator()) {
-                    Text(if (stop) (if (all.ids != null) "Stop and delete" else "Stop all and delete") else "Remove")
-                }
-            },
-            dismissButton = { TextButton(onClick = dismiss, modifier = Modifier.focusRequester(safe).tvFocusIndicator()) { Text(if (stop) "Keep downloading" else "Cancel") } },
+        val confirm = { bulk(all.action, targets) { askingAll = null } }
+        if (all.action == BulkAction.Stop) ConfirmDialog(
+            "Stop $n $noun?",
+            (if (all.ids != null) "The selected downloads that are running, waiting or paused stop" else "Everything that is running, waiting or paused stops") +
+                ", and what it has saved so far is deleted from the server. Finished downloads are not touched.",
+            if (all.ids != null) "Stop and delete" else "Stop all and delete", dismiss, dismiss = "Keep downloading", busy = working, onConfirm = confirm,
+        ) else ConfirmDialog(
+            "Remove $n failed or stopped $noun?",
+            "They are removed from this list and the parts that were saved are deleted from the server.",
+            "Remove", dismiss, busy = working, onConfirm = confirm,
         )
     }
 
     asking?.let { (d, kind) ->
         val name = d.label()
         val dismiss = { if (!working) asking = null }
-        val safe = remember { FocusRequester() }
-        InitialTvFocus(safe)
         when (kind) {
-            Ask.Cancel -> AlertDialog(
-                onDismissRequest = dismiss,
-                title = { Text("Stop $name?") },
-                text = { Text("The download stops and what it has saved so far is deleted from the server.") },
-                confirmButton = { TextButton(onClick = { confirm(d, kind, true) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Stop and delete") } },
-                dismissButton = { TextButton(onClick = dismiss, modifier = Modifier.focusRequester(safe).tvFocusIndicator()) { Text("Keep downloading") } },
-            )
-            Ask.Remove -> AlertDialog(
-                onDismissRequest = dismiss,
-                title = { Text("Remove $name?") },
-                text = { Text("It is removed from this list and the part that was saved is deleted from the server.") },
-                confirmButton = { TextButton(onClick = { confirm(d, kind, true) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Remove") } },
-                dismissButton = { TextButton(onClick = dismiss, modifier = Modifier.focusRequester(safe).tvFocusIndicator()) { Text("Cancel") } },
-            )
-            Ask.Delete -> AlertDialog(
-                onDismissRequest = dismiss,
-                title = { Text("Delete $name?") },
-                text = { Text("Delete the video and its subtitles from the server, or only remove it from this list and keep the files.") },
-                confirmButton = { TextButton(onClick = { confirm(d, kind, true) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Delete files") } },
-                dismissButton = {
-                    Row {
-                        TextButton(onClick = dismiss, modifier = Modifier.focusRequester(safe).tvFocusIndicator()) { Text("Cancel") }
-                        TextButton(onClick = { confirm(d, kind, false) }, enabled = !working, modifier = Modifier.tvFocusIndicator()) { Text("Keep files") }
-                    }
-                },
-            )
+            Ask.Cancel -> ConfirmDialog(
+                "Stop $name?", "The download stops and what it has saved so far is deleted from the server.",
+                "Stop and delete", dismiss, dismiss = "Keep downloading", busy = working,
+            ) { confirm(d, kind, true) }
+            Ask.Remove -> ConfirmDialog(
+                "Remove $name?", "It is removed from this list and the part that was saved is deleted from the server.",
+                "Remove", dismiss, busy = working,
+            ) { confirm(d, kind, true) }
+            Ask.Delete -> ConfirmDialog(
+                "Delete $name?", "Delete the video and its subtitles from the server, or only remove it from this list and keep the files.",
+                "Delete files", dismiss, other = "Keep files", onOther = { confirm(d, kind, false) }, busy = working,
+            ) { confirm(d, kind, true) }
         }
     }
 }
 
-/** The "all" controls above the queue; each stays in place (so TV focus isn't dropped) and is disabled while it has nothing to act on. */
+private class MenuAction(val label: String, val icon: ImageVector, val danger: Boolean = false, val onClick: () -> Unit)
+
+/** The "all" controls, out of the way behind one button. */
 @Composable
-private fun BulkControls(
-    working: Boolean,
-    pausable: Int, resumable: Int, retryable: Int, clearable: Int, stoppable: Int,
-    onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onClear: () -> Unit, onStop: () -> Unit,
-) {
-    @Composable
-    fun Control(count: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, danger: Boolean = false, onClick: () -> Unit) {
-        val color = if (danger) Palette.danger else MaterialTheme.colorScheme.onSurface
-        OutlinedButton(
-            onClick = onClick, enabled = !working && count > 0, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
-        ) {
-            Icon(icon, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(text)
+private fun MoreActions(actions: List<MenuAction>) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.MoreVert, "More actions") }
+        DropdownMenu(open, { open = false }) {
+            val first = remember { FocusRequester() }
+            InitialTvFocus(first)
+            actions.forEachIndexed { i, action ->
+                val color = if (action.danger) Palette.danger else MaterialTheme.colorScheme.onSurface
+                DropdownMenuItem(
+                    text = { Text(action.label, color = color) },
+                    leadingIcon = { Icon(action.icon, null, tint = color) },
+                    onClick = { open = false; action.onClick() },
+                    modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).tvFocusIndicator(),
+                )
+            }
         }
-    }
-    FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Control(pausable, Icons.Rounded.Pause, "Pause all", onClick = onPause)
-        Control(resumable, Icons.Rounded.PlayArrow, "Resume all", onClick = onResume)
-        Control(retryable, Icons.Rounded.Refresh, "Retry failed", onClick = onRetry)
-        Control(clearable, Icons.Rounded.Delete, "Clear failed", onClick = onClear)
-        Control(stoppable, Icons.Rounded.Close, "Stop all", danger = true, onClick = onStop)
     }
 }
 
-/** The actions for the ticked rows, at the bottom; an action shows only when it fits some of them. Select all stays put so TV focus has a place to return to. */
+/** A section's name, with how many are in it, and what acts on the whole of it. */
+@Composable
+private fun SectionHead(title: String, count: Int? = null, actions: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter - 8.dp, top = 16.dp, bottom = 8.dp).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            buildAnnotatedString {
+                append(title)
+                if (count != null) withStyle(SpanStyle(color = Palette.muted, fontWeight = FontWeight.Normal)) { append(" $count") }
+            },
+            style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        actions()
+    }
+}
+
+/**
+ * The actions for the ticked rows, side by side in one row; an action shows only when it fits some of them. "Select all"
+ * stays put so the TV focus has a place to return to.
+ */
 @Composable
 private fun SelectionBar(
-    count: Int, working: Boolean, focus: FocusRequester,
+    count: Int, total: Int, focus: FocusRequester,
     pausable: Int, resumable: Int, retryable: Int, clearable: Int, stoppable: Int, deletable: Int,
-    onSelectAll: () -> Unit, onClear: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit,
+    onSelectAll: () -> Unit, onSelectNone: () -> Unit, onDone: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit,
     onRemove: () -> Unit, onStop: () -> Unit, onDelete: () -> Unit,
 ) {
-    InitialTvFocus(focus)
     @Composable
-    fun Action(icon: androidx.compose.ui.graphics.vector.ImageVector?, text: String, modifier: Modifier = Modifier, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
-        OutlinedButton(
-            onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small, modifier = modifier.heightIn(min = 48.dp).tvFocusIndicator(),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = if (danger) Palette.danger else MaterialTheme.colorScheme.onSurface),
+    fun RowScope.Action(icon: ImageVector, text: String, danger: Boolean = false, onClick: () -> Unit) {
+        val color = if (danger) Palette.danger else Palette.text
+        Column(
+            // As wide as its share of the row, but no wider than a thumb needs on a tablet.
+            Modifier.weight(1f, fill = false).width(112.dp).clip(MaterialTheme.shapes.small).tvFocusIndicator()
+                .clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
-            if (icon != null) {
-                Icon(icon, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(text)
+            Icon(icon, null, Modifier.size(22.dp), tint = color)
+            BarLabel(text, color)
         }
     }
-    Column(Modifier.fillMaxWidth().background(Palette.surface).semantics { contentDescription = "Selected downloads" }) {
+    Column(Modifier.fillMaxWidth().background(Palette.surface).semantics { contentDescription = "Selected downloads" }, horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalDivider(color = Palette.line)
-        Column(Modifier.padding(horizontal = Gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("$count selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Action(null, "Select all", Modifier.focusRequester(focus), onClick = onSelectAll)
-                Action(null, "Clear selection", enabled = count > 0, onClick = onClear)
-                if (pausable > 0) Action(Icons.Rounded.Pause, "Pause", enabled = !working, onClick = onPause)
-                if (resumable > 0) Action(Icons.Rounded.PlayArrow, "Resume", enabled = !working, onClick = onResume)
-                if (retryable > 0) Action(Icons.Rounded.Refresh, "Retry", enabled = !working, onClick = onRetry)
-                if (clearable > 0) Action(Icons.Rounded.Delete, "Remove", enabled = !working, onClick = onRemove)
-                if (stoppable > 0) Action(Icons.Rounded.Close, "Stop", enabled = !working, danger = true, onClick = onStop)
-                if (deletable > 0) Action(Icons.Rounded.Delete, "Delete", enabled = !working, danger = true, onClick = onDelete)
+        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("$count selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+                val all = total > 0 && count == total
+                TextButton(onClick = if (all) onSelectNone else onSelectAll, modifier = Modifier.focusRequester(focus).tvFocusIndicator()) {
+                    Text(if (all) "Select none" else "Select all")
+                }
+                TextButton(onClick = onDone, modifier = Modifier.tvFocusIndicator()) { Text("Done") }
+            }
+            if (count > 0) Row(Modifier.fillMaxWidth()) {
+                if (pausable > 0) Action(Icons.Rounded.Pause, "Pause", onClick = onPause)
+                if (resumable > 0) Action(Icons.Rounded.PlayArrow, "Resume", onClick = onResume)
+                if (retryable > 0) Action(Icons.Rounded.Refresh, "Retry", onClick = onRetry)
+                if (clearable > 0) Action(Icons.Rounded.Delete, "Remove", onClick = onRemove)
+                if (stoppable > 0) Action(Icons.Rounded.Close, "Stop", danger = true, onClick = onStop)
+                if (deletable > 0) Action(Icons.Rounded.Delete, "Delete", danger = true, onClick = onDelete)
             }
         }
     }
@@ -620,11 +639,20 @@ private fun Art(d: DownloadDto, modifier: Modifier = Modifier) {
     }
 }
 
+/** What a finished download takes on the server, and the link it came from. */
+private fun DownloadDto.savedLine(): String = listOfNotNull(
+    bytesDone.takeIf { it > 0 }?.let(::formatBytes),
+    source?.takeIf { it.isNotEmpty() }?.let { it + (quality?.takeIf { q -> q.isNotEmpty() }?.let { q -> " $q" } ?: "") },
+).joinToString(" · ").ifEmpty { "Downloaded" }
+
 /** The status, and the link it is using. */
 private fun DownloadDto.statusLine(): String {
     val link = if (!source.isNullOrEmpty() && status != "failed") source + (quality?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "") else ""
     return listOf(statusText(), link).filter { it.isNotEmpty() }.joinToString(" · ")
 }
+
+/** The card a download sits on. Its parts are side by side, each a target of its own, so a remote reaches all of them. */
+private fun Modifier.downloadRow(shape: Shape) = fillMaxWidth().padding(horizontal = Gutter - 8.dp, vertical = 4.dp).clip(shape).background(Palette.surface)
 
 @Composable
 private fun QueueRow(
@@ -637,97 +665,110 @@ private fun QueueRow(
     onFirst: () -> Unit,
     onAction: (String) -> Unit,
     onStop: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val label = d.label()
     val fraction = d.fraction()
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Gutter - 8.dp, vertical = 2.dp).clip(MaterialTheme.shapes.medium)
-            .tvFocusIndicator(MaterialTheme.shapes.medium)
-            .then(
-                if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
-                else Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen).semantics { stateDescription = d.statusName() },
-            )
-            .padding(start = 8.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = d.pickLabel() })
-        Art(d, Modifier.size(48.dp, 72.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (label != d.title) Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                d.statusLine(), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = if (d.status == "failed") Palette.danger else Palette.muted,
-            )
-            if (d.status == "downloading" || d.status == "paused" || d.status == "resolving") {
-                val color = if (d.status == "paused") Palette.muted else Palette.accent
-                if (fraction != null) LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3, drawStopIndicator = {})
-                else if (d.status != "paused") LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3)
+    val shape = MaterialTheme.shapes.medium
+    val halted = d.status == "stopped" || d.status == "failed"
+    Row(Modifier.downloadRow(shape), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Row(
+                modifier.fillMaxWidth().tvRemembersFocus("q${d.id}").clip(shape).tvFocusIndicator(shape)
+                    .then(
+                        if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
+                        else Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen).semantics { stateDescription = d.statusName() },
+                    )
+                    .padding(start = 8.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = d.pickLabel() })
+                Art(d, Modifier.size(48.dp, 72.dp))
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(rowLabel(d), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // A failure's reason is what to act on, so none of it is cut.
+                    Text(d.statusLine(), style = MaterialTheme.typography.bodySmall, color = if (d.status == "failed") Palette.danger else Palette.muted)
+                    if (d.status == "downloading" || d.status == "paused" || d.status == "resolving") {
+                        val color = if (d.status == "paused") Palette.muted else Palette.accent
+                        if (fraction != null) LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3, drawStopIndicator = {})
+                        else if (d.status != "paused") LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3)
+                    }
+                }
+            }
+            if (halted && !selecting) TextButton(
+                onClick = { onAction("retry") },
+                // Its words start under the row's text.
+                modifier = Modifier.padding(start = 56.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Retry download: $label" }.tvFocusIndicator(),
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                Text("Retry download", Modifier.padding(start = 8.dp))
             }
         }
-        if (!selecting) Row {
-            if (canMoveFirst) RowAction(Icons.Rounded.ArrowUpward, "Download $label next", onFirst)
-            when {
-                d.status in ActiveDownloadStatuses -> RowAction(Icons.Rounded.Pause, "Pause $label") { onAction("pause") }
-                d.status == "paused" -> RowAction(Icons.Rounded.PlayArrow, "Resume $label") { onAction("resume") }
-                else -> RowAction(Icons.Rounded.Refresh, "Retry $label") { onAction("retry") }
-            }
-            if (d.status == "stopped" || d.status == "failed") RowAction(Icons.Rounded.Close, "Remove $label", onStop)
-            else RowAction(Icons.Rounded.Close, "Stop $label and delete what it has", onStop)
+        if (!selecting) Row(Modifier.padding(horizontal = 4.dp)) {
+            if (canMoveFirst) RowAction(Icons.Rounded.ArrowUpward, "Download $label next", onClick = onFirst)
+            if (d.status in ActiveDownloadStatuses) RowAction(Icons.Rounded.Pause, "Pause $label") { onAction("pause") }
+            else if (d.status == "paused") RowAction(Icons.Rounded.PlayArrow, "Resume $label") { onAction("resume") }
+            RowAction(Icons.Rounded.Close, if (halted) "Remove $label" else "Stop $label and delete what it has", onClick = onStop)
         }
     }
 }
 
 @Composable
-private fun RowAction(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
+private fun RowAction(icon: ImageVector, description: String, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.tvFocusIndicator()) { Icon(icon, description, tint = Palette.muted) }
 }
 
 @Composable
 private fun GroupHead(head: DownloadDto, onOpen: () -> Unit, onDeleteAll: (() -> Unit)?) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Gutter - 8.dp, vertical = 4.dp).clip(MaterialTheme.shapes.medium)
-            .tvFocusIndicator(MaterialTheme.shapes.medium)
-            .clickable(role = Role.Button, onClickLabel = "Open ${head.title}", onClick = onOpen)
-            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Art(head, Modifier.size(32.dp, 48.dp))
-        Column(Modifier.weight(1f)) {
-            Text(head.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(head.provider, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val shape = MaterialTheme.shapes.medium
+    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter - 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).tvRemembersFocus("g${head.provider} ${head.url}").clip(shape).tvFocusIndicator(shape)
+                .clickable(role = Role.Button, onClickLabel = "Open ${head.title}", onClick = onOpen)
+                .padding(8.dp).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Art(head, Modifier.size(32.dp, 48.dp))
+            Column(Modifier.weight(1f)) {
+                Text(head.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(head.provider, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        if (onDeleteAll != null) RowAction(Icons.Rounded.Delete, "Delete all downloads of ${head.title}", onDeleteAll)
-        else Spacer(Modifier.width(8.dp))
+        if (onDeleteAll != null) Box(Modifier.padding(horizontal = 4.dp)) { RowAction(Icons.Rounded.Delete, "Delete all downloads of ${head.title}", onDeleteAll) }
     }
 }
 
 @Composable
-private fun FinishedRow(d: DownloadDto, playing: Boolean, selecting: Boolean, picked: Boolean, onPick: () -> Unit, onPlay: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit) {
+private fun FinishedRow(
+    d: DownloadDto, playing: Boolean, selecting: Boolean, picked: Boolean, onPick: () -> Unit, onPlay: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val label = d.label()
-    Row(
-        Modifier.fillMaxWidth().padding(start = Gutter + 12.dp, end = Gutter - 8.dp).clip(MaterialTheme.shapes.medium)
-            .tvFocusIndicator(MaterialTheme.shapes.medium)
-            .then(
-                if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
-                else Modifier.clickable(enabled = !playing, role = Role.Button, onClickLabel = "Play $label", onClick = onPlay),
-            )
-            .padding(start = 12.dp).heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.semantics { contentDescription = d.pickLabel() })
-        else if (playing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Palette.accent, trackColor = Palette.surface3)
-        else Icon(Icons.Rounded.PlayArrow, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                d.statusText() + (d.fileName?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall,
-                color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+    val shape = MaterialTheme.shapes.medium
+    Row(Modifier.downloadRow(shape), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier.weight(1f).tvRemembersFocus("d${d.id}").clip(shape).tvFocusIndicator(shape)
+                .then(
+                    if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
+                    // Stays enabled while it opens, so the remote doesn't lose its place; a second press is ignored.
+                    else Modifier.clickable(role = Role.Button, onClickLabel = "Play $label", onClick = onPlay),
+                )
+                .padding(start = 12.dp).heightIn(min = 64.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.semantics { contentDescription = d.pickLabel() })
+            else if (playing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Palette.accent, trackColor = Palette.surface3)
+            else Icon(Icons.Rounded.PlayArrow, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Text(rowLabel(d), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(d.savedLine(), style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }
         // The system downloader is a phone affordance; on TV the file stays on the server's machine.
-        if (!selecting) {
+        if (!selecting) Row(Modifier.padding(horizontal = 4.dp)) {
             if (!LocalTv.current) RowAction(Icons.Rounded.SaveAlt, "Save $label to this device", onSave)
             RowAction(Icons.Rounded.Delete, "Delete $label", onDelete)
         }

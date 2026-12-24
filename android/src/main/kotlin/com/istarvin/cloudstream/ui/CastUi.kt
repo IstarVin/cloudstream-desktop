@@ -87,6 +87,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import coil3.compose.AsyncImage
 import desktop.api.DeviceInfo
 import desktop.api.DeviceKind
@@ -102,7 +104,8 @@ import com.istarvin.cloudstream.data.link
 import com.istarvin.cloudstream.data.subtitle
 import com.istarvin.cloudstream.player.PlayerActivity
 import com.istarvin.cloudstream.player.PlayerViewModel
-import com.istarvin.cloudstream.player.sourceRecord
+import com.istarvin.cloudstream.player.recordText
+import com.istarvin.cloudstream.player.trackName
 import desktop.links.LinkRanking
 import desktop.player.PlayerState
 import desktop.player.Track
@@ -162,8 +165,8 @@ fun PlayOnSheet(
             val on = o.id == selected
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).tvFocusIndicator()
-                    .clickable(enabled = !o.busy, role = Role.RadioButton) { onPick(o.id) }
-                    .background(if (on) Palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+                    .selectable(on, enabled = !o.busy, role = Role.RadioButton) { onPick(o.id) }
+                    .background(if (on) Palette.accentSoft else Color.Transparent)
                     .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -354,9 +357,9 @@ private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, Pl
 
             Surface(color = Palette.surface2, shape = RoundedCornerShape(16.dp)) {
                 Column {
-                    TrackMenu("Audio", Icons.AutoMirrored.Rounded.VolumeUp, s.audioTracks, offLabel = null) { command("track", PlayerCommand(type = "audio", id = it)) }
+                    TrackMenu("Audio", "Audio", Icons.AutoMirrored.Rounded.VolumeUp, s.audioTracks, offLabel = null) { command("track", PlayerCommand(type = "audio", id = it)) }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    TrackMenu("Subtitles", Icons.Rounded.ClosedCaption, s.subTracks, offLabel = "Subtitles off") { command("track", PlayerCommand(type = "sub", id = it)) }
+                    TrackMenu("Subtitles", "Subtitle", Icons.Rounded.ClosedCaption, s.subTracks, offLabel = "Subtitles off") { command("track", PlayerCommand(type = "sub", id = it)) }
                 }
             }
 
@@ -413,12 +416,16 @@ private fun RemoteActionLabel(icon: ImageVector, label: String) {
     }
 }
 
-private fun trackLabel(t: Track): String = listOfNotNull(t.lang?.uppercase(), t.title).filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { "Track ${t.id}" }
+/** mpv gives languages as the file has them, such as "jpn" or "fre". */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun trackLabel(t: Track, number: Int, kind: String): String = trackName(t.title, t.lang?.let(Util::normalizeLanguageCode), number, kind)
 
+/** [kind] names one of the tracks where the file doesn't, as in "Subtitle 2". */
 @Composable
-private fun TrackMenu(label: String, icon: ImageVector, tracks: List<Track>, offLabel: String?, onPick: (String) -> Unit) {
+private fun TrackMenu(label: String, kind: String, icon: ImageVector, tracks: List<Track>, offLabel: String?, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val current = tracks.firstOrNull { it.selected }?.let(::trackLabel) ?: offLabel ?: "None"
+    val names = tracks.mapIndexed { i, t -> trackLabel(t, i + 1, kind) }
+    val current = names.getOrNull(tracks.indexOfFirst { it.selected }) ?: offLabel ?: "None"
     Box {
         Surface(
             onClick = { open = true }, enabled = tracks.isNotEmpty() || offLabel != null,
@@ -436,9 +443,9 @@ private fun TrackMenu(label: String, icon: ImageVector, tracks: List<Track>, off
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
             if (offLabel != null) DropdownMenuItem(text = { Text(offLabel) }, onClick = { open = false; onPick("no") })
-            tracks.forEach { t ->
+            tracks.forEachIndexed { i, t ->
                 DropdownMenuItem(
-                    text = { Text(trackLabel(t)) },
+                    text = { Text(names[i]) },
                     trailingIcon = if (t.selected) ({ Icon(Icons.Rounded.Check, null) }) else null,
                     onClick = { open = false; onPick(t.id.toString()) },
                 )
@@ -515,7 +522,7 @@ private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: Strin
                 val failed = l.id in s.failedLinks
                 SourceRow(
                     l.source,
-                    listOfNotNull(l.name.takeIf { it != l.source }, sourceRecord(l), "priority ${profile.priority(l)}", "failed".takeIf { failed }).joinToString(" · "),
+                    listOfNotNull(l.name.takeIf { it != l.source }, recordText(l.successes, l.failures), "priority ${profile.priority(l)}", "failed".takeIf { failed }).joinToString(" · "),
                     selected = l.id == s.link?.id, dim = failed, quality = l.qualityLabel,
                 ) { command("source", PlayerCommand(linkId = l.id)); onDismiss() }
             }

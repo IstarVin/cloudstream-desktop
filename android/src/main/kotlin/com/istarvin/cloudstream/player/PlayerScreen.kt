@@ -2,6 +2,11 @@
 
 package com.istarvin.cloudstream.player
 
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import desktop.player.SkipRange
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import android.app.Activity
@@ -142,6 +147,10 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
     val remoteFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val errorFocus = remember { FocusRequester() }
+    val errorSourcesFocus = remember { FocusRequester() }
+    val upNextFocus = remember { FocusRequester() }
+    val skipFocus = remember { FocusRequester() }
+    val sheetButtons = remember { Sheet.entries.associateWith { FocusRequester() } }
     var consumedRemoteKey by remember { mutableStateOf<Int?>(null) }
     val s by vm.session.collectAsState()
 
@@ -150,6 +159,31 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var resizeIndex by remember(prefs.resizeMode) { mutableIntStateOf(prefs.resizeMode.coerceIn(0, 2)) }
     var lastInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // The panel that was last open, so that closing it puts the remote back on its button.
+    var returnTo by remember { mutableStateOf<Sheet?>(null) }
+    fun open(panel: Sheet) {
+        returnTo = panel
+        sheet = panel
+        lastInteraction = System.currentTimeMillis()
+    }
+    // A "Skip" prompt the remote's Back put away.
+    var dismissedSkip by remember { mutableStateOf<SkipRange?>(null) }
+    LaunchedEffect(s.skip) { if (s.skip != dismissedSkip) dismissedSkip = null }
+    val upNext = s.upNext.takeUnless { inPip }
+    // The ending's "Skip" would sit under "Up next", which already moves on.
+    val skip = s.skip?.takeIf { it != dismissedSkip && upNext == null && !inPip }
+    // What a remote is asked about: "Up next" always, "Skip" only while the person isn't busy in the controls.
+    val prompt = when {
+        upNext != null -> RemotePrompt.UpNext
+        skip != null && !controls -> RemotePrompt.Skip
+        else -> null
+    }
+    // What the remote just did while the controls were hidden, shown for a moment.
+    var remoteSeek by remember { mutableStateOf(false) }
+    var toggled by remember { mutableStateOf<Boolean?>(null) } // now playing?
+    var toggledAt by remember { mutableLongStateOf(0L) }
+    var barHeight by remember { mutableIntStateOf(0) }
+    var screenHeight by remember { mutableIntStateOf(0) }
 
     // Polled player state for the seekbar and buttons.
     var position by remember { mutableLongStateOf(0L) }
@@ -187,21 +221,44 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
         }
     }
     LaunchedEffect(tapSeekAt) {
-        delay(700)
+        delay(if (remoteSeek) 1200 else 700)
         tapSeek = null
+        remoteSeek = false
+    }
+    LaunchedEffect(toggledAt) {
+        delay(800)
+        toggled = null
     }
     LaunchedEffect(s.pickSource) { if (s.pickSource) sheet = Sheet.Sources }
     LaunchedEffect(prefs.subtitleScale) { vm.engine.setAssScale(prefs.subtitleScale) }
-    LaunchedEffect(tv, windowFocused, controls, sheet, s.status, buffering) {
-        if (tv && windowFocused && sheet == null) {
-            // The video surface owns input while controls are hidden; revealing them starts at Play.
-            androidx.compose.runtime.withFrameNanos { }
-            if (s.status == "error") errorFocus.requestFocus()
-            else if (controls && !buffering && s.status !in listOf("resolving", "loading")) playFocus.requestFocus()
-            else remoteFocus.requestFocus()
+    // Where the remote goes when something appears or closes. Not keyed on buffering: the play button stays through it.
+    LaunchedEffect(tv, windowFocused, controls, sheet, s.status == "error", prompt) {
+        if (!tv || !windowFocused || sheet != null) return@LaunchedEffect
+        // The video surface owns input while controls are hidden; revealing them starts at Play.
+        withFrameNanos { }
+        val opener = returnTo
+        returnTo = null
+        val error = s.status == "error"
+        val target = when {
+            error -> if (opener != null) errorSourcesFocus else errorFocus
+            prompt == RemotePrompt.UpNext -> upNextFocus
+            opener != null && controls -> sheetButtons.getValue(opener)
+            prompt == RemotePrompt.Skip -> skipFocus
+            controls -> playFocus
+            else -> remoteFocus
         }
+        // A panel's button can be gone by now (the new link has one quality only).
+        if (runCatching { target.requestFocus() }.getOrDefault(false) != true && controls) runCatching { playFocus.requestFocus() }
     }
+    fun declineUpNext() {
+        vm.cancelUpNext()
+        // What is left is a finished video: the controls say what can be done with it.
+        if (tv) controls = true
+    }
+    // Later handlers win: Back first turns down "Up next", then "Skip", then hides the controls.
     BackHandler(enabled = tv && sheet == null && controls) { controls = false }
+    BackHandler(enabled = tv && sheet == null && prompt == RemotePrompt.Skip) { dismissedSkip = s.skip }
+    BackHandler(enabled = tv && sheet == null && upNext != null) { declineUpNext() }
 
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat() }
@@ -306,7 +363,7 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)
+    Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { screenHeight = it.height }
         .onPreviewKeyEvent { event ->
             if (!tv || inPip) return@onPreviewKeyEvent false
             if (event.type == KeyEventType.KeyUp && consumedRemoteKey == event.nativeKeyEvent.keyCode) {
@@ -314,18 +371,30 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
                 return@onPreviewKeyEvent true
             }
             if (event.type == KeyEventType.KeyDown) lastInteraction = System.currentTimeMillis()
-            val action = remoteAction(event.nativeKeyEvent.keyCode, controls, sheet != null)
+            val action = remoteAction(event.nativeKeyEvent.keyCode, controls, sheet != null, prompt)
                 ?: return@onPreviewKeyEvent false
             if (event.type == KeyEventType.KeyDown) {
                 consumedRemoteKey = event.nativeKeyEvent.keyCode
                 when (action) {
                     RemoteAction.ShowControls -> controls = true
-                    RemoteAction.TogglePause -> if (player.isPlaying) player.pause() else player.play()
-                    RemoteAction.Play -> player.play()
-                    RemoteAction.Pause -> player.pause()
+                    RemoteAction.TogglePause, RemoteAction.Play, RemoteAction.Pause -> {
+                        val play = action == RemoteAction.Play || action == RemoteAction.TogglePause && !player.isPlaying
+                        if (play) player.play() else player.pause()
+                        if (!controls) {
+                            toggled = play
+                            toggledAt = System.currentTimeMillis()
+                        }
+                    }
                     RemoteAction.SeekBack, RemoteAction.SeekForward -> {
-                        val offset = prefs.seekStep * 1000L * if (action == RemoteAction.SeekBack) -1 else 1
-                        player.seekTo(remoteSeekPosition(player.currentPosition, duration, offset))
+                        val side = if (action == RemoteAction.SeekBack) -1 else 1
+                        val target = remoteSeekPosition(player.currentPosition, duration, prefs.seekStep * 1000L * side)
+                        player.seekTo(target)
+                        if (!controls) {
+                            position = target
+                            tapSeek = side to (tapSeek?.takeIf { it.first == side }?.second ?: 0) + prefs.seekStep
+                            tapSeekAt = System.currentTimeMillis()
+                            remoteSeek = true
+                        }
                     }
                     RemoteAction.Previous -> vm.prev()
                     RemoteAction.Next -> vm.next()
@@ -334,7 +403,9 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
             true
         }
         .focusRequester(remoteFocus)
-        .focusable(tv && (!controls || buffering || s.status in listOf("resolving", "loading")))) {
+        // The bare video takes the remote only while nothing stands over it: until Android 16, Back on a focused button
+        // would first move the focus out to the video around it, and only a second press would do what Back is for.
+        .focusable(tv && !controls && prompt == null && s.status != "error")) {
         AndroidView(
             factory = { ctx ->
                 ViewportPlayerView(ctx).apply {
@@ -363,8 +434,10 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
                         ),
                     )
                     setFractionalTextSize(SubtitleViewDefaults.TEXT_SIZE * prefs.subtitleScale, true)
-                    // Clear of the control bar while it shows.
-                    view.setSubtitleBottomPaddingFraction(if (controls && !locked && !inPip) 0.2f else prefs.subtitleBottom)
+                    // Clear of the control bar while it shows. Only Media3's text subtitles can be raised: libass places ASS
+                    // ones by their script, and moving its overlay would take signs off the things they label.
+                    val bar = if (controls && !locked && !inPip && screenHeight > 0) (barHeight.toFloat() / screenHeight).coerceAtMost(0.5f) else 0f
+                    view.setSubtitleBottomPaddingFraction(maxOf(bar, prefs.subtitleBottom))
                     setApplyEmbeddedStyles(true)
                 }
             },
@@ -403,14 +476,15 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
             ) {
                 Text(s.message ?: "Playback failed", color = Color.White)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { sheet = Sheet.Sources }, modifier = Modifier.tvFocusIndicator()) { Text("Sources") }
-                    OutlinedButton(onClick = { vm.retry() }, modifier = Modifier.focusRequester(errorFocus).tvFocusIndicator()) { Text("Retry") }
+                    Button(onClick = { open(Sheet.Sources) }, modifier = Modifier.focusRequester(errorSourcesFocus).tvFocusIndicator(onAccent = true)) { Text("Sources") }
+                    OutlinedButton(onClick = { vm.retry() }, modifier = Modifier.focusRequester(errorFocus).tvFocusIndicator()) { Text("Try again") }
                 }
             }
         }
 
         if (!inPip) {
             Feedback(holding, prefs.holdSpeed, scrubTarget, scrubFrom, duration, tapSeek, level)
+            if (!controls) RemoteFeedback(position.takeIf { remoteSeek }, duration, toggled)
 
             AnimatedVisibility(controls && !locked, enter = fadeIn(), exit = if (holding) ExitTransition.None else fadeOut()) {
                 Controls(
@@ -421,7 +495,9 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
                     onBack = onBack,
                     playFocus = playFocus,
                     seekStep = prefs.seekStep,
-                    onSheet = { sheet = it; lastInteraction = System.currentTimeMillis() },
+                    onSheet = ::open,
+                    sheetButtons = sheetButtons,
+                    onBarHeight = { barHeight = it },
                     onLock = { locked = true; controls = true },
                     onResize = {
                         resizeIndex = (resizeIndex + 1) % RESIZE_MODES.size
@@ -450,16 +526,23 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
                 ) { Icon(Icons.Rounded.LockOpen, "Unlock", tint = Color.White) }
             }
 
+            // The TV keeps prompts inside the overscan margins, above the control bar while that shows.
+            val above = if (controls && !locked) with(LocalDensity.current) { barHeight.toDp() } else TvEdgeY
+            val prompts = Modifier.align(Alignment.BottomEnd).then(
+                if (tv) Modifier.padding(end = TvEdgeX, bottom = above) else Modifier.safeDrawingPadding(),
+            )
             // Skip opening / ending, shown even without the controls.
-            s.skip?.let { range ->
+            skip?.let { range ->
                 Button(
                     onClick = { vm.skip(range) },
-                    modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 24.dp, bottom = 96.dp).tvFocusIndicator(),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = prompts.then(if (tv) Modifier else Modifier.padding(end = 24.dp, bottom = 96.dp))
+                        .focusRequester(skipFocus).tvFocusIndicator(onAccent = true),
                 ) { Text("Skip ${range.label.lowercase()}") }
             }
-            s.upNext?.let { n ->
+            upNext?.let { n ->
                 Column(
-                    Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp)
+                    prompts.then(if (tv) Modifier else Modifier.padding(24.dp))
                         .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(16.dp),
                 ) {
                     Text("Up next in $n", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -467,8 +550,11 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
                         Text(com.istarvin.cloudstream.ui.episodeTitle(e, s.item!!.index + 1), color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        Button(onClick = { vm.next() }, modifier = Modifier.tvFocusIndicator()) { Text("Play now") }
-                        TextButton(onClick = { vm.cancelUpNext() }, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") }
+                        Button(
+                            onClick = { vm.next() }, shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.focusRequester(upNextFocus).tvFocusIndicator(onAccent = true),
+                        ) { Text("Play now") }
+                        TextButton(onClick = ::declineUpNext, shape = MaterialTheme.shapes.small, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") }
                     }
                 }
             }
@@ -498,6 +584,36 @@ fun scrubPosition(from: Long, fraction: Float, duration: Long): Long {
     val span = duration.coerceAtMost(180_000L).coerceAtLeast(30_000L)
     val offset = sign(fraction) * abs(fraction).coerceAtMost(1.2f).pow(1.6f) * span
     return (from + offset.toLong()).coerceIn(0L, duration.coerceAtLeast(0L))
+}
+
+/** Overscan margins: TVs may cut off what is nearer an edge than this. */
+private val TvEdgeX = 48.dp
+private val TvEdgeY = 27.dp
+
+/** For a remote with the controls hidden: where a seek landed, and whether the video now plays or waits. */
+@Composable
+private fun RemoteFeedback(seekedTo: Long?, duration: Long, playing: Boolean?) {
+    Box(Modifier.fillMaxSize()) {
+        if (playing != null) Box(Modifier.align(Alignment.Center).size(96.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(if (playing) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (playing) "Playing" else "Paused", tint = Color.White, modifier = Modifier.size(48.dp))
+        }
+        if (seekedTo != null && duration > 0) Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
+                .padding(horizontal = TvEdgeX, vertical = TvEdgeY),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val style = MaterialTheme.typography.labelLarge.merge(TabularNumbers)
+                Text(formatTime(seekedTo / 1000.0), color = Color.White, style = style)
+                Text("−" + formatTime((duration - seekedTo).coerceAtLeast(0) / 1000.0), color = Color.White.copy(alpha = 0.8f), style = style)
+            }
+            LinearProgressIndicator(
+                progress = { (seekedTo.toFloat() / duration).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp),
+                color = Palette.accent, trackColor = Color.White.copy(alpha = 0.25f), drawStopIndicator = {},
+            )
+        }
+    }
 }
 
 @Composable
@@ -573,6 +689,8 @@ private fun Controls(
     playFocus: FocusRequester,
     seekStep: Int,
     onSheet: (Sheet) -> Unit,
+    sheetButtons: Map<Sheet, FocusRequester>,
+    onBarHeight: (Int) -> Unit,
     onLock: () -> Unit,
     onResize: () -> Unit,
     onInteract: () -> Unit,
@@ -580,6 +698,7 @@ private fun Controls(
 ) {
     val player = vm.player
     val item = s.item
+    val tv = LocalTv.current
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
     var videoSize by remember(player) { mutableStateOf(player.videoSize) }
     DisposableEffect(player) {
@@ -599,7 +718,7 @@ private fun Controls(
     ) {
         // Top: back, title, source.
         Row(
-            Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = if (tv) TvEdgeX else 12.dp, vertical = if (tv) TvEdgeY else 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -628,15 +747,12 @@ private fun Controls(
         // Center: previous, play/pause, next.
         if (s.status != "error") Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
             RoundButton(Icons.Rounded.SkipPrevious, "Previous episode", enabled = item?.hasPrev == true, size = 56) { onInteract(); vm.prev() }
-            if (busy) {
-                Box(Modifier.size(72.dp).semantics { contentDescription = "Loading" }, contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Palette.accent)
-                }
-            } else RoundButton(
+            RoundButton(
                 if (s.status == "ended" && s.upNext == null) Icons.Rounded.Replay else if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 if (s.status == "ended") "Replay" else if (playing) "Pause" else "Play",
                 size = 72,
                 prominent = true,
+                busy = busy,
                 modifier = Modifier.focusRequester(playFocus),
             ) {
                 onInteract()
@@ -651,8 +767,8 @@ private fun Controls(
 
         // The timeline gets the full width; stable time labels sit above it.
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { onBarHeight(it.height) }.safeDrawingPadding()
+                .padding(horizontal = if (tv) TvEdgeX else 16.dp, vertical = if (tv) TvEdgeY else 8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
@@ -670,6 +786,7 @@ private fun Controls(
                 // Match the web toolbar: native utility at the left, playback settings at the right.
                 // Narrow windows use named icon targets; larger windows show inline labels.
                 val showLabels = maxWidth >= 700.dp || LocalTv.current
+                fun opens(panel: Sheet) = Modifier.focusRequester(sheetButtons.getValue(panel))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (!LocalTv.current) {
                         IconButton(onClick = onLock, modifier = Modifier.tvFocusIndicator()) {
@@ -681,15 +798,15 @@ private fun Controls(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ActionButton(Icons.Rounded.Speed, if (speed == 1f) "Speed" else "${formatSpeed(speed)}×", showLabel = showLabels) { onSheet(Sheet.Speed) }
-                        ActionButton(Icons.Rounded.Layers, "Sources", showLabel = showLabels) { onSheet(Sheet.Sources) }
+                        ActionButton(Icons.Rounded.Speed, if (speed == 1f) "Speed" else "${formatSpeed(speed)}×", opens(Sheet.Speed), showLabels) { onSheet(Sheet.Speed) }
+                        ActionButton(Icons.Rounded.Layers, "Sources", opens(Sheet.Sources), showLabels) { onSheet(Sheet.Sources) }
                         ActionButton(Icons.Rounded.ClosedCaption, "Audio & subs", showLabel = showLabels,
-                            modifier = Modifier.semantics { contentDescription = "Subtitles & audio" }) { onSheet(Sheet.Subtitles) }
+                            modifier = opens(Sheet.Subtitles).semantics { contentDescription = "Subtitles & audio" }) { onSheet(Sheet.Subtitles) }
                         if (hasMultipleVideoTracks) {
-                            ActionButton(Icons.Rounded.Monitor, "Quality", showLabel = showLabels) { onSheet(Sheet.VideoTracks) }
+                            ActionButton(Icons.Rounded.Monitor, "Quality", opens(Sheet.VideoTracks), showLabels) { onSheet(Sheet.VideoTracks) }
                         }
                         if (item != null && item.episodes.isNotEmpty()) {
-                            ActionButton(Icons.AutoMirrored.Rounded.PlaylistPlay, "Episodes", showLabel = showLabels) { onSheet(Sheet.Episodes) }
+                            ActionButton(Icons.AutoMirrored.Rounded.PlaylistPlay, "Episodes", opens(Sheet.Episodes), showLabels) { onSheet(Sheet.Episodes) }
                         }
                     }
                 }
@@ -706,16 +823,20 @@ private fun RoundButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     prominent: Boolean = false,
+    /** Shows a spinner in place of the icon; the button stays, and with it the remote's focus. */
+    busy: Boolean = false,
     onClick: () -> Unit,
 ) {
     IconButton(
-        onClick = onClick,
-        enabled = enabled,
+        onClick = { if (enabled) onClick() },
+        // A remote loses its place on a button that turns disabled, such as "Next" on the last episode.
+        enabled = enabled || LocalTv.current,
         modifier = modifier.size(size.dp).tvFocusIndicator().background(
             if (prominent) Color.Black.copy(alpha = 0.35f) else Color.Transparent, CircleShape,
         ),
     ) {
-        Icon(
+        if (busy) CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading" }, color = Palette.accent)
+        else Icon(
             icon, label,
             tint = Color.White.copy(alpha = if (enabled) 1f else 0.35f),
             modifier = Modifier.size(if (prominent) 36.dp else 24.dp),

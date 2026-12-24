@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.lifecycle.ViewModelProvider
 import com.istarvin.cloudstream.data.ServerConfig
@@ -123,7 +124,8 @@ class SubtitleRenderingTest {
                     val mime = when (extension) { "ass" -> MimeTypes.TEXT_SSA; "srt" -> MimeTypes.APPLICATION_SUBRIP; else -> MimeTypes.TEXT_VTT }
                     val config = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(subtitle))
                         .setId("caption").setMimeType(mime).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
-                    engine.player.setMediaItem(engine.item(StreamDto(video.toURI().toString(), "VIDEO", proxied = false), Uri.fromFile(video).toString(), listOf(config), "Test"))
+                    engine.player.setMediaItem(engine.item(StreamDto(video.toURI().toString(), "VIDEO", proxied = false), Uri.fromFile(video).toString(), listOf(config),
+                        MediaMetadata.Builder().setTitle("Test").build()))
                     engine.player.prepare()
                     engine.player.play()
                 }

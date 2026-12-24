@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -16,6 +16,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -74,9 +75,10 @@ internal class HomeSectionPager {
     suspend fun more(fetch: suspend (Int) -> HomePage) {
         if (loading || !hasMore) return
         loading = true
-        error = null
+        // The failure stays until a try works, so its "Try again" keeps its place (and a remote its focus) meanwhile.
         try {
             pages.add(fetch(pages.size + 1))
+            error = null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -119,6 +121,7 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
                 title = { Text(row.ifBlank { name }) },
                 navigationIcon = { IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 actions = { CastButton() },
+                colors = TopAppBarDefaults.topAppBarColors(actionIconContentColor = Palette.text),
             )
         },
     ) { padding ->
@@ -126,16 +129,20 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
             GridCells.Adaptive(LocalCatalogLayout.current.gridMinWidth),
             state = grid,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Gutter, end = Gutter, top = padding.calculateTopPadding() + 8.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            contentPadding = PaddingValues(start = Gutter - CardInset, end = Gutter - CardInset, top = padding.calculateTopPadding(), bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(LocalCatalogLayout.current.cardSpacing),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items, key = { it.provider + it.url }) { item ->
-                Poster(item.name, item.poster, headers = item.posterHeaders, width = null, subtitle = item.year?.toString(),
-                    badge = item.quality, onClick = { onTitle(item.provider, item.url) })
+            itemsIndexed(items, key = { _, it -> it.provider + it.url }) { index, item ->
+                Poster(
+                    item.name, item.poster,
+                    modifier = (if (index == 0) Modifier.tvInitialFocus() else Modifier).tvRemembersFocus("section:${item.provider}:${item.url}"),
+                    headers = item.posterHeaders, width = null, subtitle = item.year?.toString(), badge = item.quality,
+                    onClick = { onTitle(item.provider, item.url) },
+                )
             }
-            if (loading) item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
-            error?.let { item(span = { GridItemSpan(maxLineSpan) }) { ErrorBox(it, onRetry = { more() }) } }
+            if (loading && error == null) item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
+            error?.let { item(span = { GridItemSpan(maxLineSpan) }) { LoadError("Couldn't load this collection", it, { more() }, busy = loading) } }
             if (!loading && error == null && pages.isNotEmpty() && items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(Icons.Rounded.VideoLibrary, "No titles available", "This collection is empty right now. Go back to browse another collection.", actionLabel = "Back to browsing", onAction = onBack)
             }

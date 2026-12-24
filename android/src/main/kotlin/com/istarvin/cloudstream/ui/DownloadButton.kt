@@ -52,12 +52,27 @@ private fun DownloadDto?.describe(available: Boolean, reason: String): String = 
     else -> statusName()
 }
 
-/**
- * Downloads one episode or movie on the server and shows how that is going: a progress ring while it downloads, a check
- * once it's done. Tapping pauses, resumes or retries; a finished one opens the Downloads screen.
- */
+/** One episode's or movie's download as its controls show it, and what pressing one does now. */
+class DownloadControl(private val download: DownloadDto?, val available: Boolean, val description: String, val click: () -> Unit) {
+    private val idle get() = download == null || download.status == "stopped"
+    val status: String? get() = download?.status?.takeUnless { idle }
+    val fraction: Float? get() = download?.fraction()
+
+    /** False when there is nothing to do: downloads can't be started on this server. */
+    val enabled get() = !idle || available
+
+    /** The press in words, for menus and accessibility actions. */
+    val action get() = when (status) {
+        null -> "Download"
+        "downloading" -> "Pause download"
+        "paused" -> "Resume download"
+        "failed" -> "Retry download"
+        else -> "Open Downloads"
+    }
+}
+
 @Composable
-fun DownloadButton(provider: String, url: String, data: String, label: String, ui: DownloadUi, modifier: Modifier = Modifier, tonal: Boolean = false) {
+fun rememberDownloadControl(provider: String, url: String, data: String, ui: DownloadUi): DownloadControl {
     val context = LocalContext.current
     val downloads = context.app.downloads
     val scope = rememberCoroutineScope()
@@ -67,12 +82,12 @@ fun DownloadButton(provider: String, url: String, data: String, label: String, u
     val available = tools?.available == true
     val d = watched
     val idle = d == null || d.status == "stopped"
-    val text = d.describe(available, downloads.unavailableReason())
     // A request in flight, so a double tap doesn't send it twice.
     var busy by remember { mutableStateOf(false) }
 
     fun click() {
         if (busy) return
+        if (idle && !available) return ui.say(downloads.unavailableReason())
         busy = true
         scope.launch {
             try {
@@ -96,25 +111,42 @@ fun DownloadButton(provider: String, url: String, data: String, label: String, u
         }
     }
 
+    return DownloadControl(d, available, d.describe(available, downloads.unavailableReason()), ::click)
+}
+
+/**
+ * Downloads one episode or movie on the server and shows how that is going: a progress ring while it downloads, a check
+ * once it's done. Tapping pauses, resumes or retries; a finished one opens the Downloads screen.
+ */
+@Composable
+fun DownloadButton(provider: String, url: String, data: String, label: String, ui: DownloadUi, modifier: Modifier = Modifier, tonal: Boolean = false) =
+    DownloadButton(rememberDownloadControl(provider, url, data, ui), label, modifier, tonal)
+
+@Composable
+fun DownloadButton(control: DownloadControl, label: String, modifier: Modifier = Modifier, tonal: Boolean = false) {
+    // A remote loses its place on a control that turns disabled, so the TV keeps it and the press says why.
+    val enabled = LocalTv.current || control.enabled
     val icon: @Composable () -> Unit = {
+        val status = control.status
+        val fraction = control.fraction
         when {
-            idle -> Icon(Icons.Rounded.Download, null)
-            d.status == "done" -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.accent)
-            d.status == "failed" -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.danger)
-            d.status == "paused" -> Icon(Icons.Rounded.Pause, null)
-            d.status == "downloading" && d.fraction() != null ->
-                CircularProgressIndicator(progress = { d.fraction() ?: 0f }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
+            status == null -> Icon(Icons.Rounded.Download, null)
+            status == "done" -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.accent)
+            status == "failed" -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.danger)
+            status == "paused" -> Icon(Icons.Rounded.Pause, null)
+            status == "downloading" && fraction != null ->
+                CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
             else -> CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
         }
     }
-    val semantics = Modifier.semantics { contentDescription = "Download $label"; stateDescription = text }
+    val semantics = Modifier.semantics { contentDescription = "Download $label"; stateDescription = control.description }
     if (tonal) FilledTonalIconButton(
-        onClick = ::click, enabled = !idle || available,
+        onClick = control.click, enabled = enabled,
         modifier = modifier.size(52.dp).then(semantics).tvFocusIndicator(MaterialTheme.shapes.small),
         shape = MaterialTheme.shapes.small,
     ) { Box(contentAlignment = Alignment.Center) { icon() } }
     else IconButton(
-        onClick = ::click, enabled = !idle || available,
+        onClick = control.click, enabled = enabled,
         modifier = modifier.then(semantics).tvFocusIndicator(),
         colors = IconButtonDefaults.iconButtonColors(contentColor = Palette.muted),
     ) { Box(contentAlignment = Alignment.Center) { icon() } }

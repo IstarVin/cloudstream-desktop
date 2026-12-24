@@ -32,13 +32,19 @@ Use 8-unit spacing steps with 4-unit refinements. Artwork and source selectors h
 | Bottom navigation below 900px; sidebar above | Compact bottom navigation below 600dp window width; labeled 200dp sidebar above, 96dp rail with labels below icons on TV |
 | Orange active link, muted inactive links | Rounded Material icons in both states; orange selected icon/label with a soft orange rectangle (40 × 28dp behind bottom-navigation icons) |
 | Centered content with a 1400px maximum | Catalog area capped at 1400dp; extra side spacing above 900dp of available pane width |
-| Home search and source band | Search beside the heading on expanded panes or full-width below on compact panes; bordered source band with source selector and plugin management |
+| Home heading with search, then the source selector. Below 600px only the heading and the selector: search is a tab, and plugins are managed from the end of the source picker | Expanded panes keep search beside the heading and plugin management beside the selector; compact panes follow the narrow web layout. TV leaves search to the rail |
 | Horizontal poster shelves with desktop arrows | Swipeable lazy rows; D-pad focus and scrolling on TV |
+| "See all" beside a shelf's name | The same on touch screens; on TV it is the last card of the shelf, which stops loading at about 30 titles so a remote gets to it |
+| Continue-watching cards: the button on the artwork plays, the rest opens the title | The same two targets on touch screens; on TV the card opens the title, where Play has the focus |
 | Responsive artwork sizing | 140dp portrait / 248dp landscape on compact panes; 176dp / 304dp at 720dp pane width or on TV |
 | Library and collection grids | Adaptive grid cells with a 140dp compact minimum (156dp on expanded panes or TV), 16dp column gaps and 24dp row gaps |
 | Landscape resume thumbnails | 16:9 landscape posters with title and provider/episode/remaining-time metadata below, plus an artwork-edge progress track |
-| Title backdrop with gradient and poster | Scrimmed hero, 96dp portrait artwork (80dp in short windows), native play and bookmark controls |
-| Settings sidebar | Category strip on compact panes; category sidebar on wide panes |
+| History rows: thumbnail with progress, what was watched and when, and a remove button beside it. Removing offers Undo | The same rows and Undo; TV asks first instead |
+| Title backdrop with gradient and poster | Scrimmed hero, 96dp portrait artwork (80dp in short windows), native play and bookmark controls. The page is 760dp wide at most; in a wider window the hero fades out at its sides |
+| Episodes heading with a download icon beside it; a find field and "Jump to next" below | Phones show Find and Download as icons beside the heading, and Jump to next by name. TV names all three |
+| Episode rows with download and watched buttons | The row plays. Phones show one button beside it and the rest behind a long press, which screen readers get as actions; TV shows both buttons beside the row |
+| Downloads: Select, and one menu with what applies to all of them | The same; selecting adds a bar below the list, with its actions as icons over their names in one row, and Back ends it |
+| Settings: a list of pages. Below 1080px a page has its own address and a sticky Back header; above, it sits beside the list, 720px wide at most | The same list and pages. Below 760dp of pane width a page is a screen of its own, so system and predictive Back lead to the list; above, it sits beside a 288dp list (308dp on TV). On TV the page follows the focus in the list; Right or OK goes into it and Back returns to its row |
 | No web equivalent (a browser opens one server by its URL) | Server button beside the Home heading once two servers are saved: icon on phones and tablets, icon and name on TV |
 | Web dialogs and source pickers | Material bottom sheets; focus-contained dialogs on TV |
 
@@ -48,14 +54,21 @@ Android layout decisions use available window/pane width, not device model. Titl
 
 - App identity uses an orange cloud silhouette with a transparent play cutout on the dark background. The canonical artwork is `web/static/favicon.svg`; run `python3 scripts/generate_icons.py` (ImageMagick required; DejaVu Sans for the TV label) to regenerate the web PNGs, Android adaptive/themed foreground and TV banner. Maskable and Apple icons use full-bleed backgrounds; Android keeps the mark within its adaptive-icon safe zone.
 
-- Shelf titles have more space above than below; Android home shelves use 16dp above section headings and 8dp between card targets. Web shelves retain their existing spacing.
-- Poster text sits below artwork, with at most two lines and ellipsis for titles and muted source/year metadata. Android shelves reserve two title lines to align metadata, without reserving unused metadata lines below it. Failed images retain initials and the same aspect ratio.
+- Shelf titles have more space above than below; Android home shelves use 16dp above section headings. Artwork starts level with the headings: a card's own 8dp of padding, which carries its press and focus area, hangs outside the page gutter (`Shelf` and `CardInset`). Web shelves retain their existing spacing.
+- Poster text sits below artwork, with at most two lines and ellipsis for titles and muted source/year metadata. On Android the metadata follows the title directly, also under a one-line title, and the card keeps the height of two title lines so that a shelf doesn't change height. Failed images retain initials and the same aspect ratio.
 - Loading shelves share the loaded poster width so content does not change scale when it arrives.
 - Primary actions use filled orange with 8dp corners; outlined actions share the same corners. Secondary actions, unselected tabs and supporting text stay quiet.
 - Text fields use a filled surface, subtle border and 8dp corners; focus changes the border to orange. Retain native keyboard actions and remote text entry.
 - Android uses the Material Rounded icon family throughout, including auto-mirrored rounded icons for directional controls. Use rounded outline glyphs where state needs a hollow counterpart (for example, `CheckCircleOutline` for unwatched episodes).
 - Bottom navigation preserves labels, selection semantics and minimum touch targets. Sidebar destinations place rounded icons beside labels; the compact TV rail stacks labels below icons and uses the play mark alone for identity. Both retain a full-item soft orange selected background and visible TV focus.
-- Headings wrap with system font scaling. Controls retain Android's minimum touch targets and built-in accessibility semantics.
+- Settings live on pages, never behind tabs. The list groups them by where they apply (this device, the server, the account), and each row says what its page is set to; something that needs attention is worded there in orange or red.
+- A settings group is a muted label, rows of one surface colour with a 2-unit gap (12-unit outer corners, 4-unit inner ones) and an optional note below. A row has a title, optional help and one control at its end: a switch, a value that opens a chooser, a stepper, a button or a chevron. Do not put cards inside groups. Changes save at once and say when they failed; only what is edited as a whole has a Save button (source profiles, a plugin's own settings on the web, the password).
+- Failures say in plain words what didn't load and offer Try again. On Android the failure stays, with "Trying again…" on its button, until a try works; on the web the loading state stands in meanwhile. In settings one press asks again for everything that failed, not only for the part it is on. The raw message stays behind Details.
+- A question before something is lost names it in its title and has Cancel first and the destructive answer last, in red (`ConfirmDialog` on Android).
+- Player panels are solid surfaces over a dimmed picture, so that their text stays readable whatever is playing.
+- Snackbars and toasts use a raised dark surface. Android snackbars offer Undo for removals; on TV, where a remote can't reach them, a dialog asks first and opens on the safe button.
+- TV focus is a 3dp orange ring with a dark line inside, drawn within the control's bounds; on filled orange controls it is white. An action never sits inside something clickable: a remote can't reach it, so a row's main part and its actions are separate targets next to each other. Nothing that can take the focus surrounds a control, the video behind the player's prompts included: before Android 16 the first Back would only move the focus out to it. Entering a row of chips or tabs lands on the selected one. A screen that opens focuses its main action, and one that is returned to focuses the item that was opened. When what has the focus goes away, the focus stays in that part of the screen instead of jumping to the rail. A control that is busy keeps the focus and ignores presses, because disabling it would drop the focus.
+- Headings wrap with system font scaling. Names under icons in a bar of equal parts (tabs, selection actions) grow to 1.15× at most, because a larger one would be cut off. Controls retain Android's minimum touch targets and built-in accessibility semantics.
 - Preserve factual copy and real catalog imagery. Do not introduce decorative heroes or fabricated featured titles.
 
 ## Verification

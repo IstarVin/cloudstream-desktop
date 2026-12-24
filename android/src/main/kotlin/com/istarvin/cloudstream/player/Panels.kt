@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
@@ -67,6 +66,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,25 +87,27 @@ import com.istarvin.cloudstream.ui.tvFocusIndicator
 import com.istarvin.cloudstream.ui.episodeTitle
 import com.istarvin.cloudstream.ui.userMessage
 
-/** A panel over the right of the video, with a scrim that closes it. */
+/** A panel over the right of the video, with a scrim that closes it. A remote starts on [initialFocus], the current choice. */
 @Composable
-private fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, content: @Composable ColumnScope.() -> Unit) {
+private fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, initialFocus: FocusRequester? = null, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onDismiss)
     val scrim = remember { MutableInteractionSource() }
     val panel = remember { MutableInteractionSource() }
     val tv = LocalTv.current
     val focus = remember { FocusRequester() }
-    LaunchedEffect(tv) { if (tv) { withFrameNanos { }; focus.requestFocus() } }
     val body: @Composable () -> Unit = {
+        // Inside the TV's dialog, so that it waits for that window to take the remote.
+        if (tv) PanelFocus(initialFocus, focus)
         BoxWithConstraints(Modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
-            .padding(12.dp)
             .background(Color.Black.copy(alpha = 0.2f))
-            .focusProperties { canFocus = false }.clickable(scrim, null, onClick = onDismiss)) {
+            .focusProperties { canFocus = false }.clickable(scrim, null, onClick = onDismiss)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
+            .padding(12.dp)) {
             Column(
                 Modifier.align(Alignment.CenterEnd).fillMaxHeight()
                     .width(if (widthFraction <= 0.5f) maxWidth.coerceAtMost(360.dp) else maxWidth * widthFraction)
-                    .background(Palette.surface.copy(alpha = 0.94f), RoundedCornerShape(16.dp))
+                    // Solid: the controls behind it would show through its own.
+                    .background(Palette.surface, RoundedCornerShape(16.dp))
                     .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
                     .focusProperties { canFocus = false }
                     .clickable(panel, null) {}
@@ -120,8 +122,32 @@ private fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, conten
 }
 
 @Composable
+private fun PanelFocus(initial: FocusRequester?, panel: FocusRequester) {
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(windowFocused) {
+        if (!windowFocused || placed) return@LaunchedEffect
+        // The current choice is in a lazy list, which takes a frame or two to lay out.
+        if (initial != null) repeat(5) {
+            withFrameNanos { }
+            if (runCatching { initial.requestFocus() }.getOrDefault(false) == true) {
+                placed = true
+                return@LaunchedEffect
+            }
+        }
+        withFrameNanos { }
+        placed = panel.requestFocus()
+    }
+}
+
+/** A list that opens with the choice at [index] in view. */
+@Composable
+private fun rememberListAt(index: Int) = rememberLazyListState(initialFirstVisibleItemIndex = (index - 2).coerceAtLeast(0))
+
+@Composable
 private fun PanelTitle(text: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    // As tall with a button as without, so two titles side by side line up.
+    Row(modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Palette.text,
             modifier = Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp))
         if (onDismiss != null) IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
@@ -131,24 +157,36 @@ private fun PanelTitle(text: String, modifier: Modifier = Modifier, onDismiss: (
 }
 
 @Composable
-private fun Choice(title: String, detail: String? = null, selected: Boolean, badges: List<Pair<String, Color>> = emptyList(), dim: Boolean = false, onDownload: (() -> Unit)? = null, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp).tvFocusIndicator().clickable(onClick = onClick)
-            .background(if (selected) Palette.accent.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(8.dp))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = if (dim) Palette.muted else Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                badges.forEach { (text, color) ->
-                    Text(text, style = MaterialTheme.typography.labelSmall, color = color,
-                        modifier = Modifier.background(color.copy(alpha = 0.15f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+private fun Choice(
+    title: String,
+    modifier: Modifier = Modifier,
+    detail: String? = null,
+    selected: Boolean,
+    badges: List<Pair<String, Color>> = emptyList(),
+    dim: Boolean = false,
+    onDownload: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    // The download button sits beside the row, not inside it, so a remote reaches both.
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier.weight(1f).heightIn(min = 48.dp).tvFocusIndicator().clickable(onClick = onClick)
+                .background(if (selected) Palette.accent.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(8.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, color = if (dim) Palette.muted else Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    badges.forEach { (text, color) ->
+                        Text(text, style = MaterialTheme.typography.labelSmall, color = color,
+                            modifier = Modifier.background(color.copy(alpha = 0.15f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                    }
                 }
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (selected) Icon(Icons.Rounded.Check, "Selected", tint = Palette.accent)
         }
-        if (selected) Icon(Icons.Rounded.Check, null, tint = Palette.accent)
         if (onDownload != null) IconButton(onClick = onDownload, modifier = Modifier.tvFocusIndicator()) {
             Icon(Icons.Rounded.Download, "Download this link on the server: $title", tint = Palette.muted)
         }
@@ -158,11 +196,6 @@ private fun Choice(title: String, detail: String? = null, selected: Boolean, bad
 /** Cloudstream's "download mirror": plain files and HLS without DRM can be downloaded on the server. */
 private fun LinkDto.downloadable() =
     playable && !drm && source != SourceProfile.DOWNLOADED_SOURCE && (type == "VIDEO" || type == "M3U8")
-
-fun sourceRecord(l: LinkDto): String {
-    val total = l.successes + l.failures
-    return if (total > 0) "worked ${l.successes} of $total" else "new"
-}
 
 /**
  * Cloudstream's source picker: links on the left (ranked as auto-play tries them, filling in while they resolve),
@@ -199,38 +232,47 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
         }
     }
 
-    SidePanel(onDismiss, widthFraction = 0.8f) {
+    val tv = LocalTv.current
+    val current = remember { FocusRequester() }
+    val entries = subtitleEntries(vm, s, selected = subtitle)
+
+    SidePanel(onDismiss, widthFraction = 0.8f, initialFocus = current) {
         Row(Modifier.weight(1f)) {
             Column(Modifier.weight(1.4f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PanelTitle("Sources", Modifier.weight(1f))
-                    IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
-                        Icon(Icons.Rounded.Close, "Close panel", tint = Palette.text)
-                    }
-                    IconButton(onClick = { link = s.current?.id; vm.reloadLinks() }, enabled = s.linksDone, modifier = Modifier.tvFocusIndicator()) {
-                        Icon(Icons.Rounded.Refresh, "Reload links", tint = Palette.muted)
-                    }
                     if (hidden > 0) TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.tvFocusIndicator()) {
                         Text(if (showHidden) "Hide $hidden" else "$hidden hidden by profile")
                     }
+                    // A remote keeps its place while the links reload.
+                    IconButton(onClick = { if (s.linksDone) { link = s.current?.id; vm.reloadLinks() } }, enabled = tv || s.linksDone, modifier = Modifier.tvFocusIndicator()) {
+                        Icon(Icons.Rounded.Refresh, "Reload links", tint = Palette.muted)
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
+                        Icon(Icons.Rounded.Close, "Close panel", tint = Palette.text)
+                    }
                 }
-                LazyColumn(Modifier.weight(1f)) {
+                LazyColumn(Modifier.weight(1f), state = rememberListAt(links.indexOfFirst { it.id == link })) {
                     items(links, key = { it.id }) { l ->
                         val badges = buildList {
-                            if (l.id == s.current?.id) add("playing" to Palette.accent)
-                            if (l.id == best) add("best" to Palette.good)
-                            if (l.id in s.failed) add("failed" to Palette.danger)
-                            if (l.drm) add("DRM" to Palette.muted)
-                            if (l.proxied) add("proxied" to Palette.muted)
+                            if (l.id == s.current?.id) add("Playing" to Palette.accent)
+                            if (l.id == best) add("Best" to Palette.good)
+                            if (l.id in s.failed) add("Failed" to Palette.danger)
                         }
                         Choice(
                             "${l.source} · ${l.qualityLabel}",
-                            detail = listOf(l.name.takeIf { it != l.source }, "priority ${vm.priority(l)}", sourceRecord(l), l.host.takeIf { it.isNotEmpty() })
-                                .filterNotNull().joinToString(" · "),
+                            detail = listOfNotNull(
+                                l.name.takeIf { it != l.source },
+                                "${streamType(l.type)} · ${recordText(l.successes, l.failures)}",
+                                listOfNotNull(
+                                    l.host.takeIf { it.isNotEmpty() }, "proxied".takeIf { l.proxied }, "ClearKey".takeIf { l.drm }, "priority ${vm.priority(l)}",
+                                ).joinToString(" · "),
+                            ).joinToString("\n"),
                             selected = l.id == link,
                             badges = badges,
                             dim = l.id in s.failed,
                             onDownload = if (tools?.available == true && l.downloadable() && item != null) ({ download(l) }) else null,
+                            modifier = if (l.id == link) Modifier.focusRequester(current) else Modifier,
                             onClick = { link = l.id },
                         )
                     }
@@ -239,11 +281,11 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                             CircularProgressIndicator(Modifier.padding(end = 12.dp).size(20.dp), strokeWidth = 2.dp)
                             Text("Resolving more links…", color = Palette.muted)
                         }
-                    } else if (links.isEmpty()) item { Text("No playable links.", color = Palette.muted, modifier = Modifier.padding(16.dp)) }
+                    } else if (links.isEmpty()) item { Text("No playable links. Reload to ask the source again.", color = Palette.muted, modifier = Modifier.padding(16.dp)) }
                     if (unplayable.isNotEmpty()) {
                         item { Text("Can't play here", style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
                         items(unplayable, key = { "u" + it.id }) { l ->
-                            Choice("${l.source} · ${l.qualityLabel}", detail = l.type.lowercase() + if (l.drm) " · DRM" else "", selected = false, dim = true) {}
+                            Choice("${l.source} · ${l.qualityLabel}", detail = streamType(l.type) + if (l.drm) " · DRM (unsupported)" else "", selected = false, dim = true) {}
                         }
                     }
                 }
@@ -253,7 +295,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                 PanelTitle("Subtitles")
                 s.subtitleError?.let { Text(it, color = Palette.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                 LazyColumn(Modifier.weight(1f)) {
-                    subtitleChoices(vm, s, selected = subtitle, onPick = { subtitle = it })
+                    subtitleChoices(entries, s.linksDone, onPick = { subtitle = it })
                 }
             }
         }
@@ -268,7 +310,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                 }
                 applySubtitle(vm, s, subtitle)
                 onDismiss()
-            }, modifier = Modifier.tvFocusIndicator()) { Text("Apply") }
+            }, modifier = Modifier.tvFocusIndicator(onAccent = true), shape = MaterialTheme.shapes.small) { Text("Apply") }
         }
     }
 }
@@ -293,44 +335,62 @@ private fun SectionHeader(text: String) {
     Text(text, style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 2.dp))
 }
 
+/** A line of the subtitle list: a section's [header], or a choice; [key] is what picking it selects. */
+private class SubtitleEntry(
+    val key: String,
+    val header: String? = null,
+    val title: String = "",
+    val detail: String? = null,
+    val selected: Boolean = false,
+    val thisSource: Boolean = false,
+)
+
 /**
  * "Off", the stream's own text tracks, then the provider's subtitle files by language (English first, other
  * languages by name), each with this link's source first, as the web player orders them.
  */
-private fun LazyListScope.subtitleChoices(vm: PlayerViewModel, s: Session, selected: String?, onPick: (String) -> Unit) {
-    item { Choice("Off", selected = selected == OFF, onClick = { onPick(OFF) }) }
-    val embedded = buildList {
-        vm.player.currentTracks.groups.forEachIndexed { g, group ->
-            if (group.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
-            for (i in 0 until group.length) {
-                val f = group.getTrackFormat(i)
-                if (f.id?.contains("cs-sub-") == true) continue
-                add(Triple("$EMBEDDED$g:$i", f, group.isTrackSelected(i)))
-            }
-        }
-    }
-    if (embedded.isNotEmpty()) {
-        item(key = "h-embedded") { SectionHeader("In the stream") }
-        embedded.forEachIndexed { n, (key, f, active) ->
-            item(key = key) {
-                Choice(f.label ?: f.language ?: "Track ${n + 1}", detail = f.sampleMimeType?.substringAfter('/'),
-                    selected = selected == key || (selected == null && active), onClick = { onPick(key) })
-            }
+private fun subtitleEntries(vm: PlayerViewModel, s: Session, selected: String?): List<SubtitleEntry> = buildList {
+    var embedded = 0
+    vm.player.currentTracks.groups.forEachIndexed { g, group ->
+        if (group.type != C.TRACK_TYPE_TEXT) return@forEachIndexed
+        for (i in 0 until group.length) {
+            val f = group.getTrackFormat(i)
+            if (f.id?.contains("cs-sub-") == true) continue
+            if (embedded == 0) add(SubtitleEntry("h-embedded", header = "In the stream"))
+            val key = "$EMBEDDED$g:$i"
+            add(SubtitleEntry(
+                key, title = trackName(f.label, f.language, ++embedded, "Subtitle"),
+                detail = "Forced".takeIf { f.selectionFlags and C.SELECTION_FLAG_FORCED != 0 },
+                selected = selected == key || (selected == null && group.isTrackSelected(i)),
+            ))
         }
     }
     val current = s.current
     val sections = SubtitlePreference.sections(s.subtitles, current?.source.orEmpty(), current?.name.orEmpty()) { it.lang }
     listOf("English" to sections.preferred, "Other languages" to sections.other).forEach { (title, subs) ->
         if (subs.isEmpty()) return@forEach
-        item(key = "h-$title") { SectionHeader(title) }
-        items(subs, key = { it.id }) { sub: SubtitleDto ->
+        add(SubtitleEntry("h-$title", header = title))
+        subs.forEach { sub: SubtitleDto ->
             val (language, label) = SubtitlePreference.split(sub.lang)
-            val here = current != null && SubtitlePreference.matchesSource(sub.lang, current.source, current.name)
-            Choice(language, detail = listOfNotNull(label, sub.format?.uppercase()).joinToString(" · ").ifEmpty { null },
-                selected = selected == sub.id, badges = if (here) listOf("this source" to Palette.good) else emptyList(), onClick = { onPick(sub.id) })
+            add(SubtitleEntry(
+                sub.id, title = language.ifBlank { "Subtitle" }, detail = label?.takeIf { it.isNotBlank() }, selected = selected == sub.id,
+                thisSource = current != null && SubtitlePreference.matchesSource(sub.lang, current.source, current.name),
+            ))
         }
     }
-    if (!s.linksDone) item { Text("More may arrive while links resolve…", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp)) }
+    // Nothing chosen and nothing showing in the stream is off, too.
+    add(0, SubtitleEntry(OFF, title = "Off", selected = selected == OFF || selected == null && none { it.selected }))
+}
+
+private fun LazyListScope.subtitleChoices(entries: List<SubtitleEntry>, linksDone: Boolean, current: Modifier = Modifier, onPick: (String) -> Unit) {
+    items(entries, key = { it.key }) { e ->
+        if (e.header != null) SectionHeader(e.header)
+        else Choice(
+            e.title, detail = e.detail, selected = e.selected, badges = if (e.thisSource) listOf("This source" to Palette.good) else emptyList(),
+            modifier = if (e.selected) current else Modifier, onClick = { onPick(e.key) },
+        )
+    }
+    if (!linksDone) item { Text("More may arrive while links resolve…", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp)) }
 }
 
 /** Subtitles and audio tracks, picked immediately. */
@@ -344,13 +404,15 @@ fun TracksPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
         vm.player.addListener(listener)
         onDispose { vm.player.removeListener(listener) }
     }
-    SidePanel(onDismiss, widthFraction = 0.75f) {
+    val current = remember { FocusRequester() }
+    val entries = subtitleEntries(vm, s, selected = if (s.subtitlesOff) OFF else s.subtitle)
+    SidePanel(onDismiss, widthFraction = 0.75f, initialFocus = current) {
         Row(Modifier.weight(1f)) {
             Column(Modifier.weight(1f)) {
                 PanelTitle("Subtitles")
                 s.subtitleError?.let { Text(it, color = Palette.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-                LazyColumn {
-                    subtitleChoices(vm, s, selected = if (s.subtitlesOff) OFF else s.subtitle) { choice ->
+                LazyColumn(state = rememberListAt(entries.indexOfFirst { it.selected })) {
+                    subtitleChoices(entries, s.linksDone, Modifier.focusRequester(current)) { choice ->
                         applySubtitle(vm, s, choice)
                         onDismiss()
                     }
@@ -360,13 +422,15 @@ fun TracksPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 PanelTitle("Audio", onDismiss = onDismiss)
                 LazyColumn {
+                    var number = 0
                     tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { group ->
                         for (i in 0 until group.length) {
                             val f = group.getTrackFormat(i)
+                            val n = ++number
                             item {
                                 Choice(
-                                    f.label ?: f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage } ?: "Track ${i + 1}",
-                                    detail = listOfNotNull(f.sampleMimeType?.substringAfter('/'), f.channelCount.takeIf { it > 0 }?.let { "$it ch" }).joinToString(" · "),
+                                    trackName(f.label, f.language, n),
+                                    detail = audioDetail(f.sampleMimeType, f.channelCount),
                                     selected = group.isTrackSelected(i),
                                 ) { vm.selectAudio(group, i) }
                             }
@@ -391,11 +455,12 @@ fun VideoTracksPanel(vm: PlayerViewModel, onDismiss: () -> Unit) {
     }
     val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
     val automatic = player.trackSelectionParameters.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO }
-    SidePanel(onDismiss) {
+    val current = remember { FocusRequester() }
+    SidePanel(onDismiss, initialFocus = current) {
         PanelTitle("Video quality", onDismiss = onDismiss)
         LazyColumn {
             item {
-                Choice("Auto", selected = automatic) { vm.selectVideo(); onDismiss() }
+                Choice("Auto", selected = automatic, modifier = if (automatic) Modifier.focusRequester(current) else Modifier) { vm.selectVideo(); onDismiss() }
             }
             var trackNumber = 0
             groups.forEach { group ->
@@ -408,10 +473,10 @@ fun VideoTracksPanel(vm: PlayerViewModel, onDismiss: () -> Unit) {
                         if (format.width > 0 && format.height > 0) "${format.width} × ${format.height}" else null,
                         format.frameRate.takeIf { it > 0 }?.let { "${formatSpeed(it)} fps" },
                         format.bitrate.takeIf { it > 0 }?.let { "${formatSpeed(it / 1_000_000f)} Mbps" },
-                        format.codecs ?: format.sampleMimeType?.substringAfter('/'),
                     ).joinToString(" · ").ifEmpty { null }
+                    val picked = !automatic && group.isTrackSelected(i)
                     item {
-                        Choice(title, detail = detail, selected = !automatic && group.isTrackSelected(i)) {
+                        Choice(title, detail = detail, selected = picked, modifier = if (picked) Modifier.focusRequester(current) else Modifier) {
                             vm.selectVideo(group, i)
                             onDismiss()
                         }
@@ -425,17 +490,19 @@ fun VideoTracksPanel(vm: PlayerViewModel, onDismiss: () -> Unit) {
 @Composable
 fun EpisodesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
     val item = s.item ?: return
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = (item.index - 2).coerceAtLeast(0))
-    SidePanel(onDismiss, widthFraction = 0.5f) {
+    val state = rememberListAt(item.index)
+    val current = remember { FocusRequester() }
+    SidePanel(onDismiss, widthFraction = 0.5f, initialFocus = current) {
         PanelTitle("Episodes", onDismiss = onDismiss)
         LazyColumn(state = state) {
             items(item.episodes.size) { i ->
                 val e = item.episodes[i]
                 Choice(
                     episodeTitle(e, i),
-                    detail = e.progress?.let { p -> if (p.watched) "✓ watched" else if (p.position > 30) "in progress" else null },
+                    detail = e.progress?.let { p -> if (p.watched) "Watched" else if (p.position > 30) "In progress" else null },
                     selected = i == item.index,
                     dim = e.progress?.watched == true,
+                    modifier = if (i == item.index) Modifier.focusRequester(current) else Modifier,
                 ) {
                     vm.episode(i)
                     onDismiss()
@@ -448,11 +515,13 @@ fun EpisodesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
 @Composable
 fun SpeedPanel(player: Player, onDismiss: () -> Unit) {
     val speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
-    SidePanel(onDismiss, widthFraction = 0.35f) {
+    val current = remember { FocusRequester() }
+    val speed = player.playbackParameters.speed
+    SidePanel(onDismiss, widthFraction = 0.35f, initialFocus = current) {
         PanelTitle("Speed", onDismiss = onDismiss)
-        LazyColumn {
+        LazyColumn(state = rememberListAt(speeds.indexOf(speed))) {
             items(speeds) { v ->
-                Choice("${formatSpeed(v)}×", selected = player.playbackParameters.speed == v) {
+                Choice("${formatSpeed(v)}×", selected = speed == v, modifier = if (speed == v) Modifier.focusRequester(current) else Modifier) {
                     player.playbackParameters = PlaybackParameters(v)
                     onDismiss()
                 }

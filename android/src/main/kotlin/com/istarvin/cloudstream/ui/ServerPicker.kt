@@ -3,21 +3,19 @@ package com.istarvin.cloudstream.ui
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -86,8 +84,8 @@ internal fun ServerButton(onClick: () -> Unit) {
 @Composable
 internal fun ServerSheet(onPick: (SavedServer) -> Unit, onAdd: () -> Unit, onDismiss: () -> Unit) {
     AdaptiveSheet(onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-            Text("Switch server", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(12.dp).semantics { heading() })
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Text("Switch server", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp).semantics { heading() })
             ServerList(onPick = onPick, onAdd = onAdd)
             Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
@@ -96,71 +94,50 @@ internal fun ServerSheet(onPick: (SavedServer) -> Unit, onAdd: () -> Unit, onDis
 
 /** The saved servers with the one in use marked, each checked when shown. [onForget] adds a remove button to the others. */
 @Composable
-internal fun ServerList(onPick: (SavedServer) -> Unit, onAdd: () -> Unit, onForget: ((SavedServer) -> Unit)? = null) {
+internal fun ServerList(onPick: (SavedServer) -> Unit, onAdd: () -> Unit, label: String? = null, onForget: ((SavedServer) -> Unit)? = null) {
     val app = LocalContext.current.app
     val servers by app.servers.list.collectAsState()
     var forgetting by remember { mutableStateOf<SavedServer?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            servers.forEach { server ->
+    SettingsGroup(Modifier.selectableGroup(), label = label) {
+        servers.forEach { server ->
+            row {
                 key(server.baseUrl) {
                     val active = server.baseUrl == app.api.server?.baseUrl
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ServerRow(server, active, Modifier.weight(1f)) { onPick(server) }
-                        if (onForget != null && !active) IconButton(onClick = { forgetting = server }, modifier = Modifier.tvFocusIndicator()) {
-                            Icon(Icons.Rounded.Delete, "Remove ${server.label}", tint = Palette.muted)
-                        }
-                    }
+                    ServerRow(server, active, onRemove = if (onForget == null || active) null else ({ forgetting = server })) { onPick(server) }
                 }
             }
         }
-        TextButton(onClick = onAdd, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) {
-            Icon(Icons.Rounded.Add, null, Modifier.size(20.dp))
-            Text("Add server", Modifier.padding(start = 8.dp))
-        }
+        row { ActionRow("Add a server", icon = Icons.Rounded.Add, onClick = onAdd) }
     }
     forgetting?.let { server ->
-        AlertDialog(
-            onDismissRequest = { forgetting = null },
-            title = { Text("Remove ${server.label}?") },
-            text = { Text("This device signs out of ${server.address}. Your history and library stay on that server.") },
-            confirmButton = { TextButton(onClick = { forgetting = null; onForget?.invoke(server) }, modifier = Modifier.tvFocusIndicator()) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { forgetting = null }, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") } },
-        )
+        ConfirmDialog(
+            "Remove ${server.label}?", "This ${deviceNoun()} signs out of ${server.address}. Your history and library stay on that server.",
+            confirm = "Remove", onDismiss = { forgetting = null },
+        ) { forgetting = null; onForget?.invoke(server) }
     }
 }
 
 @Composable
-private fun ServerRow(server: SavedServer, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ServerRow(server: SavedServer, active: Boolean, onRemove: (() -> Unit)?, onClick: () -> Unit) {
     val app = LocalContext.current.app
     var state by remember(server.token) { mutableStateOf<ServerState?>(null) }
     LaunchedEffect(server.token) { state = app.servers.check(server) }
     val status = when (state) {
         null -> "Checking…"
-        ServerState.Online -> "Online"
+        ServerState.Online -> if (active) "In use" else "Online"
         ServerState.SignedOut -> "Needs sign-in"
-        ServerState.Unreachable -> "Not reachable"
+        ServerState.Unreachable -> "Can't be reached"
     }
-    Row(
-        modifier.heightIn(min = 60.dp).clip(MaterialTheme.shapes.small)
-            .background(if (active) Palette.accentSoft else Color.Transparent)
-            .tvFocusIndicator()
-            .selectable(active, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Icon(Icons.Rounded.Dns, null, tint = if (active) Palette.accent else Palette.muted)
-        Column(Modifier.weight(1f)) {
-            Text(server.label, color = if (active) Palette.accent else Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                if (server.label == server.address) status else "${server.address} · $status",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (state == ServerState.SignedOut || state == ServerState.Unreachable) Palette.danger else Palette.muted,
-            )
-        }
-        if (active) Icon(Icons.Rounded.Check, null, tint = Palette.accent)
-    }
+    SplitRow(
+        server.label, interaction = Modifier.selectable(active, role = Role.RadioButton, onClick = onClick),
+        help = if (server.label == server.address) status else "$status · ${server.address}",
+        helpTone = if (state == ServerState.SignedOut || state == ServerState.Unreachable) Tone.Danger else Tone.Plain,
+        selected = active,
+        lead = { Icon(if (active) Icons.Rounded.CheckCircle else Icons.Rounded.Dns, null, tint = if (active) Palette.accent else Palette.muted) },
+        control = if (onRemove == null) null else ({
+            IconButton(onClick = onRemove, modifier = Modifier.padding(end = 8.dp).tvFocusIndicator()) { Icon(Icons.Rounded.Delete, "Remove ${server.label}", tint = Palette.muted) }
+        }),
+    )
 }
 
 /** Signing in to another server, over the app: cancelling returns to the same screen on the server in use. */

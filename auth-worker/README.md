@@ -44,7 +44,7 @@ For Docker Compose, put the values in the repository's `.env` using `.env.exampl
 
 Devices get a six-character code valid for five minutes, a private polling secret, and an activation URL. After signing in at that URL, enter the code, check the server/device names, then approve. TV defaults to this flow. Direct username/password entry is available on HTTPS and localhost server connections. A trusted HTTP LAN uses device-code sign-in; the password is entered only on the Worker's HTTPS site.
 
-Sessions last 30 days. Web uses a host-only HttpOnly cookie; Android uses a bearer token encrypted by Android Keystore on disk. The server keeps only token hashes. Web **Settings → Account & devices** can revoke individual sessions or every session on that server. Sign out from Android settings to revoke the Android session (if the server is reachable).
+Sessions last 30 days. Web uses a host-only HttpOnly cookie; Android uses a bearer token encrypted by Android Keystore on disk. The server keeps only token hashes. Web **Settings → Devices and sign-in** can revoke individual sessions or every session on that server. Sign out from Android settings to revoke the Android session (if the server is reachable).
 
 ## Local checks
 

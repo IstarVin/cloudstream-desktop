@@ -19,10 +19,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -68,12 +70,66 @@ fun InitialTvFocus(requester: FocusRequester) {
     }
 }
 
-/** Draw inside the bounds so lazy lists and clipped artwork cannot cut off the focus outline. */
-fun Modifier.tvFocusIndicator(shape: Shape? = null): Modifier = composed {
+/**
+ * Draw inside the bounds so lazy lists and clipped artwork cannot cut off the focus outline. A dark line inside the ring
+ * keeps it apart from artwork. On an orange button the ring is white: pass [onAccent].
+ */
+fun Modifier.tvFocusIndicator(shape: Shape? = null, onAccent: Boolean = false): Modifier = composed {
     if (!LocalTv.current) return@composed this
     var focused by remember { mutableStateOf(false) }
-    onFocusChanged { focused = it.isFocused }
-        .border(3.dp, if (focused) Palette.accent else Color.Transparent, shape ?: MaterialTheme.shapes.small)
+    val outline = shape ?: MaterialTheme.shapes.small
+    onFocusChanged { focused = it.isFocused }.then(
+        if (focused) Modifier.border(3.dp, if (onAccent) Palette.text else Palette.accent, outline).border(5.dp, Palette.bg, outline)
+        else Modifier,
+    )
+}
+
+/**
+ * Which item of a screen had the remote's focus. Each screen of the app has one, saved with its place in the back stack,
+ * so going back lands on the card that was opened instead of on the navigation rail.
+ */
+@Stable
+class FocusMemory(internal var key: String? = null) {
+    /** Until an item has taken focus, the screen still has to place it. */
+    internal var placed by mutableStateOf(false)
+
+    companion object {
+        val Saver: Saver<FocusMemory, String> = Saver(save = { it.key }, restore = { FocusMemory(it) })
+    }
+}
+
+val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
+
+/** Remembers this item, by a [key] unique on its screen, while it has the remote's focus, and takes focus again on return. */
+fun Modifier.tvRemembersFocus(key: String): Modifier = composed {
+    val memory = LocalFocusMemory.current
+    if (!LocalTv.current || memory == null) return@composed this
+    val requester = remember { FocusRequester() }
+    if (!memory.placed && memory.key == key) FocusWhenReady(requester, memory)
+    focusRequester(requester).onFocusChanged {
+        if (it.hasFocus) {
+            memory.key = key
+            memory.placed = true
+        }
+    }
+}
+
+/** Takes the remote's focus when its screen opens, unless the screen is being returned to ([tvRemembersFocus]). */
+fun Modifier.tvInitialFocus(): Modifier = composed {
+    val memory = LocalFocusMemory.current
+    if (!LocalTv.current || memory == null) return@composed this
+    val requester = remember { FocusRequester() }
+    if (!memory.placed && memory.key == null) FocusWhenReady(requester, memory)
+    focusRequester(requester)
+}
+
+@Composable
+private fun FocusWhenReady(requester: FocusRequester, memory: FocusMemory) {
+    LaunchedEffect(requester) {
+        // The item has to be laid out before it can take focus.
+        withFrameNanos { }
+        if (requester.requestFocus()) memory.placed = true
+    }
 }
 
 /** A focus-contained TV picker; phones retain their bottom sheet interaction. */
@@ -83,13 +139,15 @@ fun AdaptiveSheet(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     sheetGesturesEnabled: Boolean = true,
     dragHandle: (@Composable () -> Unit)? = { BottomSheetDefaults.DragHandle() },
+    /** What a remote starts on; the first control when null. */
+    initialFocus: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (LocalTv.current) {
         Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             val focus = remember { FocusRequester() }
             val availableHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-            InitialTvFocus(focus)
+            InitialTvFocus(initialFocus ?: focus)
             Surface(
                 modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
                     .padding(24.dp).widthIn(max = 640.dp).fillMaxWidth(),

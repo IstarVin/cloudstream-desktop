@@ -90,8 +90,8 @@ private fun CheckCard(c: BrowserCheckDto, onSolve: () -> Unit, onDismiss: () -> 
             Column(Modifier.weight(1f)) {
                 Text(c.host, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    if (c.solving) "Pass the check in the Chromium window on the desktop${if (c.kind == "page") ", then close the tab" else ""}."
-                    else "${what(c)}. Solving opens it in a window on the desktop.",
+                    if (c.solving) "Pass the check in the Chromium window on the server's screen${if (c.kind == "page") ", then close the tab" else ""}."
+                    else "${what(c)}. Solving opens it in a window on the server's screen.",
                     style = MaterialTheme.typography.bodySmall, color = Palette.muted,
                 )
             }

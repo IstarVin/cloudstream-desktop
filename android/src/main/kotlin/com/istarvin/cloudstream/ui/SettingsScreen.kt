@@ -1,670 +1,466 @@
 package com.istarvin.cloudstream.ui
 
 import androidx.activity.compose.BackHandler
-
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.FormatListNumbered
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import desktop.api.Quality
-import desktop.api.StatusDto
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.istarvin.cloudstream.app
-import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.data.SavedServer
 import com.istarvin.cloudstream.data.ServerSettings
-import com.istarvin.cloudstream.data.json
-import desktop.player.SourceProfile
-import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.encodeToJsonElement
 
-private val QUALITY_LABELS = mapOf(
-    Quality.Unknown to "Auto / unknown", Quality.P144 to "144p", Quality.P240 to "240p", Quality.P360 to "360p",
-    Quality.P480 to "480p", Quality.P720 to "720p", Quality.P1080 to "1080p", Quality.P1440 to "1440p", Quality.P2160 to "2160p / 4K",
-)
+/** A place in the settings: a page, or a repository or plugin of the Plugins page. */
+internal data class SettingsPlace(val page: SettingsPage, val repo: String? = null, val plugin: String? = null) {
+    /** Where Back leads within the page; null leaves it. */
+    val parent: SettingsPlace?
+        get() = if (plugin != null) copy(plugin = null) else if (repo != null) copy(repo = null) else null
 
-private enum class SettingsTab(val label: String, val icon: ImageVector) {
-    Playback("Playback", Icons.Rounded.PlayArrow),
-    Priority("Source priority", Icons.Rounded.FormatListNumbered),
-    Content("Content", Icons.Rounded.Shield),
-    Downloads("Downloads", Icons.Rounded.Download),
-    Browser("Browser", Icons.Rounded.Language),
-    Plugins("Plugins", Icons.Rounded.Layers),
-    Desktop("Connection", Icons.Rounded.Computer),
-    Updates("App updates", Icons.Rounded.SystemUpdate),
+    companion object {
+        fun of(route: SettingsRoute): SettingsPlace? = SettingsPage.of(route.page)?.let { SettingsPlace(it, route.repo, route.plugin) }
+
+        val Saver = listSaver<SettingsPlace?, String?>(
+            save = { if (it == null) emptyList() else listOf(it.page.id, it.repo, it.plugin) },
+            restore = { saved -> SettingsPage.of(saved.firstOrNull())?.let { SettingsPlace(it, saved[1], saved[2]) } },
+        )
+    }
 }
 
+/** What a settings page can ask of the screen around it. */
+internal class SettingsActions(
+    val open: (SettingsPlace) -> Unit,
+    val back: () -> Unit,
+    val signOut: () -> Unit,
+    val pickServer: (SavedServer) -> Unit,
+    val addServer: () -> Unit,
+)
+
+/** How a page is framed: alone under a bar with a Back button, or beside the list. */
+internal class PageChrome(val alone: Boolean, val nested: Boolean, val onBack: () -> Unit, val snackbar: SnackbarHostState)
+
+internal val LocalPageChrome = staticCompositionLocalOf<PageChrome> { error("Settings pages are drawn by SettingsScreen") }
+
+/** "phone", "tablet" or "TV", for settings about the device they are kept on. */
 @Composable
-fun SettingsScreen(onUnpair: () -> Unit, onPickServer: (SavedServer) -> Unit, onAddServer: () -> Unit) {
-    val context = LocalContext.current
+internal fun deviceNoun(): String = when {
+    LocalTv.current -> "TV"
+    LocalConfiguration.current.smallestScreenWidthDp >= 600 -> "tablet"
+    else -> "phone"
+}
+
+/**
+ * A list of pages, each saying what it is set to. Where there is room the open page sits beside the list; otherwise the
+ * list fills the screen and [onOpen] shows a page as a screen of its own, so Back works as everywhere else in the app.
+ */
+@Composable
+fun SettingsScreen(
+    onUnpair: () -> Unit,
+    onPickServer: (SavedServer) -> Unit,
+    onAddServer: () -> Unit,
+    route: SettingsRoute = SettingsRoute(),
+    /** Null keeps every page within this screen. */
+    onOpen: ((SettingsRoute) -> Unit)? = null,
+    onBack: () -> Unit = {},
+    vm: SettingsViewModel = viewModel(),
+) {
     val tv = LocalTv.current
-    val api = context.app.api
-    val prefs = context.app.prefs
-    val scope = rememberCoroutineScope()
-    var settings by remember { mutableStateOf<Load<ServerSettings>>(Load.Loading) }
-    var status by remember { mutableStateOf<Load<StatusDto>>(Load.Loading) }
-    var confirmUnpair by remember { mutableStateOf(false) }
+    val routed = remember(route) { SettingsPlace.of(route) }
+    // A page opened without leaving this screen: beside the list, or when there is nowhere to go.
+    var picked by rememberSaveable(stateSaver = SettingsPlace.Saver) { mutableStateOf(null) }
     val snackbar = remember { SnackbarHostState() }
-    val player by prefs.player.collectAsState(PlayerPrefs())
-    var tab by rememberSaveable { mutableStateOf(SettingsTab.Playback) }
-    fun selectTab(selected: SettingsTab) { tab = selected }
-    val phoneScroll = rememberLazyListState()
-    val desktopScroll = rememberLazyListState()
-    val priorityScroll = rememberLazyListState()
-    val contentScroll = rememberLazyListState()
-    val downloadsScroll = rememberLazyListState()
-    val pluginsScroll = rememberLazyListState()
-    val browserScroll = rememberLazyListState()
-    val updatesScroll = rememberLazyListState()
-    val currentSettings = (settings as? Load.Ok)?.value
-    // Keep profile drafts while changing tabs, and while unrelated settings are saved.
-    val profileDraft = remember(currentSettings?.sourceProfiles, currentSettings?.sourceProfile) {
-        currentSettings?.let { ProfileDraft(it) }
+    val lifecycle = LocalLifecycleOwner.current
+    LifecycleResumeEffect(vm) {
+        vm.refreshIfStale()
+        onPauseOrDispose { }
     }
-    fun tell(message: String) { scope.launch { snackbar.showSnackbar(message) } }
-    val plugins = remember { PluginsController(api, scope, ::tell) }
-    BackHandler(enabled = tab == SettingsTab.Plugins && plugins.selectedRepo != null && plugins.selected == null) { plugins.selectedRepo = null }
-
-    fun reload() = scope.launch {
-        if (settings is Load.Failed) settings = Load.Loading
-        status = Load.Loading
-        launch { settings = runCatching { Load.Ok(api.settings()) }.getOrElse { Load.Failed(it.userMessage()) } }
-        launch { status = runCatching { Load.Ok(api.status()) }.getOrElse { Load.Failed(it.userMessage()) } }
-        launch { plugins.load() }
-    }
-    LaunchedEffect(Unit) { reload() }
-
-    fun save(vararg values: Pair<String, JsonElement>) = scope.launch {
-        try {
-            settings = Load.Ok(api.updateSettings(JsonObject(values.toMap())))
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            tell("Couldn't save changes: ${e.userMessage()}")
-        }
-    }
-    fun updatePlayer(change: (PlayerPrefs) -> PlayerPrefs) = scope.launch { prefs.updatePlayer(change) }
-
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, containerColor = MaterialTheme.colorScheme.background) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            val wide = maxWidth >= 760.dp
-            Column(Modifier.widthIn(max = 1120.dp).fillMaxSize()) {
-                ScreenHeading("Settings", subtitle = "Make Cloudstream work your way.")
-                if (!wide) SettingsCategories(tab, vertical = false, onSelect = ::selectTab)
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    if (wide) SettingsCategories(tab, vertical = true, onSelect = ::selectTab)
-                    LazyColumn(
-                        Modifier.weight(1f).fillMaxSize().testTag("settings-content"),
-                        state = when (tab) {
-                            SettingsTab.Playback -> phoneScroll
-                            SettingsTab.Priority -> priorityScroll
-                            SettingsTab.Content -> contentScroll
-                            SettingsTab.Downloads -> downloadsScroll
-                            SettingsTab.Desktop -> desktopScroll
-                            SettingsTab.Plugins -> pluginsScroll
-                            SettingsTab.Browser -> browserScroll
-                            SettingsTab.Updates -> updatesScroll
-                        },
-                        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp),
-                    ) {
-                        when (tab) {
-                            SettingsTab.Playback -> {
-                                item { SettingsSectionTitle("Playback", "Customize playback on this device and your desktop.") }
-                                item { SettingsNote("Saved on this device. Changes apply to its video player.") }
-                                item { Header("Casting", first = true) }
-                                item { CastingSettings() }
-                                if (!tv) {
-                                    item { Header("Gestures") }
-                                    item { SwitchRow("Swipe to seek", player.swipeSeek, help = "Swipe left or right across the video.") { v -> updatePlayer { it.copy(swipeSeek = v) } } }
-                                    item { SwitchRow("Brightness gesture", player.brightnessGesture, help = "Swipe up or down on the left edge.") { v -> updatePlayer { it.copy(brightnessGesture = v) } } }
-                                    item { SwitchRow("Volume gesture", player.volumeGesture, help = "Swipe up or down on the right edge.") { v -> updatePlayer { it.copy(volumeGesture = v) } } }
-                                } else item { Header("Remote") }
-                                item { ChoiceRow(if (tv) "Remote seek interval" else "Double-tap seek interval", listOf(5, 10, 15, 30), player.seekStep, { "${it}s" }) { v -> updatePlayer { it.copy(seekStep = v) } } }
-                                if (!tv) item { ChoiceRow("Hold-to-play speed", listOf(1.5f, 2f, 3f), player.holdSpeed, { "${it}×" }) { v -> updatePlayer { it.copy(holdSpeed = v) } } }
-                                item { Header("Subtitles") }
-                                item { SubtitleSize(player) { v -> updatePlayer { it.copy(subtitleScale = v) } } }
-                                item { SwitchRow("Dark subtitle background", player.subtitleBackground, help = "Applies to SRT and VTT subtitles.") { v -> updatePlayer { it.copy(subtitleBackground = v) } } }
-                                item { Header("Playback") }
-                                item { SwitchRow("Picture-in-picture", player.pictureInPicture, help = "Keep the video playing when you leave the app.") { v -> updatePlayer { it.copy(pictureInPicture = v) } } }
-                                if (!tv) item { SwitchRow("Background playback", player.backgroundPlay, help = "Keep the sound going when the screen turns off or you leave the app. Control it from the notification.") { v -> updatePlayer { it.copy(backgroundPlay = v) } } }
-                                item {
-                                    SwitchRow(
-                                        "Direct video links",
-                                        player.directLinks,
-                                        help = "Stream straight from the video host when possible. Links that need the desktop still go through it.",
-                                    ) { v -> updatePlayer { it.copy(directLinks = v) } }
-                                }
-                                item { Header("Desktop playback") }
-                                when (val s = settings) {
-                                    Load.Loading -> item { Loading() }
-                                    is Load.Failed -> item { ErrorBox(s.message, onRetry = { reload() }) }
-                                    is Load.Ok -> {
-                                        val v = s.value
-                                        item { SwitchRow("Auto-play the best link", v.autoplayBest) { save("autoplay_best" to JsonPrimitive(it)) } }
-                                        item { SwitchRow("Auto-play next episode", v.autoplayNext) { save("autoplay_next" to JsonPrimitive(it)) } }
-                                        item {
-                                            ChoiceRow("Openings and endings", listOf("prompt", "auto", "off"), v.skipSegments,
-                                                { mapOf("prompt" to "Offer to skip", "auto" to "Skip", "off" to "Off").getValue(it) }) { save("skip_segments" to JsonPrimitive(it)) }
-                                        }
-                                        item { Header("Desktop mpv") }
-                                        item {
-                                            SwitchRow("Send every stream through the proxy", v.proxyAll, help = "Only needed when a site rejects mpv's direct requests.") {
-                                                save("proxy_all" to JsonPrimitive(it))
-                                            }
-                                        }
-                                        item {
-                                            // The server refuses this setting from every non-loopback client, so the field only shows the value.
-                                            Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text("Extra mpv options")
-                                                Text("Only editable on the server's own machine", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-                                                RemoteTextField(
-                                                    v.mpvExtraArgs.joinToString(" "), {},
-                                                    enabled = false,
-                                                    singleLine = true,
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            SettingsTab.Priority, SettingsTab.Content -> {
-                                item { SettingsSectionTitle(tab.label, if (tab == SettingsTab.Priority) "Choose which sources and qualities play first." else "Choose what appears in Cloudstream.", manualSave = tab == SettingsTab.Priority, showSaveNote = tab != SettingsTab.Content) }
-                                if (tab == SettingsTab.Content) {
-                                    item {
-                                        val choice by api.showNsfwChoice.collectAsState()
-                                        // Until this device chooses, it follows the desktop's default.
-                                        val shown = choice ?: (settings as? Load.Ok)?.value?.showNsfw ?: false
-                                        SwitchRow("Show NSFW content", shown, help = "Applies to this device only.") {
-                                            api.showNsfw = it
-                                            scope.launch { prefs.setShowNsfw(it) }
-                                        }
-                                    }
-                                } else when (val s = settings) {
-                                    Load.Loading -> item { Loading() }
-                                    is Load.Failed -> item { ErrorBox(s.message, onRetry = { reload() }) }
-                                    is Load.Ok -> {
-                                        val v = s.value
-                                        item {
-                                            profileDraft?.let { draft ->
-                                                ProfileEditor(v, draft) { profiles, active ->
-                                                    save("source_profiles" to json.encodeToJsonElement(profiles), "source_profile" to JsonPrimitive(active))
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            SettingsTab.Downloads -> {
-                                item { SettingsSectionTitle("Downloads", "Episodes and movies download on the server: yt-dlp for HLS streams, aria2c for files.") }
-                                item { DownloadTools(status) }
-                                when (val s = settings) {
-                                    Load.Loading -> item { Loading() }
-                                    is Load.Failed -> item { ErrorBox(s.message, onRetry = { reload() }) }
-                                    is Load.Ok -> {
-                                        val v = s.value
-                                        item { Header("Links", first = true) }
-                                        item {
-                                            // Like Cloudstream's Download profile; the profiles themselves are edited under Source priority.
-                                            val known = v.sourceProfiles.map { it.id }.let { if (v.downloadSourceProfile in it) it else it + v.downloadSourceProfile }
-                                            ChoiceRow("Download profile", known, v.downloadSourceProfile,
-                                                { id -> v.sourceProfiles.firstOrNull { it.id == id }?.name ?: "Unknown profile ($id)" }) { save("download_source_profile" to JsonPrimitive(it)) }
-                                        }
-                                        item { SettingsNote("The source profile that ranks links for downloads. Edit profiles under Source priority.") }
-                                        item {
-                                            SwitchRow("Save subtitles", v.downloadSubtitles, help = "Up to three subtitles in your language, saved next to the video.") {
-                                                save("download_subtitles" to JsonPrimitive(it))
-                                            }
-                                        }
-                                        item { Header("Speed") }
-                                        item {
-                                            ChoiceRow("Downloads at once", withCurrent(listOf(1, 2, 3, 4, 5), v.downloadConcurrent), v.downloadConcurrent, { "$it" }) {
-                                                save("download_concurrent" to JsonPrimitive(it))
-                                            }
-                                        }
-                                        item { SettingsNote("The rest wait in the queue.") }
-                                        item {
-                                            ChoiceRow("Connections per download", withCurrent(listOf(1, 2, 4, 6, 8, 12, 16), v.downloadConnections), v.downloadConnections, { "$it" }) {
-                                                save("download_connections" to JsonPrimitive(it))
-                                            }
-                                        }
-                                        item { SettingsNote("More can be faster, but some hosts block clients that open many.") }
-                                    }
-                                }
-                            }
-                            SettingsTab.Updates -> {
-                                item { SettingsSectionTitle("App updates", "Keep Cloudstream on this device up to date.", showSaveNote = false) }
-                                item { AppUpdateSettings() }
-                            }
-                            SettingsTab.Desktop -> {
-                                item { SettingsSectionTitle("Connection", "Switch servers and manage this device's sign-in.", showSaveNote = false) }
-                                item { DesktopStatus(api.server?.baseUrl.orEmpty(), status, onRetry = { reload() }) }
-                                item { Header("Servers") }
-                                item { ServerList(onPick = onPickServer, onAdd = onAddServer, onForget = { context.app.servers.forget(it.config) }) }
-                                item { ApproveDevice() }
-                                item {
-                                    Column(Modifier.padding(top = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                        TextButton(
-                                            onClick = { confirmUnpair = true },
-                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                            modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
-                                        ) { Text("Sign out this device") }
-                                    }
-                                }
-                            }
-                            SettingsTab.Browser -> {
-                                item { SettingsSectionTitle("Browser", "Handle sites that need a real browser on the desktop.") }
-                                when (val s = settings) {
-                                    Load.Loading -> item { Loading() }
-                                    is Load.Failed -> item { ErrorBox(s.message, onRetry = { reload() }) }
-                                    // The desktop stops a running browser, so the next request starts it in the new mode.
-                                    is Load.Ok -> item { BrowserSettings(s.value) { mode -> save("chromium_mode" to JsonPrimitive(mode)) } }
-                                }
-                            }
-                            SettingsTab.Plugins -> {
-                                item { SettingsSectionTitle("Plugins", "Manage the plugins that bring your providers to Cloudstream.") }
-                                pluginItems(plugins, onRetry = { reload() })
-                            }
-                        }
-                    }
+    LaunchedEffect(vm, lifecycle) {
+        // A page being left must not take the messages of the one on screen.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            vm.messages.collect { message ->
+                launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    snackbar.showSnackbar(message)
                 }
             }
         }
     }
 
-    AppUpdatePrompts()
-    PluginSheet(plugins, api, ::tell)
-
-    if (confirmUnpair) {
-        AlertDialog(
-            onDismissRequest = { confirmUnpair = false },
-            title = { Text("Sign out this device?") },
-            text = { Text("You can sign in again with a device code or your password. Your history and library stay on the server.") },
-            confirmButton = { TextButton(onClick = { confirmUnpair = false; onUnpair() }, modifier = Modifier.tvFocusIndicator()) { Text("Sign out") } },
-            dismissButton = { TextButton(onClick = { confirmUnpair = false }, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") } },
-        )
-    }
-}
-
-@Composable
-private fun SettingsCategories(tab: SettingsTab, vertical: Boolean, onSelect: (SettingsTab) -> Unit) {
-    val scroll = rememberLazyListState(initialFirstVisibleItemIndex = if (vertical) 0 else tab.ordinal)
-    LaunchedEffect(tab, vertical) {
-        if (!vertical) scroll.animateScrollToItem(tab.ordinal)
-    }
-    if (vertical) {
-        LazyColumn(
-            state = scroll,
-            modifier = Modifier.width(232.dp).fillMaxSize()
-                .background(MaterialTheme.colorScheme.surfaceContainerLow).selectableGroup().testTag("settings-categories"),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(SettingsTab.entries, key = { it.name }) { destination ->
-                SettingsCategory(destination, destination == tab, Modifier.fillMaxWidth()) { onSelect(destination) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val beside = tv || maxWidth >= 760.dp
+        val place = picked ?: routed
+        fun open(next: SettingsPlace) {
+            if (beside || onOpen == null) picked = next else onOpen(SettingsRoute(next.page.id, next.repo, next.plugin))
+        }
+        fun back() {
+            val from = picked
+            when {
+                from == null -> onBack()
+                from.parent != null -> picked = from.parent
+                routed == null -> picked = null
+                else -> onBack()
             }
         }
-    } else {
-        LazyRow(
-            state = scroll,
-            modifier = Modifier.fillMaxWidth().selectableGroup().testTag("settings-categories"),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(SettingsTab.entries, key = { it.name }) { destination ->
-                SettingsCategory(destination, destination == tab) { onSelect(destination) }
+        val actions = SettingsActions(::open, ::back, onUnpair, onPickServer, onAddServer)
+        val chrome = PageChrome(alone = !beside, nested = place?.parent != null, onBack = ::back, snackbar = snackbar)
+        val pages = rememberSaveableStateHolder()
+        // The same content alone and beside the list, so turning the device keeps what was typed and picked in the page.
+        val content = remember(vm) {
+            movableContentOf { place: SettingsPlace, actions: SettingsActions ->
+                pages.SaveableStateProvider(place.toString()) { SettingsPageContent(place, vm, actions) }
             }
         }
-        HorizontalDivider(Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}
-
-@Composable
-private fun SettingsCategory(destination: SettingsTab, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.small,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-        contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.tvFocusIndicator().semantics { role = Role.Tab; this.selected = selected },
-    ) {
-        Row(
-            Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(destination.icon, null, Modifier.size(20.dp))
-            Text(destination.label, style = MaterialTheme.typography.labelLarge)
+        CompositionLocalProvider(LocalPageChrome provides chrome) {
+            when {
+                beside -> ListAndPage(vm, place ?: SettingsPlace(SettingsPage.General), routed != null, actions, pages, content)
+                place == null -> Scaffold(
+                    snackbarHost = { SnackbarHost(snackbar) },
+                    containerColor = MaterialTheme.colorScheme.background,
+                ) { padding ->
+                    SettingsList(
+                        vm, rememberLazyListState(), selected = null, onOpen = { open(SettingsPlace(it)) }, Modifier.fillMaxSize().padding(padding),
+                    )
+                }
+                else -> {
+                    BackHandler(enabled = picked != null) { back() }
+                    content(place, actions)
+                }
+            }
         }
     }
 }
 
+/** The list with the open page next to it. A remote moves through the list and sees each page at once. */
 @Composable
-private fun SettingsSectionTitle(title: String, description: String, manualSave: Boolean = false, showSaveNote: Boolean = true) {
-    Column(Modifier.padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-        Text(description, style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
-        if (showSaveNote) Text(
-            if (manualSave) "Save profile changes with the Save profile button." else "Changes save automatically",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun ListAndPage(
+    vm: SettingsViewModel, place: SettingsPlace, arrived: Boolean, actions: SettingsActions,
+    pages: SaveableStateHolder, content: @Composable (SettingsPlace, SettingsActions) -> Unit,
+) {
+    val tv = LocalTv.current
+    val focus = LocalFocusManager.current
+    val current = remember { FocusRequester() }
+    val page = remember { FocusRequester() }
+    var inPage by remember { mutableStateOf(false) }
+    // The side the remote was on. It stays there when what had the focus goes away, such as a finished update.
+    var wasInPage by remember { mutableStateOf(false) }
+    // Set when the page's own content changes under the remote, or the screen opens on a page: focus has to follow.
+    var enter by remember { mutableStateOf(arrived) }
+    BackHandler(enabled = place.parent != null || (tv && inPage)) {
+        if (place.parent != null) { enter = true; actions.back() } else current.requestFocus()
+    }
+    // A failure takes its "Try again" with it once a try works, and that can be all there was to focus on the page.
+    listOf(vm.problem != null, vm.plugins.plugins is Load.Failed).forEach { failed ->
+        val stay = remember(failed) { tv && !failed && inPage }
+        if (stay) LaunchedEffect(Unit) {
+            repeat(2) { withFrameNanos { } }
+            repeat(40) {
+                if (inPage || page.requestFocus()) return@LaunchedEffect
+                delay(80)
+            }
+        }
+    }
+    Row(Modifier.fillMaxSize().then(if (tv) Modifier.focusProperties { onEnter = { if (wasInPage) page.requestFocus() } }.focusGroup() else Modifier)) {
+        SettingsList(
+            vm, rememberLazyListState(), selected = place.page,
+            onOpen = { page ->
+                // The remote's focus has already opened the page, so OK goes into it. A mouse or TalkBack skips the focus.
+                if (tv && page == place.page) focus.moveFocus(FocusDirection.Right) else actions.open(SettingsPlace(page))
+            },
+            // Coming back from the page always lands on its row, whatever is level with it.
+            Modifier.width(if (tv) 308.dp else 288.dp).fillMaxHeight().onFocusChanged { if (it.hasFocus) wasInPage = false }
+                .focusProperties { onEnter = { current.requestFocus() } }.focusGroup(),
+            current = current,
+            onFocus = { page -> if (tv && page != place.page) { enter = false; actions.open(SettingsPlace(page)) } },
         )
-    }
-}
-
-@Composable
-private fun SettingsNote(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = 12.dp),
-    )
-}
-
-@Composable
-internal fun SubtitleSize(player: PlayerPrefs, onChange: (Float) -> Unit) {
-    var scale by remember(player.subtitleScale) { mutableFloatStateOf(player.subtitleScale) }
-    val percent = (scale * 100).roundToInt()
-    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Subtitle size", Modifier.weight(1f))
-            Text("$percent%", style = MaterialTheme.typography.labelLarge.merge(TabularNumbers), color = MaterialTheme.colorScheme.primary)
-        }
+        if (!tv) VerticalDivider(color = Palette.line)
         Box(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .heightIn(min = 100.dp).padding(16.dp),
-            contentAlignment = Alignment.Center,
+            Modifier.weight(1f).fillMaxHeight().padding(start = if (tv) 16.dp else 0.dp).onFocusChanged { inPage = it.hasFocus; if (it.hasFocus) wasInPage = true }
+                // From the list a page starts at its top, not at whatever is level with the list's row.
+                .focusRequester(page).focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Right) page.requestFocus() } }.focusGroup(),
         ) {
-            Text(
-                "This is how subtitles will look.",
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = (16 * scale).sp,
-                    lineHeight = (24 * scale).sp,
-                    shadow = if (player.subtitleBackground) null else Shadow(Color.Black, Offset(1f, 2f), 3f),
-                ),
-                color = Color.White,
-                textAlign = TextAlign.Center,
-                modifier = if (player.subtitleBackground) Modifier.background(Color.Black).padding(horizontal = 4.dp, vertical = 2.dp) else Modifier,
-            )
-        }
-        Slider(
-            value = scale,
-            onValueChange = { scale = (it * 20).roundToInt() / 20f },
-            onValueChangeFinished = { onChange(scale) },
-            valueRange = 0.6f..2f,
-            steps = 27,
-            modifier = (Modifier.semantics { contentDescription = "Subtitle size"; stateDescription = "$percent percent" }).tvSliderNavigation().tvFocusIndicator(),
-        )
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (LocalTv.current) "Left / right to adjust · Up / down to move" else "60–200%", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(enabled = scale != 1f, onClick = { scale = 1f; onChange(1f) }, modifier = Modifier.tvFocusIndicator()) { Text("Reset size") }
-        }
-    }
-}
-
-/** The choices, plus the stored value when it isn't one of them, so the row never shows a value that isn't set. */
-private fun withCurrent(choices: List<Int>, current: Int) = if (current in choices) choices else (choices + current).sorted()
-
-/** Which download tools the server found, or why it can't download. */
-@Composable
-private fun DownloadTools(status: Load<StatusDto>) {
-    val tools = (status as? Load.Ok)?.value?.downloads ?: return
-    val missing = listOfNotNull("yt-dlp".takeIf { tools.ytDlp == null }, "aria2c".takeIf { tools.aria2c == null })
-    val text = when {
-        !tools.enabled -> "Downloads are turned off in the server's config.toml (downloads.enabled)."
-        missing.isNotEmpty() -> "Install ${missing.joinToString(" and ")} on the server to download."
-        else -> "yt-dlp ${tools.ytDlp} · aria2c ${tools.aria2c} · " + (tools.ffmpeg?.let { "ffmpeg $it" } ?: "no ffmpeg (HLS won't be remuxed to .mkv)")
-    }
-    Text(
-        text, style = MaterialTheme.typography.bodySmall,
-        color = if (!tools.enabled || missing.isNotEmpty()) Palette.danger else Palette.good,
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
-}
-
-@Composable
-private fun DesktopStatus(address: String, status: Load<StatusDto>, onRetry: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(address, style = MaterialTheme.typography.bodyLarge)
-        when (status) {
-            Load.Loading -> Text("Checking connection…", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-            is Load.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Not reachable. ${status.message}", style = MaterialTheme.typography.bodySmall, color = Palette.danger, modifier = Modifier.weight(1f, fill = false))
-                TextButton(onClick = onRetry, modifier = Modifier.tvFocusIndicator()) { Text("Retry") }
+            if (!tv) content(place, actions) else pages.SaveableStateProvider(place.toString()) {
+                val memory = rememberSaveable(saver = FocusMemory.Saver) { FocusMemory() }
+                val entering = remember(memory) { memory.placed = !enter; enter }
+                if (entering) LaunchedEffect(memory) {
+                    // The row this page was left from takes the focus by itself, unless it is gone. Otherwise the page
+                    // starts at its top, as soon as its rows are there.
+                    delay(if (memory.key == null) 20 else 400)
+                    repeat(40) {
+                        if (memory.placed || inPage || page.requestFocus()) return@LaunchedEffect
+                        delay(80)
+                    }
+                }
+                CompositionLocalProvider(LocalFocusMemory provides memory) {
+                    SettingsPageContent(place, vm, SettingsActions({ enter = true; actions.open(it) }, { enter = true; actions.back() }, actions.signOut, actions.pickServer, actions.addServer))
+                }
             }
-            is Load.Ok -> Text(
-                "Connected · ${status.value.loaded} of ${status.value.plugins} plugins loaded" + if (status.value.building) " (still building)" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = Palette.good,
-            )
         }
     }
 }
 
-/** Section spacing and a divider group controls without nesting them in cards. */
 @Composable
-internal fun Header(text: String, first: Boolean = false) {
-    Column(Modifier.fillMaxWidth().padding(top = if (first) 8.dp else 24.dp)) {
-        if (!first) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Text(
-            text,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = if (first) 0.dp else 16.dp, bottom = 8.dp).semantics { heading() },
-        )
+private fun SettingsPageContent(place: SettingsPlace, vm: SettingsViewModel, actions: SettingsActions) {
+    when (place.page) {
+        SettingsPage.General -> GeneralPage(vm)
+        SettingsPage.Player -> PlayerPage(vm)
+        SettingsPage.Subtitles -> SubtitlesPage(vm)
+        SettingsPage.Updates -> UpdatesPage()
+        SettingsPage.Plugins -> PluginPages(place, vm, actions)
+        SettingsPage.Autoplay -> AutoplayPage(vm)
+        SettingsPage.Priority -> PriorityPage(vm)
+        SettingsPage.Downloads -> DownloadsPage(vm)
+        SettingsPage.DesktopPlayer -> DesktopPlayerPage(vm)
+        SettingsPage.Browser -> BrowserPage(vm)
+        SettingsPage.Servers -> ServersPage(vm, actions)
     }
 }
 
+/** The name the server in use goes by. */
 @Composable
-internal fun SwitchRow(label: String, checked: Boolean, help: String? = null, onChange: (Boolean) -> Unit) {
+internal fun serverName(): String {
+    val app = LocalContext.current.app
+    val servers by app.servers.list.collectAsState()
+    return servers.firstOrNull { it.baseUrl == app.api.server?.baseUrl }?.label ?: "the server"
+}
+
+/** With [selected] null the list has the screen to itself and its rows lead to pages; otherwise it is the pane beside one. */
+@Composable
+private fun SettingsList(
+    vm: SettingsViewModel,
+    state: LazyListState,
+    selected: SettingsPage?,
+    onOpen: (SettingsPage) -> Unit,
+    modifier: Modifier = Modifier,
+    current: FocusRequester? = null,
+    onFocus: (SettingsPage) -> Unit = {},
+) {
+    val app = LocalContext.current.app
+    val tv = LocalTv.current
+    val server = serverName()
+    val servers by app.servers.list.collectAsState()
+    val player by vm.player.collectAsState()
+    val deviceName by app.cast.name.collectAsState()
+    val castHere by app.cast.receiver.collectAsState()
+    val update by app.updater.state.collectAsState()
+    val settings = (vm.settings as? Load.Ok)?.value
+    fun summary(page: SettingsPage): Summary? = when (page) {
+        SettingsPage.General -> generalSummary(deviceName, castHere)
+        SettingsPage.Player -> player?.let { playerSummary(it, tv) }
+        SettingsPage.Subtitles -> player?.let(::subtitleSummary)
+        SettingsPage.Updates -> updatesSummary(app.updater.installedVersion, update)
+        SettingsPage.Plugins -> vm.plugins.source?.let { source -> (vm.plugins.plugins as? Load.Ok)?.let { pluginsSummary(it.value, source) } }
+        SettingsPage.Autoplay -> settings?.let(::autoplaySummary)
+        SettingsPage.Priority -> settings?.let { prioritySummary(it, vm.draft != null) }
+        SettingsPage.Downloads -> settings?.let { downloadsSummary(it, vm.status?.downloads) }
+        SettingsPage.DesktopPlayer -> settings?.let { desktopPlayerSummary(it, vm.status) }
+        SettingsPage.Browser -> (vm.browser as? Load.Ok)?.let { browserSummary(it.value) }
+        SettingsPage.Servers -> serversSummary(server, servers.size, vm.problem != null)
+    }
+    val pending = vm.problem == null
+    val beside = selected != null
+    val inset = if (beside) 12.dp else 16.dp
+    LazyColumn(
+        modifier.testTag("settings-list"), state,
+        contentPadding = PaddingValues(start = inset, end = inset, bottom = 24.dp),
+    ) {
+        item("title") {
+            Text(
+                "Settings", style = MaterialTheme.typography.run { if (beside || LocalCatalogLayout.current.short) headlineSmall else headlineMedium },
+                // Beside a page it is level with that page's title.
+                modifier = Modifier.padding(start = if (beside) 12.dp else 4.dp, top = if (beside) 22.dp else 24.dp, bottom = 20.dp).semantics { heading() },
+            )
+        }
+        SettingsArea.entries.forEachIndexed { index, area ->
+            val pages = SettingsPage.entries.filter { it.area == area }
+            item("label-$area") {
+                Box(Modifier.padding(top = if (index == 0) 0.dp else GroupGap)) {
+                    when (area) {
+                        SettingsArea.Device -> SettingsGroupLabel("This ${deviceNoun()}")
+                        SettingsArea.Server -> SettingsGroupLabel("Server", if (beside) "Shared by every device" else "$server, shared by every device")
+                        SettingsArea.Account -> SettingsGroupLabel("Account")
+                    }
+                }
+            }
+            if (area == SettingsArea.Server && vm.problem != null) item("problem") {
+                Box(Modifier.padding(bottom = 12.dp)) {
+                    RetryNotice("Can't reach $server", vm.problem, vm.retrying) {
+                        // The notice goes when it works, and the remote's focus would leave the settings with it.
+                        if (tv) current?.requestFocus()
+                        vm.retry()
+                    }
+                }
+            }
+            itemsIndexed(pages, key = { _, page -> page.id }) { i, page ->
+                Box(Modifier.padding(bottom = RowGap)) {
+                    if (selected == null) JoinedRow(i, pages.size) { PageRow(page, summary(page), pending, Modifier.clickable(role = Role.Button) { onOpen(page) }) }
+                    else PageRow(
+                        page, summary(page), pending,
+                        (if (page == selected && current != null) Modifier.focusRequester(current) else Modifier)
+                            .onFocusChanged { if (it.isFocused) onFocus(page) }
+                            .selectable(page == selected, role = Role.Tab) { onOpen(page) },
+                        selected = page == selected,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A page in the list. [selected] is null where the row leads to the page instead of showing it alongside. [pending] says
+ * that a missing [summary] is still on its way.
+ */
+@Composable
+private fun PageRow(page: SettingsPage, summary: Summary?, pending: Boolean, modifier: Modifier = Modifier, selected: Boolean? = null) {
+    val shape = if (selected == null) LocalRowShape.current else MaterialTheme.shapes.small
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(MaterialTheme.shapes.small).tvFocusIndicator()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = if (LocalTv.current) 12.dp else 0.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (selected == null) Palette.surface else if (selected) Palette.accentSoft else Color.Transparent)
+            .tvFocusIndicator(shape).then(modifier)
+            .heightIn(min = 64.dp).padding(horizontal = if (selected == null) 16.dp else 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label)
-            if (!help.isNullOrBlank()) Text(help, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+        Icon(page.icon, null, Modifier.size(24.dp), tint = if (selected == true) Palette.accent else Palette.muted)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(page.title, style = MaterialTheme.typography.bodyLarge, color = if (selected == true) Palette.accent else Palette.text)
+            // Takes its line before it is known, so the list doesn't jump when the server answers.
+            if (summary != null || pending) Text(
+                summary?.text.orEmpty(), style = MaterialTheme.typography.bodySmall, color = toneColor(summary?.tone ?: Tone.Plain),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
-        Switch(checked, onCheckedChange = null)
+        if (selected == null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Palette.muted)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** The frame every settings page shares: its title, a line about it, its groups and an optional bar for unsaved changes. */
 @Composable
-internal fun <T> ChoiceRow(label: String, options: List<T>, value: T, text: (T) -> String, onChange: (T) -> Unit) {
-    Column(Modifier.padding(vertical = 8.dp)) {
-        Text(label)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp).selectableGroup()) {
-            // Wrap choices so every value is discoverable at narrow widths and larger font sizes.
-            options.forEach { o ->
-                FilterChip(
-                    selected = o == value,
-                    onClick = { onChange(o) },
-                    label = { Text(text(o)) },
-                    modifier = (Modifier.semantics { role = Role.RadioButton }).tvFocusIndicator(),
-                )
+internal fun SettingsPageFrame(
+    title: String,
+    modifier: Modifier = Modifier,
+    intro: String? = null,
+    bottomBar: @Composable () -> Unit = {},
+    content: LazyListScope.() -> Unit,
+) {
+    val chrome = LocalPageChrome.current
+    val tv = LocalTv.current
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Scaffold(
+        modifier = if (chrome.alone) modifier.nestedScroll(scroll.nestedScrollConnection) else modifier,
+        topBar = {
+            if (chrome.alone) TopAppBar(
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
+                navigationIcon = { IconButton(onClick = chrome.onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.bg, scrolledContainerColor = Palette.surface),
+                scrollBehavior = scroll,
+            )
+        },
+        bottomBar = bottomBar,
+        snackbarHost = { SnackbarHost(chrome.snackbar) },
+        containerColor = MaterialTheme.colorScheme.background,
+    ) { padding ->
+        LazyColumn(
+            Modifier.padding(padding).fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth().testTag("settings-content"),
+            contentPadding = if (chrome.alone) SettingsPadding else PaddingValues(start = if (tv) 8.dp else 24.dp, end = if (tv) 8.dp else 24.dp, top = 12.dp, bottom = 32.dp),
+        ) {
+            if (!chrome.alone) item("title") {
+                Row(Modifier.padding(bottom = if (intro == null) 8.dp else 0.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // A remote has its own Back button.
+                    if (chrome.nested && !tv) IconButton(onClick = chrome.onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                    Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = if (chrome.nested && !tv) 4.dp else 0.dp).semantics { heading() })
+                }
             }
-        }
-    }
-}
-
-private class ProfileDraft(settings: ServerSettings) {
-    var active by mutableIntStateOf(settings.sourceProfile)
-    var profiles by mutableStateOf(settings.sourceProfiles)
-    var newSource by mutableStateOf("")
-    var newKeyword by mutableStateOf("")
-    var expanded by mutableStateOf(false)
-}
-
-/** The seven Cloudstream source profiles: pick the active one and edit its source and quality priorities. */
-@Composable
-private fun ProfileEditor(settings: ServerSettings, draft: ProfileDraft, onSave: (List<SourceProfile>, Int) -> Unit) {
-    var active by draft::active
-    var profiles by draft::profiles
-    var newSource by draft::newSource
-    var newKeyword by draft::newKeyword
-    var expanded by draft::expanded
-    val p = profiles.firstOrNull { it.id == active } ?: SourceProfile(active)
-    fun edit(change: (SourceProfile) -> SourceProfile) {
-        profiles = profiles.map { if (it.id == active) change(it) else it }
-    }
-    val dirty = profiles != settings.sourceProfiles || active != settings.sourceProfile
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(profiles) { pr -> FilterChip(pr.id == active, { active = pr.id }, label = { Text(pr.name) }, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) }
-        }
-        Text("A combined priority of ${SourceProfile.AUTO_PLAY_PRIORITY} or more starts playing right away.",
-            style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.tvFocusIndicator()) {
-            Text(if (expanded) "Hide priorities and filters" else "Edit priorities and filters")
-            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-        }
-        if (expanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Qualities", style = MaterialTheme.typography.labelLarge)
-                Quality.entries.forEach { q ->
-                    Stepper(QUALITY_LABELS.getValue(q), p.qualityPriorities[q.value] ?: q.defaultPriority) { n ->
-                        edit { it.copy(qualityPriorities = it.qualityPriorities + (q.value to n)) }
-                    }
-                }
-                Text("Sources", style = MaterialTheme.typography.labelLarge)
-                p.sourcePriorities.toSortedMap().forEach { (source, n) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Stepper(source, n, Modifier.weight(1f)) { v -> edit { it.copy(sourcePriorities = it.sourcePriorities + (source to v)) } }
-                        IconButton(onClick = { edit { it.copy(sourcePriorities = it.sourcePriorities - source) } }, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.Delete, "Remove $source") }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RemoteTextField(newSource, { newSource = it }, placeholder = { Text("Source name, exactly as listed") }, singleLine = true, modifier = Modifier.weight(1f))
-                    TextButton(enabled = newSource.isNotBlank(), onClick = {
-                        edit { it.copy(sourcePriorities = it.sourcePriorities + (newSource.trim() to 1)) }
-                        newSource = ""
-                    }, modifier = Modifier.tvFocusIndicator()) { Text("Add") }
-                }
-                Text("Keywords", style = MaterialTheme.typography.labelLarge)
-                Text("Added once when a link's name or source contains the keyword, ignoring case (for example x265 +5, REMUX -5).",
-                    style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-                p.keywordPriorities.toSortedMap().forEach { (keyword, n) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Stepper(keyword, n, Modifier.weight(1f)) { v -> edit { it.copy(keywordPriorities = it.keywordPriorities + (keyword to v)) } }
-                        IconButton(onClick = { edit { it.copy(keywordPriorities = it.keywordPriorities - keyword) } }, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.Delete, "Remove $keyword") }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    RemoteTextField(newKeyword, { newKeyword = it.take(100) }, placeholder = { Text("Keyword, e.g. x265 or HEVC") }, singleLine = true, modifier = Modifier.weight(1f))
-                    TextButton(enabled = newKeyword.isNotBlank() && p.keywordPriorities.size < SourceProfile.MAX_KEYWORDS, onClick = {
-                        val k = newKeyword.trim()
-                        if (p.keywordPriorities.keys.none { it.equals(k, ignoreCase = true) }) edit { it.copy(keywordPriorities = it.keywordPriorities + (k to 1)) }
-                        newKeyword = ""
-                    }, modifier = Modifier.tvFocusIndicator()) { Text("Add") }
-                }
-                SwitchRow("Hide failed sources", p.hideFailedSources) { v -> edit { it.copy(hideFailedSources = v) } }
-                SwitchRow("Hide negative-priority sources", p.hideNegativeSources) { v -> edit { it.copy(hideNegativeSources = v) } }
+            if (intro != null) item("intro") {
+                // It lines up with the page's title, or with the group labels where a back arrow stands before the title.
+                val inset = if (chrome.alone || (chrome.nested && !tv)) 16.dp else 0.dp
+                Text(intro, style = MaterialTheme.typography.bodyMedium, color = Palette.muted, modifier = Modifier.padding(start = inset, end = inset, bottom = 20.dp))
             }
-        }
-        if (dirty) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(shape = MaterialTheme.shapes.small, enabled = dirty, onClick = { onSave(profiles, active) }, modifier = Modifier.tvFocusIndicator()) { Text("Save profile") }
-            TextButton(enabled = dirty, onClick = { profiles = settings.sourceProfiles; active = settings.sourceProfile }, modifier = Modifier.tvFocusIndicator()) { Text("Discard") }
+            content()
         }
     }
 }
 
-@Composable
-private fun Stepper(label: String, value: Int, modifier: Modifier = Modifier, onChange: (Int) -> Unit) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        IconButton(onClick = { onChange((value - 1).coerceAtLeast(-1000)) }, enabled = value > -1000, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.Remove, "Lower $label priority") }
-        Text("$value", Modifier.widthIn(min = 48.dp), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.Center)
-        IconButton(onClick = { onChange((value + 1).coerceAtMost(1000)) }, enabled = value < 1000, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.Add, "Raise $label priority") }
+/** The settings that live on the server, once they are in: their shape until then, or why they aren't. */
+internal fun LazyListScope.whenLoaded(vm: SettingsViewModel, content: LazyListScope.(ServerSettings) -> Unit) {
+    val loaded = vm.settings
+    if (vm.problem != null) block("problem") {
+        RetryNotice(if (loaded is Load.Ok) "Can't reach the server" else "Couldn't load these settings", vm.problem, vm.retrying, vm::retry)
+    }
+    when (loaded) {
+        Load.Loading -> block("loading") { SettingsPlaceholder() }
+        is Load.Failed -> Unit
+        is Load.Ok -> content(loaded.value)
     }
 }

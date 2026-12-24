@@ -112,7 +112,7 @@ fun PairScreen(
                 if (!status.configured) { error = "Authentication needs to be configured on this server."; return@launch }
                 if (status.claimable) {
                     claimHint = !tv
-                    error = if (tv) "Nobody is signed in to this server yet. Sign in on a phone or in a browser first (use the one-time link in the server's log), then approve this TV from Settings → Approve a device."
+                    error = if (tv) "Nobody is signed in to this server yet. Sign in on a phone or in a browser first (use the one-time link in the server's log), then choose Sign in another device in its settings to approve this TV."
                     else "Nobody is signed in to this server yet. Scan the QR code in the server's log, or paste the one-time sign-in link from the log into the address field."
                     return@launch
                 }
@@ -215,7 +215,7 @@ fun PairScreen(
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QrCode(qr, if (tv) 240.dp else 200.dp, contentDescription = "QR code to approve this device") }
                             Text("Scan with a phone that's signed in, or open ${active.verificationUri} and enter the code.", color = Palette.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         } else {
-                            Text(if (local) "On a phone or computer already signed in to this server, open this address (or Settings → Approve a device) and enter the code:" else "Open this address, sign in, and enter the code:", color = Palette.muted)
+                            Text(if (local) "On a phone or computer that's signed in to this server, open this address, or Sign in another device in its settings, and enter the code:" else "Open this address, sign in, and enter the code:", color = Palette.muted)
                             Text(active.verificationUri, style = MaterialTheme.typography.bodyLarge, color = Palette.accent)
                         }
                         Text(active.userCode.chunked(3).joinToString(" "), style = MaterialTheme.typography.displayMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })

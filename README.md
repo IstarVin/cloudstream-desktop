@@ -54,7 +54,7 @@ and watch progress together across desktop, phone, tablet, and Android TV.
 
 All clients need the server running and reachable. Browser playback depends on the
 browser's supported codecs. Casting connects Cloudstream clients while they are open;
-receiving can be configured in **Settings → Playback → Casting**.
+receiving can be configured in **Settings → General → Casting**.
 
 ## Quick start
 
@@ -165,20 +165,20 @@ The link works once; restart the server for a new one.
 
 **More devices.** On Android, enter your server address; on the web, open the server's URL.
 The new device shows a six-character code and an address. On any device that's already signed
-in, open that address (or web **Settings → Account & devices → Approve a device**, or Android
-**Settings → Connection → Approve a device**), check the device name and where the request came
+in, open that address (or **Sign in another device** under web **Settings → Devices and sign-in**
+or Android **Settings → Servers and sign-in**), check the device name and where the request came
 from, and approve. The waiting device signs in automatically. Android TV defaults to this.
 
 **Several servers on one device.** The Android app keeps every server you sign in to. Add one under
-**Settings → Connection → Add server**; once there are two, the server button on Home switches
+**Settings → Servers and sign-in → Add a server**; once there are two, the server button on Home switches
 between them without signing in again. Each keeps its own library, history and sources.
 
-**Password (optional).** Set one in web **Settings → Account & devices** to sign in directly,
+**Password (optional).** Set one in web **Settings → Devices and sign-in** to sign in directly,
 without another device. Password entry is offered only over HTTPS or on the server's own
 computer; on a plain-HTTP LAN, approve with a code instead so the password never crosses the
 network. Saving a password signs out every other device.
 
-Each device has a separate 30-day session, and **Settings → Account & devices** can sign out one
+Each device has a separate 30-day session, and web **Settings → Devices and sign-in** can sign out one
 device or all of them. Set `CLOUDSTREAM_PUBLIC_ORIGIN` when an HTTPS reverse proxy terminates
 TLS. Use HTTPS for a publicly reachable server; HTTP is suitable only on a trusted LAN.
 Browsers must reach the server by an IP address, `localhost`, the machine's host name or the public
@@ -219,8 +219,8 @@ signing key.
 
 On TV, use the D-pad and Select to navigate. During playback, Select/Up/Down reveals
 controls; Left/Right seeks when controls are hidden. Back closes a picker, hides
-controls, then returns to the title. Media keys support play/pause, seeking, and
-previous/next episode.
+controls, then returns to the title. Select answers an **Up next** or **Skip** prompt, and
+Back dismisses it. Media keys support play/pause, seeking, and previous/next episode.
 
 ### Install the web app
 
@@ -290,7 +290,8 @@ Download profile type), and only download plain video files and HLS without DRM.
 button on a link in the **Sources** sheet to download that link instead.
 
 See [Source profiles](docs/SOURCE_PROFILES.md) for scoring and configuration details.
-Playback settings also control next-episode auto-play, stream proxying, and AniSkip behavior.
+**Settings → Auto-play and skipping** also controls next-episode auto-play and AniSkip behavior;
+stream proxying is under **Settings → Desktop player**.
 Android includes the server's browser settings, Cloudflare Solve banner, and dev-mode Rebuild.
 
 ## Development

@@ -22,6 +22,17 @@ class TvRemoteTest {
         }
     }
 
+    @Test fun `a prompt takes OK, and up next also left and right`() {
+        listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER).forEach {
+            assertNull(remoteAction(it, false, false, RemotePrompt.Skip))
+            assertNull(remoteAction(it, false, false, RemotePrompt.UpNext))
+        }
+        assertEquals(RemoteAction.SeekForward, remoteAction(KeyEvent.KEYCODE_DPAD_RIGHT, false, false, RemotePrompt.Skip))
+        assertNull(remoteAction(KeyEvent.KEYCODE_DPAD_RIGHT, false, false, RemotePrompt.UpNext))
+        assertNull(remoteAction(KeyEvent.KEYCODE_DPAD_LEFT, false, false, RemotePrompt.UpNext))
+        assertEquals(RemoteAction.ShowControls, remoteAction(KeyEvent.KEYCODE_DPAD_DOWN, false, false, RemotePrompt.UpNext))
+    }
+
     @Test fun `media transport keys work with or without the overlay`() {
         val keys = mapOf(
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to RemoteAction.TogglePause,
