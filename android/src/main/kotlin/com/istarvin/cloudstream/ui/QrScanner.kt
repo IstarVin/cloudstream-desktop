@@ -56,7 +56,7 @@ fun QrScanner(title: String, onResult: (String) -> Unit, onDismiss: () -> Unit) 
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(24.dp)) {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
-            Button(onDismiss, shape = MaterialTheme.shapes.small, modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(24.dp).heightIn(min = 52.dp).tvFocusIndicator()) { Text("Cancel") }
+            Button(onDismiss, shape = MaterialTheme.shapes.control, modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(24.dp).heightIn(min = 52.dp).tvFocusIndicator()) { Text("Cancel") }
         }
     }
 }

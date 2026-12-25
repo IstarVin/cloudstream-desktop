@@ -66,7 +66,7 @@
     color: var(--text);
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
     z-index: 70;
   }
   .prompt::backdrop {

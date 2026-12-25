@@ -43,8 +43,8 @@ class SettingsTest {
     @Test fun theListCountsPluginsUpdatesAndFailures() {
         val plugins = listOf(plugin(true, "loaded"), plugin(true, "error"), plugin(false, "disabled"))
         assertEquals(Summary("2 of 3 on · 1 update · 1 failed"), pluginsSummary(plugins, source(updates = listOf("loaded"))))
-        assertEquals(Summary("None of 1 turned on", Tone.Accent), pluginsSummary(listOf(plugin(false, "disabled")), source()))
-        assertEquals(Tone.Accent, pluginsSummary(emptyList(), source(repoUrls = emptyList())).tone)
+        assertEquals(Summary("None of 1 turned on", Tone.Warning), pluginsSummary(listOf(plugin(false, "disabled")), source()))
+        assertEquals(Tone.Warning, pluginsSummary(emptyList(), source(repoUrls = emptyList())).tone)
     }
 
     @Test fun theListSaysWhatTheServerIsSetTo() {
@@ -53,7 +53,7 @@ class SettingsTest {
         assertEquals("Plays the best link", autoplaySummary(s.copy(autoplayNext = false, skipSegments = "off")).text)
         assertEquals("Auto-play off · Offers to skip intros", autoplaySummary(s.copy(autoplayBest = false, autoplayNext = false)).text)
         assertEquals(Summary("Anime"), prioritySummary(s, unsaved = false))
-        assertEquals(Tone.Accent, prioritySummary(s, unsaved = true).tone)
+        assertEquals(Tone.Warning, prioritySummary(s, unsaved = true).tone)
         assertEquals("2 at once · With subtitles", downloadsSummary(s, null).text)
     }
 

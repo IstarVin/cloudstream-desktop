@@ -215,7 +215,7 @@
   .seg {
     display: inline-flex;
     background: var(--surface-2);
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     padding: 3px;
     margin-bottom: 8px;
   }
@@ -225,7 +225,7 @@
     gap: 8px;
     min-height: 44px;
     padding: 7px 18px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     font-weight: 600;
     color: var(--muted);
   }
@@ -258,11 +258,11 @@
   .library-empty h2 {
     margin-top: 16px;
     color: var(--text);
-    font-size: 22px;
+    font-size: var(--fs-title-lg);
   }
   .library-empty p {
     margin: 10px 0 20px;
-    font-size: 14px;
+    font-size: var(--fs-body);
     overflow-wrap: anywhere;
   }
   .history-actions {
@@ -285,9 +285,9 @@
     /* Stays against the right edge when it wraps on the narrowest phones. */
     margin: 0 -12px 0 auto;
     padding: 0 12px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 600;
     white-space: nowrap;
   }

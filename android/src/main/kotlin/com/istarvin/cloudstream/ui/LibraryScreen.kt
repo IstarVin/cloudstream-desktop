@@ -191,7 +191,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
 
     val clearAll: @Composable () -> Unit = {
         TextButton(
-            shape = MaterialTheme.shapes.small, onClick = { confirmClear = true },
+            shape = MaterialTheme.shapes.control, onClick = { confirmClear = true },
             colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted), modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
         ) {
             Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(18.dp))

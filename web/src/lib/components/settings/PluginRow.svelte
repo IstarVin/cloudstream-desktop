@@ -163,7 +163,7 @@
     min-width: 0;
     min-height: 52px;
     padding: 6px 0 6px 16px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     text-align: left;
   }
   .about:focus-visible {
@@ -194,8 +194,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 15px;
-    font-weight: 550;
+    font-size: var(--fs-body-app);
+    font-weight: 500;
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
@@ -208,14 +208,15 @@
   }
   @media (hover: hover) {
     .about:hover .name {
-      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 3px;
     }
   }
   .meta {
     display: -webkit-box;
     overflow: hidden;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     line-height: 1.45;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -223,7 +224,7 @@
   }
   .main .btn {
     padding-inline: 14px;
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .switch {
     display: grid;
@@ -239,7 +240,7 @@
     margin: 0;
     padding: 2px 0 8px 70px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
@@ -250,7 +251,7 @@
     color: var(--danger);
   }
   .state .warning {
-    color: #f2c14e;
+    color: var(--warning);
   }
   .spinner {
     width: 16px;
@@ -265,7 +266,7 @@
     max-width: 65ch;
     margin: 0;
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   pre {
     max-height: 320px;
@@ -274,7 +275,7 @@
     overflow: auto;
     border-radius: var(--radius-sm);
     background: var(--bg);
-    font-size: 12px;
+    font-size: var(--fs-sm);
     white-space: pre-wrap;
   }
   @container (max-width: 480px) {

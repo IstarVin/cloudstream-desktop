@@ -156,7 +156,7 @@
     min-height: 44px;
     padding-inline: 16px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .count p {
     margin: 0;

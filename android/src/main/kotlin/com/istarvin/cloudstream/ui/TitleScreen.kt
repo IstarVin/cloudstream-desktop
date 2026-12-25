@@ -290,14 +290,14 @@ private fun TitleFailed(message: String, provider: String, url: String, onRetry:
             if (offline) message else "The source didn't answer, or the page is no longer there.",
             color = Palette.muted, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 440.dp),
         )
-        Button(shape = MaterialTheme.shapes.small, onClick = onRetry, modifier = Modifier.tvInitialFocus().tvFocusIndicator(onAccent = true)) { Text("Try again") }
+        Button(shape = MaterialTheme.shapes.control, onClick = onRetry, modifier = Modifier.tvInitialFocus().tvFocusIndicator(onAccent = true)) { Text("Try again") }
         // Neither says anything while no source can be asked at all.
         if (offline) return@Column
-        if (onSearch != null) OutlinedButton(shape = MaterialTheme.shapes.small, onClick = onSearch, modifier = Modifier.tvFocusIndicator()) {
+        if (onSearch != null) OutlinedButton(shape = MaterialTheme.shapes.control, onClick = onSearch, modifier = Modifier.tvFocusIndicator()) {
             Text("Search other sources")
         }
         TextButton(
-            shape = MaterialTheme.shapes.small,
+            shape = MaterialTheme.shapes.control,
             onClick = { details = !details },
             colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted),
             modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator().semantics { stateDescription = if (details) "Shown" else "Hidden" },
@@ -406,7 +406,7 @@ private fun TitleContent(
                 items(d.tags) { t ->
                     Text(
                         typeLabel(t), style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.clip(MaterialTheme.shapes.small).background(Palette.surface2).padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.clip(MaterialTheme.shapes.control).background(Palette.surface2).padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -539,7 +539,7 @@ private fun Overview(plot: String, identity: String) {
         )
         if (overflowing) TextButton(
             onClick = { expanded = !expanded },
-            shape = MaterialTheme.shapes.small,
+            shape = MaterialTheme.shapes.control,
             colors = ButtonDefaults.textButtonColors(contentColor = Palette.text),
             contentPadding = PaddingValues(horizontal = TextInset),
             modifier = Modifier.padding(top = 2.dp).offset(x = -TextInset).heightIn(min = 48.dp)
@@ -633,13 +633,13 @@ private fun Actions(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // The page's main action: where a remote starts, and where it comes back to.
             val main = Modifier.weight(1f).heightIn(min = 52.dp).tvRemembersFocus("play").tvInitialFocus()
-                .tvFocusIndicator(MaterialTheme.shapes.small, onAccent = true)
+                .tvFocusIndicator(MaterialTheme.shapes.control, onAccent = true)
             var hasMain = false
             when {
                 torrent -> Text("Torrents aren't supported.", color = Palette.muted, modifier = Modifier.weight(1f))
                 d.movieData != null && episodes.isEmpty() -> {
                     hasMain = true
-                    Button(shape = MaterialTheme.shapes.small, onClick = { onPlay(d.movieData!!) }, modifier = main) {
+                    Button(shape = MaterialTheme.shapes.control, onClick = { onPlay(d.movieData!!) }, modifier = main) {
                         Icon(Icons.Rounded.PlayArrow, null)
                         val p = d.movieProgress
                         Text(if (resuming) "Resume" else if (d.kind == "live") "Watch live" else if (p?.watched == true) "Play again" else "Play", Modifier.padding(start = 8.dp))
@@ -647,7 +647,7 @@ private fun Actions(
                 }
                 next != null -> {
                     hasMain = true
-                    Button(shape = MaterialTheme.shapes.small, onClick = { onPlay(next.data) }, modifier = main) {
+                    Button(shape = MaterialTheme.shapes.control, onClick = { onPlay(next.data) }, modifier = main) {
                         Icon(Icons.Rounded.PlayArrow, null)
                         val p = next.progress
                         val label = episodeTitle(next.copy(name = null), episodes.indexOf(next))
@@ -656,7 +656,7 @@ private fun Actions(
                 }
                 nothing -> if (onSearch != null) {
                     hasMain = true
-                    Button(shape = MaterialTheme.shapes.small, onClick = onSearch, modifier = main) {
+                    Button(shape = MaterialTheme.shapes.control, onClick = onSearch, modifier = main) {
                         Icon(Icons.Rounded.Search, null)
                         Text("Search other sources", Modifier.padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -804,7 +804,7 @@ private fun HeaderButton(
     if (words) TextButton(
         onClick = onClick,
         modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
-        shape = MaterialTheme.shapes.small,
+        shape = MaterialTheme.shapes.control,
         contentPadding = PaddingValues(horizontal = 12.dp),
         colors = ButtonDefaults.textButtonColors(contentColor = if (tint == Palette.accent) Palette.accent else Palette.text),
     ) {
@@ -1070,10 +1070,10 @@ private fun BookmarkMenu(current: String?, onPick: (String?) -> Unit, modifier: 
     var open by remember { mutableStateOf(false) }
     val list = BOOKMARK_LISTS.firstOrNull { it.first == current }?.second
     Box {
-        FilledTonalButton(shape = MaterialTheme.shapes.small,
+        FilledTonalButton(shape = MaterialTheme.shapes.control,
             onClick = { open = true },
             modifier = modifier.heightIn(min = 52.dp).semantics { stateDescription = list?.let { "Saved to $it" } ?: "Not in your library" }
-                .tvFocusIndicator(MaterialTheme.shapes.small),
+                .tvFocusIndicator(MaterialTheme.shapes.control),
             contentPadding = PaddingValues(horizontal = 16.dp),
         ) {
             if (current != null) Icon(Icons.Rounded.Bookmark, null, tint = Palette.accent) else Icon(Icons.Rounded.BookmarkBorder, null)

@@ -63,17 +63,17 @@ internal fun subtitleSummary(p: PlayerPrefs) =
     Summary(join("${(p.subtitleScale * 100).roundToInt()}%", if (p.subtitleBackground) "Dark box" else "Outline"))
 
 internal fun updatesSummary(installed: String, state: UpdateState) = when (state) {
-    is UpdateState.Available -> Summary("Version ${state.release.version} is available", Tone.Accent)
-    is UpdateState.Ready -> Summary("Version ${state.release.version} is ready to install", Tone.Accent)
+    is UpdateState.Available -> Summary("Version ${state.release.version} is available", Tone.Warning)
+    is UpdateState.Ready -> Summary("Version ${state.release.version} is ready to install", Tone.Warning)
     is UpdateState.Downloading -> Summary("Downloading version ${state.release.version}…")
     else -> Summary("Version $installed")
 }
 
 internal fun pluginsSummary(plugins: List<PluginDto>, source: PluginSourceDto): Summary {
-    if (source.mode == "repo" && source.repoUrls.isEmpty()) return Summary("Add a repository to get started", Tone.Accent)
+    if (source.mode == "repo" && source.repoUrls.isEmpty()) return Summary("Add a repository to get started", Tone.Warning)
     if (plugins.isEmpty()) return Summary("No plugins found")
     val on = plugins.count { it.enabled }
-    if (on == 0) return Summary("None of ${plugins.size} turned on", Tone.Accent)
+    if (on == 0) return Summary("None of ${plugins.size} turned on", Tone.Warning)
     val failed = plugins.count { it.status.equals("error", ignoreCase = true) }
     return Summary(
         join(
@@ -108,7 +108,7 @@ internal fun autoplaySummary(s: ServerSettings) = Summary(
 )
 
 internal fun prioritySummary(s: ServerSettings, unsaved: Boolean) =
-    if (unsaved) Summary("Unsaved changes", Tone.Accent) else Summary(s.activeProfile.name)
+    if (unsaved) Summary("Unsaved changes", Tone.Warning) else Summary(s.activeProfile.name)
 
 /** The tools downloads need that the server doesn't have. */
 internal fun DownloadToolsDto.missing(): List<String> = listOfNotNull("yt-dlp".takeIf { ytDlp == null }, "aria2c".takeIf { aria2c == null })

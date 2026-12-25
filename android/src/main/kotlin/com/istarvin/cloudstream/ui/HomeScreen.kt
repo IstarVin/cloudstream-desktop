@@ -289,7 +289,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                             placeholder = { Text(provider?.let { "Search $it" } ?: "Search titles…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.muted) },
                             trailingIcon = {
-                                Button(shape = MaterialTheme.shapes.small, onClick = { onSearch(query.trim(), provider) }, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
+                                Button(shape = MaterialTheme.shapes.control, onClick = { onSearch(query.trim(), provider) }, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

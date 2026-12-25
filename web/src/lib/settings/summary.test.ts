@@ -45,10 +45,10 @@ describe("settings summaries", () => {
   });
 
   it("points at what a new server needs next", () => {
-    expect(pluginsSummary([], repo({ repoUrls: [] }))?.tone).toBe("accent");
+    expect(pluginsSummary([], repo({ repoUrls: [] }))?.tone).toBe("warning");
     expect(pluginsSummary(plugins([false, "disabled"]), repo())).toEqual({
       text: "None of 1 turned on",
-      tone: "accent",
+      tone: "warning",
     });
   });
 
@@ -66,7 +66,7 @@ describe("settings summaries", () => {
   it("shows the active profile, or that it has unsaved changes", () => {
     const s = { source_profile: 2, source_profiles: [{ id: 2, name: "Anime" }] } as Settings;
     expect(prioritySummary(s, false)).toEqual({ text: "Anime" });
-    expect(prioritySummary(s, true).tone).toBe("accent");
+    expect(prioritySummary(s, true).tone).toBe("warning");
   });
 
   it("warns when downloads can't run", () => {

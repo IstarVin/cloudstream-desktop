@@ -105,8 +105,8 @@
     background: var(--surface);
   }
   label {
-    font-size: 15px;
-    font-weight: 550;
+    font-size: var(--fs-body-app);
+    font-weight: 500;
   }
   .field {
     display: flex;

@@ -230,7 +230,7 @@
     gap: 4px 14px;
     margin-top: 12px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .search-scope strong {
     color: var(--text);
@@ -238,6 +238,8 @@
   }
   .search-scope a {
     color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
     text-decoration: underline;
     text-underline-offset: 3px;
   }
@@ -254,7 +256,7 @@
     gap: 10px;
     margin-top: 16px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     overflow-wrap: anywhere;
   }
   .results-grid {
@@ -276,11 +278,11 @@
   }
   .search-empty h2 {
     color: var(--text);
-    font-size: 20px;
+    font-size: var(--fs-title);
     margin-top: 18px;
   }
   .search-empty p {
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .search-empty h2 {
     overflow-wrap: anywhere;
@@ -298,11 +300,11 @@
   .count {
     color: var(--faint);
     font-weight: 500;
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .errors {
     margin-top: 28px;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     color: var(--muted);
   }
   .errors summary {

@@ -316,13 +316,13 @@
     flex: 1;
   }
   .source-name {
-    font-size: 16px;
-    font-weight: 650;
+    font-size: var(--fs-body-lg);
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
   .source-hint {
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-sm);
   }
   .source-trigger :global(.chevron) {
     color: var(--muted);
@@ -336,7 +336,7 @@
     align-items: center;
     min-height: 44px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     white-space: nowrap;
   }
   .manage:hover {
@@ -361,7 +361,7 @@
     min-height: 44px;
     padding: 0 15px;
     line-height: 1;
-    font-weight: 550;
+    font-weight: 500;
     transition:
       background-color 160ms,
       border-color 160ms,
@@ -392,7 +392,7 @@
     color: var(--muted);
     border: 1px solid var(--line);
     background: var(--bg);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     padding-left: 12px;
   }
   .search-box:focus-within {
@@ -406,7 +406,7 @@
     background: none;
     border: 0;
     border-radius: 0;
-    font-size: 16px;
+    font-size: var(--fs-body-lg);
   }
   .search-box input:focus-visible {
     outline: none;
@@ -416,7 +416,7 @@
     place-items: center;
     flex: 0 0 44px;
     height: 44px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
   }
   .close:hover {
     color: var(--text);
@@ -425,7 +425,7 @@
   .list-heading {
     margin: 14px 0 8px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-sm);
   }
   .source-list {
     list-style: none;
@@ -463,14 +463,14 @@
     height: 34px;
   }
   .option-name {
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 600;
     overflow-wrap: anywhere;
   }
   .option-meta {
     margin-top: 2px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-sm);
     overflow-wrap: anywhere;
   }
   .selected .option-meta {
@@ -511,7 +511,7 @@
       margin-top: 8px;
       border-top: 1px solid var(--line);
       color: var(--muted);
-      font-size: 14px;
+      font-size: var(--fs-body);
     }
     .filters {
       gap: 6px;

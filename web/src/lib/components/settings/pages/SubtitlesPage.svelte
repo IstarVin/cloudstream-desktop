@@ -82,7 +82,7 @@
   }
   .cue.boxed {
     padding: 0.05em 0.35em;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: rgb(0 0 0 / 0.72);
     text-shadow: none;
   }
@@ -94,7 +94,7 @@
   }
   output {
     min-width: 5ch;
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-variant-numeric: tabular-nums;
     text-align: right;
   }

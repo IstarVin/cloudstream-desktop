@@ -306,12 +306,12 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
                 item(key = "recents") {
                     Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         SectionTitle("Recent searches", Modifier.weight(1f))
-                        TextButton(shape = MaterialTheme.shapes.small, onClick = { keepFocus(); scope.launch { prefs.clearRecentSearches() } }, modifier = Modifier.tvFocusIndicator()) { Text("Clear") }
+                        TextButton(shape = MaterialTheme.shapes.control, onClick = { keepFocus(); scope.launch { prefs.clearRecentSearches() } }, modifier = Modifier.tvFocusIndicator()) { Text("Clear") }
                     }
                 }
                 items(recents, key = { "recent-$it" }) { r ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp).clip(MaterialTheme.shapes.small).tvFocusIndicator()
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp).clip(MaterialTheme.shapes.control).tvFocusIndicator()
                             .clickable(role = Role.Button, onClickLabel = "Search for $r") { keepFocus(); run(r) }.padding(horizontal = Gutter - 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -383,7 +383,7 @@ private fun SearchScope(source: String, onAll: () -> Unit) {
             Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, color = Palette.muted,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
-        TextButton(shape = MaterialTheme.shapes.small, onClick = onAll, modifier = Modifier.tvFocusIndicator()) { Text("Search all sources") }
+        TextButton(shape = MaterialTheme.shapes.control, onClick = onAll, modifier = Modifier.tvFocusIndicator()) { Text("Search all sources") }
     }
 }
 

@@ -364,7 +364,7 @@
     background: var(--surface);
     border: 0;
     border-top: 1px solid var(--line);
-    border-radius: 18px 18px 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     display: flex;
     flex-direction: column;
     padding-bottom: var(--safe-b);
@@ -399,7 +399,7 @@
     min-width: 0;
   }
   h2 {
-    font-size: 19px;
+    font-size: var(--fs-title);
   }
   .close {
     width: 44px;
@@ -440,7 +440,7 @@
     align-items: center;
     gap: 8px;
     padding: 4px 16px 10px;
-    font-size: 13.5px;
+    font-size: var(--fs-body);
     color: var(--muted);
     flex-wrap: wrap;
   }
@@ -450,7 +450,7 @@
   .note {
     margin: 0;
     padding: 4px 16px;
-    font-size: 13.5px;
+    font-size: var(--fs-body);
     overflow-wrap: anywhere;
   }
   .note:empty {
@@ -476,14 +476,14 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-weight: 600;
     color: var(--muted);
     padding: 20px 8px 8px;
   }
   .record {
     font-weight: 500;
-    font-size: 12px;
+    font-size: var(--fs-sm);
   }
   .record.good {
     color: var(--good);
@@ -496,10 +496,10 @@
     align-items: center;
     gap: 4px;
     flex-shrink: 0;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     font-weight: 700;
     padding: 2px 7px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--accent-soft);
     color: var(--accent);
   }
@@ -527,7 +527,7 @@
     display: grid;
     place-items: center;
     width: 44px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     background: var(--surface-2);
     color: var(--muted);
     transition:
@@ -566,10 +566,10 @@
     flex-shrink: 0;
     min-width: 46px;
     text-align: center;
-    font-size: 12.5px;
+    font-size: var(--fs-body-sm);
     font-weight: 700;
     padding: 3px 6px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: var(--surface-3);
     color: var(--muted);
   }
@@ -602,17 +602,17 @@
     overflow-wrap: anywhere;
   }
   .details {
-    font-size: 12.5px;
+    font-size: var(--fs-body-sm);
     color: var(--muted);
   }
   .host {
-    font-size: 12px;
+    font-size: var(--fs-sm);
     color: var(--faint);
     overflow-wrap: anywhere;
   }
   .type {
     flex-shrink: 0;
-    font-size: 12px;
+    font-size: var(--fs-sm);
     color: var(--muted);
   }
   .link :global(svg) {
@@ -634,7 +634,7 @@
   .subs-head .muted {
     margin-left: auto;
     font-weight: 400;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .sub-list {
     display: flex;
@@ -652,7 +652,7 @@
       width: 440px;
       height: calc(100dvh - 32px);
       max-height: none;
-      border-radius: 18px;
+      border-radius: var(--radius-lg);
       border: 1px solid var(--line);
       animation-name: side-in;
     }

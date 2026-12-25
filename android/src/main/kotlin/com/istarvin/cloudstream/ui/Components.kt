@@ -235,7 +235,7 @@ fun ErrorBox(message: String, modifier: Modifier = Modifier, onRetry: (() -> Uni
             modifier = Modifier.semantics { heading() },
         )
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 440.dp))
-        if (onRetry != null) Button(shape = MaterialTheme.shapes.small, onClick = onRetry, modifier = Modifier.tvFocusIndicator()) { Text("Try again") }
+        if (onRetry != null) Button(shape = MaterialTheme.shapes.control, onClick = onRetry, modifier = Modifier.tvFocusIndicator()) { Text("Try again") }
     }
 }
 
@@ -276,11 +276,11 @@ fun LoadError(
         if (offline) Text(UNREACHABLE, style = MaterialTheme.typography.bodyMedium, color = Palette.muted, textAlign = textAlign, modifier = Modifier.widthIn(max = 440.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, align), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val label = if (busy) "Trying again…" else "Try again"
-            if (block) Button(shape = MaterialTheme.shapes.small, onClick = { if (!busy) onRetry() }, modifier = Modifier.tvFocusIndicator(onAccent = true)) { Text(label) }
-            else OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { if (!busy) onRetry() }, modifier = Modifier.tvFocusIndicator()) { Text(label) }
-            if (onChange != null) OutlinedButton(shape = MaterialTheme.shapes.small, onClick = onChange, modifier = Modifier.tvFocusIndicator()) { Text("Change source") }
+            if (block) Button(shape = MaterialTheme.shapes.control, onClick = { if (!busy) onRetry() }, modifier = Modifier.tvFocusIndicator(onAccent = true)) { Text(label) }
+            else OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { if (!busy) onRetry() }, modifier = Modifier.tvFocusIndicator()) { Text(label) }
+            if (onChange != null) OutlinedButton(shape = MaterialTheme.shapes.control, onClick = onChange, modifier = Modifier.tvFocusIndicator()) { Text("Change source") }
             if (!offline && !message.isNullOrBlank()) TextButton(
-                shape = MaterialTheme.shapes.small,
+                shape = MaterialTheme.shapes.control,
                 onClick = { details = !details },
                 colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted),
                 modifier = Modifier.tvFocusIndicator().semantics { stateDescription = if (details) "Shown" else "Hidden" },
@@ -333,7 +333,7 @@ fun ScreenHeading(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.run { if (layout.short) headlineSmall else if (layout.expanded) headlineLarge else headlineMedium },
+                style = MaterialTheme.typography.run { if (layout.short) headlineSmall else headlineLarge },
                 modifier = Modifier.semantics { heading() },
             )
             if (subtitle != null && !layout.short) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Palette.muted)

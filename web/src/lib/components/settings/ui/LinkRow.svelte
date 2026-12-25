@@ -44,6 +44,6 @@
     align-items: center;
     gap: 8px;
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
 </style>

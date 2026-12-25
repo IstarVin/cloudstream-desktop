@@ -352,7 +352,7 @@
     overflow: auto;
     background: var(--surface);
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-sm);
     white-space: pre-wrap;
   }
   .spinner {

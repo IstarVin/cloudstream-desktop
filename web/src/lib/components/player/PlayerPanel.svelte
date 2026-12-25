@@ -146,10 +146,10 @@
     width: min(360px, calc(100% - 24px));
     display: flex;
     flex-direction: column;
-    background: rgb(22 24 30 / 0.94);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
     backdrop-filter: blur(12px);
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
     z-index: 5;
     animation: in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
@@ -170,11 +170,11 @@
   }
   h2 {
     flex: 1;
-    font-size: 17px;
+    font-size: var(--fs-body-lg);
     margin: 0;
   }
   h3 {
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-weight: 600;
     color: var(--muted);
     margin: 16px 8px 6px;
@@ -221,7 +221,7 @@
   }
   small {
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-sm);
     margin-left: 4px;
   }
   .ep-text {

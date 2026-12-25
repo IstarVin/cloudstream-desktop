@@ -386,4 +386,5 @@ This repository does not currently include a license file. No project license is
 declared here; dependencies and third-party plugins retain their own licenses.
 
 Cloudstream Desktop builds on Cloudstream's plugin ecosystem, Ktor, SvelteKit,
-mpv, Android Media3, and libass.
+mpv, Android Media3, and libass. The web and Android apps bundle the
+Inter typeface under the SIL Open Font License.

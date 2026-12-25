@@ -30,6 +30,7 @@
     X,
   } from "@lucide/svelte";
   import { QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
+  import "@fontsource-variable/inter";
   import "../app.css";
   import type { LayoutProps } from "./$types";
 
@@ -248,7 +249,7 @@
     left: 12px;
     z-index: 200;
     padding: 12px 18px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     background: var(--accent);
     color: var(--accent-ink);
     transform: translateY(-180%);
@@ -272,7 +273,7 @@
     top: calc(8px + env(safe-area-inset-top, 0px));
     right: 12px;
     z-index: 30;
-    background: rgb(14 15 19 / 0.7);
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
     backdrop-filter: blur(10px);
     border: 1px solid var(--line);
   }
@@ -294,7 +295,7 @@
     height: calc(var(--nav-h) + var(--safe-b));
     padding-bottom: var(--safe-b);
     display: flex;
-    background: rgb(14 15 19 / 0.94);
+    background: color-mix(in srgb, var(--bg) 94%, transparent);
     backdrop-filter: blur(14px);
     border-top: 1px solid var(--line);
     z-index: 40;
@@ -311,7 +312,7 @@
     transition:
       color 150ms,
       background-color 150ms;
-    font-size: 11.5px;
+    font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--muted);
   }
@@ -323,7 +324,7 @@
     place-items: center;
     width: 40px;
     height: 28px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
   }
   .nav-link.active .nav-icon {
     background: var(--accent-soft);
@@ -338,10 +339,10 @@
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: var(--accent);
     color: var(--accent-ink);
-    font-size: 10.5px;
+    font-size: var(--fs-xs);
     font-weight: 700;
     line-height: 16px;
     text-align: center;
@@ -428,7 +429,7 @@
     place-items: center;
     width: 36px;
     height: 36px;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: var(--accent-soft);
     color: var(--accent);
   }
@@ -450,7 +451,7 @@
   }
   .toast-text {
     color: var(--text);
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 600;
     line-height: 20px;
   }
@@ -458,7 +459,7 @@
     display: -webkit-box;
     overflow: hidden;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     line-height: 18px;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -472,12 +473,12 @@
     height: 44px;
     padding: 0 12px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     background: var(--accent-soft);
     color: var(--accent);
     font: inherit;
-    font-size: 13px;
-    font-weight: 650;
+    font-size: var(--fs-body-sm);
+    font-weight: 600;
     cursor: pointer;
     transition: background-color 150ms;
   }
@@ -496,7 +497,7 @@
     height: 44px;
     padding: 0;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--muted);
     cursor: pointer;
@@ -587,8 +588,8 @@
       gap: 12px;
       padding: 0 14px;
       margin: 0;
-      border-radius: var(--radius-sm);
-      font-size: 14px;
+      border-radius: var(--radius-control);
+      font-size: var(--fs-body);
     }
     .nav-link.active {
       background: var(--accent-soft);
@@ -636,7 +637,7 @@
       flex-shrink: 0;
       color: inherit;
       text-decoration: none;
-      border-radius: 10px;
+      border-radius: var(--radius-sm);
     }
     .brand:focus-visible {
       outline: 2px solid var(--accent);
@@ -647,18 +648,18 @@
       place-items: center;
       width: 36px;
       height: 40px;
-      color: var(--accent);
+      color: var(--brand);
     }
     .brand-name {
-      font-size: 17px;
-      font-weight: 750;
+      font-size: var(--fs-body-lg);
+      font-weight: 700;
       letter-spacing: -0.025em;
       line-height: 1.4;
     }
     .brand-name > span {
       display: block;
       color: var(--muted);
-      font-size: 11px;
+      font-size: var(--fs-xs);
       font-weight: 500;
       letter-spacing: 0.04em;
     }

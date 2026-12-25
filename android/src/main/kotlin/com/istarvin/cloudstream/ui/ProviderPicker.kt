@@ -222,7 +222,7 @@ fun ProviderPicker(
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                             if (hasFilters) TextButton(
-                                shape = MaterialTheme.shapes.small,
+                                shape = MaterialTheme.shapes.control,
                                 onClick = {
                                     // The button goes with the filters; a remote moves to the field.
                                     if (tv) field.requestFocus()

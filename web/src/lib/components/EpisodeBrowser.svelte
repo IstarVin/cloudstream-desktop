@@ -468,24 +468,24 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    font-size: 22px;
+    font-size: var(--fs-title-lg);
   }
   h2 :global(svg) {
     color: var(--muted);
   }
   .count {
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-weight: 500;
     color: var(--muted);
     background: var(--surface-2);
     padding: 4px 8px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     font-variant-numeric: tabular-nums;
   }
   .episode-heading p {
     margin: 7px 0 0;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .stop-queuing {
     margin-left: 8px;
@@ -509,7 +509,7 @@
     padding: 0 12px;
     border: 1px solid var(--line);
     background: var(--surface);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     color: var(--muted);
     flex: 1;
     min-width: 190px;
@@ -526,7 +526,7 @@
     padding: 0;
     border: 0;
     background: none;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .episode-search input:focus-visible {
     outline: none;
@@ -544,7 +544,7 @@
     align-items: center;
     gap: 6px;
     color: var(--accent);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     min-height: 44px;
     padding: 0 4px;
     margin-left: auto;
@@ -559,7 +559,7 @@
     min-height: 60px;
     padding-block: 8px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .list-label {
     margin-right: auto;
@@ -576,9 +576,9 @@
     min-width: 44px;
     min-height: 44px;
     padding: 0 10px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .download-all:hover:not(:disabled) {
     background: var(--surface-2);
@@ -599,7 +599,7 @@
     width: 44px;
     height: 44px;
     border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
   }
   .page-button:hover:not(:disabled) {
     color: var(--accent);
@@ -612,12 +612,12 @@
   .range-picker select {
     min-height: 44px;
     padding: 6px 38px 6px 8px;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-variant-numeric: tabular-nums;
     background-color: var(--surface);
   }
   .page-total {
-    font-size: 12px;
+    font-size: var(--fs-sm);
     color: var(--muted);
   }
   .episodes {
@@ -678,8 +678,8 @@
   }
   .number {
     position: relative;
-    font-size: 23px;
-    font-weight: 650;
+    font-size: var(--fs-title-lg);
+    font-weight: 600;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
@@ -688,9 +688,9 @@
     bottom: 6px;
     left: 7px;
     padding: 1px 6px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: rgb(0 0 0 / 0.75);
-    font-size: 12px;
+    font-size: var(--fs-sm);
     color: var(--on-image);
   }
   .play-icon {
@@ -728,7 +728,7 @@
     padding-block: 4px;
   }
   .episode-name {
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 600;
     overflow-wrap: anywhere;
   }
@@ -737,7 +737,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 5px 14px;
-    font-size: 12px;
+    font-size: var(--fs-sm);
     color: var(--muted);
   }
   .episode-meta > span {
@@ -760,7 +760,7 @@
     color: var(--good);
   }
   .episode-description {
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     color: var(--muted);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -776,7 +776,7 @@
     place-items: center;
     width: 44px;
     height: 44px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     color: var(--muted);
     flex-shrink: 0;
   }
@@ -792,7 +792,7 @@
     gap: 12px;
     margin-top: 20px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--fs-sm);
     font-variant-numeric: tabular-nums;
   }
   .empty-results {
@@ -810,7 +810,7 @@
       margin-top: 20px;
     }
     h2 {
-      font-size: 20px;
+      font-size: var(--fs-title);
     }
     h2 :global(svg),
     .download-all span {
@@ -829,14 +829,14 @@
     }
     .season-picker select {
       width: 100%;
-      font-size: 13px;
+      font-size: var(--fs-body-sm);
       padding-inline: 8px;
     }
     .episode-search {
       max-width: none;
     }
     .episode-search input {
-      font-size: 16px;
+      font-size: var(--fs-body-lg);
     }
     .find-next .long,
     .list-heading .page-total {
@@ -868,7 +868,7 @@
       width: 32px;
     }
     .thumb.compact .number {
-      font-size: 18px;
+      font-size: var(--fs-title);
     }
     .list-footer {
       flex-wrap: wrap;

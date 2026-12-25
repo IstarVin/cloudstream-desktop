@@ -68,7 +68,7 @@
 <style>
   .bone {
     background: var(--surface-2);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     animation: breathe 1.6s ease-in-out infinite;
   }
   .cards {
@@ -157,7 +157,7 @@
   .button {
     width: 120px;
     height: 44px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
   }
   .button.secondary {
     width: 150px;

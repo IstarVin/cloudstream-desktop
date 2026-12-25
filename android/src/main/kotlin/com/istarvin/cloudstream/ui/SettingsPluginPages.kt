@@ -281,7 +281,7 @@ private fun PluginRow(p: PluginDto, c: PluginsController, onOpen: () -> Unit) {
     SplitRow(
         p.name, interaction = Modifier.clickable(role = Role.Button, onClickLabel = "Open ${p.name}", onClick = onOpen),
         help = activity ?: problem ?: listOfNotNull(p.versionText(), p.otherProviders().joinToString(", ").ifEmpty { null }, "NSFW".takeIf { p.nsfw }).joinToString(" · "),
-        helpTone = if (problem != null && p.enabled) Tone.Danger else if (p.hasUpdate() && activity == null) Tone.Accent else Tone.Plain,
+        helpTone = if (problem != null && p.enabled) Tone.Danger else if (p.hasUpdate() && activity == null) Tone.Warning else Tone.Plain,
         helpLines = 2,
         mainModifier = Modifier.tvRemembersFocus("plugin:${p.id}"),
         lead = { IconTile(p.iconUrl, Icons.Rounded.Extension) },

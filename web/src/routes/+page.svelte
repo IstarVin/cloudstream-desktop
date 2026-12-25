@@ -315,7 +315,7 @@
     display: inline-flex;
     gap: 8px;
     align-items: center;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     color: var(--muted);
   }
   .building .spinner {
@@ -332,7 +332,7 @@
   }
   .nothing h2 {
     color: var(--text);
-    font-size: 20px;
+    font-size: var(--fs-title);
   }
   .nothing p {
     margin: 0;

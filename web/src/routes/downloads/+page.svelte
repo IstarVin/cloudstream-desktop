@@ -723,7 +723,7 @@
     border-radius: var(--radius-sm);
     background: var(--surface-2);
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .notice .btn {
     margin-left: auto;
@@ -777,14 +777,14 @@
   }
   .retry {
     justify-self: start;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .art {
     flex-shrink: 0;
     width: 44px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: var(--surface-2);
   }
   .text {
@@ -797,7 +797,7 @@
     /* A 44px target around one line of text. */
     padding-block: 11px;
     margin-block: -11px;
-    font-weight: 650;
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -806,7 +806,7 @@
     text-decoration: underline;
   }
   .label {
-    font-size: 14px;
+    font-size: var(--fs-body);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -815,7 +815,7 @@
     font-weight: 600;
   }
   .status {
-    font-size: 12.5px;
+    font-size: var(--fs-body-sm);
     color: var(--muted);
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
@@ -867,7 +867,7 @@
     place-items: center;
     width: 44px;
     height: 44px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     color: var(--muted);
   }
   .icon:hover {
@@ -913,8 +913,8 @@
   }
   .select-bar .count {
     margin-right: auto;
-    font-size: 14px;
-    font-weight: 650;
+    font-size: var(--fs-body);
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   .bar-head,
@@ -960,11 +960,11 @@
   }
   .group-title {
     font-weight: 700;
-    font-size: 16px;
+    font-size: var(--fs-body-lg);
     overflow-wrap: anywhere;
   }
   .provider {
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .delete-all {
     flex-shrink: 0;
@@ -983,11 +983,11 @@
   .downloads-empty h2 {
     margin-top: 16px;
     color: var(--text);
-    font-size: 22px;
+    font-size: var(--fs-title-lg);
   }
   .downloads-empty p {
     margin: 10px 0 20px;
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .delete-dialog {
     width: min(440px, calc(100% - 32px));
@@ -1004,7 +1004,7 @@
   .delete-dialog p {
     margin: 10px 0 20px;
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .delete-dialog .failure {
     margin: 16px 0 0;
@@ -1055,7 +1055,7 @@
       gap: 2px;
       min-height: 52px;
       padding: 4px 0;
-      font-size: 12px;
+      font-size: var(--fs-sm);
     }
     .delete-all {
       margin-right: 8px;
@@ -1067,7 +1067,7 @@
       gap: 8px;
     }
     .section-head .section-title {
-      font-size: 18px;
+      font-size: var(--fs-title);
     }
     .select-toggle :global(svg) {
       display: none;

@@ -443,7 +443,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     )
     val tools: @Composable (List<MenuAction>) -> Unit = { actions ->
         OutlinedButton(
-            onClick = ::toggleSelecting, shape = MaterialTheme.shapes.small,
+            onClick = ::toggleSelecting, shape = MaterialTheme.shapes.control,
             modifier = Modifier.heightIn(min = 48.dp).focusRequester(selectToggle).tvFocusIndicator(),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
         ) {
@@ -661,7 +661,7 @@ private fun SelectionBar(
 @Composable
 private fun Notice(text: String) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 4.dp).clip(MaterialTheme.shapes.small)
+        Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 4.dp).clip(MaterialTheme.shapes.control)
             .background(Palette.surface2).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -740,7 +740,7 @@ private fun QueueRow(
                 onClick = { onAction("retry") },
                 // Its words start under the row's text.
                 modifier = Modifier.padding(start = 56.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Retry download: $label" }.tvFocusIndicator(),
-                shape = MaterialTheme.shapes.small,
+                shape = MaterialTheme.shapes.control,
             ) {
                 Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
                 Text("Retry download", Modifier.padding(start = 8.dp))
@@ -816,7 +816,7 @@ private fun FinishedRow(
                 onClick = onAgain,
                 // Its words start under the row's text.
                 modifier = Modifier.padding(start = 32.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Download $label again" }.tvFocusIndicator(),
-                shape = MaterialTheme.shapes.small,
+                shape = MaterialTheme.shapes.control,
             ) {
                 Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
                 Text("Download again", Modifier.padding(start = 8.dp))

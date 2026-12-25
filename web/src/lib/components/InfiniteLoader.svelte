@@ -67,7 +67,7 @@
     align-items: center;
     gap: 8px;
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .horizontal .loading {
     flex-direction: column;
@@ -79,7 +79,7 @@
   details {
     max-width: 100%;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     text-align: center;
   }
   summary {

@@ -134,11 +134,11 @@
 <style>
   code {
     color: var(--text);
-    font-size: 12.5px;
+    font-size: var(--fs-body-sm);
   }
   .version {
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
     text-align: right;
     overflow-wrap: anywhere;
   }

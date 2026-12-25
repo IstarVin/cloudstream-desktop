@@ -110,21 +110,21 @@
     width: 44px;
     height: 44px;
     margin-left: -11px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
   }
   .back:hover {
     background: var(--surface-2);
   }
   .title {
     min-width: 0;
-    font-size: 22px;
+    font-size: var(--fs-title-lg);
     font-weight: 700;
     line-height: 1.2;
     overflow-wrap: anywhere;
     text-wrap: balance;
   }
   .wide .title {
-    font-size: 24px;
+    font-size: var(--fs-title-lg);
     line-height: 44px;
   }
   .save-state {
@@ -134,7 +134,7 @@
     gap: 6px;
     margin: 0 0 0 auto;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .saving {
     /* Most saves are over before this shows. */
@@ -148,7 +148,7 @@
   .intro {
     margin: 0 0 24px;
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .groups {
     display: grid;
@@ -161,13 +161,13 @@
   }
   .placeholder div {
     height: 64px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--surface);
   }
   .placeholder div:first-of-type {
-    border-radius: var(--radius) var(--radius) 4px 4px;
+    border-radius: var(--radius) var(--radius) var(--radius-xs) var(--radius-xs);
   }
   .placeholder div:last-of-type {
-    border-radius: 4px 4px var(--radius) var(--radius);
+    border-radius: var(--radius-xs) var(--radius-xs) var(--radius) var(--radius);
   }
 </style>

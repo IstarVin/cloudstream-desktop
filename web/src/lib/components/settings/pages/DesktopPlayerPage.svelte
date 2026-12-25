@@ -50,7 +50,7 @@
 <style>
   code {
     color: var(--text);
-    font-size: 12.5px;
+    font-size: var(--fs-body-sm);
     white-space: nowrap;
   }
 </style>

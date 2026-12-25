@@ -116,6 +116,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import com.istarvin.cloudstream.data.PlayerPrefs
+import com.istarvin.cloudstream.ui.control
 import com.istarvin.cloudstream.ui.TabularNumbers
 import com.istarvin.cloudstream.ui.MoveToDeviceButton
 import com.istarvin.cloudstream.ui.Palette
@@ -541,7 +542,7 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
             skip?.let { range ->
                 Button(
                     onClick = { vm.skip(range) },
-                    shape = MaterialTheme.shapes.small,
+                    shape = MaterialTheme.shapes.control,
                     modifier = prompts.then(if (tv) Modifier else Modifier.padding(end = 24.dp, bottom = 96.dp))
                         .focusRequester(skipFocus).tvFocusIndicator(onAccent = true),
                 ) { Text("Skip ${range.label.lowercase()}") }
@@ -557,10 +558,10 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                         Button(
-                            onClick = { vm.next() }, shape = MaterialTheme.shapes.small,
+                            onClick = { vm.next() }, shape = MaterialTheme.shapes.control,
                             modifier = Modifier.focusRequester(upNextFocus).tvFocusIndicator(onAccent = true),
                         ) { Text("Play now") }
-                        TextButton(onClick = ::declineUpNext, shape = MaterialTheme.shapes.small, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") }
+                        TextButton(onClick = ::declineUpNext, shape = MaterialTheme.shapes.control, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") }
                     }
                 }
             }

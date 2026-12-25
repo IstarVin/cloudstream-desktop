@@ -141,11 +141,13 @@ fun CastButton(modifier: Modifier = Modifier, overImage: Boolean = false) {
     if (overImage) FilledTonalIconButton(
         onClick = { open = true },
         modifier = modifier.padding(8.dp),
-        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Palette.scrim, contentColor = if (remote) Palette.accent else Palette.onImage),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = if (remote) Palette.accent else Palette.scrim, contentColor = if (remote) Palette.accentInk else Palette.onImage),
     ) { Icon(icon, "Play on: $label") }
-    else IconButton(onClick = { open = true }, modifier = modifier.tvFocusIndicator()) {
-        Icon(icon, "Play on: $label", tint = if (remote) Palette.accent else LocalContentColor.current)
-    }
+    // Filled while another device plays: a white icon alone looks the same as one at rest.
+    else IconButton(
+        onClick = { open = true }, modifier = modifier.tvFocusIndicator(),
+        colors = if (remote) IconButtonDefaults.iconButtonColors(containerColor = Palette.accent, contentColor = Palette.accentInk) else IconButtonDefaults.iconButtonColors(),
+    ) { Icon(icon, "Play on: $label") }
     if (open) PlayOnSheet(options, effective, connected, cast.kind, onPick = { cast.select(it); open = false }, onDismiss = { open = false })
 }
 
@@ -338,7 +340,7 @@ private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, Pl
             }
 
             skipLabel(s)?.let { label ->
-                OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { command("skip", PlayerCommand()) }, modifier = Modifier.fillMaxWidth().tvFocusIndicator()) {
+                OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { command("skip", PlayerCommand()) }, modifier = Modifier.fillMaxWidth().tvFocusIndicator()) {
                     Icon(Icons.Rounded.FastForward, null, Modifier.size(18.dp))
                     Text(label, Modifier.padding(start = 8.dp))
                 }
@@ -380,13 +382,13 @@ private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, Pl
             }
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { sources = true }, enabled = s.provider != null && s.data != null, modifier = Modifier.weight(1f).tvFocusIndicator(), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp)) {
+                OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { sources = true }, enabled = s.provider != null && s.data != null, modifier = Modifier.weight(1f).tvFocusIndicator(), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp)) {
                     RemoteActionLabel(Icons.Rounded.Source, "Sources")
                 }
                 val p = s.provider
                 val u = s.url
                 val d = s.data
-                if (p != null && u != null && d != null) OutlinedButton(shape = MaterialTheme.shapes.small, onClick = {
+                if (p != null && u != null && d != null) OutlinedButton(shape = MaterialTheme.shapes.control, onClick = {
                     // Carries on here from the same point and link, and plays here from now on.
                     command("stop", PlayerCommand())
                     cast.select(PlayTargets.HERE)
@@ -395,7 +397,7 @@ private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, Pl
                 }, modifier = Modifier.weight(1f).tvFocusIndicator(), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp)) {
                     RemoteActionLabel(deviceIcon(null, cast.kind), "Play here")
                 }
-                OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { command("stop", PlayerCommand()) }, modifier = Modifier.weight(1f).tvFocusIndicator(), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp)) {
+                OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { command("stop", PlayerCommand()) }, modifier = Modifier.weight(1f).tvFocusIndicator(), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp)) {
                     RemoteActionLabel(Icons.Rounded.Stop, "Stop")
                 }
             }

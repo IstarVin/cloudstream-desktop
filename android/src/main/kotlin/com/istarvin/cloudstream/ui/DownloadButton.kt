@@ -144,8 +144,8 @@ fun DownloadButton(control: DownloadControl, label: String, modifier: Modifier =
     val semantics = Modifier.semantics { contentDescription = "Download $label"; stateDescription = control.description }
     if (tonal) FilledTonalIconButton(
         onClick = control.click, enabled = enabled,
-        modifier = modifier.size(52.dp).then(semantics).tvFocusIndicator(MaterialTheme.shapes.small),
-        shape = MaterialTheme.shapes.small,
+        modifier = modifier.size(52.dp).then(semantics).tvFocusIndicator(MaterialTheme.shapes.control),
+        shape = MaterialTheme.shapes.control,
     ) { Box(contentAlignment = Alignment.Center) { icon() } }
     else IconButton(
         onClick = control.click, enabled = enabled,

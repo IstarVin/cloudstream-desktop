@@ -361,14 +361,14 @@ private fun MainScaffold(
                         val selected = index == tab
                         val description = tabDescription(item, activeDownloads)
                         Column(
-                            Modifier.weight(1f).clip(MaterialTheme.shapes.small)
+                            Modifier.weight(1f).clip(MaterialTheme.shapes.control)
                                 .selectable(selected, role = Role.Tab, onClick = { choose(item) })
                                 .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
                                 .padding(vertical = 6.dp).heightIn(min = 48.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Box(Modifier.size(40.dp, 28.dp).background(if (selected) Palette.accentSoft else ComposeColor.Transparent, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(40.dp, 28.dp).background(if (selected) Palette.accentSoft else ComposeColor.Transparent, MaterialTheme.shapes.control), contentAlignment = Alignment.Center) {
                                 TabIcon(item, activeDownloads, if (selected) Palette.accent else Palette.muted, 22.dp)
                             }
                             BarLabel(item.label, if (selected) Palette.accent else Palette.muted, if (description != null) Modifier.clearAndSetSemantics { } else Modifier)
@@ -391,7 +391,7 @@ private fun MainScaffold(
                 if (!short) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = if (tv) Arrangement.Center else Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = Palette.accent, modifier = Modifier.size(24.dp))
+                        Icon(Icons.Rounded.PlayArrow, null, tint = Palette.brand, modifier = Modifier.size(24.dp))
                         if (!tv) Text("Cloudstream", style = MaterialTheme.typography.titleMedium)
                     }
                     Spacer(Modifier.height(12.dp))
@@ -400,10 +400,10 @@ private fun MainScaffold(
                     val selected = index == tab
                     val description = tabDescription(item, activeDownloads)
                     val itemModifier =
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.control)
                             .background(if (selected) Palette.accentSoft else ComposeColor.Transparent)
                             .then(if (selected) Modifier.focusRequester(railFocus) else Modifier)
-                            .tvFocusIndicator(shape = MaterialTheme.shapes.small)
+                            .tvFocusIndicator(shape = MaterialTheme.shapes.control)
                             .selectable(selected, role = Role.Tab, onClick = { choose(item) })
                             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
                             .heightIn(min = 52.dp).padding(horizontal = if (narrowRail) 2.dp else 14.dp, vertical = if (short) 6.dp else 12.dp)

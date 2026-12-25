@@ -1,28 +1,32 @@
 # Cloudstream design system
 
-The web implementation is the visual reference for both clients. Catalog browsing is artwork-led; search, library and settings prioritize scanning and predictable controls. The app uses a quiet dark canvas with warm orange reserved for actions, selection, focus and watch progress.
+The web implementation is the visual reference for both clients. Catalog browsing is artwork-led; search, library and settings prioritize scanning and predictable controls. The app uses a near-black neutral canvas and a white accent for actions, selection, focus and watch progress, so that artwork supplies the color. The look is modelled on Nuvio Mobile's current design; its values are recreated here, never its code, icons or font files.
 
 ## Shared foundations
 
 | Role | Value | Use |
 | --- | --- | --- |
-| Background | `#0E0F13` | Page canvas |
-| Surface | `#16181E` | Sidebar, source band, text fields |
-| Surface 2 | `#1E2129` | Fields, artwork placeholders, secondary controls |
-| Surface 3 | `#282C36` | Raised/interactive surfaces |
-| Text | `#ECEEF3` | Titles and body copy |
-| Muted | `#979CAB` | Metadata and supporting copy |
-| Accent | `#FF8A4C` | Primary actions, selected states, progress |
-| Accent ink | `#1D0E05` | Text on filled orange controls |
-| Accent soft | Accent at 14% | Selected navigation and filters |
+| Background | `#0D0D0D` | Page canvas |
+| Surface | `#1A1A1A` | Sidebar, rows, text fields |
+| Surface 2 | `#222222` | Fields, artwork placeholders, secondary controls |
+| Surface 3 | `#303030` | Raised/interactive surfaces |
+| Text | `#F5F7F8` | Titles and body copy |
+| Muted | `#969CA3` | Metadata and supporting copy |
+| Accent | `#F5F5F5` | Primary actions, selected states, progress |
+| Accent, hovered | `#E0E0E0` | Filled controls under a pointer (web) |
+| Accent ink | `#111111` | Text on filled accent controls |
+| Accent soft | Accent at 15% | Selected navigation and filters |
 | Divider | White at 10% | Subtle separation and artwork borders |
-| Success / error | `#53D3A3` / `#FF6170` | Status feedback |
+| Success / warning / error | `#66BB6A` / `#FFC857` / `#E36A8A` | Status feedback |
+| Brand | `#FF8A4C` | The logo, and nothing else |
+
+The accent is nearly the text color, so color alone never carries a state: a selection also has a soft or filled background, what needs attention uses the warning color, and a control that is on is filled (the cast button).
 
 Source tokens live in `web/src/app.css`; Android maps them to Material roles in `android/src/main/kotlin/com/istarvin/cloudstream/ui/Theme.kt`. Keep this brand palette fixed rather than replacing it with wallpaper-derived colors. Text over artwork uses white and a dark scrim.
 
-Use the platform sans-serif family, bold page headings, strong section headings, semibold poster labels and quieter metadata. Web headings scale with viewport width. Android uses scalable `sp`: 30/36 for page headings, 36/42 on expanded catalog panes, 20/26 for section headings, 14/20 for poster labels, and 13/18 for supporting text. TV retains its larger body and label scale. Page and section headings use slight negative tracking; body text uses the platform defaults.
+Use Inter (SIL Open Font License, bundled in both clients; scripts it lacks fall back to the system's fonts), with large tight page headings, semibold section headings and poster labels, and quieter metadata. The sizes are 38 for page headings (32 to 38 on the web, by viewport width), 26 for headlines, 22 for large titles, 18 for section headings, 16, 15, 14 and 13 for body text and labels, and 12 for the smallest metadata. The web has them as `--fs-*`; use those rather than raw pixels. Android uses scalable `sp`: 38/42 for page headings, 18/24 for section headings, 14/20 for poster labels, and 13/18 for supporting text, and always follows the system font size. TV retains its own larger scale. Page headings use tight negative tracking; body text has none.
 
-Use 8-unit spacing steps with 4-unit refinements. Artwork and source selectors have 12-unit corners; smaller fields use 8. Primary and outlined buttons use 8dp corners on Android, matching the web’s compact rectangular controls. Navigation selections also use softly rounded rectangles. Bottom sheets retain native shapes. Avoid adding containers around every shelf: the artwork supplies the structure.
+Use 8-unit spacing steps with 4-unit refinements. Artwork, cards and source selectors have 12-unit corners (`--radius`, `shapes.medium`); buttons, text fields and navigation selections have 16 (`--radius-control`, `shapes.control`); thumbnails and small nested items have 8. Bottom sheets retain native shapes. Avoid adding containers around every shelf: the artwork supplies the structure.
 
 ## Layout and platform translation
 
@@ -30,7 +34,7 @@ Use 8-unit spacing steps with 4-unit refinements. Artwork and source selectors h
 | --- | --- |
 | Page heading and short introduction | Shared `ScreenHeading`, wrapping supporting text and 48dp native action targets |
 | Bottom navigation below 900px; sidebar above | Compact bottom navigation below 600dp window width; labeled 200dp sidebar above, 96dp rail with labels below icons on TV |
-| Orange active link, muted inactive links | Rounded Material icons in both states; orange selected icon/label with a soft orange rectangle (40 × 28dp behind bottom-navigation icons) |
+| White active link, muted inactive links | Rounded Material icons in both states; white selected icon/label with a soft white rectangle (40 × 28dp behind bottom-navigation icons) |
 | Centered content with a 1400px maximum | Catalog area capped at 1400dp; extra side spacing above 900dp of available pane width |
 | Home heading with search, then the source selector. Below 600px only the heading and the selector: search is a tab, and plugins are managed from the end of the source picker | Expanded panes keep search beside the heading and plugin management beside the selector; compact panes follow the narrow web layout. Where the field is missing (compact panes and TV), a search button beside the selector searches the current source |
 | Horizontal poster shelves with desktop arrows | Swipeable lazy rows; D-pad focus and scrolling on TV |
@@ -57,19 +61,19 @@ Android layout decisions use available window/pane width, not device model. Titl
 - Shelf titles have more space above than below; Android home shelves use 16dp above section headings. Artwork starts level with the headings: a card's own 8dp of padding, which carries its press and focus area, hangs outside the page gutter (`Shelf` and `CardInset`). Web shelves retain their existing spacing.
 - Poster text sits below artwork, with at most two lines and ellipsis for titles and muted source/year metadata. On Android the metadata follows the title directly, also under a one-line title, and the card keeps the height of two title lines so that a shelf doesn't change height. Failed images retain initials and the same aspect ratio.
 - Loading shelves share the loaded poster width so content does not change scale when it arrives.
-- The web title search (`SearchField.svelte`, on Home and Search) has the source selector's surface and 12-unit corners. Empty, it shows only its icon and placeholder; a clear button and an orange arrow appear once there is text. Focus is a 2px orange ring on the field's own edge.
+- The web title search (`SearchField.svelte`, on Home and Search) has the source selector's surface and 12-unit corners. Empty, it shows only its icon and placeholder; a clear button and a white arrow appear once there is text. Focus is a 2px white ring on the field's own edge.
 - A search started from Home covers only the source shown there, on the web and Android. The Search page then names that source under the field, next to "Search all providers" ("Search all sources" on Android), which repeats the search everywhere. The Search tab itself searches every source.
-- Primary actions use filled orange with 8dp corners; outlined actions share the same corners. Secondary actions, unselected tabs and supporting text stay quiet.
-- Text fields use a filled surface, subtle border and 8dp corners; focus changes the border to orange. Retain native keyboard actions and remote text entry.
+- Primary actions use filled white with 16-unit corners; outlined actions share the same corners. Secondary actions, unselected tabs and supporting text stay quiet.
+- Text fields use a filled surface, subtle border and 16-unit corners; focus changes the border to white. Retain native keyboard actions and remote text entry.
 - Android uses the Material Rounded icon family throughout, including auto-mirrored rounded icons for directional controls. Use rounded outline glyphs where state needs a hollow counterpart (for example, `CheckCircleOutline` for unwatched episodes).
-- Bottom navigation preserves labels, selection semantics and minimum touch targets. Sidebar destinations place rounded icons beside labels; the compact TV rail stacks labels below icons and uses the play mark alone for identity. Both retain a full-item soft orange selected background and visible TV focus.
-- Settings live on pages, never behind tabs. The list groups them by where they apply (this device, the server, the account), and each row says what its page is set to; something that needs attention is worded there in orange or red.
+- Bottom navigation preserves labels, selection semantics and minimum touch targets. Sidebar destinations place rounded icons beside labels; the compact TV rail stacks labels below icons and uses the play mark alone for identity. Both retain a full-item soft white selected background and visible TV focus.
+- Settings live on pages, never behind tabs. The list groups them by where they apply (this device, the server, the account), and each row says what its page is set to; something that needs attention is worded there in the warning or error color.
 - A settings group is a muted label, rows of one surface colour with a 2-unit gap (12-unit outer corners, 4-unit inner ones) and an optional note below. A row has a title, optional help and one control at its end: a switch, a value that opens a chooser, a stepper, a button or a chevron. Do not put cards inside groups. Changes save at once and say when they failed; only what is edited as a whole has a Save button (source profiles, a plugin's own settings on the web, the password).
 - Failures say in plain words what didn't load and offer Try again. On Android the failure stays, with "Trying again…" on its button, until a try works; on the web the loading state stands in meanwhile. In settings one press asks again for everything that failed, not only for the part it is on. The raw message stays behind Details.
 - A question before something is lost names it in its title and has Cancel first and the destructive answer last, in red (`ConfirmDialog` on Android).
 - Player panels are solid surfaces over a dimmed picture, so that their text stays readable whatever is playing.
 - Snackbars and toasts use a raised dark surface. Android snackbars offer Undo for removals; on TV, where a remote can't reach them, a dialog asks first and opens on the safe button.
-- TV focus is a 3dp orange ring with a dark line inside, drawn within the control's bounds; on filled orange controls it is white. An action never sits inside something clickable: a remote can't reach it, so a row's main part and its actions are separate targets next to each other. Nothing that can take the focus surrounds a control, the video behind the player's prompts included: before Android 16 the first Back would only move the focus out to it. Entering a row of chips or tabs lands on the selected one. A screen that opens focuses its main action, and one that is returned to focuses the item that was opened. When what has the focus goes away, the focus stays in that part of the screen instead of jumping to the rail. A control that is busy keeps the focus and ignores presses, because disabling it would drop the focus.
+- TV focus is a 3dp white ring with a dark line inside, drawn within the control's bounds; on filled white controls the dark line is thicker, because it is what shows there. An action never sits inside something clickable: a remote can't reach it, so a row's main part and its actions are separate targets next to each other. Nothing that can take the focus surrounds a control, the video behind the player's prompts included: before Android 16 the first Back would only move the focus out to it. Entering a row of chips or tabs lands on the selected one. A screen that opens focuses its main action, and one that is returned to focuses the item that was opened. When what has the focus goes away, the focus stays in that part of the screen instead of jumping to the rail. A control that is busy keeps the focus and ignores presses, because disabling it would drop the focus.
 - Headings wrap with system font scaling. Names under icons in a bar of equal parts (tabs, selection actions) grow to 1.15× at most, because a larger one would be cut off. Controls retain Android's minimum touch targets and built-in accessibility semantics.
 - Preserve factual copy and real catalog imagery. Do not introduce decorative heroes or fabricated featured titles.
 

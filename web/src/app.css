@@ -1,26 +1,53 @@
 :root {
-  --bg: #0e0f13;
-  --surface: #16181e;
-  --surface-2: #1e2129;
-  --surface-3: #282c36;
+  --bg: #0d0d0d;
+  --surface: #1a1a1a;
+  --surface-2: #222222;
+  --surface-3: #303030;
   --line: rgb(255 255 255 / 0.1);
-  --text: #eceef3;
-  --muted: #979cab;
-  --faint: #9298a7;
-  --accent: #ff8a4c;
-  --accent-ink: #1d0e05;
-  --accent-soft: rgb(255 138 76 / 0.14);
-  --good: #53d3a3;
-  --danger: #ff6170;
+  --text: #f5f7f8;
+  --muted: #969ca3;
+  --faint: #8b9198;
+  --accent: #f5f5f5;
+  /* Pressed and hovered accent fills: white can't get brighter. */
+  --accent-strong: #e0e0e0;
+  --accent-ink: #111111;
+  --accent-soft: rgb(245 245 245 / 0.15);
+  /* The logo's orange, for the logo alone. */
+  --brand: #ff8a4c;
+  --good: #66bb6a;
+  /* What needs attention but hasn't failed. The accent is white, so it can't say this by itself. */
+  --warning: #ffc857;
+  --danger: #e36a8a;
   --overlay: rgb(0 0 0 / 0.7);
   --on-image: #fff;
-  --radius: 12px;
+
+  /* Artwork takes --radius; buttons, fields and what is picked in a bar take --radius-control. */
+  --radius-xs: 4px;
   --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-control: var(--radius-lg);
+  --radius-full: 999px;
+
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-body-sm: 13px;
+  --fs-body: 14px;
+  --fs-body-app: 15px;
+  --fs-body-lg: 16px;
+  --fs-title: 18px;
+  --fs-title-lg: 22px;
+  --fs-headline: 26px;
+  --fs-page: clamp(32px, 3.5vw, 38px);
+
   --nav-h: 64px;
   --bar-h: 68px;
   --rail-w: 220px;
   --safe-b: env(safe-area-inset-bottom, 0px);
-  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  /* Self-hosted, imported in the root layout. Scripts it lacks fall back to the system's fonts. */
+  --font:
+    "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    sans-serif;
   color-scheme: dark;
 }
 
@@ -77,7 +104,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
-  font-size: 15px;
+  font-size: var(--fs-body-app);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -104,8 +131,8 @@ textarea {
   color: var(--text);
   background: var(--surface-2);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  padding: 10px 14px;
   outline: none;
   min-width: 0;
 }
@@ -134,7 +161,7 @@ select {
 select:not(.bm select) {
   appearance: none;
   padding-right: 38px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23979cab' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23969ca3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 12px center;
 }
@@ -146,7 +173,7 @@ select:hover:not(:disabled) {
 
 select:focus-visible {
   border-color: var(--accent);
-  outline: 2px solid rgb(255 138 76 / 0.45);
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
   outline-offset: 2px;
 }
 
@@ -183,14 +210,14 @@ select option {
     margin-block: 6px;
     padding: 6px;
     border: 1px solid rgb(255 255 255 / 0.12);
-    border-radius: 12px;
+    border-radius: var(--radius);
     background: var(--surface);
     box-shadow: 0 16px 36px rgb(0 0 0 / 0.48);
     scrollbar-color: var(--surface-3) transparent;
   }
 
   select:open {
-    border-color: rgb(255 138 76 / 0.65);
+    border-color: color-mix(in srgb, var(--accent) 65%, transparent);
     background-color: var(--surface-3);
   }
 
@@ -204,7 +231,7 @@ select option {
     min-height: 40px;
     gap: 16px;
     padding: 9px 12px;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     background: transparent;
     line-height: 1.35;
     cursor: pointer;
@@ -223,7 +250,7 @@ select option {
 
   select option:checked:hover,
   select option:checked:focus-visible {
-    background: rgb(255 138 76 / 0.2);
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
   }
 
   select option::checkmark {
@@ -248,7 +275,7 @@ input[role="switch"] {
   margin: 0;
   padding: 0;
   border: 1px solid var(--muted);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-3);
   cursor: pointer;
   transition:
@@ -305,8 +332,8 @@ h3 {
   justify-content: center;
   gap: 8px;
   min-height: 44px;
-  padding: 0 16px;
-  border-radius: var(--radius-sm);
+  padding: 0 18px;
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   border: 1px solid var(--line);
   /* Not inherited: a button inside muted text would look disabled. */
@@ -327,8 +354,7 @@ h3 {
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: var(--accent);
-  filter: brightness(1.06);
+  background: var(--accent-strong);
 }
 
 .btn.danger {
@@ -365,11 +391,11 @@ h3 {
   gap: 6px;
   min-height: 44px;
   padding: 0 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--surface-2);
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -377,7 +403,7 @@ h3 {
 
 .chip.on {
   background: var(--accent-soft);
-  border-color: rgb(255 138 76 / 0.5);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
   color: var(--accent);
 }
 
@@ -397,8 +423,9 @@ h3 {
 }
 
 .page-title {
-  font-size: clamp(28px, 3vw, 36px);
-  font-weight: 750;
+  font-size: var(--fs-page);
+  font-weight: 700;
+  letter-spacing: -0.03em;
   margin-bottom: 24px;
 }
 
@@ -411,12 +438,12 @@ h3 {
 .page-heading p {
   margin: 0;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--fs-body);
 }
 
 .section-title {
-  font-size: 20px;
-  font-weight: 700;
+  font-size: var(--fs-title);
+  font-weight: 600;
   margin: 32px 0 16px;
 }
 
@@ -446,7 +473,7 @@ h3 {
 
 .scroll-x::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .scroll-x:hover::-webkit-scrollbar-thumb,

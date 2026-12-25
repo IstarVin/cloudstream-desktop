@@ -241,18 +241,18 @@
     display: grid;
     gap: 6px;
     max-width: 420px;
-    font-size: 14px;
-    font-weight: 550;
+    font-size: var(--fs-body);
+    font-weight: 500;
   }
   form small {
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-weight: 400;
   }
   .error,
   .consequence {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .error {
     color: var(--danger);

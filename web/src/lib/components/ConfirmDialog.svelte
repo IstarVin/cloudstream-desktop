@@ -73,12 +73,12 @@
     padding: 24px;
   }
   h2 {
-    font-size: 20px;
+    font-size: var(--fs-title);
   }
   .text {
     margin: 10px 0 24px;
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
     line-height: 1.55;
     overflow-wrap: anywhere;
   }
@@ -97,9 +97,9 @@
   .solid {
     border-color: transparent;
     background: var(--danger);
-    color: #260a0d;
+    color: var(--accent-ink);
   }
   .solid:hover:not(:disabled) {
-    background: #ff7a86;
+    background: color-mix(in srgb, var(--danger) 88%, white);
   }
 </style>

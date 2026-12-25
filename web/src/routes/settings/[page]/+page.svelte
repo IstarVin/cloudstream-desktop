@@ -44,6 +44,6 @@
 <style>
   h1 {
     color: var(--text);
-    font-size: 22px;
+    font-size: var(--fs-title-lg);
   }
 </style>

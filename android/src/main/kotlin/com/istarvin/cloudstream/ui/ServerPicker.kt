@@ -72,7 +72,7 @@ internal fun ServerButton(onClick: () -> Unit) {
     val description = "Server: $label. Switch server"
     if (LocalTv.current) TextButton(
         onClick = onClick,
-        shape = MaterialTheme.shapes.small,
+        shape = MaterialTheme.shapes.control,
         colors = ButtonDefaults.textButtonColors(contentColor = Palette.text),
         modifier = Modifier.widthIn(max = 200.dp).tvFocusIndicator().semantics { contentDescription = description },
     ) {

@@ -240,7 +240,7 @@
     margin: 0 0 24px -7px;
   }
   h1 {
-    font-size: clamp(26px, 5vw, 32px);
+    font-size: var(--fs-headline);
     line-height: 1.2;
     letter-spacing: -0.025em;
     margin: 0 0 12px;
@@ -269,13 +269,13 @@
   }
   .waiting {
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
     margin: 8px 0 24px;
   }
   .qr {
     display: block;
     margin-bottom: 24px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
   }
   form,
   label {
@@ -286,7 +286,7 @@
     gap: 20px;
   }
   label {
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 600;
   }
   input {
@@ -295,7 +295,7 @@
     min-height: 48px;
     padding: 12px;
     border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     background: var(--surface);
     color: var(--text);
     font: inherit;

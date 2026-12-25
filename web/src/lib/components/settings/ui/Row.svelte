@@ -105,15 +105,15 @@
     min-width: 0;
   }
   .label {
-    font-size: 15px;
-    font-weight: 550;
+    font-size: var(--fs-body-app);
+    font-weight: 500;
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
   .help {
     max-width: 62ch;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     line-height: 1.5;
     overflow-wrap: anywhere;
   }

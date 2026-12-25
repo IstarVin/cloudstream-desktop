@@ -230,7 +230,7 @@
     text-transform: uppercase;
   }
   input.code {
-    font-size: 24px;
+    font-size: var(--fs-title-lg);
     min-height: 52px;
   }
   .warning {
@@ -245,7 +245,7 @@
     gap: 20px;
   }
   label {
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 600;
   }
   .actions {

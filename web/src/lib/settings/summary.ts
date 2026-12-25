@@ -14,7 +14,7 @@ import type {
 export interface Summary {
   text: string;
   /** `accent` asks for something, `danger` means it can't work as it is. */
-  tone?: "accent" | "danger";
+  tone?: "warning" | "danger";
 }
 
 const join = (...parts: (string | false | 0 | null | undefined)[]) =>
@@ -41,10 +41,10 @@ export function pluginsSummary(
 ): Summary | null {
   if (!plugins || !src) return null;
   if (src.mode === "repo" && !src.repoUrls.length)
-    return { text: "Add a repository to get started", tone: "accent" };
+    return { text: "Add a repository to get started", tone: "warning" };
   if (!plugins.length) return { text: "No plugins found" };
   const on = plugins.filter((p) => p.enabled).length;
-  if (!on) return { text: `None of ${plugins.length} turned on`, tone: "accent" };
+  if (!on) return { text: `None of ${plugins.length} turned on`, tone: "warning" };
   const failed = plugins.filter((p) => p.status === "error").length;
   return {
     text: join(
@@ -74,7 +74,7 @@ export function prioritySummary(
   s: Pick<Settings, "source_profile" | "source_profiles">,
   unsaved: boolean,
 ): Summary {
-  if (unsaved) return { text: "Unsaved changes", tone: "accent" };
+  if (unsaved) return { text: "Unsaved changes", tone: "warning" };
   return { text: s.source_profiles.find((p) => p.id === s.source_profile)?.name ?? "No profile" };
 }
 

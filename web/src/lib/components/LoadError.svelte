@@ -66,7 +66,7 @@
     flex-basis: 100%;
     min-width: 0;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   summary {
     width: fit-content;
@@ -93,7 +93,7 @@
   }
   h2 {
     color: var(--text);
-    font-size: 20px;
+    font-size: var(--fs-title);
     overflow-wrap: anywhere;
   }
   .block details {

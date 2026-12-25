@@ -137,16 +137,16 @@
     margin: -7px 0 0 -7px;
     border-radius: 50%;
     background: var(--accent);
-    box-shadow: 0 0 0 4px rgb(255 138 76 / 0.25);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
   }
   .tip {
     position: absolute;
     bottom: 26px;
     transform: translateX(-50%);
     padding: 3px 7px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: rgb(0 0 0 / 0.8);
-    font-size: 12.5px;
+    font-size: var(--fs-body-sm);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     pointer-events: none;

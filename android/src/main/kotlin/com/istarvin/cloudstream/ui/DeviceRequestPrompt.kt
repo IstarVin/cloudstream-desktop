@@ -99,7 +99,7 @@ fun DeviceRequestPrompt() {
                                     close()
                                 }
                             },
-                            enabled = !busy, shape = MaterialTheme.shapes.small,
+                            enabled = !busy, shape = MaterialTheme.shapes.control,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator(),
                         ) { Text(choice.chunked(3).joinToString(" "), style = MaterialTheme.typography.titleMedium) }
                     }

@@ -62,7 +62,7 @@
     gap: 6px;
     max-width: 50%;
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
     line-height: 1.35;
     text-align: right;
   }

@@ -31,7 +31,7 @@
     padding: 14px 16px;
     border-radius: var(--radius);
     background: var(--surface);
-    font-size: 14px;
+    font-size: var(--fs-body);
     line-height: 1.5;
   }
   .icon {
@@ -58,6 +58,6 @@
   .body :global(p + p) {
     margin-top: 4px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
 </style>

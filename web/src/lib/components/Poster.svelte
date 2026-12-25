@@ -167,8 +167,8 @@
     color: var(--accent-ink);
   }
   .initials {
-    font-size: 28px;
-    font-weight: 750;
+    font-size: var(--fs-headline);
+    font-weight: 700;
     color: var(--faint);
   }
   .progress {
@@ -185,7 +185,7 @@
   }
   .name {
     margin-top: 8px;
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 600;
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -194,7 +194,7 @@
     overflow: hidden;
   }
   .meta {
-    font-size: 12.5px;
+    font-size: var(--fs-body-sm);
     color: var(--muted);
     white-space: nowrap;
     overflow: hidden;

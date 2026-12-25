@@ -84,8 +84,8 @@
   }
   h2 {
     min-width: 0;
-    font-size: clamp(20px, 2vw, 24px);
-    font-weight: 650;
+    font-size: var(--fs-title);
+    font-weight: 600;
     letter-spacing: -0.025em;
     overflow-wrap: anywhere;
   }
@@ -105,7 +105,7 @@
     gap: 3px;
     min-height: 44px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-weight: 600;
   }
   .view-all:hover {

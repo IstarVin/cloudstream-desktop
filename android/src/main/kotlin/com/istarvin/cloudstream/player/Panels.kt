@@ -82,6 +82,7 @@ import desktop.player.SourceProfile
 import desktop.player.SubtitlePreference
 import kotlinx.coroutines.CancellationException
 import com.istarvin.cloudstream.app
+import com.istarvin.cloudstream.ui.control
 import com.istarvin.cloudstream.ui.ConfirmDialog
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
@@ -334,7 +335,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                 }
                 applySubtitle(vm, s, subtitle)
                 onDismiss()
-            }, modifier = Modifier.tvFocusIndicator(onAccent = true), shape = MaterialTheme.shapes.small) { Text("Apply") }
+            }, modifier = Modifier.tvFocusIndicator(onAccent = true), shape = MaterialTheme.shapes.control) { Text("Apply") }
         }
     }
     replacing?.let { (target, l) ->

@@ -120,7 +120,7 @@
     place-items: center;
     width: 44px;
     height: 44px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     color: var(--muted);
     transition:
       background-color 150ms ease,

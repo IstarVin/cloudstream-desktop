@@ -79,7 +79,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 
 /** What a row says about itself: a plain setting, something waiting for an answer, or a problem or removal. */
-internal enum class Tone { Plain, Accent, Danger }
+internal enum class Tone { Plain, Accent, Warning, Danger }
 
 private val OuterCorner = 12.dp
 private val InnerCorner = 4.dp
@@ -189,6 +189,7 @@ internal fun SettingRow(
 internal fun toneColor(tone: Tone, plain: Color = Palette.muted) = when (tone) {
     Tone.Plain -> plain
     Tone.Accent -> Palette.accent
+    Tone.Warning -> Palette.warning
     Tone.Danger -> Palette.danger
 }
 
@@ -306,7 +307,7 @@ internal fun SwitchRow(
     }
 }
 
-/** The switch both clients draw: a dark thumb on orange when on, a grey one with a clear outline when off. */
+/** The switch both clients draw: a dark thumb on white when on, a grey one with a clear outline when off. */
 @Composable
 internal fun AppSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Switch(
@@ -359,7 +360,7 @@ internal fun <T> ChoiceSheet(
                     val selected = option == value
                     Row(
                         Modifier.fillMaxWidth().then(if (selected) Modifier.focusRequester(current) else Modifier)
-                            .clip(MaterialTheme.shapes.small).tvFocusIndicator()
+                            .clip(MaterialTheme.shapes.control).tvFocusIndicator()
                             .selectable(selected, role = Role.RadioButton) { onPick(option) }
                             .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,

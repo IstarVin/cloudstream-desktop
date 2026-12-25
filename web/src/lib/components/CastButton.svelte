@@ -101,7 +101,8 @@
     transform: scale(0.92);
   }
   .cast-btn.on {
-    color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-ink);
   }
   .cast-menu {
     position: fixed;
@@ -119,7 +120,7 @@
   h2 {
     margin: 0;
     padding: 8px 10px 6px;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-weight: 600;
     color: var(--muted);
   }
@@ -132,7 +133,7 @@
     padding: 0 10px;
     border-radius: var(--radius-sm);
     text-align: left;
-    font-size: 15px;
+    font-size: var(--fs-body-app);
   }
   .opt:hover:not(:disabled) {
     background: var(--surface-3);
@@ -153,13 +154,13 @@
     white-space: nowrap;
   }
   .busy {
-    font-size: 12px;
+    font-size: var(--fs-sm);
     color: var(--muted);
   }
   .note {
     margin: 0;
     padding: 8px 10px 6px;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     color: var(--muted);
   }
 </style>

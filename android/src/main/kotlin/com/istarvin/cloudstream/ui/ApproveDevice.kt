@@ -84,14 +84,14 @@ internal fun ApproveDeviceSheet(onDismiss: () -> Unit) {
             when {
                 result != null -> {
                     Text(result.orEmpty(), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    Button(onClick = onDismiss, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(onAccent = true)) { Text("Done") }
+                    Button(onClick = onDismiss, shape = MaterialTheme.shapes.control, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(onAccent = true)) { Text("Done") }
                 }
                 current != null -> {
                     Text("Code ${normalized.chunked(3).joinToString(" ")} · from ${describe(current.address)} · at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(current.requestedAt))}", color = Palette.muted)
                     Text("Approve only if this is the device in front of you. It can then use this server for 30 days.")
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { decide(true) }, enabled = !busy, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(onAccent = true)) { Text("Approve") }
-                        OutlinedButton(onClick = { decide(false) }, enabled = !busy, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) { Text("Decline") }
+                        Button(onClick = { decide(true) }, enabled = !busy, shape = MaterialTheme.shapes.control, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(onAccent = true)) { Text("Approve") }
+                        OutlinedButton(onClick = { decide(false) }, enabled = !busy, shape = MaterialTheme.shapes.control, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) { Text("Decline") }
                     }
                 }
                 else -> {
@@ -100,8 +100,8 @@ internal fun ApproveDeviceSheet(onDismiss: () -> Unit) {
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { if (!busy && normalized.length == 6) lookup() }), modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { lookup() }, enabled = !busy && normalized.length == 6, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(onAccent = true)) { Text(if (busy) "Checking…" else "Continue") }
-                        if (canScan) OutlinedButton(onClick = { error = null; scanning = true }, enabled = !busy, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp)) { Text("Scan QR code") }
+                        Button(onClick = { lookup() }, enabled = !busy && normalized.length == 6, shape = MaterialTheme.shapes.control, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(onAccent = true)) { Text(if (busy) "Checking…" else "Continue") }
+                        if (canScan) OutlinedButton(onClick = { error = null; scanning = true }, enabled = !busy, shape = MaterialTheme.shapes.control, modifier = Modifier.heightIn(min = 48.dp)) { Text("Scan QR code") }
                     }
                 }
             }

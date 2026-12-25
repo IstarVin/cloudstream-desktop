@@ -118,7 +118,7 @@
   }
   .large input {
     padding-left: 13px;
-    font-size: 16px;
+    font-size: var(--fs-body-lg);
   }
   input:focus-visible {
     outline: none;
@@ -152,7 +152,7 @@
     background: var(--accent);
   }
   .submit:hover {
-    filter: brightness(1.06);
+    background: var(--accent-strong);
   }
   .submit:active {
     transform: scale(0.94);

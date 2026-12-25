@@ -104,7 +104,7 @@
     color: var(--muted);
   }
   .note {
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .status {
     color: var(--good);
@@ -121,7 +121,7 @@
   .choice {
     min-height: 64px;
     font: inherit;
-    font-size: 24px;
+    font-size: var(--fs-title-lg);
     font-weight: 700;
     letter-spacing: 0.1em;
     font-variant-numeric: tabular-nums;

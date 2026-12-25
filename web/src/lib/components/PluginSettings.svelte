@@ -233,14 +233,14 @@
     gap: 3px;
   }
   .name {
-    font-size: 14px;
-    font-weight: 550;
+    font-size: var(--fs-body);
+    font-weight: 500;
   }
   small,
   p {
     margin: 0;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     line-height: 1.5;
   }
   .secret {
@@ -260,7 +260,7 @@
     padding-right: 8px;
     border-radius: var(--radius-sm);
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
     cursor: pointer;
     list-style: none;
   }
@@ -287,7 +287,7 @@
   }
   .file-name {
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     overflow-wrap: anywhere;
   }
   .pair {
@@ -298,7 +298,7 @@
   }
   .key {
     font-family: ui-monospace, monospace;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .failed {
     display: flex;

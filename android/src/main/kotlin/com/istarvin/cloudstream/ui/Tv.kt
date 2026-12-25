@@ -72,14 +72,14 @@ fun InitialTvFocus(requester: FocusRequester) {
 
 /**
  * Draw inside the bounds so lazy lists and clipped artwork cannot cut off the focus outline. A dark line inside the ring
- * keeps it apart from artwork. On an orange button the ring is white: pass [onAccent].
+ * keeps it apart from artwork. A filled button is as white as the ring, so there the dark line is the ring: pass [onAccent].
  */
 fun Modifier.tvFocusIndicator(shape: Shape? = null, onAccent: Boolean = false): Modifier = composed {
     if (!LocalTv.current) return@composed this
     var focused by remember { mutableStateOf(false) }
-    val outline = shape ?: MaterialTheme.shapes.small
+    val outline = shape ?: MaterialTheme.shapes.control
     onFocusChanged { focused = it.isFocused }.then(
-        if (focused) Modifier.border(3.dp, if (onAccent) Palette.text else Palette.accent, outline).border(5.dp, Palette.bg, outline)
+        if (focused) Modifier.border(3.dp, Palette.accent, outline).border(if (onAccent) 6.dp else 5.dp, Palette.bg, outline)
         else Modifier,
     )
 }

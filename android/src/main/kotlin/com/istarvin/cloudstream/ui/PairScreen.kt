@@ -190,14 +190,14 @@ fun PairScreen(
                     val host = toClaim.origin.substringAfter("://")
                     Text("Sign in to $host?", style = MaterialTheme.typography.headlineSmall)
                     Text("This one-time link comes from the server's log. Only continue if that is your server's address.", color = Palette.muted)
-                    Button(shape = MaterialTheme.shapes.small, onClick = { pendingClaim = null; claim(toClaim) }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).focusRequester(addressFocus).tvFocusIndicator()) { Text("Sign in") }
-                    OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { pendingClaim = null }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text("Cancel") }
+                    Button(shape = MaterialTheme.shapes.control, onClick = { pendingClaim = null; claim(toClaim) }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).focusRequester(addressFocus).tvFocusIndicator()) { Text("Sign in") }
+                    OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { pendingClaim = null }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text("Cancel") }
                 } else if (base == null) {
                     RemoteTextField(address, { address = it }, label = { Text("Server address") }, placeholder = { Text("192.168.1.10:6969") },
                         enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { if (!busy) connect() }), modifier = Modifier.fillMaxWidth().focusRequester(addressFocus))
-                    Button(shape = MaterialTheme.shapes.small, onClick = ::connect, enabled = !busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text(if (busy) "Connecting…" else "Continue") }
-                    if (claimHint && canScan) OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { scanning = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Scan the QR code in the server log") }
+                    Button(shape = MaterialTheme.shapes.control, onClick = ::connect, enabled = !busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text(if (busy) "Connecting…" else "Continue") }
+                    if (claimHint && canScan) OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { scanning = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Scan the QR code in the server log") }
                 } else if (passwordMode) {
                     Text("Sign in", style = MaterialTheme.typography.headlineSmall)
                     val ready = (local || username.isNotBlank()) && password.isNotEmpty()
@@ -205,7 +205,7 @@ fun PairScreen(
                     RemoteTextField(password, { password = it }, label = { Text("Password") }, enabled = !busy, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (!busy && ready) login() }),
                         modifier = if (local) Modifier.fillMaxWidth().focusRequester(actionFocus) else Modifier.fillMaxWidth())
-                    Button(shape = MaterialTheme.shapes.small, onClick = ::login, enabled = !busy && ready, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text(if (busy) "Signing in…" else "Sign in") }
+                    Button(shape = MaterialTheme.shapes.control, onClick = ::login, enabled = !busy && ready, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text(if (busy) "Signing in…" else "Sign in") }
                 } else {
                     val active = grant
                     if (active != null) {
@@ -220,19 +220,19 @@ fun PairScreen(
                         }
                         Text(active.userCode.chunked(3).joinToString(" "), style = MaterialTheme.typography.displayMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         Text("Waiting for approval · ${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}", color = Palette.muted)
-                        if (!tv) OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(active.verificationUri))) }.onFailure { error = "Open the address above in a browser." } }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Open sign-in page") }
+                        if (!tv) OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(active.verificationUri))) }.onFailure { error = "Open the address above in a browser." } }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Open sign-in page") }
                     }
-                    OutlinedButton(shape = MaterialTheme.shapes.small, onClick = ::start, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).focusRequester(actionFocus).tvFocusIndicator()) { Text(if (busy) "Getting a code…" else "Get a new code") }
+                    OutlinedButton(shape = MaterialTheme.shapes.control, onClick = ::start, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).focusRequester(actionFocus).tvFocusIndicator()) { Text(if (busy) "Getting a code…" else "Get a new code") }
                 }
                 if (base != null) {
-                    if (passwordAllowed) TextButton(shape = MaterialTheme.shapes.small, onClick = { grant = null; error = null; passwordMode = !passwordMode; password = ""; if (!passwordMode) start() }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text(if (passwordMode) "Sign in on another device" else if (local) "Use your password" else "Use username and password") }
-                    TextButton(shape = MaterialTheme.shapes.small, onClick = { grant = null; base = null; error = null; claimHint = false; password = ""; passwordMode = false }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text("Change server") }
+                    if (passwordAllowed) TextButton(shape = MaterialTheme.shapes.control, onClick = { grant = null; error = null; passwordMode = !passwordMode; password = ""; if (!passwordMode) start() }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text(if (passwordMode) "Sign in on another device" else if (local) "Use your password" else "Use username and password") }
+                    TextButton(shape = MaterialTheme.shapes.control, onClick = { grant = null; base = null; error = null; claimHint = false; password = ""; passwordMode = false }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text("Change server") }
                 }
-                if (onCancel != null) TextButton(shape = MaterialTheme.shapes.small, onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text("Cancel") }
+                if (onCancel != null) TextButton(shape = MaterialTheme.shapes.control, onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusIndicator()) { Text("Cancel") }
                 if (base == null && pendingClaim == null && saved.isNotEmpty()) {
                     Text("Or open a saved server", style = MaterialTheme.typography.titleSmall, color = Palette.muted, modifier = Modifier.semantics { heading() })
                     saved.forEach { server ->
-                        OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { onSaved(server) }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) {
+                        OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { onSaved(server) }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) {
                             Text(if (server.label == server.address) server.label else "${server.label} · ${server.address}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

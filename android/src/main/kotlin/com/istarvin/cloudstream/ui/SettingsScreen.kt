@@ -336,7 +336,7 @@ private fun SettingsList(
     ) {
         item("title") {
             Text(
-                "Settings", style = MaterialTheme.typography.run { if (beside || LocalCatalogLayout.current.short) headlineSmall else headlineMedium },
+                "Settings", style = MaterialTheme.typography.run { if (beside || LocalCatalogLayout.current.short) headlineSmall else headlineLarge },
                 // Beside a page it is level with that page's title.
                 modifier = Modifier.padding(start = if (beside) 12.dp else 4.dp, top = if (beside) 22.dp else 24.dp, bottom = 20.dp).semantics { heading() },
             )
@@ -383,7 +383,7 @@ private fun SettingsList(
  */
 @Composable
 private fun PageRow(page: SettingsPage, summary: Summary?, pending: Boolean, modifier: Modifier = Modifier, selected: Boolean? = null) {
-    val shape = if (selected == null) LocalRowShape.current else MaterialTheme.shapes.small
+    val shape = if (selected == null) LocalRowShape.current else MaterialTheme.shapes.control
     Row(
         Modifier.fillMaxWidth().clip(shape)
             .background(if (selected == null) Palette.surface else if (selected) Palette.accentSoft else Color.Transparent)

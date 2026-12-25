@@ -41,7 +41,7 @@
     margin: 0 0 10px;
     padding-inline: 16px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-weight: 600;
     letter-spacing: 0;
   }
@@ -61,7 +61,7 @@
     container-type: inline-size;
   }
   .rows > :global(*) {
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
   }
   .rows > :global(:first-child) {
     border-start-start-radius: var(--radius);
@@ -76,7 +76,7 @@
     margin: 10px 0 0;
     padding-inline: 16px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     line-height: 1.55;
   }
 </style>

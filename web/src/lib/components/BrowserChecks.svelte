@@ -80,10 +80,10 @@
     padding: 10px 12px;
     border-radius: var(--radius);
     background: var(--accent-soft);
-    border: 1px solid rgb(255 138 76 / 0.35);
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   }
   .icon {
-    color: var(--accent);
+    color: var(--warning);
     display: grid;
   }
   .text {
@@ -99,7 +99,7 @@
   }
   small {
     color: var(--muted);
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .btn {
     flex-shrink: 0;

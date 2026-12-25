@@ -1151,7 +1151,7 @@
   .subs.boxed :global(.cue) {
     background: rgb(0 0 0 / 0.72);
     text-shadow: none;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     padding: 0.05em 0.35em;
   }
   /* Subtitles inside the stream (HLS/DASH renditions) use the browser's own renderer. */
@@ -1198,13 +1198,13 @@
   }
   .title {
     font-weight: 700;
-    font-size: 17px;
+    font-size: var(--fs-body-lg);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .sub {
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     color: rgb(255 255 255 / 0.75);
     white-space: nowrap;
     overflow: hidden;
@@ -1229,7 +1229,7 @@
   .times {
     display: flex;
     justify-content: space-between;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     font-variant-numeric: tabular-nums;
     color: rgb(255 255 255 / 0.85);
   }
@@ -1299,9 +1299,9 @@
     gap: 6px;
     min-height: 40px;
     padding: 0 12px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     color: #fff;
-    font-size: 13.5px;
+    font-size: var(--fs-body);
     font-weight: 600;
     transition: background-color 150ms ease;
   }
@@ -1322,7 +1322,7 @@
     justify-content: center;
     gap: 14px;
     pointer-events: none;
-    font-size: 14px;
+    font-size: var(--fs-body);
     color: rgb(255 255 255 / 0.85);
     text-align: center;
     padding: 16px;
@@ -1335,9 +1335,9 @@
   .card {
     position: absolute;
     z-index: 3;
-    background: rgb(22 24 30 / 0.94);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
     padding: 16px;
   }
   .card .row {
@@ -1389,7 +1389,7 @@
     align-items: center;
     gap: 8px;
     padding: 8px 14px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: rgb(0 0 0 / 0.65);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -1401,10 +1401,10 @@
   }
   .pill.mid {
     top: 40%;
-    font-size: 22px;
+    font-size: var(--fs-title-lg);
   }
   .pill.mid small {
-    font-size: 14px;
+    font-size: var(--fs-body);
     color: rgb(255 255 255 / 0.75);
   }
   .pill.level {
@@ -1428,10 +1428,10 @@
     top: 50%;
     transform: translateY(-50%);
     padding: 12px 18px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: rgb(255 255 255 / 0.16);
     font-weight: 700;
-    font-size: 18px;
+    font-size: var(--fs-title);
     pointer-events: none;
   }
   .tap-seek.left {
@@ -1449,7 +1449,7 @@
     align-items: center;
     gap: 6px;
     padding: 10px 16px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: rgb(255 255 255 / 0.92);
     color: #000;
     font-weight: 700;
@@ -1460,7 +1460,7 @@
     inset: auto 12px calc(var(--nav-h) + var(--safe-b) + 12px + var(--lift, 0px)) auto;
     width: min(320px, calc(100vw - 24px));
     aspect-ratio: 16 / 9;
-    border-radius: 12px;
+    border-radius: var(--radius);
     box-shadow:
       0 0 0 1px var(--line),
       0 12px 32px rgb(0 0 0 / 0.55);
@@ -1542,10 +1542,10 @@
     pointer-events: none;
   }
   .mini-text .title {
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .mini-text .sub {
-    font-size: 11.5px;
+    font-size: var(--fs-sm);
   }
   .mini-bar .icon {
     width: 44px;

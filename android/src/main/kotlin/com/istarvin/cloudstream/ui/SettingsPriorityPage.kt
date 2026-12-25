@@ -236,7 +236,7 @@ private fun PriorityRow(
     val name: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
             Text(label, style = MaterialTheme.typography.bodyLarge, color = if (plain && !changed) Palette.muted else Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = if (changed) Palette.accent else Palette.muted)
+            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = if (changed) Palette.warning else Palette.muted)
         }
     }
     val surface = Modifier.fillMaxWidth().clip(LocalRowShape.current).background(Palette.surface)
@@ -265,7 +265,7 @@ private fun SaveBar(changes: Int, vm: SettingsViewModel, modifier: Modifier, sav
             )
             TextButton(onClick = vm::discardProfile, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) { Text("Discard") }
             Button(
-                onClick = vm::saveProfile, enabled = enabled, shape = MaterialTheme.shapes.small,
+                onClick = vm::saveProfile, enabled = enabled, shape = MaterialTheme.shapes.control,
                 modifier = Modifier.heightIn(min = 48.dp).focusRequester(save).tvFocusIndicator(onAccent = true),
             ) { Text("Save") }
         }

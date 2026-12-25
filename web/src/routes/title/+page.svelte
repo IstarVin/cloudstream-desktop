@@ -397,7 +397,9 @@
     position: absolute;
     inset: 0 0 auto 0;
     height: 480px;
-    background-image: linear-gradient(180deg, rgb(14 15 19 / 0.2), var(--bg)), var(--hero);
+    background-image:
+      linear-gradient(180deg, color-mix(in srgb, var(--bg) 20%, transparent), var(--bg)),
+      var(--hero);
     background-size: cover;
     background-position: center 20%;
     z-index: 0;
@@ -446,7 +448,7 @@
   h1 {
     font-size: clamp(24px, 3.5vw, 42px);
     text-wrap: balance;
-    font-weight: 750;
+    font-weight: 700;
   }
   .logo {
     max-width: 100%;
@@ -459,23 +461,23 @@
     flex-wrap: wrap;
     gap: 4px 12px;
     margin-top: 8px;
-    font-size: 13.5px;
+    font-size: var(--fs-body);
   }
   .score {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    color: #ffcf5c;
+    color: var(--warning);
   }
   .badge {
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     padding: 0 5px;
-    font-size: 12px;
+    font-size: var(--fs-sm);
   }
   .tags {
     margin-top: 4px;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
     color: var(--muted);
   }
   .actions {
@@ -511,7 +513,7 @@
   }
   .nothing span {
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--fs-body);
   }
   .bm {
     position: relative;
@@ -542,7 +544,7 @@
     max-width: 100%;
     min-height: 48px;
     padding: 12px 42px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     font-weight: 600;
     line-height: 1.3;
     cursor: pointer;
@@ -608,9 +610,9 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     color: var(--text);
-    font-size: 14px;
+    font-size: var(--fs-body);
     font-weight: 600;
     margin-top: 2px;
     min-height: 44px;
@@ -637,7 +639,7 @@
     display: inline-flex;
     align-self: flex-start;
     background: var(--surface-2);
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     padding: 3px;
     flex-wrap: wrap;
     max-width: 100%;
@@ -648,9 +650,9 @@
     gap: 6px;
     min-height: 44px;
     padding: 6px 14px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     font-weight: 600;
-    font-size: 14px;
+    font-size: var(--fs-body);
     color: var(--muted);
   }
   .seg button.on {
@@ -679,11 +681,11 @@
     object-fit: cover;
   }
   .a-name {
-    font-size: 12.5px;
+    font-size: var(--fs-body-sm);
     font-weight: 600;
   }
   .a-role {
-    font-size: 11.5px;
+    font-size: var(--fs-sm);
     color: var(--muted);
   }
   @media (max-width: 599px) {
@@ -726,7 +728,7 @@
       grid-column: 2;
       grid-row: 2;
       gap: 5px 10px;
-      font-size: 12px;
+      font-size: var(--fs-sm);
     }
     .tags {
       grid-column: 2;
@@ -757,7 +759,7 @@
     .bm select {
       width: 100%;
       min-height: 48px;
-      border-radius: var(--radius-sm);
+      border-radius: var(--radius-control);
       padding-inline: 38px 30px;
       text-overflow: ellipsis;
     }
@@ -769,7 +771,7 @@
     }
     .plot {
       margin-top: 20px;
-      font-size: 15px;
+      font-size: var(--fs-body-app);
       line-height: 1.65;
     }
     .plot-measure {
@@ -793,18 +795,18 @@
       margin-bottom: 8px;
     }
     .a-name {
-      font-size: 13px;
+      font-size: var(--fs-body-sm);
       line-height: 1.35;
     }
     .a-role {
       margin-top: 3px;
-      font-size: 12px;
+      font-size: var(--fs-sm);
       line-height: 1.35;
     }
     .seg button {
       padding-inline: 10px;
       gap: 5px;
-      font-size: 13px;
+      font-size: var(--fs-body-sm);
     }
   }
   @media (max-width: 359px) {
@@ -845,7 +847,7 @@
   }
   .load-error h1 {
     color: var(--text);
-    font-size: 22px;
+    font-size: var(--fs-title-lg);
   }
   .load-error > p {
     margin: 10px 0 20px;
@@ -853,7 +855,7 @@
   .load-error details {
     margin-top: 16px;
     overflow-wrap: anywhere;
-    font-size: 13px;
+    font-size: var(--fs-body-sm);
   }
   .load-error summary {
     min-height: 44px;

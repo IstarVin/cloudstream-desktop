@@ -46,7 +46,7 @@ fun RemoteTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
-    shape: Shape = MaterialTheme.shapes.small,
+    shape: Shape = MaterialTheme.shapes.control,
     colors: TextFieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = Palette.surface,
         unfocusedContainerColor = Palette.surface,
