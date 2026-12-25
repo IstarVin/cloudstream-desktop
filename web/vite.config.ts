@@ -1,9 +1,20 @@
+import type { ClientRequest, IncomingMessage } from "node:http";
 import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig, lazyPlugins } from "vite-plus";
 
 // The Ktor server. In development `vp dev` proxies the API to it; in production Ktor serves the build.
 const server = "http://127.0.0.1:6969";
+
+/**
+ * Drops the Origin of requests from the dev server's own pages. A server with CLOUDSTREAM_PUBLIC_ORIGIN set accepts only that
+ * origin, so it would refuse them. Only for loopback pages: any other Origin goes through, for the server to refuse.
+ */
+function dropOwnOrigin(proxied: ClientRequest, request: IncomingMessage) {
+  const { origin, host } = request.headers;
+  if (!origin || !host || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return;
+  if (origin === `http://${host}`) proxied.removeHeader("origin");
+}
 
 export default defineConfig({
   build: {
@@ -20,7 +31,14 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/api": { target: server, ws: true },
+      "/api": {
+        target: server,
+        ws: true,
+        configure: (proxy) => {
+          proxy.on("proxyReq", dropOwnOrigin);
+          proxy.on("proxyReqWs", dropOwnOrigin);
+        },
+      },
       "/proxy": server,
     },
   },
