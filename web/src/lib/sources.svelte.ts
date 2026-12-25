@@ -4,6 +4,7 @@ import { downloads } from "./downloads.svelte";
 import { playTarget } from "./play-target.svelte";
 import { player } from "./player.svelte";
 import { DOWNLOADED_SOURCE } from "./ranking";
+import { awaitServer } from "./reconnect";
 import { toasts } from "./toast.svelte";
 import type { Details, Link, Subtitle } from "./types";
 import { webPlayer } from "./web-player.svelte";
@@ -18,21 +19,128 @@ export interface Target {
   details?: Details;
 }
 
-/**
- * The sources sheet: opens on Play, streams the episode's links as they arrive and lets you switch. With mpv the
- * server plays and auto-picks; in the browser the web player does, from the links streamed here.
- */
-class Sources {
-  open = $state(false);
-  target = $state<Target | null>(null);
+/** One episode's links and subtitles, as the server finds them. */
+export class SourceList {
   links = $state<Link[]>([]);
   subtitles = $state<Subtitle[]>([]);
   done = $state(false);
   error = $state<string | null>(null);
+  /** The server can't be reached; it's asked again as soon as it answers. */
+  away = $state(false);
+  /** Subtitles ticked in the sheet. */
   chosenSubs = $state<string[]>([]);
-  private close: (() => void) | null = null;
+  /** When the server was last asked. */
+  loadedAt = 0;
   /** The download state the links were last loaded again for, so a link the server won't offer is asked for once. */
-  private reloadedFor: string | null = null;
+  reloadedFor: string | null = null;
+  private stop: (() => void) | null = null;
+  /** Counts the times the server was asked; what comes of an earlier one no longer matters. */
+  private asked = 0;
+  /** The server was asked again because its answer had broken off, though it was there. */
+  private askedAgain = false;
+
+  constructor(
+    readonly provider: string,
+    readonly data: string,
+  ) {}
+
+  isFor(t: { provider: string; data: string }) {
+    return this.provider === t.provider && this.data === t.data;
+  }
+
+  /** Asks the server for them, again if need be. It may answer with links it found a while ago unless [fresh]. */
+  load(fresh = false) {
+    this.askedAgain = false;
+    this.ask(fresh);
+  }
+
+  private ask(fresh: boolean) {
+    this.close();
+    this.links = [];
+    this.subtitles = [];
+    this.chosenSubs = [];
+    this.done = false;
+    this.error = null;
+    this.away = false;
+    this.loadedAt = Date.now();
+    this.stop = streamLinks(
+      this.provider,
+      this.data,
+      {
+        link: (l) => this.links.push(l),
+        subtitle: (s) => {
+          this.subtitles.push(s);
+          this.subtitleArrived();
+        },
+        error: (m) => (this.error = m),
+        lost: () => void this.onLost(),
+        done: () => this.finish(),
+      },
+      fresh,
+    );
+  }
+
+  private finish() {
+    this.done = true;
+    // Subtitles not labelled for the link's source only count once every link is in.
+    this.subtitleArrived();
+  }
+
+  private subtitleArrived() {
+    if (webPlayer.list === this) webPlayer.onSubtitleArrived();
+  }
+
+  /** The answer broke off, or there was none. That doesn't mean there are no links: the server is asked again. */
+  private async onLost() {
+    const { asked } = this;
+    const server = await awaitServer(
+      () => asked === this.asked,
+      () => (this.away = true),
+    );
+    if (!server) return;
+    if (server === "there" && this.askedAgain) {
+      this.error ??= "Couldn't load the links";
+      this.finish();
+      return;
+    }
+    this.askedAgain ||= server === "there";
+    this.ask(false);
+  }
+
+  close() {
+    this.asked++;
+    this.stop?.();
+  }
+}
+
+/**
+ * The sources sheet: opens on Play, streams the episode's links as they arrive and lets you switch. With mpv the
+ * server plays and auto-picks; in the browser the web player does, from its own list, which the sheet shares while it
+ * is about the same episode.
+ */
+class Sources {
+  open = $state(false);
+  target = $state<Target | null>(null);
+  list = $state.raw<SourceList | null>(null);
+
+  get links() {
+    return this.list?.links ?? [];
+  }
+  get subtitles() {
+    return this.list?.subtitles ?? [];
+  }
+  get done() {
+    return this.list?.done ?? false;
+  }
+  get error() {
+    return this.list?.error ?? null;
+  }
+  get chosenSubs() {
+    return this.list?.chosenSubs ?? [];
+  }
+  set chosenSubs(ids: string[]) {
+    if (this.list) this.list.chosenSubs = ids;
+  }
 
   /** Starts playback of an episode on this device's player (or the device it casts to) and shows its sources. */
   async play(t: Target, startAt?: number) {
@@ -64,50 +172,41 @@ class Sources {
    * The finished download the links ought to include (or "none"), when the ones here disagree with the download list;
    * null when they agree, or it is too early to tell.
    */
-  private outdated(t: Target): string | null {
+  private outdated(list: SourceList): string | null {
     // Reloading would empty the list the browser player falls back through.
-    if (webPlayer.playing(t.provider, t.data) && webPlayer.current) return null;
-    const d = downloads.find(t.provider, t.data);
+    if (webPlayer.playing(list.provider, list.data) && webPlayer.current) return null;
+    const d = downloads.find(list.provider, list.data);
     const saved = d?.status === "done" && !d.missing ? d : null;
-    const listed = this.links.some((l) => l.source === DOWNLOADED_SOURCE);
+    const listed = list.links.some((l) => l.source === DOWNLOADED_SOURCE);
     // The downloaded link comes first, so a list with other links and not that one won't get it.
-    const stale = saved ? !listed && this.links.length > 0 : listed && (!!d || downloads.loaded);
+    const stale = saved ? !listed && list.links.length > 0 : listed && (!!d || downloads.loaded);
     return stale ? (saved ? `${saved.id}:${saved.updated}` : "none") : null;
   }
 
-  /** Streams an episode's links and subtitles, unless they're already here; [fresh] resolves them again. */
+  /** Shows an episode's links and subtitles in the sheet, resolved again if [fresh]. */
   load(t: Target, fresh = false) {
-    const same = this.target?.provider === t.provider && this.target?.data === t.data;
     this.target = t;
-    if (same && !fresh && (this.links.length || !this.done)) {
-      const state = this.outdated(t);
-      if (state === null || state === this.reloadedFor) return;
-      this.reloadedFor = state;
-    } else this.reloadedFor = null;
-    this.close?.();
-    this.links = [];
-    this.subtitles = [];
-    this.chosenSubs = [];
-    this.done = false;
-    this.error = null;
-    this.close = streamLinks(
-      t.provider,
-      t.data,
-      {
-        link: (l) => this.links.push(l),
-        subtitle: (s) => {
-          this.subtitles.push(s);
-          webPlayer.onSubtitleArrived();
-        },
-        error: (m) => (this.error = m),
-        done: () => {
-          this.done = true;
-          // Subtitles not labelled for the link's source only count once every link is in.
-          webPlayer.onSubtitleArrived();
-        },
-      },
-      fresh,
-    );
+    const before = this.list;
+    this.list = this.listFor(t, fresh);
+    this.release(before);
+  }
+
+  /** An episode's list: the one the sheet or the browser player already has, loading it unless it's all there. */
+  listFor(t: { provider: string; data: string }, fresh = false): SourceList {
+    const have = [this.list, webPlayer.list].find((l) => l?.isFor(t));
+    const list = have ?? new SourceList(t.provider, t.data);
+    if (have && !fresh && (have.links.length || !have.done)) {
+      const state = this.outdated(have);
+      if (state === null || state === have.reloadedFor) return have;
+      have.reloadedFor = state;
+    } else list.reloadedFor = null;
+    list.load(fresh);
+    return list;
+  }
+
+  /** Stops loading a list that neither the sheet nor the browser player shows any more. */
+  release(list: SourceList | null) {
+    if (list && list !== this.list && list !== webPlayer.list) list.close();
   }
 
   /**

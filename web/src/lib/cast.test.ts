@@ -6,8 +6,10 @@ const wp = vi.hoisted(() => ({
     details: { name: "Dune", provider: "P", url: "u", poster: "poster.jpg" },
     data: "ep2",
   } as unknown,
+  request: null as unknown,
   status: "playing",
   message: null as string | null,
+  subtitleError: null as string | null,
   position: 30,
   duration: 600,
   paused: false,
@@ -39,14 +41,12 @@ const wp = vi.hoisted(() => ({
   setAudio: vi.fn(),
   selectEmbedded: vi.fn(),
   selectSubtitle: vi.fn(async () => {}),
+  selectSubtitleById: vi.fn(async () => {}),
   subtitlesOffNow: vi.fn(),
-  pick: vi.fn(),
+  pickById: vi.fn(async () => {}),
 }));
 
 vi.mock("./web-player.svelte", () => ({ webPlayer: wp }));
-vi.mock("./sources.svelte", () => ({
-  sources: { links: [{ id: "l7" }], subtitles: [{ id: "s9", lang: "German", url: "x" }] },
-}));
 vi.mock("./api", () => ({ castSocket: () => ({ send() {}, stop() {} }) }));
 
 const { cast, defaultName, stateOf } = await import("./cast.svelte");
@@ -96,6 +96,19 @@ describe("stateOf", () => {
     expect(stateOf({ ...wp, status: "ended" } as never, 100).status).toBe("paused");
     expect(stateOf({ ...wp, status: "loading" } as never, 100).status).toBe("resolving");
   });
+
+  it("names the title it is opening, before its details are in", () => {
+    const target = { provider: "P", url: "u2", data: "ep9", title: "Arrival" };
+    const opening = { ...wp, item: null, request: { target }, status: "resolving" };
+    expect(stateOf({ ...opening, message: "Loading…" } as never, 100)).toMatchObject({
+      status: "resolving",
+      message: "Loading…",
+      title: "Arrival",
+      data: "ep9",
+      position: 0,
+    });
+    expect(stateOf({ ...opening, status: "error" } as never, 100).status).toBe("error");
+  });
 });
 
 describe("receiving", () => {
@@ -143,8 +156,22 @@ describe("receiving", () => {
     expect(wp.episodeAt).toHaveBeenCalledWith(3);
     expect(wp.skipNow).toHaveBeenCalled();
     expect(wp.close).toHaveBeenCalled();
-    expect(wp.pick).toHaveBeenCalledWith({ id: "l7" });
-    expect(wp.selectSubtitle).toHaveBeenCalledWith({ id: "s9", lang: "German", url: "x" });
+    expect(wp.pickById).toHaveBeenCalledWith("l7");
+    expect(wp.selectSubtitleById).toHaveBeenCalledWith("s9");
+  });
+
+  it("pauses and resumes only when that changes something", () => {
+    const run = (cmd: string) => cast.onFrame({ type: "command", cmd, body: {} });
+    run("resume");
+    expect(wp.toggle).not.toHaveBeenCalled();
+    run("pause");
+    expect(wp.toggle).toHaveBeenCalledTimes(1);
+    wp.paused = true;
+    run("pause");
+    expect(wp.toggle).toHaveBeenCalledTimes(1);
+    run("resume");
+    expect(wp.toggle).toHaveBeenCalledTimes(2);
+    wp.paused = false;
   });
 
   it("selects tracks by the ids it reported", () => {

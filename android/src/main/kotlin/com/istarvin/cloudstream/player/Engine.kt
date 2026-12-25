@@ -7,11 +7,13 @@ import androidx.media3.common.util.UnstableApi
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -24,6 +26,8 @@ import androidx.media3.exoplayer.drm.ExoMediaDrm
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
@@ -43,6 +47,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -67,6 +72,9 @@ class Engine(context: Context, private val http: OkHttpClient) {
     @Volatile private var sequential: SequentialSession? = null
     private val sequentialDir = File(context.cacheDir, "sequential").apply { deleteRecursively() }
 
+    /** The current link is starting and isn't the last one: a host that doesn't answer isn't worth another try. */
+    @Volatile private var impatient = false
+
     val ass = AssHandler(AssRenderType.OVERLAY_OPEN_GL, AssHandlerConfig())
 
     val player: ExoPlayer
@@ -84,6 +92,12 @@ class Engine(context: Context, private val http: OkHttpClient) {
         }
         val sources = DefaultMediaSourceFactory(dataSourceFactory, extractors)
             .setSubtitleParserFactory(parsers)
+            .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
+                override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                    val load = info.loadEventInfo
+                    return if (impatient && silentHost(load.bytesLoaded, load.loadDurationMs)) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+                }
+            })
             .setDrmSessionManagerProvider { item ->
                 val key = clearKey
                 if (item.localConfiguration?.drmConfiguration == null || key == null) DrmSessionManager.DRM_UNSUPPORTED
@@ -113,10 +127,17 @@ class Engine(context: Context, private val http: OkHttpClient) {
             .setRenderersFactory(renderers.withAssSupport(ass))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
+            // Keeps the CPU and Wi-Fi awake, or playback with the screen off stalls.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
         ass.init(player)
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) impatient = false
+            }
+        })
     }
 
     /** Puts the libass overlay into the player view's subtitle layer. Call once per view. */
@@ -137,21 +158,26 @@ class Engine(context: Context, private val http: OkHttpClient) {
      * Asks the host at [url] for one byte. A `206` means ranges work. A `200` means the file can only be read from the
      * start; its first bytes then say whether it's Matroska, which [item] can play with seeking. The answer is
      * [Access.RANGES] when [stream] isn't a plain file or the probe is inconclusive, so playback goes as it always did.
+     * With [others] to go on with, a host that doesn't answer fails here: the player would only wait for it once more.
      */
-    suspend fun probe(stream: StreamDto, url: String): Access {
+    suspend fun probe(stream: StreamDto, url: String, others: Boolean): Access {
         if (stream.type != "VIDEO") return Access.RANGES
         return withContext(Dispatchers.IO) {
-            runCatching {
+            val asked = SystemClock.elapsedRealtime()
+            val access = runCatching {
                 val request = Request.Builder().url(url).header("Range", "bytes=0-0")
                     .apply { if (!stream.proxied) stream.headers.forEach { (k, v) -> header(k, v) } }.build()
                 http.newCall(request).execute().use {
                     when {
+                        !it.isSuccessful -> null
                         it.code != 200 -> Access.RANGES
                         it.peekBody(4).bytes().contentEquals(EBML_MAGIC) -> Access.SEQUENTIAL_MKV
                         else -> Access.SEQUENTIAL
                     }
                 }
-            }.getOrDefault(Access.RANGES)
+            }.getOrNull()
+            if (access == null && others && silentHost(0, SystemClock.elapsedRealtime() - asked)) throw IOException("No answer from the host")
+            access ?: Access.RANGES
         }
     }
 
@@ -161,6 +187,7 @@ class Engine(context: Context, private val http: OkHttpClient) {
      * With an [access] other than [Access.RANGES] the host ignores `Range`. A Matroska file then plays from one download
      * kept on disk, seekable as far as it has arrived (the extractor would otherwise request the cues at the file's tail,
      * get the whole file back and read through all of it first, and every seek would restart it from byte 0).
+     * With [others] there is another link to go on with if this one doesn't start.
      */
     fun item(
         stream: StreamDto,
@@ -168,7 +195,9 @@ class Engine(context: Context, private val http: OkHttpClient) {
         subtitles: List<MediaItem.SubtitleConfiguration>,
         metadata: androidx.media3.common.MediaMetadata,
         access: Access = Access.RANGES,
+        others: Boolean = false,
     ): MediaItem {
+        impatient = others
         clearKey = stream.clearKey
         matroskaFlags = if (access == Access.RANGES) 0 else MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES
         retire(sequential)
@@ -208,6 +237,9 @@ class Engine(context: Context, private val http: OkHttpClient) {
         val EBML_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
     }
 }
+
+/** Whether a load that failed after [durationMs] says that the host doesn't answer at all: a long wait, and not a byte. */
+internal fun silentHost(bytesLoaded: Long, durationMs: Long) = bytesLoaded == 0L && durationMs > 5_000
 
 /**
  * Answers ClearKey license requests locally with the link's key. The request lists the key ids the content needs; a

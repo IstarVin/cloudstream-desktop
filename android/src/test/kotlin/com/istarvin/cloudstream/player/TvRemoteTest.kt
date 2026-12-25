@@ -1,8 +1,10 @@
 package com.istarvin.cloudstream.player
 
 import android.view.KeyEvent
+import androidx.media3.common.C
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvRemoteTest {
@@ -58,5 +60,12 @@ class TvRemoteTest {
         assertEquals(60_000L, remoteSeekPosition(55_000, 60_000, 10_000))
         assertEquals(25_000L, remoteSeekPosition(15_000, 60_000, 10_000))
         assertEquals(25_000L, remoteSeekPosition(15_000, 0, 10_000))
+        assertEquals(25_000L, remoteSeekPosition(15_000, C.TIME_UNSET, 10_000))
+    }
+
+    @Test fun `a swipe doesn't jump to the start while the duration is unknown`() {
+        assertTrue(scrubPosition(600_000, 0.5f, C.TIME_UNSET) > 600_000)
+        assertTrue(scrubPosition(600_000, -0.5f, C.TIME_UNSET) in 1 until 600_000)
+        assertEquals(60_000L, scrubPosition(55_000, 1f, 60_000))
     }
 }

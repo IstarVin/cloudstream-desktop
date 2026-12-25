@@ -8,6 +8,7 @@
   import { playTarget } from "../play-target.svelte";
   import { player } from "../player.svelte";
   import { orderSubtitles } from "../player/rules";
+  import { SERVER_AWAY } from "../reconnect";
   import {
     AUTO_QUALITY,
     DOWNLOADED_SOURCE,
@@ -48,7 +49,7 @@
   );
   const statusMessage = $derived(
     inBrowser
-      ? webPlayer.status === "resolving"
+      ? webPlayer.status === "resolving" && !sources.list?.away
         ? webPlayer.message
         : null
       : playingThis && player.state.status === "resolving"
@@ -114,14 +115,15 @@
 
   // Follow the remote player (mpv or a cast device) while the sheet is open: when it moves on to another episode
   // (next/previous, auto-advance, played from elsewhere) show that episode's links. The browser player reloads
-  // them itself on start. Only changes count, so opening the sheet for an episode that isn't playing keeps it.
+  // them itself on start. Only changes count, so opening the sheet for an episode that isn't playing keeps it; that
+  // takes knowing what was playing before it opened.
   let followed: string | null = null;
   $effect(() => {
     const s = player.state;
-    const key = sources.open && s.provider && s.data ? `${s.provider}\n${s.data}` : null;
+    const key = s.provider && s.data ? `${s.provider}\n${s.data}` : null;
     if (key === followed) return;
     followed = key;
-    if (!key || !s.provider || !s.url || !s.data) return;
+    if (!untrack(() => sources.open) || !s.provider || !s.url || !s.data) return;
     if (untrack(() => webPlayer.playing(s.provider!, s.data!))) return;
     untrack(() =>
       sources.load({
@@ -209,7 +211,11 @@
       <div class="status">
         {#if !sources.done}
           <div class="spinner"></div>
-          <span>Finding links… {sources.links.length} so far</span>
+          <span
+            >{sources.list?.away
+              ? SERVER_AWAY
+              : `Finding links… ${sources.links.length} so far`}</span
+          >
         {:else if sources.error && !sources.links.length}
           <TriangleAlert size={18} strokeWidth={1.8} aria-hidden="true" /><span class="err"
             >{sources.error}</span

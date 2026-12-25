@@ -194,7 +194,7 @@ fun Route.apiRoutes(s: Services) {
             val nsfw = call.showNsfwFor(s, name)
             // A downloaded episode plays without its plugin: with the provider gone, offer just the local file.
             val local = if (!s.catalog.isLoaded(name) && s.catalog.offlineRow(name, data, nsfw) != null) s.links.resolveLocal(name, data) else null
-            val set = local ?: s.links.resolve(s.catalog.provider(name, nsfw), data, fresh = call.request.queryParameters["fresh"] == "1")
+            val set = local ?: s.links.resolve(s.catalog.awaitProvider(name, nsfw), data, fresh = call.request.queryParameters["fresh"] == "1")
             call.sse { emit ->
                 var sentLinks = 0
                 var sentSubs = 0
@@ -344,7 +344,7 @@ fun Route.apiRoutes(s: Services) {
         post("/links/report") {
             val req = call.receive<LinkReport>()
             val link = s.links.link(req.link) ?: throw ClientStreams.Gone("Unknown link")
-            s.store.recordLink(link.provider, link.link.source, req.success)
+            s.links.report(link, req.success)
             call.respond(mapOf("ok" to true))
         }
         get("/skips") {

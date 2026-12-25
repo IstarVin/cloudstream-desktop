@@ -3,6 +3,7 @@ package desktop
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.newLiveStreamLoadResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
 import desktop.api.Catalog
 import desktop.api.NotFound
@@ -12,8 +13,13 @@ import desktop.db.Store
 import desktop.download.DownloadRow
 import desktop.plugins.ModuleInfo
 import desktop.plugins.PluginHost
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -67,6 +73,20 @@ class CatalogOfflineTest {
         assertNull(d.movieData)
         assertTrue(d.plot!!.contains("downloaded episodes only"), d.plot)
         assertTrue(d.plot!!.contains("Gone"))
+    }
+
+    @Test
+    fun `a movie can be resumed, a live channel can't`() = runBlocking {
+        val api = object : MainAPI() {
+            override var name = "Both"
+            override var mainUrl = "https://both.example"
+            override suspend fun load(url: String): LoadResponse =
+                if (url == "live") newLiveStreamLoadResponse("Channel", url, "live-data") else newMovieLoadResponse("Film", url, TvType.Movie, "movie-data")
+        }
+        val c = catalog(provider(api))
+        for ((url, data) in listOf("live" to "live-data", "film" to "movie-data")) store.saveProgress("Both", url, data, null, 41.0, 60.0, false)
+        assertEquals(41.0, c.details("Both", "film", nsfw = false).movieProgress?.position)
+        assertNull(c.details("Both", "live", nsfw = false).movieProgress)
     }
 
     @Test
@@ -124,6 +144,24 @@ class CatalogOfflineTest {
         assertFalse(c.checkPlayable("Gone", "https://gone.example/show", nsfw = false))
         assertFailsWith<NotFound> { c.checkPlayable("Other", "https://gone.example/show", nsfw = false) }
         assertTrue(c.isLoaded("Flaky") && !c.isLoaded("Gone"))
+    }
+
+    @Test
+    fun `a title asked for while the plugins are still being loaded waits for its own`() = runBlocking {
+        val flaky = provider(FlakyApi().apply { failing = false })
+        val loaded = CopyOnWriteArrayList<PluginHost.Provider>()
+        val started = AtomicBoolean()
+        val c = Catalog({ loaded }, { id -> loaded.firstOrNull { it.id == id } }, { _, _ -> }, { null }, store, started::get)
+
+        val asked = async { c.details("Flaky", "u", nsfw = false) }
+        assertNull(withTimeoutOrNull(300) { asked.join() }, "no answer before the plugin is in")
+        loaded += flaky // the others are still on their way
+        assertEquals("Live title", withTimeout(5_000) { asked.await() }.name)
+        assertEquals("Flaky", c.awaitProvider("Flaky", nsfw = false).id)
+
+        // Once all are in, one that isn't there is missing for good.
+        started.set(true)
+        withTimeout(5_000) { assertFailsWith<NotFound> { c.awaitProvider("Gone", nsfw = false) } }
     }
 
     @Test

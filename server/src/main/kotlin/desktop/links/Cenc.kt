@@ -105,7 +105,7 @@ class CencFile private constructor(
             val y = minOf(encEnd, to)
             if (x < y) {
                 if (sample.crypto.cbcs) {
-                    decryptCbcs(sample, encStart, encEnd, buf, off, pos, x, y)
+                    decryptCbcs(sample, encStart, encEnd, buf, off, pos, end, x, y)
                 } else {
                     val cipher = counterAt(sample.iv, encrypted + (x - encStart))
                     val start = off + (x - pos).toInt()
@@ -119,11 +119,13 @@ class CencFile private constructor(
         }
     }
 
-    /** CBCS restarts its IV and block pattern at each subsample; skipped blocks and partial blocks stay clear. */
-    private fun decryptCbcs(sample: Sample, start: Long, end: Long, buf: ByteArray, off: Int, pos: Long, from: Long, to: Long) {
-        val length = ((end - start) / 16 * 16).toInt()
+    /** CBCS restarts its IV and block pattern at each subsample; skipped blocks and partial blocks stay clear. [buf] holds the file up to [held]. */
+    private fun decryptCbcs(sample: Sample, start: Long, end: Long, buf: ByteArray, off: Int, pos: Long, held: Long, from: Long, to: Long) {
+        // Each block only needs the ones before it. The last one asked for is needed whole, also where the caller holds just a part
+        // of it: what follows that part in [buf] is not the file's.
+        val length = minOf((end - start) / 16 * 16, (to - start + 15) / 16 * 16).toInt()
         if (length == 0) return
-        val bytes = if (start >= pos && start + length <= pos + buf.size - off) {
+        val bytes = if (start >= pos && start + length <= held) {
             buf.copyOfRange(off + (start - pos).toInt(), off + (start - pos).toInt() + length)
         } else fetch(start, start + length - 1).bytes
         val cipher = Cipher.getInstance("AES/CBC/NoPadding")

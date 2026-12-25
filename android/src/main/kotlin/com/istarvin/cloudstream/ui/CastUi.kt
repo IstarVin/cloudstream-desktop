@@ -210,7 +210,7 @@ fun MoveToDeviceButton(vm: PlayerViewModel, onMoved: () -> Unit, onInteract: () 
             try {
                 context.app.api.castPlay(target, req, cast.id)
                 cast.select(target)
-                vm.player.pause()
+                vm.pause()
                 onMoved()
             } catch (e: CancellationException) {
                 throw e

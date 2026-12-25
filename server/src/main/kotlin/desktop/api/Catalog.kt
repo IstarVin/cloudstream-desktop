@@ -14,7 +14,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 class NotFound(message: String) : Exception(message)
@@ -30,10 +32,13 @@ class Catalog internal constructor(
     /** When a provider's plugin was installed, for [ProviderDto.installedAt]. */
     private val installedSince: (pluginId: String) -> Long?,
     private val store: Store,
+    /** Whether the plugins were loaded for the first time, see [awaitProvider]. */
+    private val started: () -> Boolean = { true },
 ) {
     constructor(host: PluginHost, store: Store) : this(
         host::providers, host::provider, host::noteFailure,
         { id -> (host.source as? desktop.plugins.RepoSource)?.installed(id)?.since }, store,
+        { host.ready.isCompleted },
     )
 
     /**
@@ -47,6 +52,7 @@ class Catalog internal constructor(
 
     private val loadCache = ConcurrentHashMap<Pair<String, String>, Cached>()
     private val LOAD_TTL = 10 * 60_000L
+    private val START_WAIT_MS = 30_000L
 
     /** Provider `load()` calls in progress, so concurrent requests for one title share a single call. */
     private val inFlight = ConcurrentHashMap<Pair<String, String>, Deferred<LoadResponse>>()
@@ -60,6 +66,15 @@ class Catalog internal constructor(
         val p = lookup(name) ?: throw NotFound("No provider $name")
         if (p.nsfw && !nsfw) throw NotFound("No provider $name")
         return p
+    }
+
+    /**
+     * [provider], once its plugin had the time to load: the server answers before its plugins are in, and a player that goes on
+     * after a restart would take "No provider" for the last word on its title.
+     */
+    suspend fun awaitProvider(name: String, nsfw: Boolean): PluginHost.Provider {
+        withTimeoutOrNull(START_WAIT_MS) { while (!isLoaded(name) && !started()) delay(100) }
+        return provider(name, nsfw)
     }
 
     fun providerDtos(nsfw: Boolean) = visibleProviders(nsfw).map { p ->
@@ -128,7 +143,7 @@ class Catalog internal constructor(
      * misses for one key share a single call; a failure is passed to everyone waiting on it and is not cached.
      */
     suspend fun loadRaw(name: String, url: String, nsfw: Boolean): Pair<PluginHost.Provider, LoadResponse> {
-        val p = provider(name, nsfw)
+        val p = awaitProvider(name, nsfw)
         val key = name to url
         val now = System.currentTimeMillis()
         loadCache.values.removeIf { now - it.at >= LOAD_TTL }
@@ -239,7 +254,8 @@ class Catalog internal constructor(
         val progress = store.progressFor(d.provider)
         return d.copy(
             episodes = d.episodes.map { e -> progress[e.data]?.let { e.copy(progress = it) } ?: e },
-            movieProgress = d.movieData?.let { progress[it] },
+            // A live channel goes on without its viewer: there is no place to resume.
+            movieProgress = d.movieData?.takeIf { d.kind != "live" }?.let { progress[it] },
             bookmarked = store.bookmarkList(d.provider, url),
         )
     }

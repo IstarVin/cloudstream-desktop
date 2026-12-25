@@ -32,4 +32,13 @@ class LinkHeadersTest {
         assertEquals(USER_AGENT, h.userAgent)
         assertEquals(emptyMap(), h.extra)
     }
+
+    /** Copied from a browser along with the rest, they only fit the request they were copied from. */
+    @Test
+    fun headersOfOneRequestAreLeftOut() {
+        val h = LinkHeaders.of(link("", mapOf("accept-encoding" to "gzip, deflate, br, zstd", "RANGE" to "bytes=0-", "host" to "cdn.example", "Connection" to "keep-alive")))
+        assertEquals(mapOf("Connection" to "keep-alive"), h.extra)
+        assertEquals(emptyMap(), LinkHeaders.of(link("", mapOf("Host" to "cdn.example:443"))).extra)
+        assertEquals(mapOf("Host" to "front.example"), LinkHeaders.of(link("", mapOf("Host" to "front.example"))).extra, "on purpose")
+    }
 }

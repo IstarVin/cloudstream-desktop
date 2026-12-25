@@ -6,7 +6,6 @@
   import { Check, X } from "@lucide/svelte";
   import { episodeLabel } from "../../api";
   import { orderSubtitles } from "../../player/rules";
-  import { sources } from "../../sources.svelte";
   import { webPlayer } from "../../web-player.svelte";
 
   let { panel, onclose }: { panel: Panel; onclose: () => void } = $props();
@@ -18,7 +17,7 @@
     ],
   );
   const p = webPlayer;
-  const subtitles = $derived(orderSubtitles(sources.subtitles, p.current, true));
+  const subtitles = $derived(orderSubtitles(p.list?.subtitles ?? [], p.current, true));
   const noSubs = $derived(p.subtitlesOff || (!p.subtitle && p.embeddedSub < 0));
   const loaded = $derived(new Set(p.loadedSubs.map((s) => s.id)));
   let current = $state<HTMLElement | null>(null);
@@ -27,7 +26,8 @@
   /** Takes focus when the panel opens and hands it back to its button when it closes. */
   function holdFocus(node: HTMLElement) {
     const opener = document.activeElement;
-    node.focus({ preventScroll: true });
+    // The list, so that the arrow and Page keys scroll it straight away.
+    node.querySelector<HTMLElement>(".body")?.focus({ preventScroll: true });
     return () =>
       queueMicrotask(() => {
         if (opener instanceof HTMLElement && document.activeElement === document.body)
@@ -43,7 +43,7 @@
       ><X size={20} strokeWidth={1.8} aria-hidden="true" /></button
     >
   </header>
-  <div class="body">
+  <div class="body" tabindex="-1">
     {#if panel === "quality"}
       <button
         class={["row", { on: p.level < 0 }]}
@@ -71,6 +71,7 @@
         {/each}
       {/if}
       <h3>Subtitles</h3>
+      {#if p.subtitleError}<p class="failed" role="alert">{p.subtitleError}</p>{/if}
       <button class={["row", { on: noSubs }]} onclick={() => p.subtitlesOffNow()}>
         <span>Off</span>{#if noSubs}<Check size={18} aria-hidden="true" />{/if}
       </button>
@@ -94,9 +95,9 @@
           >{#if p.subtitle === s.id}<Check size={18} aria-hidden="true" />{/if}
         </button>
       {/each}
-      {#if !sources.subtitles.length && !p.embeddedSubs.length}
+      {#if !subtitles.length && !p.embeddedSubs.length}
         <p class="muted">
-          {sources.done ? "No subtitles for this episode." : "Looking for subtitles…"}
+          {p.list?.done ? "No subtitles for this episode." : "Looking for subtitles…"}
         </p>
       {/if}
     {:else if panel === "speed"}
@@ -152,7 +153,8 @@
     z-index: 5;
     animation: in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
-  .panel:focus {
+  .panel:focus,
+  .body:focus {
     outline: none;
   }
   @keyframes in {
@@ -248,8 +250,12 @@
     height: 100%;
     background: var(--accent);
   }
-  .muted {
+  .muted,
+  .failed {
     padding: 4px 10px;
+  }
+  .failed {
+    color: var(--danger);
   }
   @media (prefers-reduced-motion: reduce) {
     .panel {

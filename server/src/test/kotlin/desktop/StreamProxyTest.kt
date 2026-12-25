@@ -1,6 +1,7 @@
 package desktop
 
 import desktop.auth.Auth
+import desktop.links.MpdBaseUrls
 import desktop.links.StreamProxy
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -704,5 +705,202 @@ class StreamProxyTest {
                 }
             }
         }
+    }
+
+    /** Each of these made the whole playlist unusable, or pointed somewhere else than a browser would go. */
+    @Test
+    fun addressesAreWorkedOutTheWayABrowserDoes() {
+        val base = "https://host.example/a b/index.m3u8?sig=x|y"
+        val cases = mapOf(
+            "seg 1.ts" to "https://host.example/a%20b/seg%201.ts", "seg|{1}[2].ts?t=a|b" to "https://host.example/a%20b/seg%7C%7B1%7D[2].ts?t=a|b",
+            "?token=x" to "https://host.example/a%20b/index.m3u8?token=x", "//cdn.example/s.ts" to "https://cdn.example/s.ts",
+            "se%20g%2F1.ts?u=a%26b%3D" to "https://host.example/a%20b/se%20g%2F1.ts?u=a%26b%3D", "../c/./s.ts" to "https://host.example/c/s.ts",
+        )
+        val proxy = StreamProxy()
+        for ((ref, address) in cases) {
+            val out = proxy.rewrite("#EXTM3U\n#EXT-X-MAP:URI=\"$ref\"\n$ref\nskd://key", base, "tok").lines()
+            assertEquals(address, decode(out[2]))
+            assertEquals(address, decode(out[1].substringAfter('"').substringBefore('"')))
+            assertEquals("skd://key", out[3])
+            assertTrue(Regex("/proxy/tok/[A-Za-z0-9_-]+(/[A-Za-z0-9._~-]+)?").matches(out[2]), "a player can ask for it as it is: ${out[2]}")
+        }
+        assertTrue(proxy.rewrite("my%20film%3F.ts", base, "tok").endsWith("/my_film_.ts"))
+        val template = proxy.rewriteMpd("""<MPD><SegmentTemplate media="v 1/${'$'}RepresentationID${'$'}/${'$'}Number%05d${'$'}.m4s?t=a|b"/></MPD>""", base, "tok")
+        val media = Regex("""media="([^"]+)"""").find(template)!!.groupValues[1]
+        assertEquals("https://host.example/a%20b/v%201/${'$'}RepresentationID${'$'}/${'$'}Number%05d${'$'}.m4s?t=a|b", decode(media))
+        assertTrue(media.endsWith(".m4s?__dash0=${'$'}RepresentationID${'$'}&amp;__dash1=${'$'}Number%05d${'$'}") && media.all { it in ' '..'~' }, media)
+    }
+
+    @Test
+    fun servesAPlaylistWhoseAddressHasStrangeCharacters() {
+        LocalServer { ex ->
+            if (ex.requestURI.rawPath == "/a%20b/index.m3u8") ex.respond(200, "#EXTM3U\n#EXTINF:4.0,\nseg 1.ts\n", "application/x-mpegURL")
+            else ex.respond(200, ex.requestURI.rawPath, "video/mp2t")
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                val playlist = client.get(proxy.register("${upstream.url}/a b/index.m3u8", emptyMap(), null)).bodyAsText().lines()
+                assertEquals("/a%20b/seg%201.ts", client.get(playlist[2]).bodyAsText())
+            }
+        }
+    }
+
+    /** Windows tools write one. Some players look for `#EXTM3U` at the very start, so it goes. */
+    @Test
+    fun aPlaylistMayStartWithAByteOrderMark() {
+        LocalServer { ex ->
+            ex.respond(200, "\uFEFF#EXTM3U\n#EXTINF:4.0,\nseg.ts\n", if (ex.requestURI.path == "/labelled") "application/x-mpegURL" else "text/plain")
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                for (name in listOf("labelled", "text")) {
+                    val playlist = client.get(proxy.register("${upstream.url}/$name", emptyMap(), null)).readRawBytes().decodeToString().lines()
+                    assertEquals("#EXTM3U", playlist[0], name)
+                    assertTrue(playlist[2].startsWith("/proxy/"), name)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aPartOfAFileLabelledAsAPlaylistSaysWhichPartItIs() {
+        val file = ByteArray(1000) { (it * 7 + 0x80).toByte() }
+        LocalServer { ex ->
+            assertEquals("bytes=100-199", ex.requestHeaders.getFirst("Range"))
+            ex.respond(206, file.copyOfRange(100, 200), "application/x-mpegURL", mapOf("Content-Range" to "bytes 100-199/1000", "Accept-Ranges" to "bytes"))
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                val part = client.get(proxy.register("${upstream.url}/i.mp4", emptyMap(), null)) { header(HttpHeaders.Range, "bytes=100-199") }
+                assertEquals(206, part.status.value)
+                assertEquals("bytes 100-199/1000", part.headers[HttpHeaders.ContentRange])
+                assertEquals("bytes", part.headers[HttpHeaders.AcceptRanges])
+                assertContentEquals(file.copyOfRange(100, 200), part.readRawBytes())
+            }
+        }
+    }
+
+    /** The headers of a link are often a browser's, but this isn't one: it would get bytes it can't unpack. */
+    @Test
+    fun headersThatOnlyFitOneRequestAreNotPassedOn() {
+        LocalServer { ex ->
+            val seen = listOf("Accept-Encoding", "Range", "X-Token").map { ex.requestHeaders.getFirst(it) } + ex.requestHeaders.getFirst("Host").startsWith("127.0.0.1")
+            ex.respond(200, "$seen", "text/plain")
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                val headers = mapOf("accept-encoding" to "gzip, deflate, br, zstd", "range" to "bytes=0-99", "Host" to "127.0.0.1", "X-Token" to "t")
+                assertEquals("[gzip, null, t, true]", client.get(proxy.register("${upstream.url}/a", headers, null)).bodyAsText())
+            }
+        }
+    }
+
+    private val base = "https://host.example/live/main.mpd?t=1"
+    private fun mpd(body: String) = """<?xml version="1.0"?><MPD>$body</MPD>"""
+    /** What each `BaseURL` and segment address of a manifest from the proxy stands for. */
+    private fun addresses(mpd: String) = Regex("""<BaseURL>([^<]+)</BaseURL>|\b(?:media|initialization|sourceURL)="([^"]+)"""").findAll(mpd).map { m ->
+        val address = m.groupValues[1] + m.groupValues[2]
+        assertTrue(address.startsWith("/proxy/tok/"), "it points a player away from the proxy: $address")
+        (if (m.groupValues[1].isNotEmpty()) "base " else "") + decode(address)
+    }.toList()
+
+    @Test
+    fun aBaseUrlThatIsTheMediaFileGoesThroughTheProxy() {
+        val out = StreamProxy().rewriteMpd(mpd("""<Period><AdaptationSet>
+            <Representation id="1"><BaseURL>
+                video/1.mp4?a=1&amp;b=2 </BaseURL><BaseURL>https://other.example/1.mp4</BaseURL><SegmentBase indexRange="800-999"><Initialization range="0-799"/></SegmentBase></Representation>
+            <!-- <Representation id="old"><BaseURL>old.mp4</BaseURL></Representation> -->
+            <Representation id="2"><BaseURL><![CDATA[https://cdn.example/2.mp4?a=1&b=2]]></BaseURL></Representation></AdaptationSet></Period>"""), base, "tok")
+        val live = out.replace(Regex("<!--.*?-->"), "")
+        assertEquals(listOf("base https://host.example/live/video/1.mp4?a=1&b=2", "base https://cdn.example/2.mp4?a=1&b=2"), addresses(live))
+        assertTrue("""<SegmentBase indexRange="800-999"><Initialization range="0-799"/></SegmentBase>""" in out)
+    }
+
+    @Test
+    fun aBaseUrlThatIsADirectoryEndsUpInTheSegmentAddresses() {
+        val out = StreamProxy().rewriteMpd(mpd("""<BaseURL serviceLocation="a">https://cdn.example/dash/</BaseURL><BaseURL serviceLocation="b">https://b.example/dash/</BaseURL><Period>
+            <AdaptationSet><SegmentTemplate initialization='${'$'}RepresentationID${'$'}/i.mp4' media="${'$'}RepresentationID${'$'}/${'$'}Number${'$'}.m4s"/><Representation id="1"/></AdaptationSet></Period>"""), base, "tok")
+        assertEquals(listOf("https://cdn.example/dash/${'$'}RepresentationID${'$'}/i.mp4", "https://cdn.example/dash/${'$'}RepresentationID${'$'}/${'$'}Number${'$'}.m4s"), addresses(out))
+        assertTrue("BaseURL" !in out && """<Representation id="1"/>""" in out, out)
+    }
+
+    @Test
+    fun baseUrlsBuildOnTheOnesAroundThem() {
+        val out = StreamProxy().rewriteMpd(mpd("""<BaseURL>https://cdn.example/x/</BaseURL><Period><BaseURL>p1/</BaseURL><AdaptationSet>
+            <Representation id="1"><BaseURL>hd/v.mp4</BaseURL><SegmentBase indexRange="1-2"/></Representation>
+            <Representation id="2"><BaseURL>/sd/</BaseURL><SegmentTemplate media="${'$'}Time${'$'}.m4s"/></Representation>
+            <Representation id="3"><SegmentList><Initialization sourceURL="i.mp4"/><SegmentURL media="1.m4s"/></SegmentList></Representation>
+            </AdaptationSet><AdaptationSet><BaseURL>subs.vtt</BaseURL><Representation id="4"/><Representation id="5"><SegmentBase/></Representation></AdaptationSet></Period>
+            <Period><AdaptationSet><Representation id="6"><BaseURL>v.mp4</BaseURL></Representation></AdaptationSet></Period>"""), base, "tok")
+        assertEquals(listOf("base https://cdn.example/x/p1/hd/v.mp4", "https://cdn.example/sd/${'$'}Time${'$'}.m4s", "https://cdn.example/x/p1/i.mp4", "https://cdn.example/x/p1/1.m4s",
+            "base https://cdn.example/x/p1/subs.vtt", "base https://cdn.example/x/p1/subs.vtt", "base https://cdn.example/x/v.mp4"), addresses(out))
+        assertTrue(Regex("""<Representation id="4"><BaseURL>[^<]+</BaseURL></Representation>""").containsMatchIn(out), out)
+        assertTrue(Regex("""<Representation id="5"><BaseURL>[^<]+</BaseURL><SegmentBase/></Representation>""").containsMatchIn(out), out)
+    }
+
+    /** They share one template, but each has its own directory. */
+    @Test
+    fun inheritedSegmentAddressesAreGivenToEachRepresentationWithItsOwnDirectory() {
+        val out = StreamProxy().rewriteMpd(mpd("""<Period><AdaptationSet>
+            <SegmentTemplate timescale="1000" initialization="i.mp4" media="${'$'}Number${'$'}.m4s"><SegmentTimeline><S t="0" d="4000" r="9"/></SegmentTimeline></SegmentTemplate>
+            <Representation bandwidth="1" id="1"><BaseURL>hd/</BaseURL></Representation>
+            <Representation id="2" bandwidth="1"><BaseURL>https://cdn.example/sd/</BaseURL><SegmentTemplate startNumber="7"/></Representation>
+            <Representation id="3"/></AdaptationSet></Period>
+            <Period><SegmentList duration="4"><Initialization sourceURL="i.mp4"/><SegmentURL media="1.m4s"/></SegmentList><AdaptationSet><BaseURL>p2/</BaseURL><Representation id="4" /></AdaptationSet></Period>"""), base, "tok")
+        fun representation(id: Int) = Regex("""<Representation [^>]*id="$id"[^>]*?(/>|>.*?</Representation>)""", RegexOption.DOT_MATCHES_ALL).find(out)!!.value
+        assertEquals(listOf("https://host.example/live/hd/i.mp4", "https://host.example/live/hd/${'$'}Number${'$'}.m4s"), addresses(representation(1)))
+        assertTrue("""timescale="1000"""" in representation(1) && """<S t="0" d="4000" r="9"/>""" in representation(1))
+        assertEquals(listOf("https://cdn.example/sd/${'$'}Number${'$'}.m4s", "https://cdn.example/sd/i.mp4"), addresses(representation(2)))
+        assertEquals("""<Representation id="3"/>""", representation(3))
+        assertEquals(listOf("https://host.example/live/p2/i.mp4", "https://host.example/live/p2/1.m4s"), addresses(representation(4)))
+        assertEquals(10, addresses(out).size, "the shared ones stay in the proxy too")
+        assertTrue("BaseURL" !in out)
+    }
+
+    @Test
+    fun aSegmentListOfByteRangesKeepsItsFile() {
+        val list = """<SegmentList duration="4"><Initialization range="0-799"/><SegmentURL mediaRange="800-1999"/><SegmentURL mediaRange="2000-2999"/></SegmentList>"""
+        val out = StreamProxy().rewriteMpd(mpd("""<BaseURL>v/</BaseURL><Period><AdaptationSet>
+            <Representation id="1"><BaseURL>1.mp4</BaseURL>$list</Representation>
+            <Representation id="2"><SegmentTemplate media="${'$'}Number${'$'}.m4s"><Initialization range="0-9"/></SegmentTemplate></Representation></AdaptationSet></Period>"""), base, "tok")
+        assertEquals(listOf("base https://host.example/live/v/1.mp4", "base https://host.example/live/v/", "https://host.example/live/v/${'$'}Number${'$'}.m4s"), addresses(out))
+        assertTrue(list in out)
+    }
+
+    /** A player that asked the host itself would get a manifest whose segments lack the link's headers. */
+    @Test
+    fun aLiveManifestIsRefreshedThroughTheProxy() {
+        val out = StreamProxy().rewriteMpd(mpd("""<Location>../session/7.mpd?a=1&amp;b=2</Location><Location>https://b.example/7.mpd</Location>
+            <PatchLocation ttl="60">https://host.example/patch.mpp</PatchLocation><Period/>"""), base, "tok")
+        val locations = Regex("<Location>([^<]+)</Location>").findAll(out).map { it.groupValues[1] }.toList()
+        assertTrue(locations.all { it.startsWith("/proxy/tok/") }, out)
+        assertEquals(listOf("https://host.example/session/7.mpd?a=1&b=2", "https://b.example/7.mpd"), locations.map(::decode))
+        assertTrue("PatchLocation" !in out, out)
+    }
+
+    @Test
+    fun aManifestWithoutBaseUrlsIsNotTouchedForThem() {
+        val plain = mpd("""<!-- <BaseURL>x/</BaseURL> --><Period ><AdaptationSet><SegmentTemplate media='a b.m4s' /><Representation id='1' /></AdaptationSet></Period>""")
+        assertEquals(plain, MpdBaseUrls.resolve(plain, base))
+        val broken = "<MPD><BaseURL>x/</BaseURL><Period></MPD>"
+        assertEquals(broken, MpdBaseUrls.resolve(broken, base))
+    }
+
+    @Test
+    fun decryptedManifestsPointAtEachFileOnce() {
+        val proxy = StreamProxy()
+        fun manifest(init: String) = mpd("""<BaseURL>https://cdn.example/x/</BaseURL><Period><BaseURL>p1/</BaseURL><AdaptationSet>
+            <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>
+            <Representation id="1"><BaseURL>v.mp4</BaseURL><SegmentBase indexRange="1-2">$init</SegmentBase></Representation></AdaptationSet></Period>""")
+        val out = proxy.decryptableMpd(manifest("""<Initialization range="0-1"/>"""), base, "tok")!!
+        assertEquals(listOf("base https://cdn.example/x/p1/v.mp4"), addresses(out))
+        assertTrue("ContentProtection" !in out)
+        assertEquals(2, addresses(proxy.decryptableMpd(manifest("""<Initialization sourceURL="v.mp4" range="0-1"/>"""), base, "tok")!!).size)
+        assertEquals(null, proxy.decryptableMpd(manifest("""<Initialization sourceURL="init.mp4"/>"""), base, "tok"), "the key is no use without the header")
+        assertEquals(null, proxy.decryptableMpd(manifest("").replace(Regex("<BaseURL>.*?</BaseURL>"), ""), base, "tok"))
     }
 }

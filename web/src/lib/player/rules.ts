@@ -10,6 +10,23 @@ export const WATCHED_FRACTION = 0.9;
 export const PREFETCH_FRACTION = 0.85;
 export const SUCCESS_AFTER_SECONDS = 15;
 
+/** Links resolved longer ago than this are resolved again before the next play (`LinkExpiry` in Rules.kt). */
+export const LINK_TTL_MS = 5 * 60_000;
+/** How long the source that was playing is waited for in a list resolved again, before any link will do. */
+export const SAME_SOURCE_WAIT_MS = 10_000;
+
+/**
+ * Whether a failed link calls for resolving the episode's links again instead of trying the next one. Stream addresses
+ * expire: the list is old, and either this very link is [wanted], because it had been playing or the viewer picked it,
+ * or no other is [left] to try. Rules.kt (`LinkExpiry.renew`) has the same rule; keep them in step.
+ */
+export const shouldRenewLinks = (ageMs: number, wanted: boolean, left: boolean) =>
+  ageMs > LINK_TTL_MS && (wanted || !left);
+
+/** Whether two links are the same source's same file, in lists that were resolved at different times. */
+export const sameSource = (a: Link, b: Link) =>
+  a.source === b.source && a.name === b.name && a.quality === b.quality;
+
 /** As in Cloudstream: on fallback, once every link is in, or as soon as one reaches the auto-play priority. */
 export const autoPlayReady = (fallback: boolean, done: boolean, bestPriority: number) =>
   fallback || done || bestPriority >= AUTO_PLAY_PRIORITY;
@@ -113,6 +130,13 @@ export const currentSkip = (ranges: SkipRange[], pos: number) =>
 
 export const isWatched = (position: number, duration: number) =>
   duration > 0 && position >= duration * WATCHED_FRACTION;
+
+/**
+ * Whether a file that stopped at [position] broke off there rather than ended: browsers can report one that was cut short
+ * as an ordinary end. Rules.kt (`Watched.endedEarly`) has the same rule; keep them in step.
+ */
+export const endedEarly = (position: number, duration: number) =>
+  duration > 0 && !isWatched(position, duration);
 
 /**
  * Where a horizontal drag of [fraction] of the width lands. The curve is gentle near the start, so short drags move

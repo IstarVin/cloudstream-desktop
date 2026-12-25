@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -28,6 +29,7 @@ import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.URI
 import java.net.URLDecoder
 import java.security.MessageDigest
@@ -37,6 +39,14 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Whether a host gives [status] for a while (busy, too many requests, its own backend down), as opposed to refusing the file. */
 internal fun passes(status: Int): Boolean = status == 408 || status == 429 || status >= 500
+
+/**
+ * The address [ref] stands for in a playlist or manifest that came from [base], the way a browser works it out: characters that
+ * don't belong in an address are encoded, not refused. What isn't an http address, such as a `data:` key, stays as it is.
+ */
+internal fun resolveRef(base: String, ref: String): String = base.toHttpUrlOrNull()?.resolve(ref.trim())?.toString() ?: ref
+
+private fun isHttp(url: String) = url.startsWith("http://", true) || url.startsWith("https://", true)
 
 /**
  * `/proxy/{token}/{b64url}`: fetches through the plugins' own OkHttp client with the link's headers and the
@@ -106,7 +116,7 @@ class StreamProxy(
         expire()
         val token = ByteArray(12).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
         val client = interceptor?.let { app.baseClient.newBuilder().addInterceptor(it).build() } ?: app.baseClient
-        targets[token] = Target(headers, client, System.currentTimeMillis(), key, decryptHls, decryptAes128, signed)
+        targets[token] = Target(lastingHeaders(url, headers), client, System.currentTimeMillis(), key, decryptHls, decryptAes128, signed)
         return path(token, url)
     }
 
@@ -121,7 +131,7 @@ class StreamProxy(
         val target = used(token) ?: throw NoSuchElementException(token)
         val rewritten = runCatching {
             withContext(Dispatchers.IO) {
-                val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+                val request = Request.Builder().url(url).apply { target.headers.forEach { (k, v) -> header(k, v) } }.build()
                 target.client.newCall(request).execute().use { res ->
                     val text = res.body.string().takeIf { res.isSuccessful && it.trimStart().startsWith("<") } ?: return@use null
                     decryptableMpd(text, res.request.url.toString(), token)
@@ -158,20 +168,29 @@ class StreamProxy(
      * media named by a template or a segment list isn't one file with a segment index.
      */
     fun decryptableMpd(mpd: String, base: String, token: String): String? {
-        if (BASE_URL.find(mpd) == null || "<SegmentList" in mpd || TEMPLATE_ATTR.containsMatchIn(mpd)) return null
+        val resolved = MpdBaseUrls.resolve(mpd, base)
+        val files = BASE_URL.findAll(resolved).map { it.groupValues[1] }.toSet()
+        if (files.isEmpty() || "<SegmentList" in mpd || TEMPLATE_ATTR.containsMatchIn(mpd)) return null
+        // A header in a file of its own has the encryption details that the media file then lacks.
+        if (SOURCE_URL.findAll(resolved).any { it.groupValues[1] !in files }) return null
         val scheme = CENC_PROTECTION_ANY.findAll(mpd).mapNotNull { Regex("""\bvalue="([^"]*)"""").find(it.value)?.groupValues?.get(1) }.firstOrNull()
         if (scheme != null && scheme != "cenc") return null
-        val baseUri = URI(base)
-        val rebased = BASE_URL.replace(mpd) { m ->
-            val uri = baseUri.resolve(m.groupValues[1].trim().replace("&amp;", "&"))
-            if (!uri.scheme.equals("http", true) && !uri.scheme.equals("https", true)) return@replace m.value
-            "<BaseURL>${path(token, uri.toString()).replace("&", "&amp;")}</BaseURL>"
-        }
-        return PROTECTION_ELEMENT.replace(rebased, "")
+        val proxied = SOURCE_URL.replace(resolved) { m -> "sourceURL=\"${proxiedFile(m.groupValues[1], token) ?: m.groupValues[1]}\"" }
+        return PROTECTION_ELEMENT.replace(proxiedBaseUrls(proxied, token), "")
     }
 
+    /** [mpd] from [MpdBaseUrls] with each `BaseURL` left, which is a file, pointing back at this proxy. */
+    private fun proxiedBaseUrls(mpd: String, token: String, compact: Boolean = false): String =
+        BASE_URL.replace(mpd) { m -> proxiedFile(m.groupValues[1], token, compact)?.let { "<BaseURL>$it</BaseURL>" } ?: m.value }
+
+    /** The proxied path of the whole [address] in a manifest, as it is written there; null when it isn't an http one. */
+    private fun proxiedFile(address: String, token: String, compact: Boolean = false): String? =
+        address.replace("&amp;", "&").takeIf(::isHttp)?.let { path(token, it, compact).replace("&", "&amp;") }
+
     private fun path(token: String, url: String, compact: Boolean = false): String {
-        val name = runCatching { URI(url).path }.getOrNull().orEmpty().substringAfterLast('/').takeIf { it.contains('.') }?.let { "/" + it.take(60) } ?: ""
+        val file = url.toHttpUrlOrNull()?.pathSegments?.last() ?: runCatching { URI(url).path }.getOrNull().orEmpty().substringAfterLast('/')
+        // Only for its ending. What an address can't have in it as it is, or a player would fill in, could break the path.
+        val name = file.takeIf { it.contains('.') }?.let { "/" + it.replace(NOT_IN_NAME, "_").take(60) } ?: ""
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(url.toByteArray())
         val target = used(token)
         fun signed(path: String) = if (target?.signed == true) "$path?ticket=${Auth.streamTicket(path)}" else path
@@ -275,16 +294,11 @@ class StreamProxy(
             val entire = isEntire(res, askedForAll = call.request.header(HttpHeaders.Range).let { it == null || it.trim() == "bytes=0-" })
             // A manifest is a manifest whatever the CDN labels it (GoPlay's .mpd comes as mpegurl). A playlist is one too, also as text.
             val isManifest = type.contains("dash+xml", true) || url.substringBefore('?').endsWith(".mpd")
-            val isPlaylist = !isManifest && (type.contains("mpegurl", true) || url.substringBefore('?').endsWith(".m3u8") ||
-                res.isSuccessful && withContext(Dispatchers.IO) { body.source().rangeEquals(0, PLAYLIST_START) })
-            if (isPlaylist && res.isSuccessful) {
-                // Some CDNs label every file mpegurl, init segments included; those bytes must not go through a charset.
-                val bytes = withContext(Dispatchers.IO) { body.bytes() }
-                if (bytes.take(PLAYLIST_SNIFF).toByteArray().decodeToString().trimStart().startsWith("#EXTM3U")) {
-                    call.respondText(keep(target, token, url, bytes.decodeToString(), res.request.url.toString(), entire), ContentType.parse("application/vnd.apple.mpegurl"))
-                    return
-                }
-                call.respondBytes(bytes, safeType(type), HttpStatusCode.fromValue(res.code))
+            // Some CDNs label every file mpegurl, init segments included; those bytes must not go through a charset.
+            val labelled = type.contains("mpegurl", true) || url.substringBefore('?').endsWith(".m3u8")
+            if (res.isSuccessful && !isManifest && withContext(Dispatchers.IO) { isPlaylist(body.source(), labelled) }) {
+                val text = withContext(Dispatchers.IO) { body.bytes() }.decodeToString().removePrefix("$BYTE_ORDER_MARK")
+                call.respondText(keep(target, token, url, text, res.request.url.toString(), entire), ContentType.parse("application/vnd.apple.mpegurl"))
                 return
             }
             if (res.isSuccessful && isManifest) {
@@ -385,11 +399,9 @@ class StreamProxy(
      * inline `data:` keys (GoPlay's SAMPLE-AES ones), which ffmpeg refuses to open itself; [serve] answers those.
      */
     fun rewrite(playlist: String, base: String, token: String): String {
-        val baseUri = URI(base)
         fun proxied(ref: String): String {
             if (ref.trim().startsWith("data:", true)) return path(token, ref.trim())
-            val uri = baseUri.resolve(ref.trim())
-            return if (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) path(token, uri.toString()) else ref
+            return resolveRef(base, ref).let { if (isHttp(it)) path(token, it) else ref }
         }
         val textSubs = hasTextSubtitles(playlist)
         return playlist.lineSequence().filterNot { textSubs && isTextSubtitle(it) }.joinToString("\n") { line ->
@@ -406,14 +418,19 @@ class StreamProxy(
      * Whether the master playlist at [url] lists subtitles as bare `.vtt`/`.srt` files. ffmpeg opens every such
      * rendition as an HLS playlist, fails on each, and then fails the video variants with them, so mpv plays audio only.
      * Those links go through the proxy, which drops the renditions (the subtitles reach mpv as external files anyway).
+     * Null when the host didn't answer in time.
      */
-    suspend fun hasTextSubtitles(url: String, headers: Map<String, String>): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
+    suspend fun hasTextSubtitles(url: String, headers: Map<String, String>): Boolean? = withContext(Dispatchers.IO) {
+        try {
             val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
             app.baseClient.newCall(req).execute().use { res ->
                 res.isSuccessful && hasTextSubtitles(res.body.string())
             }
-        }.getOrDefault(false)
+        } catch (e: InterruptedIOException) {
+            null
+        } catch (e: Exception) {
+            false
+        }
     }
 
     /**
@@ -441,19 +458,23 @@ class StreamProxy(
     /**
      * Points the explicit segment URLs of a DASH manifest (`SegmentURL@media`, `Initialization@sourceURL`) back at this
      * proxy, so they carry the link's headers. Template variables stay visible in query parameters for the player
-     * to expand; the upstream template itself remains encoded in the proxy path.
+     * to expand; the upstream template itself remains encoded in the proxy path. So does a `BaseURL` that is a media file, and
+     * the `Location` a live manifest is refreshed from. A `PatchLocation` goes: its patches would be for the manifest upstream.
      */
     fun rewriteMpd(mpd: String, base: String, token: String, compact: Boolean = false): String {
-        val baseUri = URI(base)
-        return MPD_URL.replace(withClearKeyProtection(withSegmentDuration(mpd))) { m ->
-            val ref = m.groupValues[2].replace("&amp;", "&")
-            val uri = baseUri.resolve(ref)
-            if (!uri.scheme.equals("http", true) && !uri.scheme.equals("https", true)) return@replace m.value
-            val variables = DASH_TEMPLATE.findAll(uri.toString()).filter { it.value != "\$\$" }.toList()
+        val resolved = LOCATION.replace(PATCH_LOCATION.replace(MpdBaseUrls.resolve(mpd, base), "")) { m ->
+            val url = resolveRef(base, m.groupValues[2].replace("&amp;", "&"))
+            proxiedFile(url, token)?.let { "${m.groupValues[1]}$it${m.groupValues[3]}" } ?: m.value
+        }
+        val segments = MPD_URL.replace(withClearKeyProtection(withSegmentDuration(resolved))) { m ->
+            val url = resolveRef(base, m.groupValues[2].replace("&amp;", "&"))
+            if (!isHttp(url)) return@replace m.value
+            val variables = DASH_TEMPLATE.findAll(url).filter { it.value != "\$\$" }.toList()
             val query = variables.mapIndexed { i, variable -> "__dash$i=${variable.value}" }.joinToString("&")
-            val proxied = path(token, uri.toString(), compact) + if (query.isEmpty()) "" else "?$query"
+            val proxied = path(token, url, compact) + if (query.isEmpty()) "" else "?$query"
             """${m.groupValues[1]}="${proxied.replace("&", "&amp;")}""""
         }
+        return proxiedBaseUrls(segments, token, compact)
     }
 
     /**
@@ -581,8 +602,10 @@ class StreamProxy(
             return if (meta.endsWith(";base64", true)) Base64.getMimeDecoder().decode(data) else URLDecoder.decode(data.replace("+", "%2B"), Charsets.UTF_8).toByteArray()
         }
 
-        private const val PLAYLIST_SNIFF = 16
+        private const val PLAYLIST_SNIFF = 16L
+        private const val BYTE_ORDER_MARK = '\uFEFF'
         private val PLAYLIST_START = "#EXTM3U".encodeUtf8()
+        private val PLAYLIST_START_MARKED = "$BYTE_ORDER_MARK#EXTM3U".encodeUtf8()
         /** How much of a file is looked at to tell that it is text. */
         private const val TEXT_PROBE = 8192L
         private const val NO_PART = "it sent nothing, or something else"
@@ -610,6 +633,11 @@ class StreamProxy(
             source.request(limit)
             return source.buffer.snapshot(minOf(source.buffer.size, limit).toInt())
         }
+
+        /** Whether [source] is a playlist: from its first byte on, or a little further into a file [labelled] as one. Nothing is consumed. */
+        private fun isPlaylist(source: BufferedSource, labelled: Boolean): Boolean =
+            source.rangeEquals(0, PLAYLIST_START) || source.rangeEquals(0, PLAYLIST_START_MARKED) ||
+                labelled && head(source, PLAYLIST_SNIFF).utf8().removePrefix("$BYTE_ORDER_MARK").trimStart().startsWith("#EXTM3U")
 
         /**
          * How many leading bytes of [source] are a picture put in front of an MPEG-TS stream, or 0 when it isn't one. It only counts
@@ -694,6 +722,9 @@ class StreamProxy(
         }
 
         private val BASE_URL = Regex("""<BaseURL\b[^>]*>([^<]+)</BaseURL>""")
+        private val LOCATION = Regex("""(<Location\b[^>]*>)([^<]+)(</Location>)""")
+        private val PATCH_LOCATION = Regex("""<PatchLocation\b[^>]*>[^<]*</PatchLocation>""")
+        private val SOURCE_URL = Regex("""\bsourceURL="([^"]+)"""")
         private val PROTECTION_ELEMENT = Regex("""<ContentProtection\b[^>]*/>|<ContentProtection\b[^>]*>.*?</ContentProtection>""", RegexOption.DOT_MATCHES_ALL)
         private val CENC_PROTECTION_ANY = Regex("""<ContentProtection\b[^>]*mp4protection:2011[^>]*>""")
         private val TEMPLATE_ATTR = Regex("""\b(media|initialization)="[^"]*[$]""")
@@ -745,6 +776,7 @@ class StreamProxy(
         private val URI_ATTR = Regex("""URI="([^"]+)"""")
         private val MPD_URL = Regex("""\b(media|sourceURL|initialization)="([^"]+)"""")
         private val DASH_TEMPLATE = Regex("""\$(?:RepresentationID|Number|Bandwidth|Time)(?:%0\d+d)?\$|\$\$""")
+        private val NOT_IN_NAME = Regex("[^A-Za-z0-9._~-]")
         private val DASH_VALUE = Regex("[A-Za-z0-9_.-]{1,256}")
 
         /** Leaves room under ffmpeg's 4096 for the server address, the token and the file name. */

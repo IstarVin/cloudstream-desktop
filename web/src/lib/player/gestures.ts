@@ -38,6 +38,13 @@ export function playerGestures(h: GestureHandlers) {
       return f < 0.38 ? -1 : f > 0.62 ? 1 : 0;
     };
 
+    /** Ends a gesture that was taken away: a swipe-seek goes back to where it began. */
+    const abort = () => {
+      if (mode === "hold") h.holdEnd();
+      else if (mode === "scrub") h.scrub(0, true);
+      else if (mode === "vertical") h.vertical(verticalSide, 0, true);
+    };
+
     const down = (e: PointerEvent) => {
       if (e.button !== 0 || start) return;
       start = { x: e.clientX, y: e.clientY, id: e.pointerId, pointer: e.pointerType };
@@ -46,6 +53,8 @@ export function playerGestures(h: GestureHandlers) {
       holdTimer = setTimeout(() => {
         if (mode !== "none") return;
         mode = "hold";
+        // Without it, a release over something else would never arrive and the speed would stay.
+        node.setPointerCapture(e.pointerId);
         clearTimeout(tapTimer);
         navigator.vibrate?.(10);
         h.holdStart();
@@ -85,11 +94,12 @@ export function playerGestures(h: GestureHandlers) {
       clearTimeout(holdTimer);
       const s = start;
       start = null;
+      if (e.type === "pointercancel") return abort();
       const r = node.getBoundingClientRect();
       if (mode === "hold") return h.holdEnd();
       if (mode === "scrub") return h.scrub((e.clientX - s.x) / r.width, true);
       if (mode === "vertical") return h.vertical(verticalSide, 0, true);
-      if (mode !== "none" || e.type === "pointercancel") return;
+      if (mode !== "none") return;
 
       const side = sideOf(s.x);
       const now = Date.now();
@@ -116,6 +126,11 @@ export function playerGestures(h: GestureHandlers) {
       node.removeEventListener("pointermove", move);
       node.removeEventListener("pointerup", up);
       node.removeEventListener("pointercancel", up);
+      // The surface can go away mid-gesture (Escape, minimize, stop), and nothing else would end it.
+      if (start) {
+        start = null;
+        abort();
+      }
     };
   };
 }

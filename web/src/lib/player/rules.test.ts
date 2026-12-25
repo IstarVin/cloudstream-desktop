@@ -4,10 +4,14 @@ import {
   autoPick,
   autoPickAudible,
   currentSkip,
+  endedEarly,
+  LINK_TTL_MS,
   MAX_SILENT_LINKS,
   orderSubtitles,
   playsSilently,
+  sameSource,
   scrubPosition,
+  shouldRenewLinks,
   subtitleMatchesSource,
 } from "./rules";
 
@@ -52,6 +56,28 @@ describe("autoPick", () => {
       id: "b",
     });
     expect(autoPick(links, undefined, new Set(), new Set(["a", "b"]), true, true)).toBe("none");
+  });
+});
+
+describe("expired links", () => {
+  const old = LINK_TTL_MS + 1;
+
+  it("resolves an old list again when its link played before, or is the last one", () => {
+    expect(shouldRenewLinks(old, true, true)).toBe(true);
+    expect(shouldRenewLinks(old, false, false)).toBe(true);
+    expect(shouldRenewLinks(old, false, true)).toBe(false);
+  });
+
+  it("goes on through a fresh list", () => {
+    expect(shouldRenewLinks(LINK_TTL_MS, true, false)).toBe(false);
+    expect(shouldRenewLinks(0, false, false)).toBe(false);
+  });
+
+  it("knows the same source's file by its name and quality, not its id", () => {
+    const before = link("l1", 1080, { source: "Alpha", name: "Alpha HD" });
+    expect(sameSource(before, { ...before, id: "l9", order: 4 })).toBe(true);
+    expect(sameSource(before, { ...before, quality: 720 })).toBe(false);
+    expect(sameSource(before, { ...before, name: "Alpha SD" })).toBe(false);
   });
 });
 
@@ -123,6 +149,14 @@ describe("currentSkip", () => {
     const r = { type: "op" as const, start: 10, end: 100 };
     expect(currentSkip([r], 50)).toBe(r);
     expect(currentSkip([r], 99.5)).toBeNull();
+  });
+});
+
+describe("endedEarly", () => {
+  it("is an end long before the length, when that is known", () => {
+    expect(endedEarly(300, 1400)).toBe(true);
+    expect(endedEarly(1300, 1400)).toBe(false);
+    expect(endedEarly(300, 0)).toBe(false);
   });
 });
 

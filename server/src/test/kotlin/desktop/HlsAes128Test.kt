@@ -1,6 +1,8 @@
 package desktop
 
 import desktop.links.HlsDecryptor
+import desktop.links.StreamProxy
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -72,5 +74,17 @@ class HlsAes128Test {
         assertEquals(playlist, HlsDecryptor { error("no reads") }.prepare(playlist, "https://h/x.m3u8"))
         val ranged = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXT-X-BYTERANGE:100@0\n#EXTINF:4,\ns.ts\n"
         assertEquals(ranged, HlsDecryptor(aes128 = true) { error("no reads") }.prepare(ranged, "https://h/x.m3u8"))
+    }
+
+    /** The proxy looks a segment up by the address it is asked for, which is one that OkHttp has been through. */
+    @Test
+    fun addressesWithStrangeCharactersAreFoundAgain() {
+        val iv = HlsDecryptor.sequenceIv(0)
+        val data = mapOf("https://h/a/my%20key%7C1?t=[x]" to key, "https://h/a/seg%20%7B1%7D.ts?s=a|b" to encrypt(ByteArray(500) { 5 }, iv))
+        val playlist = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"my key|1?t=[x]\"\n#EXTINF:4,\nseg {1}.ts?s=a|b\n#EXT-X-ENDLIST"
+        val base = "https://h/a/x.m3u8?sig=a|b c"
+        val d = HlsDecryptor(aes128 = true) { data.getValue(it) }
+        val segment = StreamProxy().rewrite(d.prepare(playlist, base), base, "tok").lines().single { it.startsWith("/proxy/") }
+        assertContentEquals(ByteArray(500) { 5 }, d.decrypt(String(Base64.getUrlDecoder().decode(segment.split('/')[3]))))
     }
 }

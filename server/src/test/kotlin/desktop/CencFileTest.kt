@@ -283,4 +283,25 @@ class CencFileTest {
         "cens".toByteArray().copyInto(unsupported, at)
         assertFailsWith<CencUnsupported> { open(unsupported) }
     }
+
+    /** The proxy reuses one buffer: after the bytes just read, it still has those of an earlier read. */
+    @Test
+    fun cbcsBlocksCutByTheEndOfAReadDoNotTakeInWhatFollowsInTheBuffer() {
+        for (pattern in listOf(0, 0x19)) {
+            val built = build(listOf(samples(listOf(100, 1001, 3217), true).map { Sample(it.plain, ByteArray(16) { 7 }, it.subs) }), cbcs = true, pattern = pattern, indexed = false)
+            val cenc = assertNotNull(open(built.file))
+            val out = ByteArrayOutputStream()
+            var pos = 0
+            while (pos < built.file.size) {
+                val buf = ByteArray(8192) { 0x55 }
+                val n = minOf(rnd.nextInt(1, 900), built.file.size - pos)
+                built.file.copyInto(buf, 3, pos, pos + n)
+                cenc.apply(buf, 3, n, pos.toLong())
+                out.write(buf, 3, n)
+                assertEquals(true, buf.indices.all { it in 3 until 3 + n || buf[it] == 0x55.toByte() }, "nothing else is written to")
+                pos += n
+            }
+            assertContentEquals(built.expected, out.toByteArray(), "pattern $pattern")
+        }
+    }
 }

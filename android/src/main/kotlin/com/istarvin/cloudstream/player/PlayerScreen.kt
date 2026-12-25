@@ -108,6 +108,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -220,6 +221,11 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
             controls = false
         }
     }
+    // Back on screen after it was hidden, which paused it: a picture that stands still needs its play button.
+    LifecycleStartEffect(Unit) {
+        if (!player.playWhenReady) controls = true
+        onStopOrDispose { }
+    }
     LaunchedEffect(tapSeekAt) {
         delay(if (remoteSeek) 1200 else 700)
         tapSeek = null
@@ -285,8 +291,7 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
                 val prev = tapSeek?.takeIf { it.first == side }?.second ?: 0
                 tapSeek = side to prev + step
                 tapSeekAt = System.currentTimeMillis()
-                val target = (player.currentPosition + side * step * 1000L).coerceIn(0L, player.duration.coerceAtLeast(0L))
-                player.seekTo(target)
+                player.seekTo(remoteSeekPosition(player.currentPosition, player.duration, side * step * 1000L))
             }
 
             override fun onHoldStart() {
@@ -378,8 +383,8 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
                 when (action) {
                     RemoteAction.ShowControls -> controls = true
                     RemoteAction.TogglePause, RemoteAction.Play, RemoteAction.Pause -> {
-                        val play = action == RemoteAction.Play || action == RemoteAction.TogglePause && !player.isPlaying
-                        if (play) player.play() else player.pause()
+                        val play = action == RemoteAction.Play || action == RemoteAction.TogglePause && vm.paused
+                        if (play) vm.resume() else vm.pause()
                         if (!controls) {
                             toggled = play
                             toggledAt = System.currentTimeMillis()
@@ -484,7 +489,8 @@ fun PlayerScreen(vm: PlayerViewModel, prefs: PlayerPrefs, inPip: Boolean, onResi
 
         if (!inPip) {
             Feedback(holding, prefs.holdSpeed, scrubTarget, scrubFrom, duration, tapSeek, level)
-            if (!controls) RemoteFeedback(position.takeIf { remoteSeek }, duration, toggled)
+            // The position is read in there, and only while it shows: it changes several times a second.
+            if (!controls) RemoteFeedback({ if (remoteSeek) position else null }, duration, toggled)
 
             AnimatedVisibility(controls && !locked, enter = fadeIn(), exit = if (holding) ExitTransition.None else fadeOut()) {
                 Controls(
@@ -583,7 +589,7 @@ private object SubtitleViewDefaults {
 fun scrubPosition(from: Long, fraction: Float, duration: Long): Long {
     val span = duration.coerceAtMost(180_000L).coerceAtLeast(30_000L)
     val offset = sign(fraction) * abs(fraction).coerceAtMost(1.2f).pow(1.6f) * span
-    return (from + offset.toLong()).coerceIn(0L, duration.coerceAtLeast(0L))
+    return remoteSeekPosition(from, duration, offset.toLong())
 }
 
 /** Overscan margins: TVs may cut off what is nearer an edge than this. */
@@ -592,7 +598,8 @@ private val TvEdgeY = 27.dp
 
 /** For a remote with the controls hidden: where a seek landed, and whether the video now plays or waits. */
 @Composable
-private fun RemoteFeedback(seekedTo: Long?, duration: Long, playing: Boolean?) {
+private fun RemoteFeedback(position: () -> Long?, duration: Long, playing: Boolean?) {
+    val seekedTo = position()
     Box(Modifier.fillMaxSize()) {
         if (playing != null) Box(Modifier.align(Alignment.Center).size(96.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
             Icon(if (playing) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (playing) "Playing" else "Paused", tint = Color.White, modifier = Modifier.size(48.dp))
@@ -756,11 +763,7 @@ private fun Controls(
                 modifier = Modifier.focusRequester(playFocus),
             ) {
                 onInteract()
-                when {
-                    s.status == "ended" -> { player.seekTo(0); player.play() }
-                    player.isPlaying -> player.pause()
-                    else -> player.play()
-                }
+                if (vm.paused) vm.resume() else vm.pause()
             }
             RoundButton(Icons.Rounded.SkipNext, "Next episode", enabled = item?.hasNext == true, size = 56) { onInteract(); vm.next() }
         }

@@ -81,6 +81,18 @@ describe("streamSearch", () => {
 });
 
 describe("streamLinks", () => {
+  it("tells a connection that was lost from a complete answer, to those who ask", () => {
+    const handlers = { link: vi.fn(), subtitle: vi.fn(), error: vi.fn(), done: vi.fn() };
+    const lost = vi.fn();
+    streamLinks("Dulo", "x", { ...handlers, lost });
+    FakeEventSource.last.emit("error");
+    expect([lost.mock.calls.length, handlers.done.mock.calls.length]).toEqual([1, 0]);
+    expect(FakeEventSource.last.closed).toBe(true);
+    streamLinks("Dulo", "x", handlers);
+    FakeEventSource.last.emit("error");
+    expect(handlers.done).toHaveBeenCalledOnce();
+  });
+
   it("delivers links, subtitles and the provider's error", () => {
     const link = vi.fn();
     const subtitle = vi.fn();

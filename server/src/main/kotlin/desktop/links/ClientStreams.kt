@@ -12,10 +12,24 @@ import desktop.api.SubtitleFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.InetAddress
 import java.net.URI
+
+/**
+ * [headers] a plugin gave for [url], without those that were only right in the request it copied them from (often a browser's):
+ * - `Accept-Encoding`: OkHttp and ffmpeg unpack only what they asked for themselves, so a host taking it up sends what nobody reads.
+ * - `Range`: players set their own, and ffmpeg can't seek past one it is given.
+ * - `Host` when it only repeats the one in [url]: segments and redirects can be elsewhere. Another name is there on purpose.
+ */
+internal fun lastingHeaders(url: String, headers: Map<String, String>): Map<String, String> {
+    val own = url.toHttpUrlOrNull()?.let { setOf(it.host, "${it.host}:${it.port}") }.orEmpty()
+    return headers.filterNot { (name, value) ->
+        name.equals("Accept-Encoding", true) || name.equals("Range", true) || name.equals("Host", true) && value.trim().lowercase() in own
+    }
+}
 
 /** A link's request headers the way players take them: User-Agent and Referer apart from the rest. */
 class LinkHeaders(val userAgent: String, val referer: String?, val extra: Map<String, String>) {
@@ -24,7 +38,7 @@ class LinkHeaders(val userAgent: String, val referer: String?, val extra: Map<St
 
     companion object {
         fun of(link: ExtractorLink): LinkHeaders {
-            val headers = link.headers.toMutableMap()
+            val headers = lastingHeaders(link.url, link.headers).toMutableMap()
             val ua = headers.keys.firstOrNull { it.equals("User-Agent", true) }?.let(headers::remove) ?: USER_AGENT
             val referer = link.referer.takeIf { it.isNotBlank() } ?: headers.keys.firstOrNull { it.equals("Referer", true) }?.let(headers::remove)
             headers.keys.filter { it.equals("Referer", true) }.forEach(headers::remove)
@@ -93,7 +107,7 @@ internal suspend fun readSubtitle(resolved: ResolvedSubtitle, http: OkHttpClient
         }
         val request = Request.Builder().url(sub.url).apply {
             header("User-Agent", USER_AGENT)
-            sub.headers?.forEach { (k, v) -> header(k, v) }
+            sub.headers?.let { lastingHeaders(sub.url, it) }?.forEach { (k, v) -> header(k, v) }
         }.build()
         val client = resolved.interceptor()?.let { http.newBuilder().addInterceptor(it).build() } ?: http
         val bytes = withContext(Dispatchers.IO) {

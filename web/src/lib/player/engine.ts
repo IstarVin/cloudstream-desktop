@@ -2,7 +2,9 @@ import { api } from "../api";
 import { trackName } from "../link-text";
 import type { ConvertInfo, EmbeddedTrack, Stream } from "../types";
 import { ConvertedStream } from "./converted";
+import { stopsDash } from "./dash-errors";
 import { clearKeyHls } from "./hls-clearkey";
+import { SegmentFailures } from "./hls-errors";
 import { type MkvSubs, watchMkvSubs } from "./mkv-subs";
 
 export interface AudioTrack {
@@ -72,17 +74,47 @@ function clearKeyLicense(kidHex: string, keyHex: string) {
   });
 }
 
+/** Fetches the library that plays links of this [type] ahead of time, so it's there once the stream is. */
+export function preload(type: string) {
+  const library =
+    type === "M3U8" ? import("hls.js") : type === "DASH" ? import("dashjs") : undefined;
+  library?.catch(() => {});
+}
+
+export interface AttachOptions {
+  /**
+   * Whether the stream is still wanted, asked after the waits in between (the library, a DASH manifest). If not, the
+   * video is left alone, since something else may play on it by then, and there is no engine.
+   */
+  wanted?: () => boolean;
+  /** dash.js starts playback itself unless told not to; the others leave it to the caller. */
+  autoplay?: boolean;
+  /** Whether there are other links to go on with. A host that doesn't answer at all isn't worth another try then. */
+  others?: boolean;
+}
+
 export async function attach(
   video: HTMLVideoElement,
   stream: Stream,
   startAt: number,
   cb: EngineCallbacks,
-): Promise<Engine> {
+  { wanted = () => true, autoplay = true, others = false }: AttachOptions = {},
+): Promise<Engine | null> {
   if (stream.type === "M3U8") {
-    const engine = await attachHls(video, stream, startAt, cb);
-    if (engine) return engine;
+    const { default: Hls } = await import("hls.js");
+    if (!wanted()) return null;
+    // Safari on the iPhone plays HLS itself.
+    return Hls.isSupported()
+      ? attachHls(Hls, video, stream, startAt, cb, others)
+      : attachNative(video, stream.url, startAt, cb);
   }
-  if (stream.type === "DASH") return attachDash(video, stream, startAt, cb);
+  if (stream.type === "DASH") {
+    const dashjs = await import("dashjs");
+    const key = stream.clearKey;
+    const kid = key ? (key.kid ?? (await manifestKid(stream.url))) : null;
+    if (!wanted()) return null;
+    return attachDash(dashjs, video, stream, startAt, cb, autoplay, others, kid);
+  }
   // A plain file through the proxy may be an MKV, whose own subtitles the server reads out for the browser.
   return attachNative(video, stream.url, startAt, cb, stream.proxied && stream.type === "VIDEO");
 }
@@ -188,7 +220,8 @@ function attachNative(
   const off = videoErrors(video, cb);
   const mkv = embedded ? watchMkvSubs(video, url, cb.onTracks, mkvLabel) : null;
   const seek = () => {
-    if (startAt > 0) video.currentTime = startAt;
+    // Unless the viewer has moved it while it loaded.
+    if (startAt > 0 && video.currentTime === 0) video.currentTime = startAt;
   };
   video.addEventListener("loadedmetadata", seek, { once: true });
   video.src = url;
@@ -210,26 +243,54 @@ function attachNative(
   };
 }
 
-async function attachHls(
+/** A decode error this long after the last one is a new hiccup, not the same spot failing again. */
+const RECOVER_AGAIN_MS = 30_000;
+
+/** A failure that took this long to come means that the host doesn't answer at all. */
+const SILENT_MS = 5_000;
+
+function attachHls(
+  Hls: typeof import("hls.js").default,
   video: HTMLVideoElement,
   stream: Stream,
   startAt: number,
   cb: EngineCallbacks,
-): Promise<Engine | null> {
-  const { default: Hls } = await import("hls.js");
-  if (!Hls.isSupported()) {
-    // Safari plays HLS itself.
-    return video.canPlayType("application/vnd.apple.mpegurl")
-      ? attachNative(video, stream.url, startAt, cb)
-      : null;
-  }
+  others: boolean,
+): Engine {
   const key = stream.clearKey;
+  const { manifestLoadPolicy, fragLoadPolicy } = Hls.DefaultConfig;
+  const asked = performance.now();
   const hls = new Hls({
     ...(key?.kid ? {} : clearKeyHls(Hls)),
     startPosition: startAt > 0 ? startAt : -1,
     backBufferLength: 30,
     maxBufferLength: 60,
     maxMaxBufferLength: 120,
+    manifestLoadPolicy: {
+      default: {
+        ...manifestLoadPolicy.default,
+        errorRetry: {
+          maxNumRetry: 1,
+          retryDelayMs: 1000,
+          maxRetryDelayMs: 1000,
+          shouldRetry: (_config, _count, _timeout, _response, retry) =>
+            retry && !(others && performance.now() - asked > SILENT_MS),
+        },
+      },
+    },
+    fragLoadPolicy: {
+      default: {
+        ...fragLoadPolicy.default,
+        // Another quality gets its turn after two more tries. A segment that none of them has is asked for again for as
+        // long as the buffer lasts; with nothing left to play, [failures] gives up long before that.
+        errorRetry: {
+          maxNumRetry: 40,
+          retryDelayMs: 1000,
+          maxRetryDelayMs: 3000,
+          shouldRetry: (_config, count, _timeout, _response, retry) => retry && count < 2,
+        },
+      },
+    },
     ...(key?.kid
       ? {
           emeEnabled: true,
@@ -241,12 +302,20 @@ async function attachHls(
         }
       : {}),
   });
-  let recovered = false;
+  let recovered = -Infinity;
+  const failures = new SegmentFailures();
+  hls.on(Hls.Events.FRAG_BUFFERED, (_, { frag }) => failures.loaded(frag.type));
   hls.on(Hls.Events.ERROR, (_, data) => {
-    if (!data.fatal) return;
-    // A decode hiccup is often recoverable once; anything else moves on to the next link.
-    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
-      recovered = true;
+    if (!data.fatal) {
+      if (!failures.tooMany(data, video.readyState < video.HAVE_FUTURE_DATA)) return;
+      hls.stopLoad();
+      cb.onFatal(data.details);
+      return;
+    }
+    // A decode hiccup is often recoverable; one that comes straight back, or anything else, moves on to the next link.
+    const now = performance.now();
+    if (data.type === Hls.ErrorTypes.MEDIA_ERROR && now - recovered > RECOVER_AGAIN_MS) {
+      recovered = now;
       hls.recoverMediaError();
       return;
     }
@@ -329,24 +398,24 @@ async function manifestKid(url: string): Promise<string | null> {
   }
 }
 
-async function attachDash(
+function attachDash(
+  dashjs: typeof import("dashjs"),
   video: HTMLVideoElement,
   stream: Stream,
   startAt: number,
   cb: EngineCallbacks,
-): Promise<Engine> {
-  const dashjs = await import("dashjs");
+  autoplay: boolean,
+  others: boolean,
+  /** The id of the content's ClearKey key, when it has one. */
+  kid: string | null,
+): Engine {
   const player = dashjs.MediaPlayer().create();
-  const key = stream.clearKey;
-  if (key) {
-    const kid = key.kid ?? (await manifestKid(stream.url));
-    if (kid)
-      player.setProtectionData({
-        "org.w3.clearkey": {
-          clearkeys: { [hexToB64Url(kid)]: hexToB64Url(key.key) },
-        },
-      });
-  }
+  if (kid && stream.clearKey)
+    player.setProtectionData({
+      "org.w3.clearkey": {
+        clearkeys: { [hexToB64Url(kid)]: hexToB64Url(stream.clearKey.key) },
+      },
+    });
   player.updateSettings({
     streaming: {
       buffer: { bufferTimeAtTopQuality: 60, bufferToKeep: 30 },
@@ -354,13 +423,20 @@ async function attachDash(
       // Stay far enough behind the edge to keep audio and video buffered between manifest updates.
       delay: { liveDelay: 15, useSuggestedPresentationDelay: false },
       text: { defaultEnabled: false },
+      // A host that doesn't answer takes ten seconds a try. Once it plays, a live manifest is worth more of them.
+      retryAttempts: { MPD: others ? 0 : 3 },
     },
   });
   const events = dashjs.MediaPlayer.events;
-  player.on(events.ERROR, (e: { error?: { message?: string } | string }) =>
-    cb.onFatal(typeof e.error === "string" ? e.error : (e.error?.message ?? "DASH error")),
-  );
+  player.on(events.ERROR, (e: { error?: { message?: string } | string }) => {
+    const reason = typeof e.error === "string" ? e.error : (e.error?.message ?? "DASH error");
+    if (stopsDash(e.error)) cb.onFatal(reason);
+    else console.info(`DASH: ${reason} (playing on)`);
+  });
   player.on(events.PLAYBACK_ERROR, () => cb.onFatal("DASH playback error"));
+  player.on(events.STREAM_INITIALIZED, () =>
+    player.updateSettings({ streaming: { retryAttempts: { MPD: 3 } } }),
+  );
   for (const ev of [
     events.STREAM_INITIALIZED,
     events.TRACK_CHANGE_RENDERED,
@@ -370,7 +446,7 @@ async function attachDash(
   player.initialize(
     video,
     new URL(stream.url, document.baseURI).href,
-    true,
+    autoplay,
     startAt > 0 ? startAt : undefined,
   );
   player.enableText(false);

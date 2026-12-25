@@ -20,7 +20,7 @@ class MpvUnavailableException(message: String) : MpvError(message)
  * Owns the one mpv process: started on the first play, kept idle between items, and started again on the next play
  * after the user closes it (never restarted on its own).
  */
-class MpvManager(private val config: Config, private val settings: Settings) {
+open class MpvManager(private val config: Config, private val settings: Settings) {
     private val log = LoggerFactory.getLogger(MpvManager::class.java)
     private val socket = File(Paths.runtimeDir, "cs-mpv.sock")
     private val mutex = Mutex()
@@ -29,10 +29,10 @@ class MpvManager(private val config: Config, private val settings: Settings) {
     @Volatile var ipc: MpvIpc? = null
         private set
 
-    /** Called with each new connection, so the controller can (re)subscribe to its events. */
-    var onConnected: (MpvIpc) -> Unit = {}
+    /** Called with each new connection, before anything is played on it, so the controller can (re)subscribe to its events. */
+    var onConnected: suspend (MpvIpc) -> Unit = {}
 
-    val running get() = process?.isAlive == true && ipc?.closed == false
+    val running get() = process?.isAlive != false && ipc?.closed == false
 
     /** The Lua script: the repo copy when running from a checkout (so edits apply on the next mpv start), else the bundled one. */
     private fun scriptFile(): File {
@@ -52,10 +52,10 @@ class MpvManager(private val config: Config, private val settings: Settings) {
     }
 
     /** Whether mpv can be started here at all; clients without it play on their own player. */
-    val available get() = config.mpvEnabled && hasDisplay && binaryFound
+    open val available get() = config.mpvEnabled && hasDisplay && binaryFound
 
     /** Throws when playing in mpv can't work on this host. */
-    fun checkAvailable() {
+    open fun checkAvailable() {
         if (!config.mpvEnabled) throw MpvUnavailableException("mpv is disabled (mpv.enabled = false); play in the browser or the phone app instead")
         if (!hasDisplay) throw NoDisplayException()
         if (!binaryFound) throw MpvUnavailableException("mpv isn't installed (mpv.path = ${config.mpvPath}); play in the browser or the phone app instead")
@@ -64,7 +64,14 @@ class MpvManager(private val config: Config, private val settings: Settings) {
     suspend fun ensureRunning(): MpvIpc = mutex.withLock {
         ipc?.takeIf { running }?.let { return it }
         checkAvailable()
+        launch().also {
+            ipc = it
+            onConnected(it)
+        }
+    }
 
+    /** Starts mpv and connects to it. Tests connect to a stand-in instead. */
+    protected open suspend fun launch(): MpvIpc {
         socket.delete()
         val cmd = buildList {
             add(config.mpvPath)
@@ -91,9 +98,7 @@ class MpvManager(private val config: Config, private val settings: Settings) {
             proc.destroy()
             throw MpvError("mpv didn't start (see ${File(Paths.dataDir, "mpv.log")})")
         }
-        ipc = conn
-        onConnected(conn)
-        conn
+        return conn
     }
 
     fun stop() {

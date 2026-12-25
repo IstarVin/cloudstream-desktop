@@ -1,7 +1,6 @@
 package desktop.links
 
 import java.io.IOException
-import java.net.URI
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -29,7 +28,7 @@ internal class HlsDecryptor(private val aes128: Boolean = false, private val rea
         var init: String? = null
         var key: String? = null
         var encrypted = false
-        fun uri(line: String) = URI_ATTR.find(line)?.groupValues?.get(1)?.let { URI(base).resolve(it).toString() }
+        fun uri(line: String) = URI_ATTR.find(line)?.groupValues?.get(1)?.let { resolveRef(base, it) }
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-BYTERANGE:") -> return playlist
@@ -46,8 +45,7 @@ internal class HlsDecryptor(private val aes128: Boolean = false, private val rea
                 }
                 line.isNotBlank() && !line.startsWith('#') && key != null -> {
                     val section = Section(init ?: return playlist, key)
-                    val url = URI(base).resolve(line.trim()).toString()
-                    pending[url] = section
+                    pending[resolveRef(base, line)] = section
                     pending[section.init] = section
                 }
             }
@@ -67,7 +65,7 @@ internal class HlsDecryptor(private val aes128: Boolean = false, private val rea
         var sequence = lines.firstOrNull { it.startsWith("#EXT-X-MEDIA-SEQUENCE:") }?.substringAfter(':')?.trim()?.toLongOrNull() ?: 0L
         var key: String? = null
         var iv: ByteArray? = null
-        fun uri(line: String) = URI_ATTR.find(line)?.groupValues?.get(1)?.let { URI(base).resolve(it).toString() }
+        fun uri(line: String) = URI_ATTR.find(line)?.groupValues?.get(1)?.let { resolveRef(base, it) }
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-BYTERANGE:") -> return null
@@ -82,7 +80,7 @@ internal class HlsDecryptor(private val aes128: Boolean = false, private val rea
                     iv = IV_ATTR.find(line)?.groupValues?.get(1)?.let(::hexIv) ?: if (IV_ATTR.containsMatchIn(line)) return null else null
                 }
                 line.isNotBlank() && !line.startsWith('#') -> {
-                    key?.let { k -> pending[URI(base).resolve(line.trim()).toString()] = Aes(k, iv ?: sequenceIv(sequence)) }
+                    key?.let { k -> pending[resolveRef(base, line)] = Aes(k, iv ?: sequenceIv(sequence)) }
                     sequence++
                 }
             }

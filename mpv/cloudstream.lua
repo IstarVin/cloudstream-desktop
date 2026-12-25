@@ -108,6 +108,13 @@ mp.register_script_message("item", function(json)
     mp.osd_message(first .. "\n" .. table.concat(meta, " · "), opts.osd_duration)
 end)
 
+-- Auto-play is off: the overlay says what to press until a link is picked.
+mp.register_script_message("pick-source", function()
+    if not loading then return end
+    loading.status = opts.key_sources ~= "" and ("Pick a source (" .. opts.key_sources .. ")") or "Pick a source"
+    draw_loading()
+end)
+
 -- Notices such as "Link failed, trying Movy 1080p…". While loading, they replace the overlay's status line.
 mp.register_script_message("osd", function(json)
     local d = parse(json)

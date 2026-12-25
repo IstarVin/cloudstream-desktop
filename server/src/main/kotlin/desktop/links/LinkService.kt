@@ -14,8 +14,10 @@ import desktop.api.describe
 import desktop.db.LinkStat
 import desktop.db.Store
 import desktop.plugins.PluginHost
+import desktop.player.LinkExpiry
 import desktop.player.SourceProfile
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +32,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
 /** A copy of an episode on this server's disk, offered as a link of its own; [url] is served by this server. [subtitles] are the files saved with it, by language. */
 class LocalMedia(val url: String, val quality: Int, val headers: Map<String, String>, val subtitles: List<Pair<String, File>> = emptyList())
@@ -41,7 +44,12 @@ class ResolvedLink(
     /** The provider's `getVideoInterceptor`; when set, mpv must go through the proxy. */
     val interceptor: Interceptor?,
     val order: Int,
+    /** When the list this link is in was made. */
+    private val listed: Long = System.currentTimeMillis(),
 ) {
+    /** From a list so old that the link's address may have expired, see [LinkSet.stale]. */
+    val stale get() = System.currentTimeMillis() - listed > LinkService.TTL
+
     /** For a ClearKey DASH link with one key, the key in hex: mpv's DASH demuxer decrypts with it. */
     val clearKey: String? = (link as? DrmExtractorLink)?.let { ClearKey.hexKey(it, served = interceptor != null) }
     val playable = (link !is DrmExtractorLink || clearKey != null) && link.url.startsWith("http") &&
@@ -111,7 +119,9 @@ class LinkSet(val provider: String, val data: String) {
     val subtitles = CopyOnWriteArrayList<ResolvedSubtitle>()
     @Volatile var done = false
     @Volatile var error: String? = null
-    val created = System.currentTimeMillis()
+    /** Only tests change it. */
+    @Volatile var created = System.currentTimeMillis()
+        internal set
     lateinit var job: Job
 
     /** Old enough that [LinkService.resolve] would run `loadLinks` again (stream URLs expire). */
@@ -139,9 +149,13 @@ class LinkService(
     private val sets = ConcurrentHashMap<Pair<String, String>, LinkSet>()
     private val links = ConcurrentHashMap<String, ResolvedLink>()
     private val subtitles = ConcurrentHashMap<String, ResolvedSubtitle>()
-    /** Sets replaced by a newer one: out of [sets] but still running; their link and subtitle ids stay resolvable until [expire] purges them once done. */
+    /**
+     * Sets out of [sets], replaced by a newer one (and maybe still running) or too old to be offered again. A player may still be
+     * showing them, so their link and subtitle ids stay resolvable until [expire] purges them.
+     */
     private val retired = ConcurrentLinkedQueue<LinkSet>()
-    private val counter = AtomicInteger()
+    /** Starts anywhere: a player left open over a restart must not find another title's link under the id it still has. */
+    private val counter = AtomicInteger(Random.nextInt(1 shl 30))
 
     /**
      * Looks up a downloaded copy of (provider, data). Set once the download manager exists (it needs this service to
@@ -158,36 +172,38 @@ class LinkService(
     /** Returns the cached set for (provider, data), or starts `loadLinks` for it. */
     fun resolve(provider: PluginHost.Provider, data: String, fresh: Boolean = false): LinkSet {
         expire()
-        val api = provider.api
         val key = provider.id to data
-        sets[key]?.let { s ->
-            val useless = s.done && s.links.none { it.playable }
-            if (!fresh && !s.stale && !useless) {
-                addLocal(s) // a download that finished since the set was made
-                return s
-            }
-        }
-        val set = LinkSet(provider.id, data)
-        // The replaced set keeps running: the player session and open streams may still be waiting on it.
-        sets.put(key, set)?.let(retired::add)
-        // First, so it is link 0 and a client sees it before anything the plugin has to fetch.
-        addLocal(set)
-        set.job = scope.launch {
-            try {
-                withTimeout(api.loadLinksTimeoutMs ?: 60_000) {
-                    api.loadLinks(data, false, { sub -> addSubtitle(set, sub) }) { link -> addLink(provider, set, link) }
+        // Two players asking at once get the same set. The provider is only started once the lock is gone.
+        val set = synchronized(sets) {
+            sets[key]?.takeIf { s -> !fresh && !s.stale && !(s.done && s.links.none { it.playable }) }
+                ?: LinkSet(provider.id, data).also { set ->
+                    set.job = scope.launch(start = CoroutineStart.LAZY) { load(provider, set) }
+                    // The replaced set keeps running: the player session and open streams may still be waiting on it.
+                    sets.put(key, set)?.let(retired::add)
                 }
-            } catch (e: Throwable) {
-                if (e is VirtualMachineError) throw e
-                noteFailure(provider, e)
-                if (set.links.isEmpty()) set.error = describe(e)
-                log.info("loadLinks for {} ended: {}", provider.id, e.toString())
-            } finally {
-                set.done = true
-                set.bump()
-            }
         }
+        // First, so it is link 0 and a client sees it before anything the plugin has to fetch. For a set that was there already
+        // it is a download that finished since.
+        addLocal(set)
+        set.job.start()
         return set
+    }
+
+    private suspend fun load(provider: PluginHost.Provider, set: LinkSet) {
+        val api = provider.api
+        try {
+            withTimeout(api.loadLinksTimeoutMs ?: 60_000) {
+                api.loadLinks(set.data, false, { sub -> addSubtitle(set, sub) }) { link -> addLink(provider, set, link) }
+            }
+        } catch (e: Throwable) {
+            if (e is VirtualMachineError) throw e
+            noteFailure(provider, e)
+            if (set.links.isEmpty()) set.error = describe(e)
+            log.info("loadLinks for {} ended: {}", provider.id, e.toString())
+        } finally {
+            set.done = true
+            set.bump()
+        }
     }
 
     /**
@@ -214,7 +230,7 @@ class LinkService(
             val link = ExtractorLink(
                 SourceProfile.DOWNLOADED_SOURCE, "Downloaded copy", media.url, "", media.quality, media.headers, null, ExtractorLinkType.VIDEO, emptyList(),
             )
-            val r = ResolvedLink(newId("l"), set.provider, link, null, set.links.size)
+            val r = ResolvedLink(newId("l"), set.provider, link, null, set.links.size, set.created)
             links[r.id] = r
             set.links.add(r)
             for ((lang, file) in media.subtitles) {
@@ -229,7 +245,7 @@ class LinkService(
 
     private fun addLink(provider: PluginHost.Provider, set: LinkSet, link: ExtractorLink) {
         val interceptor = runCatching { provider.api.getVideoInterceptor(link) }.getOrNull()
-        val r = ResolvedLink(newId("l"), provider.id, link, interceptor, set.links.size)
+        val r = ResolvedLink(newId("l"), provider.id, link, interceptor, set.links.size, set.created)
         links[r.id] = r
         set.links.add(r)
         set.bump()
@@ -246,6 +262,11 @@ class LinkService(
     /** [link] for the UI, with its source's success history. */
     fun dto(link: ResolvedLink): LinkDto = link.dto(store.linkStats(link.provider)[link.link.source])
 
+    /** Counts how [link] did in a player for its source. That an old one failed says nothing: its address has probably expired. */
+    fun report(link: ResolvedLink, success: Boolean) {
+        if (success || !link.stale) store.recordLink(link.provider, link.link.source, success)
+    }
+
     /** Playable links, best first (see [LinkRanking]). */
     fun ranked(set: LinkSet, profile: SourceProfile = SourceProfile()): List<ResolvedLink> {
         val stats = store.linkStats(set.provider)
@@ -255,10 +276,15 @@ class LinkService(
             .map { it.first }
     }
 
-    /** Drops finished sets, live or retired, older than three TTLs along with their link and subtitle ids. */
+    /**
+     * Retires finished sets older than three TTLs and drops the subtitles read for them, which can be read again. The link and
+     * subtitle ids go after [KEEP_MS]: what plays now came from such a set, and its viewer can still pick another of them.
+     */
     internal fun expire(now: Long = System.currentTimeMillis()) {
-        sets.entries.removeIf { (_, s) -> (now - s.created > TTL * 3 && s.done).also { gone -> if (gone) forget(s) } }
-        retired.removeIf { s -> (now - s.created > TTL * 3 && s.done).also { gone -> if (gone) forget(s) } }
+        fun over(s: LinkSet, age: Long) = s.done && now - s.created > age
+        for ((key, s) in sets) if (over(s, TTL * 3) && sets.remove(key, s)) retired.add(s)
+        for (s in retired) if (over(s, TTL * 3)) s.subtitles.forEach { it.cached = null }
+        retired.removeIf { s -> over(s, KEEP_MS).also { gone -> if (gone) forget(s) } }
     }
 
     private fun forget(s: LinkSet) {
@@ -268,6 +294,8 @@ class LinkService(
 
     companion object {
         /** Stream URLs often expire; after this a new play re-resolves. */
-        const val TTL = 5 * 60_000L
+        const val TTL = LinkExpiry.TTL_MS
+        /** How long ids can be looked up, which is as long as [StreamProxy] keeps a stream that nobody reads. */
+        private const val KEEP_MS = 12 * 3600_000L
     }
 }

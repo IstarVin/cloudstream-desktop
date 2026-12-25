@@ -121,6 +121,12 @@ export interface PendingDevice {
 
 export const api = {
   authStatus: () => get<AuthStatus>("/api/auth/status"),
+  /** Whether the server answers at all. Asks for something it gives without a sign-in. */
+  reachable: () =>
+    fetch("/api/auth/status", { signal: AbortSignal.timeout(5000) }).then(
+      (res) => res.ok,
+      () => false,
+    ),
   startSignIn: (deviceName: string) =>
     post<DeviceAuthorization>("/api/auth/device", { deviceName }),
   pollSignIn: (deviceCode: string) =>
@@ -325,6 +331,8 @@ export function streamLinks(
     link: (l: Link) => void;
     subtitle: (s: Subtitle) => void;
     error: (message: string) => void;
+    /** Called instead of `done` when the server couldn't be reached, or stopped answering before the end. */
+    lost?: () => void;
     done: () => void;
   },
   fresh = false,
@@ -339,7 +347,7 @@ export function streamLinks(
     if (data) handlers.error(JSON.parse(data).error);
     else {
       es.close();
-      handlers.done();
+      (handlers.lost ?? handlers.done)();
     }
   });
   es.addEventListener("done", () => {

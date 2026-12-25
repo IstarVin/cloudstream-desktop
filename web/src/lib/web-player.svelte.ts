@@ -1,9 +1,11 @@
+import type JASSUB from "jassub";
 import { api, ApiError, episodeLabel, streamLinks } from "./api";
 import { canConvert } from "./player/converted";
 import {
   attach,
   attachConverted,
   convertedTracks,
+  preload,
   type AudioTrack,
   type EmbeddedSub,
   type Engine,
@@ -14,15 +16,22 @@ import { prefs } from "./player/prefs.svelte";
 import {
   autoPickAudible,
   currentSkip,
+  endedEarly,
+  isWatched,
+  LINK_TTL_MS,
   orderSubtitles,
   playsSilently,
   PREFETCH_FRACTION,
   preferredLanguage,
   rankedLinks,
+  SAME_SOURCE_WAIT_MS,
+  sameSource,
+  shouldRenewLinks,
   SUCCESS_AFTER_SECONDS,
 } from "./player/rules";
 import { srtToVtt } from "./player/srt-to-vtt";
-import { sources } from "./sources.svelte";
+import { awaitServer, SERVER_AWAY } from "./reconnect";
+import { sources, type SourceList, type Target } from "./sources.svelte";
 import type {
   Details,
   Episode,
@@ -66,6 +75,13 @@ export interface LoadedSub {
   text?: string;
 }
 
+/** A subtitle the viewer chose. A list that is loaded again has it under another id, but with the same label. */
+interface ChosenSub {
+  id: string;
+  /** Its label, once the list with it is here. */
+  lang?: string;
+}
+
 const MIME_FORMATS: Record<string, SubtitleFormat> = {
   "text/x-ssa": "ass",
   "text/vtt": "vtt",
@@ -76,7 +92,48 @@ const MIME_FORMATS: Record<string, SubtitleFormat> = {
 /** Half-second ticks of playback before a file without decoded audio counts as silent. */
 const SOUND_CHECK_TICKS = 3;
 
+/** `HTMLMediaElement.HAVE_FUTURE_DATA`: there is enough to start playing. */
+const HAVE_FUTURE_DATA = 3;
+
+/** How long starting waits to hear where the episode was left. */
+const RESUME_WAIT_MS = 5000;
+/** A link the server doesn't know although its list is this new is a bad link, not a forgotten one. */
+const FORGOTTEN_AFTER_MS = 5000;
+/** Whether [error] says that the server doesn't know a link any more, from a list this old. */
+const forgotten = (error: unknown, age: number) =>
+  error instanceof ApiError && error.status === 410 && age > FORGOTTEN_AFTER_MS;
+/**
+ * Whether the server doesn't know a link any more, by its answer to a [request] about it. It was restarted then, which
+ * ended every address it had given out.
+ */
+const hasForgotten = (request: Promise<unknown>, age: number) =>
+  request.then(
+    () => false,
+    (error) => forgotten(error, age),
+  );
+
 type Status = "resolving" | "loading" | "playing" | "error" | "ended";
+
+/** What to play. The title and label are shown until its details are in. */
+export type PlayTarget = Pick<Target, "provider" | "url" | "data" | "details"> &
+  Partial<Pick<Target, "title" | "label">>;
+
+interface StartRequest {
+  target: PlayTarget;
+  at?: number;
+  link?: Link;
+  subs: string[];
+  linkId?: string;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** How far [v] can play on from where it is without loading more. */
+function bufferedEnd(v: HTMLVideoElement): number {
+  const { buffered: b, currentTime: at } = v;
+  for (let i = 0; i < b.length; i++) if (b.start(i) <= at + 0.5 && b.end(i) >= at) return b.end(i);
+  return at;
+}
 
 /**
  * The player in this browser, a port of the phone app's `PlayerViewModel`: auto-picks the best link and falls back
@@ -89,14 +146,20 @@ class WebPlayer {
   /** A swipe-seek is under way: the video is held paused until the finger lifts. */
   scrubbing = $state(false);
   item = $state<Item | null>(null);
+  /** What [start] was last asked for: shown until the item is there, and asked for again if it couldn't be loaded. */
+  request = $state.raw<StartRequest | null>(null);
   status = $state<Status>("resolving");
-  message = $state<string | null>(null);
+  private said = $state<string | null>(null);
+  /** The episode's links and subtitles. The sheet may be showing another episode's. */
+  list = $state.raw<SourceList | null>(null);
   current = $state<Link | null>(null);
   failed = $state<string[]>([]);
 
   loadedSubs = $state<LoadedSub[]>([]);
   /** The side-loaded subtitle on screen, or null for an embedded one or none. */
   subtitle = $state<string | null>(null);
+  /** Why the subtitle the viewer picked can't be shown. */
+  subtitleError = $state<string | null>(null);
   embeddedSub = $state(-1);
   /** The embedded subtitle's cues, when the screen draws them (MKV text tracks). */
   embeddedTrack = $state.raw<TextTrack | null>(null);
@@ -107,7 +170,7 @@ class WebPlayer {
   level = $state(-1);
   embeddedSubs = $state<EmbeddedSub[]>([]);
 
-  position = $state(0);
+  private reached = $state(0);
   duration = $state(0);
   buffered = $state(0);
   paused = $state(true);
@@ -126,15 +189,25 @@ class WebPlayer {
 
   video: HTMLVideoElement | null = null;
   private engine: Engine | null = null;
-  private jassub: {
-    destroy(): Promise<void>;
-    renderer: { setTrack(t: string): unknown };
-  } | null = null;
+  private jassub: JASSUB | null = null;
   private settings: Settings | null = null;
   private tried = new Set<string>();
-  private chosenSubs: string[] = [];
+  /** When the list that the current link is from was asked for; the sheet may have had it loaded again since. */
+  private listedAt = 0;
+  private chosenSubs: ChosenSub[] = [];
+  /** Subtitles being fetched, by id. */
+  private subLoads = new Map<string, Promise<LoadedSub>>();
+  /** Counts the viewer's subtitle choices, so one that is slow to load doesn't undo a later one. */
+  private subChoice = 0;
+  /** The same for the sources picked. */
+  private linkChoice = 0;
   private skipped = new Set<SkipRange>();
+  /** Where the next link starts; null until it is known. */
   private startAt: number | null = null;
+  /** Settles once it is known where the episode was left. */
+  private resumed: Promise<void> | null = null;
+  /** The next link starts paused, because the viewer had paused the last one. */
+  private stayPaused = false;
   private playStartedAt: number | null = null;
   private recordedSuccess = false;
   /** Ticks the current link has played, until its sound has been checked; null once it has. */
@@ -145,8 +218,8 @@ class WebPlayer {
   private stream: Stream | null = null;
   /** Links the server couldn't convert the audio of. */
   private unconvertible = new Set<string>();
-  /** The embedded subtitle to show again once the converted stream lists them. */
-  private keepSub = -1;
+  /** The name of the embedded subtitle that was on screen, to show again if the next stream has it. */
+  private keepSub: string | null = null;
   /** Links of this episode found to be silent here, best first. */
   private silentLinks: Link[] = [];
   /** Sources that had a silent link, remembered for the title's other episodes. */
@@ -155,21 +228,51 @@ class WebPlayer {
   private embeddedPicked = false;
   /** Whether the audio track has been chosen for the current link. */
   private audioPicked = false;
+  /** The title [audioChosen] and [silentSources] are about. */
+  private title = "";
   /** The language the viewer picked by hand for this title; it follows them to the next episode and link. */
   private audioChosen: string | null = null;
   /** The side-loaded subtitle on screen was picked by the player, not the viewer. */
   private subtitleAuto = false;
   private skipsRequested = false;
   private lastSaved = 0;
+  /** Counts the episodes opened. Work under way for an earlier one is dropped. */
   private session = 0;
+  /** Counts the times a stream was let go of or replaced; one still loading for an earlier count isn't wanted. */
+  private loads = 0;
+  /** The [loads] count of the stream whose failure is being dealt with. */
+  private failing = -1;
   private pickTimer: ReturnType<typeof setInterval> | undefined;
   private tickTimer: ReturnType<typeof setInterval> | undefined;
+  /** When [position] was noted. */
+  private notedAt = 0;
   private countdown: ReturnType<typeof setInterval> | undefined;
-  private prefetch: (() => void) | null | undefined;
+  private prefetch: (() => void) | undefined;
+  /** When the next episode's links were last asked for ahead of time. */
+  private prefetchedAt = 0;
   private videoWaiters: ((v: HTMLVideoElement) => void)[] = [];
   private resumeAfterScrub = false;
   /** Called once a forced save (pause, close, end) has reached the server, so screens can refetch progress. */
   onProgressSaved: (() => void) | null = null;
+
+  /** Where the video was when it was last looked at, or where it is to start. */
+  get position(): number {
+    return this.reached;
+  }
+
+  set position(at: number) {
+    this.reached = at;
+    this.notedAt = Date.now();
+  }
+
+  /** What the screen says while nothing plays, or why something doesn't. */
+  get message(): string | null {
+    return this.status === "resolving" && this.list?.away ? SERVER_AWAY : this.said;
+  }
+
+  set message(text: string | null) {
+    this.said = text;
+  }
 
   get profile() {
     const s = this.settings;
@@ -199,8 +302,13 @@ class WebPlayer {
     return this.open && this.item?.details.provider === provider && this.item.data === data;
   }
 
-  ranked() {
-    return rankedLinks(sources.links, this.profile, new Set(this.failed), this.current?.id);
+  private ranked() {
+    return rankedLinks(
+      this.list?.links ?? [],
+      this.profile,
+      new Set(this.failed),
+      this.current?.id,
+    );
   }
 
   // ---- the <video> -------------------------------------------------------------------------------------------
@@ -209,6 +317,7 @@ class WebPlayer {
     this.video = video;
     video.volume = prefs.value.volume;
     video.muted = prefs.value.muted;
+    this.rate = video.playbackRate;
     for (const w of this.videoWaiters.splice(0)) w(video);
   }
 
@@ -238,13 +347,18 @@ class WebPlayer {
         this.buffering = true;
         break;
       case "pause":
-        // A swipe-seek holds the video still; that isn't the viewer pausing.
-        if (this.scrubbing) break;
+        // A swipe-seek holds the video still, and an error or the end stops it. None of that is the viewer pausing.
+        if (this.scrubbing || v.error || v.ended) break;
         this.paused = true;
         this.saveProgress(true);
         break;
       case "play":
         this.paused = false;
+        this.leaveEnd();
+        break;
+      case "seeking":
+        // The browser has controls of its own (its floating window's, or an iPhone's in fullscreen).
+        if (this.status === "playing") this.position = v.currentTime;
         break;
       case "ended":
         this.onEnded();
@@ -264,29 +378,47 @@ class WebPlayer {
    * Opens the player on [data] of a title and starts it. [linkId] is a link known only by id (cast from another
    * device), played once it streams in.
    */
-  async start(
-    target: { provider: string; url: string; data: string; details?: Details },
-    at?: number,
-    link?: Link,
-    subs: string[] = [],
-    linkId?: string,
-  ) {
+  async start(target: PlayTarget, at?: number, link?: Link, subs: string[] = [], linkId?: string) {
+    if (
+      at == null &&
+      !link &&
+      !linkId &&
+      !subs.length &&
+      this.playing(target.provider, target.data) &&
+      this.status === "playing" &&
+      !this.buffering
+    ) {
+      // On already, probably in the small window: carry on instead of loading it again.
+      this.minimized = false;
+      if (this.paused) this.toggle();
+      return;
+    }
+    // What was playing stops here, not only once the new title has loaded.
+    this.saveProgress(true);
+    this.reset();
+    const session = this.session;
+    this.request = { target, at, link, subs, linkId };
+    this.item = null;
     this.open = true;
     this.minimized = false;
     this.status = "resolving";
     this.message = "Loading…";
+    // Most links need this player, and finding links takes the longest: neither waits for the details.
+    preload("M3U8");
+    this.listSources(
+      { ...target, title: target.title ?? target.details?.name ?? "", label: target.label ?? null },
+      !!link,
+    );
     try {
       const [details, settings] = await Promise.all([
         target.details ?? api.details(target.provider, target.url),
         api.settings(),
       ]);
+      if (session !== this.session) return;
       this.settings = settings;
-      this.openItem(itemOf(details, target.data), at ?? null, {
-        link,
-        subs,
-        linkId,
-      });
+      this.openItem(itemOf(details, target.data), at ?? null, { link, subs, linkId });
     } catch (e) {
+      if (session !== this.session) return;
       this.status = "error";
       this.message = e instanceof Error ? e.message : String(e);
     }
@@ -298,106 +430,161 @@ class WebPlayer {
     opts: {
       link?: Link;
       linkId?: string;
-      fresh?: boolean;
       subs?: string[];
     } = {},
   ) {
     this.saveProgress(true);
     this.reset();
-    const prev = this.item?.details;
-    if (prev?.provider !== item.details.provider || prev?.url !== item.details.url) {
+    const d = item.details;
+    const title = `${d.provider}\n${d.url}`;
+    if (title !== this.title) {
+      this.title = title;
       this.audioChosen = null;
       this.silentSources.clear();
     }
-    this.chosenSubs = [...(opts.subs ?? [])];
-    const session = ++this.session;
     this.item = item;
     this.startAt = at;
+    this.position = at ?? 0;
     this.status = "resolving";
     this.message = "Finding links…";
-    this.failed = [];
-    this.current = null;
-    this.subtitle = null;
-    this.subtitlesOff = false;
-    this.embeddedSub = -1;
-    this.embeddedTrack = null;
-    this.skips = [];
-    this.skip = null;
-    this.upNext = null;
-    this.pickSource = false;
-
-    const d = item.details;
-    sources.load(
-      {
-        provider: d.provider,
-        url: d.url,
-        data: item.data,
-        title: d.name,
-        label: this.label,
-      },
-      opts.fresh,
-    );
-    if (at == null)
-      api
-        .resume(d.provider, item.data)
-        .then((r) => {
-          if (session === this.session && this.startAt == null) this.startAt = r.position ?? null;
-        })
-        .catch(() => {});
+    const target: Target = {
+      provider: d.provider,
+      url: d.url,
+      data: item.data,
+      title: d.name,
+      label: this.label,
+      details: d,
+    };
+    if (!this.list?.isFor(target)) this.listSources(target);
+    // It has been loading since before the title was known.
+    else if (sources.list === this.list) sources.target = target;
+    this.addChosenSubs(opts.subs ?? []);
+    void this.findStart(item);
     this.tickTimer = setInterval(() => this.tick(), 500);
     this.updateMediaSession();
-    if (opts.link) void this.play(opts.link);
-    else if (opts.linkId) this.playWhenListed(opts.linkId);
-    else if (this.settings?.autoplay_best ?? true) this.autoPick(false);
+    const { link, linkId } = opts;
+    if (link) void this.play(link);
+    else if (linkId) {
+      const list = this.list;
+      // Another device may have picked it from a newer list than the one here.
+      if (list?.done && !list.links.some((l) => l.id === linkId)) list.load();
+      this.playWhenListed((l) => l.id === linkId);
+    } else this.choose();
+  }
+
+  /** Lets auto-play choose a link, or the viewer when it's off. */
+  private choose() {
+    if (this.settings?.autoplay_best ?? true) this.autoPick(false);
     else {
       this.message = "Choose a source";
       this.pickSource = true;
     }
   }
 
-  /** Stops the current stream and timers, keeping the item. */
+  /** Has the episode's links looked up. A list from a while ago will do if a link from it was [picked]. */
+  private listSources(target: Target, picked = false) {
+    const before = this.list;
+    this.list = sources.listFor(target);
+    if (!picked && Date.now() - this.list.loadedAt > LINK_TTL_MS) this.list.load();
+    // The sheet goes along if it was showing what played here.
+    if (before && before !== this.list && sources.list === before) sources.load(target);
+    sources.release(before);
+  }
+
+  /** Looks up where the episode was left. The first link waits for that, but not for long. */
+  private async loadResume(item: Item) {
+    const session = this.session;
+    const ask = () => api.resume(item.details.provider, item.data);
+    const left = await Promise.race([
+      ask()
+        .catch(ask)
+        .catch(() => null),
+      sleep(RESUME_WAIT_MS),
+    ]);
+    if (session !== this.session) return;
+    if (left) this.startAt ??= left.position ?? null;
+    // The server may have been away: the next link that is to play asks again.
+    else this.resumed = null;
+  }
+
+  /** Has [startAt] say where the episode was left, unless it is known already where to start. */
+  private async findStart(item: Item) {
+    // A live stream starts where it is now, not where it was left.
+    if (this.startAt == null && item.details.kind !== "live")
+      await (this.resumed ??= this.loadResume(item));
+  }
+
+  /** Stops the current stream and timers and forgets the episode, except for the item itself. */
   private reset() {
-    clearInterval(this.pickTimer);
+    this.session++;
     clearInterval(this.tickTimer);
-    clearInterval(this.countdown);
+    this.cancelUpNext();
     this.prefetch?.();
     this.prefetch = undefined;
-    this.detach();
-    this.tried.clear();
-    this.silentLinks = [];
-    this.unconvertible.clear();
-    this.noSound = false;
+    this.prefetchedAt = 0;
+    this.forgetLinks();
+    this.listedAt = 0;
+    this.startAt = null;
+    this.resumed = null;
+    this.stayPaused = false;
+    this.autoPicked = false;
+    this.keepSub = null;
     this.skipped.clear();
     this.skipsRequested = false;
+    this.skips = [];
+    this.skip = null;
     for (const s of this.loadedSubs) if (s.src) URL.revokeObjectURL(s.src);
     this.loadedSubs = [];
+    this.subLoads = new Map();
+    this.chosenSubs = [];
+    this.subtitle = null;
+    this.subtitleError = null;
+    this.subtitlesOff = false;
     this.position = 0;
     this.duration = 0;
     this.buffered = 0;
   }
 
+  /** Lets go of the current link and of what is known about the others. */
+  private forgetLinks() {
+    clearInterval(this.pickTimer);
+    this.detach();
+    this.current = null;
+    this.failed = [];
+    this.tried.clear();
+    this.silentLinks = [];
+    this.unconvertible.clear();
+    this.noSound = false;
+    this.pickSource = false;
+  }
+
   private detach() {
+    this.loads++;
+    const shown = this.embeddedSubs.find((s) => s.id === this.embeddedSub);
+    if (shown) this.keepSub = shown.label;
     this.engine?.destroy();
     this.engine = null;
-    void this.jassub?.destroy();
-    this.jassub = null;
+    this.dropJassub();
     this.audioTracks = [];
     this.levels = [];
     this.level = -1;
     this.embeddedSubs = [];
     this.embeddedSub = -1;
     this.embeddedTrack = null;
+    this.buffering = false;
   }
 
   private autoPick(fallback: boolean) {
     clearInterval(this.pickTimer);
     const run = () => {
+      const list = this.list;
+      if (!list) return;
       const pick = autoPickAudible(
-        sources.links,
+        list.links,
         this.profile,
         new Set(this.failed),
         this.tried,
-        sources.done,
+        list.done,
         fallback,
         { sources: this.silentSources, links: this.silentLinks.length },
       );
@@ -407,95 +594,159 @@ class WebPlayer {
       const link =
         pick === "none" ? this.silentLinks.find((l) => !this.failed.includes(l.id)) : pick;
       if (link) {
-        void this.play(link, undefined, pick !== "none");
+        void this.play(link, pick !== "none");
         return;
       }
       this.status = "error";
       this.pickSource = true;
       if (this.tried.size) this.message = "All links failed";
-      else if (!sources.links.some((l) => l.playable))
-        this.message = (!sources.links.length && sources.error) || "No playable links";
+      else if (!list.links.some((l) => l.playable))
+        this.message = (!list.links.length && list.error) || "No playable links";
       else this.message = "No playable links match this source profile. Pick one yourself.";
     };
     this.pickTimer = setInterval(run, 250);
     run();
   }
 
-  /** Plays the link with [id] once it's among the episode's links; if it never turns up (expired), picks as usual. */
-  private playWhenListed(id: string) {
+  /**
+   * Plays the link that [match]es once it's among the episode's links. If it doesn't turn up, all links being there or
+   * the server having looked for [wait] ms, this picks as usual.
+   */
+  private playWhenListed(match: (l: Link) => boolean, wait = Infinity) {
     clearInterval(this.pickTimer);
+    const list = this.list;
+    if (!list) return;
     const run = () => {
-      const link = sources.links.find((l) => l.id === id);
-      if (link) {
-        clearInterval(this.pickTimer);
-        void this.play(link);
-      } else if (sources.done) this.autoPick(false);
+      const link = list.links.find(match);
+      if (link) void this.play(link, this.autoPicked);
+      else if (list.done || (!list.away && Date.now() - list.loadedAt >= wait))
+        this.autoPick(false);
     };
     this.pickTimer = setInterval(run, 250);
     run();
   }
 
   /**
-   * Plays [link], from the current position when switching sources mid-episode. [auto] when auto-play chose it, so it
-   * may move on to another link if this one has no sound here.
+   * Plays [link] from [startAt], or from where the episode was left. [auto] when auto-play chose it, so it may move on
+   * to another link if this one has no sound here.
    */
-  async play(link: Link, from?: number, auto = false) {
+  private async play(link: Link, auto = false) {
     clearInterval(this.pickTimer);
-    const item = this.item;
-    if (!item) return;
-    const session = this.session;
-    const at = from ?? this.startAt ?? 0;
+    if (!this.item) return;
+    this.detach();
+    const load = this.loads;
+    const wanted = () => load === this.loads;
+    if (!this.listedAt || this.list?.links.some((l) => l.id === link.id))
+      this.listedAt = this.list?.loadedAt ?? 0;
     this.tried.add(link.id);
+    // Picked again after it failed, it gets another chance.
+    this.failed = this.failed.filter((id) => id !== link.id);
     this.playStartedAt = null;
-    this.recordedSuccess = false;
+    // One that played well before stays worth looking up again.
+    this.recordedSuccess &&= this.current?.id === link.id;
     this.embeddedPicked = false;
     this.audioPicked = false;
     this.soundTicks = 0;
     this.autoPicked = auto;
     this.noSound = false;
     this.stream = null;
-    this.keepSub = -1;
     this.current = link;
     this.status = "loading";
     this.message = `Loading ${link.source} ${link.qualityLabel}…`;
+    this.paused = this.stayPaused;
     this.pickSource = false;
-    this.upNext = null;
-    this.detach();
+    this.cancelUpNext();
+    preload(link.type);
     try {
-      const [stream, video] = await Promise.all([api.stream(link.id), this.waitVideo()]);
-      if (session !== this.session || this.current !== link) return;
+      const [stream, video] = await Promise.all([
+        api.stream(link.id),
+        this.waitVideo(),
+        this.findStart(this.item),
+      ]);
+      if (!wanted()) return;
       this.stream = stream;
-      this.engine = await attach(video, stream, at, {
-        onFatal: (reason) => {
-          if (this.current === link) this.onLinkFailed(reason);
+      const at = (this.startAt ??= 0);
+      this.position = at;
+      const engine = await attach(
+        video,
+        stream,
+        at,
+        {
+          onFatal: (reason) => {
+            if (wanted()) void this.onLinkFailed(reason);
+          },
+          onTracks: () => {
+            if (wanted()) this.syncTracks();
+          },
         },
-        onTracks: () => this.syncTracks(),
-      });
+        { wanted, autoplay: !this.stayPaused, others: this.othersLeft() },
+      );
+      if (!engine) return;
+      if (!wanted()) return engine.destroy();
+      this.engine = engine;
       this.syncTracks();
       // dash.js starts playback once its stream is initialized. Calling play here emits the play event before
       // its manifest updater is listening, so a live feed never refreshes and stops after its initial segments.
-      if (this.engine.kind !== "dash")
-        video.play().catch(() => {
-          // Autoplay with sound can be blocked until the user interacts; they press play.
-          this.paused = true;
-        });
+      if (engine.kind !== "dash" && !this.stayPaused) this.playVideo(video);
       void this.applyDefaultSubtitles(link);
     } catch (e) {
-      if (session !== this.session) return;
-      if (e instanceof ApiError && e.status === 410) {
-        // The server forgot these links (they expire); resolve again from where we were.
-        this.openItem(item, this.position > 5 ? this.position : at, {
-          fresh: true,
-        });
-      } else this.onLinkFailed(e instanceof Error ? e.message : String(e));
+      if (!wanted()) return;
+      // The server forgot these links (they expire); resolve again from where we were.
+      if (forgotten(e, Date.now() - this.listedAt)) this.renew(link);
+      else void this.onLinkFailed(e instanceof Error ? e.message : String(e));
     }
   }
 
-  private onLinkFailed(reason: string) {
+  private playVideo(video: HTMLVideoElement) {
+    const load = this.loads;
+    video.play().catch(() => {
+      // Autoplay with sound can be blocked until the user interacts; they press play. A link that can't play isn't that.
+      if (load === this.loads && !video.error) this.paused = true;
+    });
+  }
+
+  /**
+   * Whether the viewer has [v] paused. Browsers also pause it on an error, and where a file breaks off, after which the
+   * next link is to play.
+   */
+  private isPaused(v: HTMLVideoElement) {
+    return v.error || v.ended ? this.paused : v.paused;
+  }
+
+  /** What the next stream has to know about this one: how far it got, and whether the viewer had paused it. */
+  private noteState() {
+    const v = this.video;
+    // A live stream has no place to go back to.
+    if (this.status === "playing" && this.item?.details.kind !== "live")
+      this.startAt = this.position;
+    // dash.js only starts the video once it has loaded.
+    if (v && this.engine && !(this.status === "loading" && this.engine.kind === "dash"))
+      this.stayPaused = this.scrubbing ? !this.resumeAfterScrub : this.isPaused(v);
+  }
+
+  /** Whether there is, or may still come, another link to go on with. */
+  private othersLeft() {
+    return !this.list?.done || this.ranked().some((l) => !this.tried.has(l.id));
+  }
+
+  /** The current link can't play, or stopped playing: tries the next one, or looks the links up again. */
+  private async onLinkFailed(reason: string) {
     const failed = this.current;
-    if (!failed || this.failed.includes(failed.id)) return;
-    api.reportLink(failed.id, false).catch(() => {});
-    if (this.position > 5) this.startAt = this.position;
+    const load = this.loads;
+    // The end has been reached, or this failure is being dealt with already.
+    if (!failed || !this.list || this.status === "ended" || this.failing === load) return;
+    this.failing = load;
+    if (!(await this.serverReached(load))) return;
+    const age = Date.now() - this.listedAt;
+    const expired =
+      this.hasExpired(age) || (await hasForgotten(api.reportLink(failed.id, false), age));
+    if (load !== this.loads) return;
+    this.noteState();
+    if (expired) {
+      console.info(`Link ${failed.source} failed (${reason}); its address may have expired`);
+      this.renew(failed);
+      return;
+    }
     this.failed = [...this.failed, failed.id];
     this.detach();
     const next = this.ranked().find((l) => !this.tried.has(l.id));
@@ -505,6 +756,48 @@ class WebPlayer {
       ? `Link failed, trying ${next.source} ${next.qualityLabel}…`
       : "Link failed, waiting for more links…";
     this.autoPick(true);
+  }
+
+  /** Whether the current link, from a list this old, is one to look up again rather than to give up on. */
+  private hasExpired(age: number) {
+    return shouldRenewLinks(age, this.recordedSuccess || !this.autoPicked, this.othersLeft());
+  }
+
+  /**
+   * Whether the server answers. If it doesn't, no link can play and this one isn't to blame: it is played again once
+   * the server is back, and until then what has been buffered plays on.
+   */
+  private async serverReached(load: number): Promise<boolean> {
+    const server = await awaitServer(
+      () => load === this.loads,
+      () => (this.message = SERVER_AWAY),
+    );
+    if (server !== "back") return server === "there";
+    this.noteState();
+    if (this.current) void this.play(this.current, this.autoPicked);
+    return false;
+  }
+
+  /**
+   * Has the episode's links looked up again and plays on from the same point: from [like]'s source if it is still
+   * there, as only its address will have expired.
+   */
+  private renew(like: Link | null) {
+    this.forgetLinks();
+    this.cancelUpNext();
+    this.status = "resolving";
+    this.message = like ? "The link expired, getting a new one…" : "Finding links…";
+    const list = this.list;
+    // The sheet may have had them looked up again already, which gives them other ids.
+    const renewed =
+      like &&
+      list?.done &&
+      Date.now() - list.loadedAt <= LINK_TTL_MS &&
+      list.links.some((l) => l.playable) &&
+      !list.links.some((l) => l.id === like.id);
+    if (!renewed) list?.load(true);
+    if (like) this.playWhenListed((l) => l.playable && sameSource(l, like), SAME_SOURCE_WAIT_MS);
+    else this.choose();
   }
 
   /**
@@ -529,42 +822,54 @@ class WebPlayer {
     try {
       info = await api.convertInfo(stream.url);
     } catch (e) {
-      if (this.engine !== silent) return;
-      this.cantConvert(link, e instanceof Error ? e.message : String(e));
+      if (this.engine === silent)
+        void this.convertFailed(link, e instanceof Error ? e.message : String(e));
       return;
     }
     const video = this.video;
     // A file without any audio is meant to be silent.
     if (this.engine !== silent || !video || !info.audio.length) return;
+    this.noteState();
     const at = video.currentTime;
-    const paused = video.paused;
     const tracks = convertedTracks(info, -1);
     const audio =
       this.preferredAudio(tracks) ?? tracks.find((t) => t.default)?.id ?? info.audio[0].index;
-    this.keepSub = this.embeddedSub;
     this.detach();
     this.embeddedPicked = false;
     this.audioPicked = true;
     this.playStartedAt = null;
     this.startAt = at;
+    this.position = at;
     this.status = "loading";
     this.message = "Converting the sound for this browser…";
+    const load = this.loads;
     const engine = attachConverted(video, stream, info, at, audio, {
       onFatal: (reason) => {
-        if (this.engine === engine) this.cantConvert(link, reason);
+        if (load === this.loads) void this.convertFailed(link, reason);
       },
       onTracks: () => this.syncTracks(),
     });
     this.engine = engine;
     this.syncTracks();
     if (this.subtitle) void this.showSubtitle(this.subtitle);
-    if (!paused)
-      video.play().catch(() => {
-        this.paused = true;
-      });
+    if (!this.stayPaused) this.playVideo(video);
   }
 
-  private cantConvert(link: Link, reason: string) {
+  /**
+   * The converted sound of [link] didn't come, or stopped. That's no fault of the file's when the server was away, or its
+   * address has expired: then the link starts over.
+   */
+  private async convertFailed(link: Link, reason: string) {
+    const load = this.loads;
+    if (!(await this.serverReached(load))) return;
+    const age = Date.now() - this.listedAt;
+    const expired = this.hasExpired(age) || (await hasForgotten(api.stream(link.id), age));
+    if (load !== this.loads) return;
+    if (expired) {
+      this.noteState();
+      this.renew(link);
+      return;
+    }
     console.info(`Link ${link.source}: the server couldn't convert its audio (${reason})`);
     this.unconvertible.add(link.id);
     this.giveUpOnSound(link);
@@ -575,8 +880,9 @@ class WebPlayer {
    * record is left alone, since the same link works in mpv and may on the phone.
    */
   private giveUpOnSound(link: Link) {
+    this.noteState();
     if (this.engine?.kind === "converted" && !this.autoPicked) {
-      void this.play(link, this.position > 0 ? this.position : (this.startAt ?? undefined));
+      void this.play(link);
       return;
     }
     this.recordedSuccess = true;
@@ -587,7 +893,6 @@ class WebPlayer {
       return;
     }
     console.info(`Link ${link.source} has no audio this browser can play; looking for another`);
-    if (this.position > 5) this.startAt = this.position;
     this.detach();
     this.status = "resolving";
     this.message = "No sound from this source, trying another…";
@@ -642,25 +947,18 @@ class WebPlayer {
   /**
    * The stream's own subtitles (an MKV's, or HLS/DASH renditions) are timed to that very file, so an English one is
    * shown unless the viewer already chose something: a full track, or for a dub only a forced (signs and songs) one.
-   * It also replaces a side-loaded subtitle the player picked by itself.
+   * It also replaces a side-loaded subtitle the player picked by itself. One that was on screen when the stream was
+   * swapped for another goes first.
    */
   private pickEmbedded() {
-    const keep = this.embeddedSubs.find((s) => s.id === this.keepSub);
-    this.keepSub = -1;
-    if (keep && this.subtitle == null && !this.subtitlesOff) {
-      this.selectEmbedded(keep.id);
+    if ((this.subtitle != null && !this.subtitleAuto) || this.subtitlesOff || this.embeddedSub >= 0)
       return;
-    }
-    if (
-      (this.subtitle != null && !this.subtitleAuto) ||
-      this.subtitlesOff ||
-      this.embeddedSub >= 0 ||
-      this.chosenSubs.length
-    )
-      return;
+    const keep = this.embeddedSubs.find((s) => s.label === this.keepSub);
+    if (keep) return this.showEmbedded(keep.id);
+    if (this.chosenSubs.length) return;
     const i = pickEmbeddedSub(this.embeddedSubs, this.episode?.dub === "Dubbed");
     const pick = i == null ? undefined : this.embeddedSubs[i];
-    if (pick) this.selectEmbedded(pick.id);
+    if (pick) this.showEmbedded(pick.id);
   }
 
   setAudio(id: number) {
@@ -679,79 +977,149 @@ class WebPlayer {
 
   /** Chosen ones, plus up to three in the preferred language; the first of those is shown unless it's a dub. */
   private async applyDefaultSubtitles(link: Link) {
-    const preferred = sources.subtitles.filter(
-      (s) => !this.chosenSubs.includes(s.id) && preferredLanguage(s.lang),
-    );
-    const auto = orderSubtitles(preferred, link, sources.done).slice(0, 3);
-    const chosen = sources.subtitles.filter((s) => this.chosenSubs.includes(s.id));
-    const select =
-      this.subtitle == null && !this.subtitlesOff && this.embeddedSub < 0
-        ? (chosen[0] ?? (this.episode?.dub !== "Dubbed" ? auto[0] : undefined))
-        : undefined;
-    await Promise.all([...chosen, ...auto].map((s) => this.loadSub(s).catch(() => null)));
-    // An MKV's own subtitle picked meanwhile stays, unless the viewer chose this one.
-    if (select && this.current === link && (chosen.includes(select) || this.embeddedSub < 0))
-      await this.selectSubtitle(select, false);
-    else if (this.subtitle) await this.showSubtitle(this.subtitle);
+    const subs = this.list?.subtitles ?? [];
+    const chosen = this.chosenIn(subs);
+    const auto = orderSubtitles(
+      subs.filter((s) => !chosen.includes(s) && preferredLanguage(s.lang)),
+      link,
+      this.list?.done ?? false,
+    ).slice(0, 3);
+    // All of them now, so that changing to another one later is immediate.
+    for (const s of [...chosen, ...auto]) this.loadSub(s).catch(() => {});
+    const load = this.loads;
+    if (this.subtitle) await this.showSubtitle(this.subtitle);
+    // Another link, or episode, looks after its own.
+    if (load === this.loads && this.givesWay(chosen))
+      await this.showFirst(this.episode?.dub === "Dubbed" ? chosen : [...chosen, ...auto]);
   }
 
-  /** Subtitles arriving after the link started: add the first preferred one if none is on yet. */
+  /** Whether the subtitle on screen, if there is one, gives way to one of the [chosen]: the player picked it by itself. */
+  private givesWay(chosen: Subtitle[]) {
+    return !this.subtitle || (this.subtitleAuto && chosen.length > 0);
+  }
+
+  /** Subtitles arriving after the link started: add a chosen one, or the first preferred one if none is on yet. */
   onSubtitleArrived() {
+    this.adoptSubtitles();
     const link = this.current;
-    if (!link || this.status !== "playing" || this.subtitle || this.subtitlesOff) return;
-    if (this.embeddedSub >= 0 || this.episode?.dub === "Dubbed") return;
-    const pick = orderSubtitles(
-      sources.subtitles.filter((s) => preferredLanguage(s.lang)),
-      link,
-      sources.done,
-    )[0];
-    if (pick) void this.selectSubtitle(pick, false);
+    const list = this.list;
+    if (!link || !list || !this.engine) return;
+    const chosen = this.chosenIn(list.subtitles);
+    if (!this.givesWay(chosen)) return;
+    const preferred = list.subtitles.filter((s) => preferredLanguage(s.lang));
+    const auto =
+      this.episode?.dub === "Dubbed" ? [] : orderSubtitles(preferred, link, list.done).slice(0, 3);
+    void this.showFirst(chosen.length ? chosen : auto);
+  }
+
+  /** The chosen ones among [subs], the latest choice first. */
+  private chosenIn(subs: Subtitle[]): Subtitle[] {
+    const place = (s: Subtitle) => this.chosenSubs.findIndex((c) => c.id === s.id);
+    return subs.filter((s) => place(s) >= 0).sort((a, b) => place(b) - place(a));
+  }
+
+  private isChosen(id: string) {
+    return this.chosenSubs.some((c) => c.id === id);
+  }
+
+  /** Shows the first of [subs] that loads, unless something else is on, or subtitles are off. */
+  private async showFirst(subs: Subtitle[]) {
+    if (this.subtitlesOff || this.embeddedSub >= 0) return;
+    for (const s of subs) if (await this.selectSubtitle(s, false)) return;
+  }
+
+  /** A list that was loaded again has new ids for the same subtitles: those here or chosen go by them from now on. */
+  private adoptSubtitles() {
+    const subs = this.list?.subtitles ?? [];
+    for (const had of this.loadedSubs) {
+      if (subs.some((s) => s.id === had.id)) continue;
+      const now = subs.find(
+        (s) => s.lang === had.lang && !this.loadedSubs.some((l) => l.id === s.id),
+      );
+      if (!now) continue;
+      const before = had.id;
+      had.id = now.id;
+      if (this.subtitle === before) this.subtitle = now.id;
+      for (const c of this.chosenSubs) if (c.id === before) c.id = now.id;
+    }
+    for (const c of this.chosenSubs) {
+      const now =
+        subs.find((s) => s.id === c.id) ??
+        subs.find((s) => s.lang === c.lang && !this.isChosen(s.id));
+      if (now) Object.assign(c, { id: now.id, lang: now.lang });
+    }
   }
 
   /** Downloads a subtitle once; the server sniffs the format and serves it with the right type. */
-  private async loadSub(sub: Subtitle): Promise<LoadedSub> {
+  private loadSub(sub: Subtitle): Promise<LoadedSub> {
     const have = this.loadedSubs.find((s) => s.id === sub.id);
-    if (have) return have;
+    if (have) return Promise.resolve(have);
+    const loads = this.subLoads;
+    let load = loads.get(sub.id);
+    if (!load) {
+      load = this.fetchSub(sub).finally(() => loads.delete(sub.id));
+      loads.set(sub.id, load);
+    }
+    return load;
+  }
+
+  private async fetchSub(sub: Subtitle): Promise<LoadedSub> {
+    const session = this.session;
     const res = await fetch(api.subtitleUrl(sub.id));
     if (!res.ok) throw new Error(`Subtitle ${sub.lang}: HTTP ${res.status}`);
     const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
     const format = MIME_FORMATS[type] ?? sub.format ?? "srt";
+    if (format === "ttml") throw new Error("TTML subtitles aren't supported in the browser");
     const text = await res.text();
-    let loaded: LoadedSub;
-    if (format === "ass") loaded = { id: sub.id, lang: sub.lang, format, text };
-    else if (format === "ttml") throw new Error("TTML subtitles aren't supported in the browser");
-    else {
-      const vtt = format === "srt" ? srtToVtt(text) : text;
-      loaded = {
-        id: sub.id,
-        lang: sub.lang,
-        format,
-        src: URL.createObjectURL(new Blob([vtt], { type: "text/vtt" })),
-      };
-    }
-    if (!this.loadedSubs.some((s) => s.id === sub.id))
-      this.loadedSubs = [...this.loadedSubs, loaded];
+    if (session !== this.session) throw new Error("The episode was left");
+    const { id, lang } = sub;
+    const loaded: LoadedSub =
+      format === "ass"
+        ? { id, lang, format, text }
+        : {
+            id,
+            lang,
+            format,
+            src: URL.createObjectURL(
+              new Blob([format === "srt" ? srtToVtt(text) : text], { type: "text/vtt" }),
+            ),
+          };
+    this.loadedSubs = [...this.loadedSubs, loaded];
     return loaded;
   }
 
-  /** Shows a side-loaded subtitle, fetching it first if needed. */
-  async selectSubtitle(sub: Subtitle, chosen = true) {
-    if (chosen && !this.chosenSubs.includes(sub.id)) this.chosenSubs.push(sub.id);
-    const link = this.current;
+  /** Shows a side-loaded subtitle, fetching it first if needed. False if it can't be loaded. */
+  async selectSubtitle(sub: Subtitle, chosen = true): Promise<boolean> {
+    if (chosen) {
+      this.subChoice++;
+      this.subtitleError = null;
+      this.keepSub = null;
+      this.chosenSubs = [
+        ...this.chosenSubs.filter((c) => c.id !== sub.id),
+        { id: sub.id, lang: sub.lang },
+      ];
+    }
+    const { session, subChoice, current: link } = this;
+    // The viewer moved on, or picked something else, while it was being fetched.
+    const late = () => session !== this.session || subChoice !== this.subChoice;
     try {
       await this.loadSub(sub);
     } catch (e) {
-      this.message = e instanceof Error ? e.message : String(e);
-      return;
+      if (late()) return true;
+      if (chosen) this.subtitleError = e instanceof Error ? e.message : String(e);
+      return false;
     }
-    // An automatic pick gives way to whatever was shown or turned off while it was being fetched.
+    if (late()) return true;
+    const auto = !this.isChosen(sub.id);
+    // An automatic pick also gives way to whatever was shown or turned off by then.
     if (
-      !this.chosenSubs.includes(sub.id) &&
-      (this.current !== link || this.subtitle || this.subtitlesOff || this.embeddedSub >= 0)
+      !chosen &&
+      (this.current !== link || this.subtitlesOff || !this.givesWay(auto ? [] : [sub]))
     )
-      return;
+      return true;
+    if (auto && this.embeddedSub >= 0) return true;
     this.subtitle = sub.id;
-    this.subtitleAuto = !chosen && !this.chosenSubs.includes(sub.id);
+    this.subtitleAuto = auto;
     this.subtitlesOff = false;
     if (this.embeddedSub >= 0) {
       this.embeddedSub = -1;
@@ -759,49 +1127,78 @@ class WebPlayer {
       this.engine?.setEmbeddedSub(-1);
     }
     await this.showSubtitle(sub.id);
+    return true;
   }
 
   /** WebVTT tracks are drawn by the screen; ASS goes to libass (JASSUB) over the video. */
   private async showSubtitle(id: string) {
-    const loaded = this.loadedSubs.find((s) => s.id === id);
-    if (loaded?.format !== "ass" || !loaded.text) {
-      void this.jassub?.destroy();
-      this.jassub = null;
-      return;
+    const text = this.loadedSubs.find((s) => s.id === id && s.format === "ass")?.text;
+    if (!text) return this.dropJassub();
+    const load = this.loads;
+    const wanted = () => load === this.loads && this.subtitle === id;
+    try {
+      const { default: JASSUB } = await import("jassub");
+      const video = this.video;
+      if (!wanted() || !video) return;
+      const first = !this.jassub;
+      this.jassub ??= new JASSUB({ video, subContent: text, queryFonts: "local" });
+      // It has nothing to give a new subtitle to until its worker has started.
+      await this.jassub.ready;
+      if (!wanted() || !this.jassub) return;
+      if (!first) await this.jassub.renderer.setTrack(text);
+      await this.drawPaused(this.jassub, video);
+    } catch (e) {
+      console.warn("Couldn't draw the subtitle", e);
+      if (wanted()) this.subtitleError = "This browser can't draw this subtitle";
     }
-    const video = this.video;
-    if (!video) return;
-    if (this.jassub) {
-      this.jassub.renderer.setTrack(loaded.text);
-      return;
+  }
+
+  /**
+   * Draws the subtitle on a paused video: JASSUB does that with each new picture, and there is none. It only gets its
+   * fonts once it has tried to draw, so this takes a few times.
+   */
+  private async drawPaused(jassub: JASSUB, video: HTMLVideoElement) {
+    for (const wait of [0, 300, 1000]) {
+      await sleep(wait);
+      if (jassub !== this.jassub || !video.paused) return;
+      const { currentTime: mediaTime, videoWidth: width, videoHeight: height } = video;
+      if (width)
+        await jassub.manualRender({ mediaTime, width, height, expectedDisplayTime: 0 }, true);
     }
-    const { default: JASSUB } = await import("jassub");
-    if (this.subtitle !== id) return;
-    this.jassub = new JASSUB({
-      video,
-      subContent: loaded.text,
-      queryFonts: "local",
-    });
+  }
+
+  private dropJassub() {
+    this.jassub?.destroy().catch(() => {});
+    this.jassub = null;
   }
 
   selectEmbedded(id: number) {
+    this.subChoice++;
+    this.chosenSubs = [];
+    this.showEmbedded(id);
+  }
+
+  private showEmbedded(id: number) {
     this.subtitle = null;
+    this.subtitleError = null;
     this.subtitlesOff = false;
-    void this.jassub?.destroy();
-    this.jassub = null;
+    this.keepSub = null;
+    this.dropJassub();
     this.embeddedSub = id;
     this.engine?.setEmbeddedSub(id);
     this.embeddedTrack = this.engine?.embeddedTextTrack?.() ?? null;
   }
 
   subtitlesOffNow() {
+    this.subChoice++;
     this.subtitle = null;
+    this.subtitleError = null;
     this.subtitlesOff = true;
+    this.keepSub = null;
     this.embeddedSub = -1;
     this.embeddedTrack = null;
     this.engine?.setEmbeddedSub(-1);
-    void this.jassub?.destroy();
-    this.jassub = null;
+    this.dropJassub();
   }
 
   /** C on the keyboard: off, then each loaded subtitle in turn. */
@@ -818,12 +1215,21 @@ class WebPlayer {
   private tick() {
     const v = this.video;
     const item = this.item;
-    if (!v || !item || !this.engine) return;
+    // At the end [onEnded] is about to need the last place it got to.
+    if (!v || !item || !this.engine || v.ended) return;
+    // A paused video says nothing once the data it was waiting for is there.
+    const ready = v.readyState >= HAVE_FUTURE_DATA;
+    if (ready) this.buffering = false;
+    if (this.status === "loading") {
+      // Neither does one that starts paused, or that the browser won't play before a click.
+      if (!v.paused || !ready || v.error) return;
+      this.status = "playing";
+      this.message = null;
+      this.paused = true;
+    }
     this.position = v.currentTime;
     this.duration = isFinite(v.duration) ? v.duration : 0;
-    const b = v.buffered;
-    for (let i = 0; i < b.length; i++)
-      if (b.start(i) <= v.currentTime + 0.5 && b.end(i) >= v.currentTime) this.buffered = b.end(i);
+    this.buffered = bufferedEnd(v);
     if (this.status !== "playing") return;
     const pos = this.position;
     const dur = this.duration;
@@ -839,6 +1245,7 @@ class WebPlayer {
       this.saveProgress();
       if (!this.buffering) this.checkSound(v);
       if (!this.engine) return;
+      this.prefetchNext(item, pos, dur);
     }
     const mode = this.settings?.skip_segments ?? "prompt";
     if (dur > 0 && !this.skipsRequested) {
@@ -849,16 +1256,6 @@ class WebPlayer {
     const offer = range && mode !== "off" && !this.skipped.has(range) ? range : null;
     if (mode === "auto" && offer) this.skipNow(offer);
     else if (offer !== this.skip) this.skip = offer;
-    // Warm the server's link cache for the next episode near the end.
-    if (dur > 0 && pos > dur * PREFETCH_FRACTION && this.hasNext && this.prefetch === undefined) {
-      const next = itemAt(item, item.index + 1);
-      this.prefetch = streamLinks(item.details.provider, next.data, {
-        link: () => {},
-        subtitle: () => {},
-        error: () => {},
-        done: () => (this.prefetch = null),
-      });
-    }
     if ("mediaSession" in navigator && dur > 0)
       try {
         navigator.mediaSession.setPositionState({
@@ -869,6 +1266,23 @@ class WebPlayer {
       } catch {
         // Some browsers reject a position state while the duration settles.
       }
+  }
+
+  /**
+   * Has the server look up the next episode's links near the end, so it starts at once, and again when they have got
+   * too old to be used.
+   */
+  private prefetchNext(item: Item, pos: number, dur: number) {
+    if (!this.hasNext || dur <= 0 || pos <= dur * PREFETCH_FRACTION) return;
+    if (Date.now() - this.prefetchedAt <= LINK_TTL_MS) return;
+    this.prefetchedAt = Date.now();
+    this.prefetch?.();
+    this.prefetch = streamLinks(item.details.provider, itemAt(item, item.index + 1).data, {
+      link: () => {},
+      subtitle: () => {},
+      error: () => {},
+      done: () => (this.prefetch = undefined),
+    });
   }
 
   private loadSkips(item: Item, duration: number) {
@@ -898,7 +1312,7 @@ class WebPlayer {
   skipNow(range = this.skip) {
     if (!range || !this.video) return;
     this.skipped.add(range);
-    this.video.currentTime = range.end;
+    this.seekTo(range.end);
     this.skip = null;
   }
 
@@ -915,17 +1329,34 @@ class WebPlayer {
     };
   }
 
+  /** Where the video is, or where it will start while its link still loads (it is at 0 until then). */
+  private now(): number {
+    const playing = this.status === "playing" || this.status === "ended";
+    return this.video && this.engine && playing ? this.video.currentTime : this.position;
+  }
+
   private saveProgress(force = false) {
-    if (this.video && this.engine) this.position = this.video.currentTime;
+    this.position = this.now();
     const req = this.progressRequest();
     if (!req) return;
     const now = Date.now();
     if (!force && now - this.lastSaved < 5000) return;
     this.lastSaved = now;
+    this.noteProgress(isWatched(this.position, this.duration));
     api.progress(req).then(
       () => force && this.onProgressSaved?.(),
       () => {},
     );
+  }
+
+  /** Keeps the player's own episode list in step with what the server is told. */
+  private noteProgress(watched: boolean) {
+    const ep = this.item && episodeOf(this.item);
+    if (!ep) return;
+    const { position, duration } = this;
+    // The server doesn't take "watched" back either.
+    watched ||= !!ep.progress?.watched;
+    ep.progress = { position, duration, watched, updated: Date.now() };
   }
 
   /** The page is closing: a request that outlives it. */
@@ -936,8 +1367,22 @@ class WebPlayer {
 
   private onEnded() {
     const item = this.item;
-    if (!item) return;
+    // Another episode may have been opened just as this one ended.
+    if (!item || !this.engine || this.status === "ended") return;
+    const v = this.video;
+    // One that ends right after it started hasn't been looked at yet.
+    if (v && isFinite(v.duration)) this.duration = v.duration;
+    // The video itself says it got to the end, wherever the file broke off. In a hidden tab the browser may let the last
+    // [tick] be a minute old.
+    const since = ((Date.now() - this.notedAt) / 1000) * (v?.playbackRate ?? 1);
+    if (endedEarly(this.position + since, this.duration)) {
+      void this.onLinkFailed("the file breaks off");
+      return;
+    }
+    this.paused = true;
     const dur = this.duration;
+    this.position = dur;
+    this.noteProgress(true);
     api
       .progress({
         provider: item.details.provider,
@@ -953,12 +1398,16 @@ class WebPlayer {
         () => {},
       );
     this.status = "ended";
+    // Another source picked now starts over.
+    this.startAt = 0;
     if (this.settings?.autoplay_next && this.hasNext) {
       clearInterval(this.countdown);
       this.upNext = 5;
+      const at = Date.now() + this.upNext * 1000;
       this.countdown = setInterval(() => {
         if (this.upNext == null) return clearInterval(this.countdown);
-        if (--this.upNext <= 0) this.next();
+        this.upNext = Math.round((at - Date.now()) / 1000);
+        if (this.upNext <= 0) this.next();
       }, 1000);
     } else this.message = "Finished";
   }
@@ -968,49 +1417,94 @@ class WebPlayer {
     this.upNext = null;
   }
 
+  /** The viewer goes on watching this episode after its end. */
+  private leaveEnd() {
+    if (this.status !== "ended") return;
+    this.cancelUpNext();
+    this.status = "playing";
+    this.message = null;
+  }
+
   next() {
-    const item = this.item;
-    if (item && this.hasNext) this.openItem(itemAt(item, item.index + 1), null);
+    if (this.item && this.hasNext) this.episodeAt(this.item.index + 1);
   }
 
   prev() {
-    const item = this.item;
-    if (item && this.hasPrev) this.openItem(itemAt(item, item.index - 1), null);
+    if (this.item && this.hasPrev) this.episodeAt(this.item.index - 1);
   }
 
   episodeAt(index: number) {
     const item = this.item;
-    if (item && index >= 0 && index < item.episodes.length)
-      this.openItem(itemAt(item, index), null);
+    if (!item || index < 0 || index >= item.episodes.length) return;
+    // They may have been changed since the last episode started.
+    api.settings().then(
+      (s) => (this.settings = s),
+      () => {},
+    );
+    this.openItem(itemAt(item, index), null);
   }
 
   retry() {
-    const item = this.item;
-    if (item)
-      this.openItem(item, this.position > 5 ? this.position : this.startAt, {
-        fresh: true,
-      });
+    const r = this.request;
+    this.stayPaused = false;
+    if (this.item) this.renew(null);
+    else if (r) void this.start(r.target, r.at, r.link, r.subs, r.linkId);
   }
 
   /** A link picked in the sources sheet: keeps the position when switching mid-episode. */
   pick(link: Link) {
-    void this.play(link, this.position > 0 ? this.position : undefined);
+    this.linkChoice++;
+    this.noteState();
+    this.stayPaused = false;
+    void this.play(link);
+  }
+
+  /** A link picked on the device controlling this one. */
+  async pickById(id: string) {
+    const choice = ++this.linkChoice;
+    const link = await this.fromList((l) => l.links.find((x) => x.id === id));
+    if (link && choice === this.linkChoice) this.pick(link);
+  }
+
+  /** A subtitle picked on the device controlling this one. */
+  async selectSubtitleById(id: string) {
+    const choice = ++this.subChoice;
+    const sub = await this.fromList((l) => l.subtitles.find((x) => x.id === id));
+    if (sub && choice === this.subChoice) await this.selectSubtitle(sub);
+  }
+
+  /** Looks something up in the list, which is loaded again if it isn't there: another device may have a newer one. */
+  private async fromList<T>(find: (list: SourceList) => T | undefined): Promise<T | undefined> {
+    const { list, session } = this;
+    if (!list) return undefined;
+    let found = find(list);
+    if (!found && list.done) list.load();
+    while (!found && !list.done) {
+      await sleep(250);
+      if (session !== this.session) return undefined;
+      found = find(list);
+    }
+    return found;
   }
 
   /** Subtitles chosen in the sources sheet, added when the next link starts. */
   addChosenSubs(ids: string[]) {
-    for (const id of ids) if (!this.chosenSubs.includes(id)) this.chosenSubs.push(id);
+    for (const id of ids) if (!this.isChosen(id)) this.chosenSubs.push({ id });
+    this.adoptSubtitles();
   }
 
   close() {
     this.saveProgress(true);
     this.reset();
-    this.session++;
+    const { list } = this;
+    this.list = null;
+    sources.release(list);
     this.open = false;
     this.minimized = false;
     this.scrubbing = false;
+    this.resumeAfterScrub = false;
     this.item = null;
-    this.current = null;
+    this.request = null;
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
     if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
   }
@@ -1027,8 +1521,8 @@ class WebPlayer {
       artwork: art ? [{ src: art }] : [],
     });
     const handlers: [MediaSessionAction, MediaSessionActionHandler | null][] = [
-      ["play", () => void this.video?.play()],
-      ["pause", () => this.video?.pause()],
+      ["play", () => this.paused && this.toggle()],
+      ["pause", () => !this.paused && this.toggle()],
       ["seekbackward", (e) => this.seekBy(-(e.seekOffset ?? prefs.value.seekStep))],
       ["seekforward", (e) => this.seekBy(e.seekOffset ?? prefs.value.seekStep)],
       ["seekto", (e) => e.seekTime != null && this.seekTo(e.seekTime)],
@@ -1048,24 +1542,44 @@ class WebPlayer {
   toggle() {
     const v = this.video;
     if (!v) return;
-    if (this.status === "ended") {
-      this.cancelUpNext();
-      v.currentTime = 0;
-      this.status = "playing";
+    if (!this.engine || v.error) {
+      // The link is still on its way, or another one after an error, and will start like this.
+      this.paused = this.stayPaused = !this.paused;
+      return;
     }
-    if (v.paused) void v.play();
+    // dash.js was told how to start this one, so for something else it has to start over.
+    if (this.status === "loading" && this.engine.kind === "dash") {
+      this.stayPaused = !this.paused;
+      if (this.current) void this.play(this.current, this.autoPicked);
+      return;
+    }
+    if (this.status === "ended") {
+      this.leaveEnd();
+      v.currentTime = 0;
+      this.position = 0;
+    }
+    if (v.paused) this.playVideo(v);
     else v.pause();
   }
 
   seekTo(seconds: number) {
     const v = this.video;
     if (!v) return;
-    v.currentTime = Math.max(0, Math.min(seconds, this.duration || seconds));
-    this.position = v.currentTime;
+    const to = Math.max(0, Math.min(seconds, this.duration || seconds));
+    const ended = this.status === "ended";
+    // Going to the end again would only start the next countdown.
+    if (ended && to >= this.duration - 1) return;
+    this.leaveEnd();
+    this.position = to;
+    if (this.status !== "playing") this.startAt = to;
+    if (!this.engine) return;
+    v.currentTime = to;
+    // It had stopped because it was over, not because the viewer paused it.
+    if (ended && !this.scrubbing) this.playVideo(v);
   }
 
   seekBy(seconds: number) {
-    if (this.video) this.seekTo(this.video.currentTime + seconds);
+    this.seekTo(this.now() + seconds);
   }
 
   /** A swipe-seek starts: hold the video still so the sound doesn't run on under the finger. */
@@ -1073,7 +1587,7 @@ class WebPlayer {
     const v = this.video;
     if (!v || this.scrubbing) return;
     this.scrubbing = true;
-    this.resumeAfterScrub = !v.paused;
+    this.resumeAfterScrub = !this.isPaused(v) || this.status === "ended";
     v.pause();
   }
 
@@ -1081,12 +1595,16 @@ class WebPlayer {
   endScrub() {
     if (!this.scrubbing) return;
     this.scrubbing = false;
-    if (this.resumeAfterScrub) void this.video?.play();
+    if (this.resumeAfterScrub && this.engine && this.video && this.status !== "ended")
+      this.playVideo(this.video);
     this.resumeAfterScrub = false;
   }
 
   setRate(rate: number) {
-    if (this.video) this.video.playbackRate = rate;
+    if (!this.video) return;
+    // The default is what every new stream starts at.
+    this.video.defaultPlaybackRate = rate;
+    this.video.playbackRate = rate;
   }
 }
 

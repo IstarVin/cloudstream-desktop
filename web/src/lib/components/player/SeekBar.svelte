@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { formatTime } from "../../api";
   import type { SkipRange } from "../../types";
 
@@ -24,6 +25,19 @@
   const shown = $derived(drag ?? position);
   const pct = (t: number) => (duration > 0 ? Math.min(100, (t / duration) * 100) : 0);
 
+  /** Ends a drag that `change` didn't; [commit] seeks to where it got to. */
+  function release(commit: boolean) {
+    if (drag == null) return;
+    if (commit) onseek(drag);
+    drag = null;
+    onscrub?.(null);
+  }
+  // A disabled input gets no more pointer events.
+  $effect(() => {
+    if (duration <= 0) release(false);
+  });
+  onDestroy(() => release(false));
+
   function hoverAt(e: PointerEvent) {
     if (e.pointerType !== "mouse" || duration <= 0) return;
     const r = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect();
@@ -46,7 +60,9 @@
     <div class="thumb" style:left="{pct(shown)}%"></div>
   </div>
   {#if hover}
-    <div class="tip" style:left="{hover.x}%">{formatTime(hover.t)}</div>
+    <div class="tip" style:left="clamp(32px, {hover.x}%, calc(100% - 32px))">
+      {formatTime(hover.t)}
+    </div>
   {/if}
   <input
     type="range"
@@ -59,6 +75,8 @@
     disabled={duration <= 0}
     onpointermove={hoverAt}
     onpointerleave={() => (hover = null)}
+    onpointerup={() => setTimeout(() => release(true))}
+    onpointercancel={() => release(false)}
     oninput={(e) => {
       drag = Number(e.currentTarget.value);
       onscrub?.(drag);
@@ -68,7 +86,6 @@
       drag = null;
       onscrub?.(null);
     }}
-    onkeydown={(e) => e.key === "Tab" || e.key === "Escape" || e.stopPropagation()}
   />
 </div>
 
@@ -131,6 +148,7 @@
     background: rgb(0 0 0 / 0.8);
     font-size: 12.5px;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
     pointer-events: none;
   }
   input {

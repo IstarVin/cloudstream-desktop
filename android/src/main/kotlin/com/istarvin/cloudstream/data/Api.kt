@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.put
@@ -168,7 +169,12 @@ class Api(initial: ServerConfig?) {
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
             override fun onResponse(call: Call, response: Response) {
-                val body = response.use { it.body.string() }
+                // OkHttp swallows what a callback throws: a body cut short has to be passed on, or the caller waits forever.
+                val body = try {
+                    response.use { it.body.string() }
+                } catch (e: IOException) {
+                    return cont.resumeWithException(e)
+                }
                 if (response.isSuccessful) cont.resume(body)
                 else cont.resumeWithException(ApiException(response.code, errorMessage(body) ?: "Server answered ${response.code}"))
             }
@@ -190,6 +196,18 @@ class Api(initial: ServerConfig?) {
         call(Request.Builder().url(url(path, query)).delete().build())
     }
 
+    /** Whether the server answers. A gateway in front of it that can't reach it doesn't count. */
+    suspend fun reachable(): Boolean = withTimeoutOrNull(5_000) {
+        try {
+            call(Request.Builder().url(url("/api/auth/status")).build())
+            true
+        } catch (e: ApiException) {
+            e.code !in 502..504
+        } catch (e: IOException) {
+            false
+        }
+    } ?: false
+
     /** Server-sent events from [path], until the server sends `done` or the collector stops. */
     fun sse(path: String, query: Map<String, Any?>): Flow<SseEvent> = callbackFlow {
         val request = Request.Builder().url(url(path, query)).header("Accept", "text/event-stream").build()
@@ -204,8 +222,9 @@ class Api(initial: ServerConfig?) {
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 val err = when {
+                    // Reading the body can fail in turn, and OkHttp swallows what is thrown here: the collector would wait forever.
                     response != null && !response.isSuccessful ->
-                        ApiException(response.code, response.body.string().let(::errorMessage) ?: "Server answered ${response.code}")
+                        ApiException(response.code, runCatching { response.body.string() }.getOrNull()?.let(::errorMessage) ?: "Server answered ${response.code}")
                     else -> t ?: IOException("Connection lost")
                 }
                 channel.close(err)

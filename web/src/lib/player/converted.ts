@@ -1,4 +1,5 @@
 import type { ConvertInfo } from "../types";
+import { endedEarly } from "./rules";
 
 /** Seconds kept buffered past the position; the server waits when the player stops reading. */
 const AHEAD = 60;
@@ -223,6 +224,8 @@ export class ConvertedStream {
       // from there brings nothing new.
       const over = end >= this.info.duration - 1 || (before > 0 && end <= before + 0.5);
       if (!error && end > 0 && over) {
+        // Ending the stream here would pass a file that was cut short off as a shorter one.
+        if (endedEarly(end, this.info.duration)) throw new Fatal("The file breaks off");
         await this.idle();
         if (this.source.readyState === "open") this.source.endOfStream();
         return;

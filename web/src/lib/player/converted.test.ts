@@ -477,12 +477,21 @@ describe("ConvertedStream", () => {
     expectAt(10);
   });
 
-  it("ends where the picture and sound do, when that's before the file's length", async () => {
+  it("ends where the picture and sound do, when that's shortly before the file's length", async () => {
+    Object.assign(file, { media: 285 });
+    start(250);
+    await run(45);
+    expectAt(285);
+    expect(video.ended).toBe(true);
+    expect(asked()).toEqual([250, 285]);
+  });
+
+  it("gives up on a file that breaks off", async () => {
     Object.assign(file, { media: 60 });
     start(0);
     await run(70);
-    expectAt(60);
-    expect(video.ended).toBe(true);
+    expect(fatal).toEqual(["The file breaks off"]);
+    expect(video.ended).toBe(false);
     expect(asked()).toEqual([0, 60]);
   });
 

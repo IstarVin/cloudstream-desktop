@@ -372,7 +372,7 @@ Work, in priority order:
 | GET | `/api/stream?link=&direct=` | For a client's own player (§4.9): a link as a proxy path (or its URL and headers), its type and ClearKey key. 410 once the link set expired. |
 | GET | `/api/subtitle?id=` | A subtitle fetched with its headers and served with a sniffed type (`text/x-ssa`, `text/vtt`, `application/x-subrip`, TTML). |
 | GET | `/api/resume?provider=&data=` | Where to resume an episode. |
-| POST | `/api/links/report` | `{link, success}`: a client's player records a link's result in the source's history. |
+| POST | `/api/links/report` | `{link, success}`: a client's player records a link's result in the source's history. 410 for a link the server doesn't know, such as one from before a restart. |
 | GET | `/api/skips?malId=&aniListId=&episode=&duration=` | AniSkip ranges for an episode, without an mpv session. |
 
 `POST /api/progress` also takes `{position, duration, label}` from a client's player; the first save puts the title in
@@ -426,8 +426,12 @@ never depend on Cloudstream's class shapes. Cache `load()` results and link list
 - Play with `loadfile <url> replace` and per-file options (`start=`, `http-header-fields=`, `force-media-title=`).
 - Observe `time-pos`, `duration`, `pause`, `eof-reached`, `track-list` and `idle-active`, plus `end-file` with `reason`.
 - Save progress every few seconds and on `end-file`. Past about 90%, mark the item as watched.
-- If `end-file` reports `reason=error`, try the next link in the ranked list without user action (and say so on the
-  OSD).
+- If `end-file` reports `reason=error`, or the file breaks off early, try the next link in the ranked list without user
+  action (and say so on the OSD).
+- Addresses expire. When a link fails and its list is older than 5 minutes, look the links up again and go on with the
+  same source at the same place (`LinkExpiry`; the web and Android players do the same).
+- mpv waits forever for a host that takes the connection and stays silent, so the server watches it: a link that brings
+  nothing for 15 s is given up, and one that stops midway is opened again first.
 - Next episode: at about 85%, resolve the next episode's links in the background. On EOF, auto-play if enabled.
 
 ### 4.6 Persistence
@@ -506,7 +510,8 @@ a Bearer header (scanned from the QR), so plugins, links, history, progress and 
   on the desktop's loopback. "Direct links" (a phone setting) plays a link's own URL when nothing needs the proxy.
 - **Session rules** run on the phone with the server's code from `:shared`: `LinkRanking`, `SourceProfile`, `AutoPlay`,
   `SubtitlePreference`, the watched/prefetch fractions, and `SkipRule`. Fallback to the next link, next-episode
-  prefetch, auto-next and the skip prompt behave as with mpv.
+  prefetch, auto-next and the skip prompt behave as with mpv. While the server can't be reached, no link is blamed: the
+  player waits for it and goes on with the same one (the web player too).
 - **Player:** Media3 ExoPlayer (HLS, DASH incl. multi-period, ClearKey via a local license) with libass
   (`io.github.peerless2012:ass-media`) rendering ASS/SSA in an OpenGL overlay, side-loaded or inside MKV. A
   Cloudstream-style panel picks sources and subtitles together. Gestures: hold for 2×, horizontal scrub seek with live

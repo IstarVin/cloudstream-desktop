@@ -31,12 +31,22 @@
   import { cast } from "../../cast.svelte";
   import { player } from "../../player.svelte";
   import { playerGestures } from "../../player/gestures";
+  import { heldRepeat, keptByFocus, type Focus } from "../../player/keys";
   import { loadLocal, prefs, saveLocal, type ResizeMode } from "../../player/prefs.svelte";
   import { scrubPosition, skipName } from "../../player/rules";
   import { sources } from "../../sources.svelte";
   import { webPlayer } from "../../web-player.svelte";
   import PlayerPanel, { type Panel } from "./PlayerPanel.svelte";
   import SeekBar from "./SeekBar.svelte";
+
+  // iOS leaves the volume to the hardware buttons: setting it on a video does nothing.
+  const volumeControl = (() => {
+    const v = document.createElement("video");
+    v.volume = 0.5;
+    return v.volume === 0.5;
+  })();
+  /** iPhone Safari has no element fullscreen, only this one for the video itself. */
+  type PhoneVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
 
   const p = webPlayer;
   const client = useQueryClient();
@@ -55,7 +65,16 @@
   let panel = $state<Panel | null>(null);
   let controls = $state(true);
   let fullscreen = $state(false);
+  const canFullscreen = $derived(
+    !!root?.requestFullscreen || !!(video as PhoneVideo | null)?.webkitEnterFullscreen,
+  );
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  // How the controls are being used: by which pointer, and whether it is still down on them.
+  let lastPointer = "mouse";
+  const pressed = new Set<number>();
+  let seekDrag = false;
+  /** The controls were last used with a pointer, not Tab: a focused one doesn't mean that the keyboard is on it. */
+  let pointing = false;
 
   // Gesture feedback, as on the phone.
   let holding = $state(false);
@@ -107,6 +126,8 @@
   const resize = $derived(RESIZE.find((r) => r.mode === pref.resizeMode) ?? RESIZE[0]);
 
   const busy = $derived(p.status === "resolving" || p.status === "loading" || p.buffering);
+  /** The title, as asked for until its details are in. */
+  const name = $derived(p.item?.details.name ?? p.request?.target.title ?? "");
   const subtitleLine = $derived(
     [p.label, p.current && `${p.current.source} ${p.current.qualityLabel}`, resolution]
       .filter(Boolean)
@@ -124,15 +145,42 @@
     if (holding || p.scrubbing) return;
     controls = true;
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => {
-      if (!p.paused && !panel && !sources.open && p.status === "playing") hideControls();
-    }, 1000);
+    hideTimer = setTimeout(
+      () => {
+        if (p.paused || panel || sources.open || p.status !== "playing") return;
+        // In use: look again later.
+        if (inUse()) poke();
+        else hideControls();
+      },
+      lastPointer === "mouse" ? 1000 : 3000,
+    );
+  }
+  const inUse = () =>
+    pressed.size > 0 ||
+    seekDrag ||
+    // :hover sticks after a tap, so it only counts for the mouse.
+    (lastPointer === "mouse" && !!root?.querySelector(".chrome :is(button, input, .bottom):hover"));
+
+  function pointerDown(e: PointerEvent) {
+    lastPointer = e.pointerType;
+    pointing = true;
+  }
+  /** A press on the controls ended, wherever the pointer is by now. */
+  function pointerEnd(e: PointerEvent) {
+    if (pressed.delete(e.pointerId)) poke();
+  }
+  function pointerMove(e: PointerEvent) {
+    if (e.pointerType !== "mouse") return;
+    lastPointer = e.pointerType;
+    // Released where no pointerup could reach the page.
+    if (!e.buttons) pressed.delete(e.pointerId);
+    if (!holding) poke();
   }
   /** Hidden controls are inert, so focus moves to the player first; a control reached by keyboard stays on screen. */
   function hideControls() {
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.closest(".chrome") && root?.contains(active)) {
-      if (active.matches(":focus-visible")) return;
+      if (active.matches(":focus-visible") && !pointing) return;
       root.focus({ preventScroll: true });
     }
     controls = false;
@@ -176,7 +224,7 @@
   }
 
   function setVolume(v: number) {
-    if (!video) return;
+    if (!video || !volumeControl) return;
     video.volume = Math.min(1, Math.max(0, v));
     if (video.volume > 0) video.muted = false;
     flash("volume", video.volume);
@@ -221,24 +269,26 @@
       if (video.paused) p.toggle();
     },
     holdEnd() {
-      if (!holding || !video) return;
+      if (!holding) return;
       holding = false;
-      video.playbackRate = rateBeforeHold;
+      if (video) video.playbackRate = rateBeforeHold;
     },
     scrub(fraction, done) {
-      if (p.duration <= 0) return;
-      if (scrubTarget == null) {
-        scrubFrom = p.position;
-        p.beginScrub();
+      if (p.duration > 0) {
+        if (scrubTarget == null) {
+          scrubFrom = p.position;
+          p.beginScrub();
+        }
+        const target = scrubPosition(scrubFrom, fraction, p.duration);
+        scrubTarget = target;
+        // Seek along the way now and then, so the picture follows the finger.
+        const now = Date.now();
+        if (done || now - lastScrubSeek > 200) {
+          lastScrubSeek = now;
+          p.seekTo(target);
+        }
       }
-      const target = scrubPosition(scrubFrom, fraction, p.duration);
-      scrubTarget = target;
-      // Seek along the way now and then, so the picture follows the finger.
-      const now = Date.now();
-      if (done || now - lastScrubSeek > 200) {
-        lastScrubSeek = now;
-        p.seekTo(target);
-      }
+      // Also when the video is gone, or the pill would still be there next time.
       if (done) {
         scrubTarget = null;
         p.endScrub();
@@ -254,20 +304,20 @@
     },
     options: () => ({
       swipeSeek: pref.swipeSeek,
-      vertical: pref.volumeGesture || pref.brightnessGesture,
+      vertical: (volumeControl && pref.volumeGesture) || pref.brightnessGesture,
     }),
   });
 
   async function toggleFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else {
-        await root?.requestFullscreen({ navigationUI: "hide" });
+      else if (root?.requestFullscreen) {
+        await root.requestFullscreen({ navigationUI: "hide" });
         // Phones turn to landscape for the video; not every browser allows it.
         await (screen.orientation as { lock?: (o: string) => Promise<void> })
           .lock?.("landscape")
           .catch(() => {});
-      }
+      } else (video as PhoneVideo | null)?.webkitEnterFullscreen?.();
     } catch {
       // Fullscreen refused (e.g. not from a user gesture).
     }
@@ -337,6 +387,11 @@
     panel = null;
     p.minimized = next;
     await tick();
+    if (next) {
+      // Lifted on a taller screen, the window would end up above the top edge of this one.
+      fitDock();
+      await tick();
+    }
     glide(el, first, el.getBoundingClientRect(), next ? 0 : 12, next ? 12 : 0);
   }
 
@@ -458,6 +513,7 @@
 
   /** Tab goes round the player's controls (or the open panel's) instead of leaving them. */
   async function cycleFocus(back: boolean) {
+    pointing = false;
     if (!controls) {
       controls = true;
       await tick();
@@ -478,6 +534,13 @@
     (next ?? items[0])?.focus();
   }
 
+  function focusOf(el: HTMLElement | null): Focus {
+    if (el?.closest(".panel")) return "panel";
+    if (el?.closest(".seek")) return "seek";
+    if (el?.matches(".volume")) return "volume";
+    return el?.closest("input, select, textarea, [contenteditable]") ? "field" : "other";
+  }
+
   function onKey(e: KeyboardEvent) {
     if (!p.open || p.minimized || sources.open || e.ctrlKey || e.metaKey || e.altKey) return;
     // A question on top (such as a device asking to sign in) handles its own keys.
@@ -490,7 +553,14 @@
       return;
     }
     const t = e.target as HTMLElement | null;
-    if (e.key !== "Escape" && t?.closest("input, select, textarea, [contenteditable]")) return;
+    const focus = focusOf(t);
+    if (keptByFocus(e.key, focus)) return poke();
+    if (e.key === " " && t?.closest("button")) {
+      // A button reached by keyboard takes Space itself. One that was clicked lets go of it, before the key comes up.
+      if (!pointing) return;
+      root?.focus({ preventScroll: true });
+    }
+    if (heldRepeat(e.key, e.repeat)) return e.preventDefault();
     const handled = () => {
       e.preventDefault();
       poke();
@@ -498,15 +568,14 @@
     switch (e.key) {
       case " ":
       case "k":
-        if (t?.closest("button") && e.key === " ") return;
         p.toggle();
         return handled();
       case "ArrowLeft":
         tapSeekBy(-1);
-        return e.preventDefault();
+        return focus === "seek" ? handled() : e.preventDefault();
       case "ArrowRight":
         tapSeekBy(1);
-        return e.preventDefault();
+        return focus === "seek" ? handled() : e.preventDefault();
       case "j":
         p.seekBy(-10);
         return handled();
@@ -599,7 +668,15 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} onpagehide={() => p.saveOnExit()} onresize={fitDock} />
+<svelte:window
+  onkeydown={onKey}
+  onpagehide={() => p.saveOnExit()}
+  onresize={fitDock}
+  onpointerdowncapture={pointerDown}
+  onpointerup={pointerEnd}
+  onpointercancel={pointerEnd}
+  onblur={() => pressed.clear()}
+/>
 <svelte:document
   onfocusin={noteFocus}
   onfullscreenchange={() => (fullscreen = !!document.fullscreenElement)}
@@ -622,7 +699,7 @@
     role="region"
     aria-label="Video player"
     tabindex="-1"
-    onpointermove={(e) => e.pointerType === "mouse" && !holding && poke()}
+    onpointermove={pointerMove}
     bind:clientWidth={box.w}
     bind:clientHeight={box.h}
     style:--sub-scale={pref.subtitleScale}
@@ -654,6 +731,7 @@
         onwaiting={() => p.onVideoEvent("waiting")}
         onpause={() => p.onVideoEvent("pause")}
         onplay={() => p.onVideoEvent("play")}
+        onseeking={() => p.onVideoEvent("seeking")}
         onended={() => p.onVideoEvent("ended")}
         onratechange={() => p.onVideoEvent("ratechange")}
         onvolumechange={() => p.onVideoEvent("volumechange")}
@@ -680,7 +758,7 @@
     {#if busy && p.status !== "error"}
       <div class="center-status" aria-live="polite">
         <div class="spinner big"></div>
-        {#if p.status !== "playing" && p.message}<span>{p.message}</span>{/if}
+        {#if p.message}<span>{p.message}</span>{/if}
       </div>
     {/if}
 
@@ -699,7 +777,7 @@
       >
       <div class="mini-bar">
         <div class="mini-text">
-          <div class="title">{p.item?.details.name ?? ""}</div>
+          <div class="title">{name}</div>
           <div class="sub">
             {p.status === "error" ? (p.message ?? "Couldn't play") : p.label}
           </div>
@@ -732,9 +810,12 @@
         <div class="card error" role="alert">
           <p>{p.message ?? "Couldn't play this episode"}</p>
           <div class="row">
-            <button class="btn" onclick={openSources}
-              ><Layers size={18} strokeWidth={1.8} aria-hidden="true" /> Sources</button
-            >
+            <!-- Without the title's details there is nothing to list sources for. -->
+            {#if p.item}
+              <button class="btn" onclick={openSources}
+                ><Layers size={18} strokeWidth={1.8} aria-hidden="true" /> Sources</button
+              >
+            {/if}
             <button class="btn" onclick={() => p.retry()}
               ><RefreshCw size={18} strokeWidth={1.8} aria-hidden="true" /> Retry</button
             >
@@ -805,13 +886,18 @@
         </div>
       {/if}
 
-      <div class={["chrome", { shown: controls, holding }]} inert={!controls}>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class={["chrome", { shown: controls, holding }]}
+        inert={!controls}
+        onpointerdown={(e) => pressed.add(e.pointerId)}
+      >
         <div class="top">
           <button class="icon" onclick={minimize} aria-label="Minimize player" title="Minimize"
             ><ChevronDown size={26} strokeWidth={1.8} aria-hidden="true" /></button
           >
           <div class="titles">
-            <div class="title">{p.item?.details.name ?? ""}</div>
+            <div class="title">{name}</div>
             {#if subtitleLine}<div class="sub">{subtitleLine}</div>{/if}
           </div>
           <button
@@ -895,6 +981,10 @@
             buffered={p.buffered}
             skips={p.skips}
             onseek={(t) => p.seekTo(t)}
+            onscrub={(t) => {
+              seekDrag = t != null;
+              poke();
+            }}
           />
           <div class="actions">
             <button class="icon" onclick={close} aria-label="Stop and close player" title="Stop"
@@ -910,17 +1000,18 @@
                   aria-hidden="true"
                 />{:else}<Volume2 size={20} strokeWidth={1.8} aria-hidden="true" />{/if}</button
             >
-            <input
-              class="volume"
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              value={pref.muted ? 0 : pref.volume}
-              aria-label="Volume"
-              oninput={(e) => setVolume(Number(e.currentTarget.value))}
-              onkeydown={(e) => e.key === "Tab" || e.key === "Escape" || e.stopPropagation()}
-            />
+            {#if volumeControl}
+              <input
+                class="volume"
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={pref.muted ? 0 : pref.volume}
+                aria-label="Volume"
+                oninput={(e) => setVolume(Number(e.currentTarget.value))}
+              />
+            {/if}
             <span class="spacer"></span>
             <button
               class="action"
@@ -968,16 +1059,18 @@
                 ></button
               >
             {/if}
-            <button
-              class="icon fullscreen"
-              onclick={toggleFullscreen}
-              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-              >{#if fullscreen}<Minimize
-                  size={20}
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />{:else}<Maximize size={20} strokeWidth={1.8} aria-hidden="true" />{/if}</button
-            >
+            {#if canFullscreen}
+              <button
+                class="icon fullscreen"
+                onclick={toggleFullscreen}
+                aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+                >{#if fullscreen}<Minimize
+                    size={20}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
+                  />{:else}<Maximize size={20} strokeWidth={1.8} aria-hidden="true" />{/if}</button
+              >
+            {/if}
           </div>
         </div>
       </div>
@@ -1122,6 +1215,13 @@
     display: flex;
     align-items: center;
     gap: clamp(20px, 8vw, 64px);
+  }
+  /* Taps and swipes between the buttons are for the picture. */
+  .chrome.shown > .middle {
+    pointer-events: none;
+  }
+  .middle > * {
+    pointer-events: auto;
   }
   .bottom {
     padding: 0 16px max(12px, var(--safe-b));

@@ -20,6 +20,8 @@ import okhttp3.WebSocketListener
 
 /** The player screen while it's open: plays what other devices cast here, obeys their commands, and reports back. */
 interface CastReceiver {
+    /** Whether it can play now. One that is off the screen and may not play on there has to be brought back first. */
+    val castReady: Boolean
     fun castState(): PlayerState
     fun castPlay(req: PlayRequest)
     fun castCommand(cmd: String, body: PlayerCommand)
@@ -91,8 +93,10 @@ class Cast(
 
     /** The open player screen, if any. */
     var receiverPlayer: CastReceiver? = null
-    /** Opens the player screen for a cast that arrived while none is open. */
+    /** Opens the player screen, or brings it back, for a cast that arrived while there is none to play it. */
     var onPlay: ((PlayRequest) -> Unit)? = null
+    /** The player other devices see and control. */
+    private val shownPlayer get() = receiverPlayer?.takeIf { it.castReady }
 
     private var socket: WebSocket? = null
     private var running = false
@@ -222,10 +226,10 @@ class Cast(
                 if (from != null && from != id) _states.update { it + (from to f.state) }
             }
             is CastFrame.Play -> if (_receiver.value) {
-                val player = receiverPlayer
+                val player = shownPlayer
                 if (player != null) player.castPlay(f.request) else onPlay?.invoke(f.request)
             }
-            is CastFrame.Command -> if (_receiver.value) receiverPlayer?.castCommand(f.cmd, f.body)
+            is CastFrame.Command -> if (_receiver.value) shownPlayer?.castCommand(f.cmd, f.body)
             else -> {}
         }
     }
@@ -249,7 +253,7 @@ class Cast(
     /** Sends this player's state when it changed; position moves it on about twice a second while playing. */
     private fun report() {
         if (!_receiver.value || socket == null) return
-        val state = receiverPlayer?.castState() ?: PlayerState(paused = true)
+        val state = shownPlayer?.castState() ?: PlayerState(paused = true)
         val text = json.encodeToString<CastFrame>(CastFrame.State(state))
         if (text == lastSent) return
         lastSent = text

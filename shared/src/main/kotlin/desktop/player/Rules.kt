@@ -95,6 +95,31 @@ object Watched {
     const val SUCCESS_AFTER_SECONDS = 15.0
 
     fun watched(position: Double, duration: Double) = duration > 0 && position >= duration * FRACTION
+
+    /**
+     * Whether a file that stopped at [position] broke off there rather than ended: mpv reports a stream the host cut short as an
+     * ordinary end of file. Without a [duration] nobody can tell. web/src/lib/player/rules.ts (endedEarly) repeats this rule.
+     */
+    fun endedEarly(position: Double, duration: Double) = duration > 0 && !watched(position, duration)
+}
+
+/**
+ * Stream addresses expire, so a link that stops working after a while says little about its source.
+ * web/src/lib/player/rules.ts (shouldRenewLinks) repeats this rule; keep them in step.
+ */
+object LinkExpiry {
+    /** Links resolved longer ago than this are resolved again before the next play. */
+    const val TTL_MS = 5 * 60_000L
+
+    /** How long the source that was playing is waited for in a list resolved again, before any link will do. */
+    const val SAME_SOURCE_WAIT_MS = 10_000L
+
+    /**
+     * Whether a failed link calls for resolving the episode's links again instead of trying the next one: the list is old
+     * ([ageMs] since it was resolved), and either this very link is [wanted], because it had been playing or the viewer picked
+     * it, or no other is [left] to try.
+     */
+    fun renew(ageMs: Long, wanted: Boolean, left: Boolean): Boolean = ageMs > TTL_MS && (wanted || !left)
 }
 
 /** Which episode "Play" starts from a title. web/src/lib/next-up.ts mirrors it; testdata/next-up-cases.json keeps the two in step. */

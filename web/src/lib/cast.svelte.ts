@@ -1,5 +1,4 @@
 import { castSocket } from "./api";
-import { sources } from "./sources.svelte";
 import type {
   CastFrame,
   DeviceInfo,
@@ -71,8 +70,8 @@ export function defaultName(ua: string): string {
 
 /** What this browser's player reports to the devices controlling it. */
 export function stateOf(p: typeof webPlayer, volume: number): PlayerState {
-  if (!p.open || !p.item)
-    return {
+  if (!p.open || !p.item) {
+    const idle: PlayerState = {
       status: "idle",
       position: 0,
       duration: 0,
@@ -84,6 +83,20 @@ export function stateOf(p: typeof webPlayer, volume: number): PlayerState {
       hasPrev: false,
       mpvRunning: false,
     };
+    // The title's details are still loading, or wouldn't load.
+    const opening = p.open && p.request?.target;
+    if (!opening) return idle;
+    return {
+      ...idle,
+      status: p.status === "error" ? "error" : "resolving",
+      message: p.message,
+      title: opening.title,
+      episodeLabel: opening.label,
+      provider: opening.provider,
+      url: opening.url,
+      data: opening.data,
+    };
+  }
   const d = p.item.details;
   const status =
     p.status === "resolving" || p.status === "loading"
@@ -97,7 +110,7 @@ export function stateOf(p: typeof webPlayer, volume: number): PlayerState {
     ({ id, type, title, lang: null, selected, external }) satisfies Track;
   return {
     status,
-    message: p.message,
+    message: p.message ?? p.subtitleError,
     position: p.position,
     duration: p.duration,
     paused: p.paused,
@@ -268,10 +281,10 @@ class Cast {
         p.toggle();
         break;
       case "pause":
-        v?.pause();
+        if (!p.paused) p.toggle();
         break;
       case "resume":
-        void v?.play();
+        if (p.paused) p.toggle();
         break;
       case "seek":
         if (body.relative) p.seekBy(body.seconds ?? 0);
@@ -299,16 +312,12 @@ class Cast {
       case "track":
         this.track(body.type, body.id);
         break;
-      case "source": {
-        const link = sources.links.find((l) => l.id === body.linkId);
-        if (link) p.pick(link);
+      case "source":
+        if (body.linkId) void p.pickById(body.linkId);
         break;
-      }
-      case "sub-add": {
-        const sub = sources.subtitles.find((s) => s.id === body.id);
-        if (sub) void p.selectSubtitle(sub);
+      case "sub-add":
+        if (body.id) void p.selectSubtitleById(body.id);
         break;
-      }
     }
   }
 

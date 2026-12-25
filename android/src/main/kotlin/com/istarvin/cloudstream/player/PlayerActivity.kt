@@ -37,7 +37,7 @@ import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.ui.AppTheme
 import com.istarvin.cloudstream.ui.ErrorBox
 import com.istarvin.cloudstream.ui.userMessage
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /** Full-screen ExoPlayer for one title; finishing it returns to the title page. */
@@ -45,13 +45,11 @@ class PlayerActivity : ComponentActivity() {
     private val vm: PlayerViewModel by viewModels()
     private var session: MediaSession? = null
     private val inPip = mutableStateOf(false)
-    private val loadError = mutableStateOf<String?>(null)
     private var prefs = PlayerPrefs()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
@@ -64,24 +62,12 @@ class PlayerActivity : ComponentActivity() {
         vm.player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) = updatePip()
             override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updateScreenOn()
         })
+        lifecycleScope.launch { merge(vm.session, vm.loadError).collect { updateScreenOn() } }
 
-        val provider = intent.getStringExtra(EXTRA_PROVIDER)!!
-        val url = intent.getStringExtra(EXTRA_URL)!!
-        val data = intent.getStringExtra(EXTRA_DATA)!!
-        val startAt = intent.getDoubleExtra(EXTRA_START_AT, Double.NaN).takeUnless { it.isNaN() }
-        val linkId = intent.getStringExtra(EXTRA_LINK)
-        val subtitleIds = intent.getStringArrayListExtra(EXTRA_SUBS).orEmpty()
-        lifecycleScope.launch {
-            prefs = app.prefs.player.first()
-            val details = handoff?.takeIf { it.provider == provider && it.url == url }
-                ?: runCatching { app.api.details(provider, url) }.getOrElse {
-                    loadError.value = it.userMessage()
-                    return@launch
-                }
-            handoff = null
-            vm.start(details, data, startAt, linkId, subtitleIds)
-        }
+        // A recreated activity keeps what is running or loading.
+        if (!vm.requested) openIntent()
         lifecycleScope.launch { app.prefs.player.collect { prefs = it } }
         // A device controlling this one sent Stop.
         lifecycleScope.launch { vm.closed.collect { if (it) finish() } }
@@ -89,9 +75,9 @@ class PlayerActivity : ComponentActivity() {
         setContent {
             AppTheme {
                 val p by app.prefs.player.collectAsState(prefs)
-                val error by loadError
+                val error by vm.loadError.collectAsState()
                 if (error != null) {
-                    Surface(Modifier.fillMaxSize(), color = Color.Black) { ErrorBox(error!!, onRetry = { recreate() }) }
+                    Surface(Modifier.fillMaxSize(), color = Color.Black) { ErrorBox(error!!.userMessage(), onRetry = vm::retryRequest) }
                 } else {
                     PlayerScreen(
                         vm, p, inPip.value,
@@ -101,6 +87,35 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // The notification's intent names no title; it only brings the player back.
+        if (!intent.hasExtra(EXTRA_PROVIDER)) return
+        setIntent(intent)
+        openIntent()
+    }
+
+    /** Plays the title the intent names. */
+    private fun openIntent() {
+        val request = PlayRequest(
+            intent.getStringExtra(EXTRA_PROVIDER)!!,
+            intent.getStringExtra(EXTRA_URL)!!,
+            intent.getStringExtra(EXTRA_DATA)!!,
+            startAt = intent.getDoubleExtra(EXTRA_START_AT, Double.NaN).takeUnless { it.isNaN() },
+            linkId = intent.getStringExtra(EXTRA_LINK),
+            subtitleIds = intent.getStringArrayListExtra(EXTRA_SUBS).orEmpty(),
+        )
+        vm.request(request, handoff)
+        handoff = null
+    }
+
+    private fun updateScreenOn() {
+        val s = vm.session.value
+        if (vm.loadError.value == null && keepScreenOn(s.status, s.upNext != null, vm.player.playWhenReady)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun hideSystemBars() {
@@ -152,12 +167,16 @@ class PlayerActivity : ComponentActivity() {
         inPip.value = isInPictureInPictureMode
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.onStart()
+    }
+
     override fun onStop() {
         super.onStop()
-        vm.onStop()
-        // In PiP the activity stops when the PiP window is dismissed; keep playing only while it's visible, unless
-        // background playback is on (the notification then controls it). Leaving for good still stops it.
-        if (!isInPictureInPictureMode && (!prefs.backgroundPlay || isFinishing)) vm.player.pause()
+        // A PiP window that shows doesn't stop the activity, so nothing is on screen now (when the window is dismissed
+        // this still says PiP). Only background playback goes on, run from the notification; leaving for good stops it.
+        vm.onStop(hide = !prefs.backgroundPlay || isFinishing)
     }
 
     override fun onDestroy() {
@@ -197,4 +216,12 @@ class PlayerActivity : ComponentActivity() {
                 if (req.subtitleIds.isNotEmpty()) putStringArrayListExtra(EXTRA_SUBS, ArrayList(req.subtitleIds))
             }
     }
+}
+
+/** Whether the screen stays awake: while the video plays or is about to; it may sleep when paused, ended or failed. */
+internal fun keepScreenOn(status: String, countingDown: Boolean, playWhenReady: Boolean): Boolean = when (status) {
+    "resolving", "loading" -> true
+    "playing" -> playWhenReady
+    "ended" -> countingDown
+    else -> false
 }

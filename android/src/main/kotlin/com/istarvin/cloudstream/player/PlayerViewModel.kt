@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import android.app.Application
 import android.media.AudioManager
 import android.net.Uri
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -41,6 +42,7 @@ import desktop.player.AutoPlay
 import desktop.player.EmbeddedSubInfo
 import desktop.player.EmbeddedSubtitlePreference
 import desktop.player.Languages
+import desktop.player.LinkExpiry
 import desktop.player.PlayerState
 import desktop.player.Track
 import desktop.player.SkipRange
@@ -52,6 +54,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -59,18 +62,20 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 /** One title being played: its episodes (one dub for anime) and which one is current; movies have none. */
 data class Item(val details: Details, val episodes: List<Episode>, val index: Int, val data: String) {
     val episode get() = episodes.getOrNull(index)
     val hasNext get() = index >= 0 && index + 1 < episodes.size
     val hasPrev get() = index > 0
+    val isLive get() = details.kind == "live"
     val label get() = episode?.let { Labels.episode(it, index) }
     val displayLabel get() = episode?.let { episodeTitle(it, index) }
 
@@ -145,30 +150,66 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     /** The player holds the current link's stream. While [play] still fetches it, the previous one stays loaded and its events say nothing about the current link. */
     private var linkLoaded = false
     private var prefetchJob: Job? = null
+    /** When the next episode's links were last asked for ahead of time. */
+    private var prefetchedAt: Long? = null
     private var countdownJob: Job? = null
+    /** Waits to try the current link again after a dropped connection, or until the server is back. */
+    private var retryJob: Job? = null
+    /** How often the current link was tried again since it last played. */
+    private var connectionRetries = 0
+    /** Wait for the link and the subtitle another device picked to turn up in the list. */
+    private var findLinkJob: Job? = null
+    private var findSubtitleJob: Job? = null
+    /** Whether the current link got as far as playing. */
+    private var reachedReady = false
+    /** Whether a link that finishes loading starts by itself: not while the video is paused. */
+    private var playWanted = true
+    /** There is no screen and background playback is off: nothing may start playing, and the countdown holds. */
+    private var hidden = false
+    /** When the list of links was asked for, on the clock that runs through sleep. */
+    private var linksLoadedAt = 0L
+    /** When the list the current link came from was. */
+    private var linkListedAt = 0L
+    /** The server can't be reached for the list; it's asked again as soon as it answers. */
+    private var linksAway = false
     private val tried = mutableSetOf<String>()
+    /** Where the next link starts: where the episode was left, the viewer last went, or the last link got to. */
     private var startAt: Double? = null
     private var playStartedAt: Long? = null
     private var recordedSuccess = false
+    /** The viewer picked the current link, here or on another device. */
+    private var pickedByHand = false
     private var skipsRequested = false
     private val skipped = mutableSetOf<SkipRange>()
     private var lastSaved = 0L
     /** Subtitles explicitly chosen in the picker this episode. */
     private val chosenSubs = mutableListOf<String>()
+    /** The languages of those chosen from a list since replaced, to find them again in the new one. */
+    private var chosenLabels = emptyList<String>()
     /** Side-loaded subtitles, downloaded once, by id: the file and its format. */
-    private val subtitleFiles = ConcurrentHashMap<String, Pair<File, SubtitleFormat>>()
-    private val failedSubtitles = ConcurrentHashMap.newKeySet<String>()
+    private val subtitleFiles = mutableMapOf<String, Pair<File, SubtitleFormat>>()
+    private val failedSubtitles = mutableSetOf<String>()
+    private val subtitleDownloads = mutableMapOf<String, Job>()
     private var subtitleJob: Job? = null
-    @Volatile private var subtitleGeneration = 0
-    private var embeddedSubtitleChosen = false
-    /** The embedded subtitle on screen was picked by the player, not the viewer. */
-    private var embeddedSubtitleAuto = false
+    /** [subtitleJob] adds a subtitle the player picked, not the viewer. */
+    private var subtitleJobAutomatic = false
+    /** One of the stream's own subtitles is on screen. */
+    private var embeddedOn = false
+    /** The language and label of the one the viewer picked: it is shown in every link that has it, until they pick something else. */
+    private var embeddedChosen: Pair<String?, String?>? = null
     /** Whether the audio track and the stream's own subtitle have been chosen for the current link. */
     private var audioPicked = false
     private var embeddedPicked = false
     /** The language the viewer picked by hand for this title, with the title's key; it follows them to the next episode and link. */
     private var audioChosen: Pair<String, String>? = null
-    private var started = false
+
+    private var lastRequest: PlayRequest? = null
+    private var requestJob: Job? = null
+    /** Whether anything was asked for yet; a recreated activity then keeps what is running or loading. */
+    val requested get() = lastRequest != null
+    private val _loadError = MutableStateFlow<Throwable?>(null)
+    /** Why the title last asked for couldn't be loaded. */
+    val loadError: StateFlow<Throwable?> = _loadError
 
     private val _closed = MutableStateFlow(false)
     /** A device controlling this one sent Stop; the screen closes. */
@@ -179,7 +220,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             override fun onPlaybackStateChanged(state: Int) {
                 if (!linkLoaded) return
                 when (state) {
+                    Player.STATE_BUFFERING -> leaveEnd()
                     Player.STATE_READY -> {
+                        leaveEnd()
+                        reachedReady = true
+                        connectionRetries = 0
                         if (_session.value.status == "loading") _session.update { it.copy(status = "playing", message = null) }
                         maybeAddSubtitle()
                     }
@@ -190,7 +235,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
             override fun onPlayerError(error: PlaybackException) {
                 if (!linkLoaded) return
-                onLinkFailed(error.errorCodeName + (error.cause?.message?.let { ": $it" } ?: ""))
+                when {
+                    // The live stream moved on past where we were: go on from where it is now.
+                    error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                    }
+                    retriesConnection(error.errorCode, reachedReady, connectionRetries) -> retryConnection()
+                    else -> onLinkFailed(error.errorCodeName + (error.cause?.message?.let { ": $it" } ?: ""))
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // The notification, a headset or another device can ask to play while there's no screen.
+                if (playWhenReady && hidden) player.pause()
+                else if (!hidden) {
+                    playWanted = playWhenReady
+                    // What plays takes the screen back from a title that couldn't be loaded.
+                    if (playWhenReady) _loadError.value = null
+                }
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                // Also between two links, when there is only what is left of the last one to seek in: the next starts there.
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && player.currentMediaItem != null) startAt = newPosition.positionMs / 1000.0
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -209,36 +277,58 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     /**
-     * Starts [data] of [details] once; later calls (a recreated activity) keep the running session. A cast or a move
-     * from another device may name the [linkId] to play and the [subtitleIds] chosen there.
+     * Plays what [req] names, in place of anything playing or still loading. [known] saves loading the title's details.
+     * A cast or a move from another device may name the link to play and the subtitles chosen there.
      */
-    fun start(details: Details, data: String, at: Double?, linkId: String? = null, subtitleIds: List<String> = emptyList()) {
-        if (started) return
-        started = true
-        viewModelScope.launch {
+    fun request(req: PlayRequest, known: Details? = null) {
+        lastRequest = req
+        requestJob?.cancel()
+        _loadError.value = null
+        fun Details.matches() = provider == req.provider && url == req.url
+        requestJob = viewModelScope.launch {
+            val details = known?.takeIf { it.matches() } ?: _session.value.item?.details?.takeIf { it.matches() } ?: try {
+                api.details(req.provider, req.url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The error takes the screen; what was playing mustn't go on behind it.
+                cancelUpNext()
+                pause()
+                _loadError.value = e
+                return@launch
+            }
             settings = runCatching { api.settings() }.getOrDefault(settings)
-            open(Item.of(details, data), at, linkId, subtitleIds)
+            ensureActive()
+            open(Item.of(details, req.data), req.startAt, req.linkId, req.subtitleIds)
         }
+    }
+
+    fun retryRequest() {
+        lastRequest?.let { request(it) }
     }
 
     private fun open(item: Item, at: Double?, linkId: String? = null, subtitleIds: List<String> = emptyList()) {
         saveProgress(force = true)
+        _loadError.value = null
         linksJob?.cancel()
         pickJob?.cancel()
         playJob?.cancel()
         linkLoaded = false
         prefetchJob?.cancel()
+        prefetchedAt = null
         countdownJob?.cancel()
+        retryJob?.cancel()
+        findLinkJob?.cancel()
+        findSubtitleJob?.cancel()
+        playWanted = true
         player.stop()
         player.clearMediaItems()
         tried.clear()
         chosenSubs.clear()
-        subtitleGeneration++
-        subtitleJob?.cancel()
-        subtitleFiles.clear()
-        failedSubtitles.clear()
-        embeddedSubtitleChosen = false
-        embeddedSubtitleAuto = false
+        chosenLabels = emptyList()
+        forgetSubtitles()
+        embeddedOn = false
+        embeddedChosen = null
         if (audioChosen?.first != titleKey(item)) audioChosen = null
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -251,7 +341,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         _session.value = Session(item = item, status = "resolving", message = "Finding links…")
 
         linksJob = viewModelScope.launch {
-            if (startAt == null) startAt = runCatching { api.resume(item.details.provider, item.data) }.getOrNull()
+            if (startAt == null && !item.isLive) startAt = resumePosition(item)
             collectLinks(item)
         }
         when {
@@ -261,37 +351,115 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    private suspend fun collectLinks(item: Item, fresh: Boolean = false) {
-        try {
-            api.links(item.details.provider, item.data, fresh).collect { ev ->
-                when (ev.event) {
-                    "link" -> {
-                        val l = ev.link()
-                        _session.update { s -> s.copy(links = (s.links + l).sortedWith(LinkRanking.comparator(profile))) }
-                    }
-                    "subtitle" -> {
-                        val sub = ev.subtitle()
-                        _session.update { s -> s.copy(subtitles = s.subtitles + sub) }
-                        maybeAddSubtitle()
-                    }
-                    "error" -> _session.update { it.copy(message = ev.error()) }
-                }
-            }
+    /** Where [item] was left. A server that can't be reached is waited for: from the start would lose the viewer's place. */
+    private suspend fun resumePosition(item: Item): Double? {
+        var askedAgain = false
+        while (true) try {
+            return api.resume(item.details.provider, item.data)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (_session.value.links.isEmpty()) _session.update { it.copy(status = "error", message = "Couldn't load links: ${e.message}") }
+            if (refused(e)) return null
+            if (serverThereForList()) {
+                if (askedAgain) return null
+                askedAgain = true
+            }
+        }
+    }
+
+    private suspend fun collectLinks(item: Item, fresh: Boolean = false) {
+        var askFresh = fresh
+        var askedAgain = false
+        while (true) {
+            linksAway = false
+            linksLoadedAt = SystemClock.elapsedRealtime()
+            try {
+                receiveLinks(item, askFresh)
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // An answer that broke off, or none at all, doesn't mean that there are no links: the server is asked again.
+                val there = refused(e) || serverThereForList()
+                if (refused(e) || there && askedAgain) {
+                    // One that is playing goes on without a list.
+                    _session.update { if (it.links.isEmpty() && it.status == "resolving") it.copy(status = "error", message = "Couldn't load links: ${e.message}") else it }
+                    break
+                }
+                askedAgain = askedAgain || there
+                askFresh = false
+                clearLinks()
+            }
         }
         _session.update { it.copy(linksDone = true) }
         maybeAddSubtitle()
     }
 
-    /** Runs the plugin's `loadLinks` again for the current episode, without interrupting what's playing. */
-    fun reloadLinks() {
+    /** Adds [item]'s links and subtitles to the list as the server finds them. Throws if its answer ends before it is done. */
+    private suspend fun receiveLinks(item: Item, fresh: Boolean) {
+        var done = false
+        api.links(item.details.provider, item.data, fresh).collect { ev ->
+            when (ev.event) {
+                "link" -> {
+                    val l = ev.link()
+                    _session.update { s -> s.copy(links = (s.links + l).sortedWith(LinkRanking.comparator(profile))) }
+                }
+                "subtitle" -> {
+                    val sub = ev.subtitle()
+                    _session.update { s -> s.copy(subtitles = s.subtitles + sub) }
+                    maybeAddSubtitle()
+                }
+                "error" -> _session.update { it.copy(message = ev.error()) }
+                "done" -> done = true
+            }
+        }
+        if (!done) throw IOException("Connection lost")
+    }
+
+    /** As [serverReached], for the list of links: it says so only while nothing else is going on. */
+    private suspend fun serverThereForList(): Boolean {
+        val said = _session.value.message
+        val there = serverReached {
+            linksAway = true
+            _session.update { if (it.status == "resolving") it.copy(message = SERVER_AWAY) else it }
+        }
+        _session.update { if (it.status == "resolving" && it.message == SERVER_AWAY) it.copy(message = said) else it }
+        return there
+    }
+
+    /** Empties the list for another, whose ids can be new: the viewer's subtitles are found again by their language then. */
+    private fun clearLinks() {
+        val s = _session.value
+        chosenLabels = chosenLabels + chosenSubs.mapNotNull { id -> s.subtitles.firstOrNull { it.id == id }?.lang }
+        _session.update { it.copy(links = emptyList(), subtitles = emptyList(), linksDone = false) }
+    }
+
+    /**
+     * Loads the current episode's list again, without interrupting what's playing: from the plugin, or with [fresh] off
+     * whatever the server has by now.
+     */
+    fun reloadLinks(fresh: Boolean = true) {
         val item = _session.value.item ?: return
         linksJob?.cancel()
-        _session.update { it.copy(links = emptyList(), subtitles = emptyList(), linksDone = false) }
-        linksJob = viewModelScope.launch { collectLinks(item, fresh = true) }
+        clearLinks()
+        linksJob = viewModelScope.launch { collectLinks(item, fresh) }
+    }
+
+    /**
+     * Hands [use] what another device picked, once it is in the list; until then the job returned waits for it. That device can
+     * have a newer list, which the server then has for this one too.
+     */
+    private fun <T : Any> whenListed(find: (Session) -> T?, use: (T) -> Unit): Job? {
+        val now = _session.value
+        find(now)?.let {
+            use(it)
+            return null
+        }
+        if (now.linksDone) reloadLinks(fresh = false)
+        return viewModelScope.launch {
+            val s = _session.first { it.item !== now.item || it.linksDone || find(it) != null }
+            if (s.item === now.item) find(s)?.let(use)
+        }
     }
 
     /** Plays the link another device picked once it streams in; auto-picks if it never does. */
@@ -302,7 +470,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 val s = _session.value
                 val link = s.links.firstOrNull { it.id == linkId && it.playable }
                 if (link != null) {
-                    play(link)
+                    load(link, byHand = true)
                     return@launch
                 }
                 if (s.linksDone) {
@@ -332,7 +500,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 val candidates = ranked(s).filter { it.id !in tried }
                 val ready = AutoPlay.ready(fallback, s.linksDone, candidates.firstOrNull()?.let(profile::priority) ?: 0)
                 if (ready && candidates.isNotEmpty()) {
-                    play(candidates.first())
+                    load(candidates.first())
                     return@launch
                 }
                 if (s.linksDone && candidates.isEmpty()) {
@@ -349,28 +517,48 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    /** Plays [link], from the current position when switching sources mid-episode. */
+    /** Plays [link], picked by hand, from the current position when switching sources mid-episode. */
     fun play(link: LinkDto, from: Double? = null) {
+        findLinkJob?.cancel()
+        playWanted = true
+        load(link, from, byHand = true)
+    }
+
+    private fun load(link: LinkDto, from: Double? = null, byHand: Boolean = false) {
         pickJob?.cancel()
-        subtitleJob?.cancel()
+        // The viewer's subtitle carries over to this link; one picked for them is picked again.
+        if (subtitleJobAutomatic) subtitleJob?.cancel()
+        countdownJob?.cancel()
+        retryJob?.cancel()
         val s = _session.value
         val item = s.item ?: return
         // An earlier switch still fetching would load its stream over this one.
         playJob?.cancel()
+        startAt = from ?: startAt
         linkLoaded = false
-        val at = from ?: startAt
+        reachedReady = false
+        connectionRetries = 0
+        // Played again after the server was away, it can be from a list since replaced.
+        if (s.links.any { it.id == link.id }) linkListedAt = linksLoadedAt
         tried.add(link.id)
         playStartedAt = null
-        recordedSuccess = false
-        _session.update { it.copy(current = link, status = "loading", message = "Loading ${link.source} ${link.qualityLabel}…", pickSource = false, upNext = null) }
+        // One that played well before stays worth looking up again.
+        recordedSuccess = recordedSuccess && s.current?.id == link.id
+        pickedByHand = byHand
+        _session.update {
+            it.copy(current = link, failed = it.failed - link.id, status = "loading", message = "Loading ${link.source} ${link.qualityLabel}…", pickSource = false, upNext = null)
+        }
         playJob = viewModelScope.launch {
             try {
                 val direct = prefs.player.first().directLinks
+                // Subtitles download beside the stream request.
+                defaultSubtitles(link).forEach(::fetchSubtitle)
                 val stream = api.stream(link.id, direct)
-                val subs = subtitleConfigs(defaultSubtitles(link))
-                if (subs.none { it.id == SUB_PREFIX + _session.value.subtitle }) {
-                    _session.update { it.copy(subtitle = null) }
-                }
+                // Listed again: more may have arrived meanwhile.
+                val wanted = defaultSubtitles(link)
+                selectDefault(wanted)
+                // A slow one doesn't hold up the video; it is added when it arrives.
+                withTimeoutOrNull(SUBTITLE_WAIT_MS) { wanted.map(::fetchSubtitle).joinAll() }
                 val metadata = MediaMetadata.Builder()
                     .setTitle(item.details.name)
                     .setDisplayTitle(listOfNotNull(item.details.name, item.displayLabel).joinToString(" · "))
@@ -378,29 +566,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                     .setArtworkUri((item.episode?.poster ?: item.details.poster)?.let { runCatching { Uri.parse(api.resolve(it)) }.getOrNull() })
                     .build()
                 val url = api.resolve(stream.url)
-                val media = engine.item(stream, url, subs, metadata, engine.probe(stream, url))
+                val access = engine.probe(stream, url, othersLeft())
+                val subs = wanted.mapNotNull(::subtitleConfig)
+                if (subs.none { it.id == SUB_PREFIX + _session.value.subtitle }) {
+                    _session.update { it.copy(subtitle = null) }
+                }
+                val media = engine.item(stream, url, subs, metadata, access, others = othersLeft())
                 // Reset only now: until here the old item is still loaded (and stays if this link fails), and its tracks
                 // would use up the new link's automatic picks.
                 audioPicked = false
                 embeddedPicked = false
-                if (embeddedSubtitleAuto) {
-                    embeddedSubtitleChosen = false
-                    embeddedSubtitleAuto = false
-                }
+                embeddedOn = false
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                     .setPreferredAudioLanguages()
                     .build()
                 linkLoaded = true
-                player.setMediaItem(media, ((at ?: 0.0) * 1000).toLong().coerceAtLeast(0))
+                if (hidden) playWanted = false
+                player.setMediaItem(media, startPosition(startAt, item.isLive))
+                player.playWhenReady = playWanted
                 player.prepare()
-                player.playWhenReady = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                if (e.code == 410) {
+                if (forgotten(e)) {
                     // The server forgot these links (they expire); resolve again from where we were.
-                    open(item, currentPosition().takeIf { it > 5 } ?: at)
+                    notePosition()
+                    renewLinks(link)
                 } else onLinkFailed(e.message ?: "error")
             } catch (e: Exception) {
                 onLinkFailed(e.message ?: e.javaClass.simpleName)
@@ -409,12 +601,51 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     private fun onLinkFailed(reason: String) {
+        val failed = _session.value.current ?: return
+        if (failed.id in _session.value.failed) return
+        notePosition()
+        retryJob?.cancel()
+        retryJob = viewModelScope.launch {
+            // Without the server no link can play, so this one isn't to blame.
+            val there = serverReached { _session.update { it.copy(status = "loading", message = SERVER_AWAY) } }
+            if (there) leaveLink(failed, reason) else load(failed, byHand = pickedByHand)
+        }
+    }
+
+    /** Has the next link start where the video is, unless that is the very start: a link that can't seek begins there. */
+    private fun notePosition() {
+        currentPosition().takeIf { it > 5 }?.let { startAt = it }
+    }
+
+    /** Whether [error] is the server's own answer. A gateway in front of it can also answer, for a server that is away. */
+    private fun refused(error: Exception) = error is ApiException && error.code !in 502..504
+
+    /** Whether [error] says that the server doesn't know the current link any more. If its list is new it is just a bad link. */
+    private fun forgotten(error: Exception) =
+        error is ApiException && error.code == 410 && SystemClock.elapsedRealtime() - linkListedAt > FORGOTTEN_AFTER_MS
+
+    /** Whether the server answers. If it doesn't, [onAway] is called, and this is false once the server is back. */
+    private suspend fun serverReached(onAway: () -> Unit): Boolean {
+        if (api.reachable()) return true
+        onAway()
+        var wait = SERVER_RETRY_MS.first
+        do {
+            delay(wait)
+            wait = (wait * 3 / 2).coerceAtMost(SERVER_RETRY_MS.last)
+        } while (!api.reachable())
+        return false
+    }
+
+    /** Whether there is, or may still come, another link to go on with. */
+    private fun othersLeft(s: Session = _session.value) = !s.linksDone || ranked(s).any { it.id !in tried }
+
+    /** Tries the next link, or looks the links up again. */
+    private suspend fun leaveLink(failed: LinkDto, reason: String) {
         val s = _session.value
-        val failed = s.current ?: return
-        if (failed.id in s.failed) return
-        viewModelScope.launch { runCatching { api.report(failed.id, success = false) } }
-        val pos = currentPosition()
-        if (pos > 5) startAt = pos
+        // An old address has probably just run out, which says nothing against its source.
+        val left = othersLeft(s)
+        val age = SystemClock.elapsedRealtime() - linkListedAt
+        if (LinkExpiry.renew(age, wanted = recordedSuccess || pickedByHand, left) || !reportFailure(failed)) return renewLinks(failed)
         _session.update { it.copy(failed = it.failed + failed.id) }
         val next = ranked(_session.value).firstOrNull { it.id !in tried }
         android.util.Log.i("Player", "Link ${failed.source} failed ($reason); next: ${next?.source}")
@@ -424,101 +655,211 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         autoPick(fallback = true)
     }
 
-    // ---- subtitles ---------------------------------------------------------------------------------------------
+    /**
+     * Counts a failure of [link] for its source. False if the server doesn't know the link any more: it was restarted,
+     * which ended every address it had given out, so the failure says nothing.
+     */
+    private suspend fun reportFailure(link: LinkDto): Boolean {
+        try {
+            api.report(link.id, success = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return !forgotten(e)
+        }
+        return true
+    }
 
-    /** Chosen ones, plus up to three in the preferred language; the first of those is shown unless it's a dub. */
-    private fun defaultSubtitles(link: LinkDto): List<SubtitleDto> {
+    /** Resolves the episode's links again and goes on with [link]'s source, where and as the video was. */
+    private fun renewLinks(link: LinkDto) {
+        android.util.Log.i("Player", "Links expired, loading them again for ${link.source}")
+        retryJob?.cancel()
+        countdownJob?.cancel()
+        linkLoaded = false
+        player.stop()
+        // The viewer may have had them looked up again since, which gave them other ids.
         val s = _session.value
-        val preferred = s.subtitles.filter { it.id !in chosenSubs && it.id !in failedSubtitles && SubtitlePreference.preferredLanguage(it.lang) }
-        val auto = SubtitlePreference.order(preferred, link.source, link.name, s.linksDone) { it.lang }.take(3)
-        val chosen = s.subtitles.filter { it.id in chosenSubs }
-        if (s.subtitle == null && !s.subtitlesOff) {
-            val select = chosen.firstOrNull() ?: auto.firstOrNull()?.takeIf { s.item?.episode?.dub != "Dubbed" }
-            _session.update { it.copy(subtitle = select?.id) }
+        val renewed = s.linksDone && SystemClock.elapsedRealtime() - linksLoadedAt <= LinkExpiry.TTL_MS &&
+            s.links.any { it.playable } && s.links.none { it.id == link.id }
+        if (!renewed) reloadLinks()
+        forgetSubtitles()
+        tried.clear()
+        _session.update {
+            it.copy(status = "resolving", message = "Links expired, loading them again…", failed = emptySet(), subtitle = null, upNext = null)
         }
-        return chosen + auto
+        pickAgain(link)
     }
 
-    /** Subtitles arriving after the link started: add the first preferred one if none is on yet. */
-    private fun maybeAddSubtitle() {
-        val s = _session.value
-        val link = s.current ?: return
-        if (s.status != "playing" || s.subtitle != null || s.subtitlesOff || embeddedSubtitleChosen || subtitleJob?.isActive == true || s.item?.episode?.dub == "Dubbed") return
-        val pick = SubtitlePreference.order(s.subtitles.filter { it.id !in failedSubtitles && SubtitlePreference.preferredLanguage(it.lang) }, link.source, link.name, s.linksDone) { it.lang }
-            .firstOrNull() ?: return
-        selectSubtitle(pick, automatic = true)
-    }
-
-    /** Downloads side-loaded subtitles once; the server sniffs the format and serves it with the right type. */
-    private suspend fun subtitleConfigs(subs: List<SubtitleDto>): List<MediaItem.SubtitleConfiguration> = withContext(Dispatchers.IO) {
-        val generation = subtitleGeneration
-        val dir = File(getApplication<Application>().cacheDir, "subs").apply { mkdirs() }
-        subs.mapNotNull { sub ->
-            val (file, format) = subtitleFiles[sub.id] ?: runCatching {
-                api.http.newCall(Request.Builder().url(api.subtitleUrl(sub)).build()).execute().use { res ->
-                    if (!res.isSuccessful) throw IOException("Subtitle server answered ${res.code}")
-                    val type = res.header("Content-Type").orEmpty().substringBefore(';').trim()
-                    val format = SubtitleFormat.entries.firstOrNull { it.mime == type } ?: SubtitleFormat.SRT
-                    val f = File(dir, "${sub.id}.${format.extension}")
-                    f.writeBytes(res.body.bytes())
-                    (f to format).also { if (generation == subtitleGeneration) subtitleFiles[sub.id] = it }
+    /** Waits a while for [link]'s source to turn up in the list being loaded; without it, picks as usual. */
+    private fun pickAgain(link: LinkDto) {
+        pickJob?.cancel()
+        pickJob = viewModelScope.launch {
+            while (isActive) {
+                val s = _session.value
+                val same = sameLink(s.links, link)
+                if (same != null) {
+                    load(same, byHand = pickedByHand)
+                    return@launch
                 }
-            }.onFailure { error ->
-                android.util.Log.w("Player", "Couldn't load subtitle ${sub.id}", error)
-                if (generation == subtitleGeneration) {
-                    failedSubtitles.add(sub.id)
-                    _session.update { it.copy(subtitleError = "Couldn't load ${sub.lang}. Select it to retry.") }
+                // Counted from when the server was asked, which is again once it's back.
+                val waited = !linksAway && SystemClock.elapsedRealtime() - linksLoadedAt >= LinkExpiry.SAME_SOURCE_WAIT_MS
+                if (s.linksDone || waited) {
+                    autoPick(fallback = true)
+                    return@launch
                 }
-            }.getOrNull() ?: return@mapNotNull null
-            if (generation == subtitleGeneration) failedSubtitles.remove(sub.id)
-            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
-                .setId(SUB_PREFIX + sub.id)
-                .setMimeType(format.mime)
-                .setLanguage(sub.lang)
-                .setLabel(sub.lang)
-                .setSelectionFlags(if (sub.id == _session.value.subtitle) C.SELECTION_FLAG_DEFAULT else 0)
-                .build()
-        }
-    }
-
-    /** Shows a side-loaded subtitle: re-opens the stream with it added, at the same position. */
-    fun selectSubtitle(sub: SubtitleDto, automatic: Boolean = false) {
-        subtitleJob?.cancel()
-        if (!automatic && sub.id !in chosenSubs) chosenSubs.add(sub.id)
-        val current = player.currentMediaItem ?: return
-        val loaded = current.localConfiguration?.subtitleConfigurations?.any { it.id == SUB_PREFIX + sub.id } == true
-        if (loaded) {
-            embeddedSubtitleChosen = false
-            embeddedSubtitleAuto = false
-            _session.update { it.copy(subtitle = sub.id, subtitlesOff = false, subtitleError = null) }
-            applySubtitleChoice(player.currentTracks)
-            return
-        }
-        subtitleJob = viewModelScope.launch {
-            val added = subtitleConfigs(listOf(sub))
-            if (added.isEmpty()) {
-                if (automatic) {
-                    subtitleJob = null
-                    maybeAddSubtitle()
-                }
-                return@launch
+                delay(250)
             }
-            // A source/episode switch must not be undone by an old download finishing.
-            if (player.currentMediaItem !== current) return@launch
-            val configs = current.localConfiguration?.subtitleConfigurations.orEmpty() + added
-            val pos = player.currentPosition
-            embeddedSubtitleChosen = false
-            _session.update { it.copy(subtitle = sub.id, subtitlesOff = false, subtitleError = null) }
-            player.setMediaItem(current.buildUpon().setSubtitleConfigurations(configs).build(), pos)
+        }
+    }
+
+    private fun retryConnection() {
+        connectionRetries++
+        _session.update { it.copy(status = "loading", message = "Connection lost, trying again…") }
+        retryJob?.cancel()
+        retryJob = viewModelScope.launch {
+            delay(CONNECTION_RETRY_MS)
+            // Goes on from the same position.
             player.prepare()
         }
     }
 
-    /** Shows an embedded text track (from the stream itself). */
-    fun selectEmbedded(group: Tracks.Group, index: Int, automatic: Boolean = false) {
+    // ---- subtitles ---------------------------------------------------------------------------------------------
+
+    /** The viewer's choices that are in the list, the latest first. */
+    private fun chosen(s: Session = _session.value) = chosenSubtitles(chosenLabels, chosenSubs, s.subtitles)
+
+    /** Chosen ones, plus up to three in the preferred language. */
+    private fun defaultSubtitles(link: LinkDto): List<SubtitleDto> {
+        val s = _session.value
+        val chosen = chosen(s)
+        val preferred = s.subtitles.filter { it !in chosen && it.id !in failedSubtitles && SubtitlePreference.preferredLanguage(it.lang) }
+        return chosen + SubtitlePreference.order(preferred, link.source, link.name, s.linksDone) { it.lang }.take(3)
+    }
+
+    /** Turns on the first of [subs] unless one of them is on; for a dub only one the viewer chose. */
+    private fun selectDefault(subs: List<SubtitleDto>) {
+        val s = _session.value
+        if (s.subtitlesOff || embeddedChosen != null || subs.any { it.id == s.subtitle }) return
+        val select = subs.firstOrNull()?.takeIf { s.item?.episode?.dub != "Dubbed" || it in chosen(s) }
+        _session.update { it.copy(subtitle = select?.id) }
+    }
+
+    /**
+     * Subtitles arriving, or downloaded, after the link started: the viewer's choice in any language, else the first
+     * preferred one if none is on yet and it's not a dub.
+     */
+    private fun maybeAddSubtitle() {
+        val s = _session.value
+        val link = s.current ?: return
+        if (s.status != "playing" || s.subtitlesOff || embeddedOn || subtitleJob?.isActive == true) return
+        // What's on came from the list before this one: it stays for as long as this link plays.
+        if (s.subtitle != null && s.subtitles.none { it.id == s.subtitle }) return
+        val chosen = chosen(s)
+        if (chosen.any { it.id == s.subtitle }) return
+        // One picked for the viewer gives way to their own, which can arrive after it.
+        val pick = chosen.firstOrNull { it.id !in failedSubtitles } ?: run {
+            if (s.subtitle != null || s.item?.episode?.dub == "Dubbed") return
+            SubtitlePreference.order(s.subtitles.filter { it.id !in failedSubtitles && SubtitlePreference.preferredLanguage(it.lang) }, link.source, link.name, s.linksDone) { it.lang }
+                .firstOrNull() ?: return
+        }
+        selectSubtitle(pick, automatic = true)
+    }
+
+    /**
+     * Downloads a side-loaded subtitle into [subtitleFiles], once: whoever wants it meanwhile waits for the same
+     * download. The server sniffs the format and serves it with the right type.
+     */
+    private fun fetchSubtitle(sub: SubtitleDto): Job = subtitleDownloads[sub.id]?.takeIf { it.isActive || sub.id in subtitleFiles }
+        ?: viewModelScope.launch {
+            try {
+                subtitleFiles[sub.id] = withContext(Dispatchers.IO) {
+                    val dir = File(getApplication<Application>().cacheDir, "subs").apply { mkdirs() }
+                    api.http.newCall(Request.Builder().url(api.subtitleUrl(sub)).build()).execute().use { res ->
+                        if (!res.isSuccessful) throw IOException("Subtitle server answered ${res.code}")
+                        val type = res.header("Content-Type").orEmpty().substringBefore(';').trim()
+                        val format = SubtitleFormat.entries.firstOrNull { it.mime == type } ?: SubtitleFormat.SRT
+                        val f = File(dir, "${sub.id}.${format.extension}")
+                        f.writeBytes(res.body.bytes())
+                        f to format
+                    }
+                }
+                failedSubtitles.remove(sub.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Player", "Couldn't load subtitle ${sub.id}", e)
+                failedSubtitles.add(sub.id)
+                _session.update { it.copy(subtitleError = "Couldn't load ${sub.lang}. Select it to retry.") }
+            }
+        }.also { subtitleDownloads[sub.id] = it }
+
+    /** Drops the downloads of a list of subtitles that is gone. */
+    private fun forgetSubtitles() {
         subtitleJob?.cancel()
-        embeddedSubtitleChosen = true
-        embeddedSubtitleAuto = automatic
+        subtitleDownloads.values.forEach { it.cancel() }
+        subtitleDownloads.clear()
+        subtitleFiles.clear()
+        failedSubtitles.clear()
+    }
+
+    /** [sub] as part of a media item, once it is downloaded. */
+    private fun subtitleConfig(sub: SubtitleDto): MediaItem.SubtitleConfiguration? {
+        val (file, format) = subtitleFiles[sub.id] ?: return null
+        return MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+            .setId(SUB_PREFIX + sub.id)
+            .setMimeType(format.mime)
+            .setLanguage(sub.lang)
+            .setLabel(sub.lang)
+            .setSelectionFlags(if (sub.id == _session.value.subtitle) C.SELECTION_FLAG_DEFAULT else 0)
+            .build()
+    }
+
+    /** Shows a side-loaded subtitle, downloading it first if need be. */
+    fun selectSubtitle(sub: SubtitleDto, automatic: Boolean = false) {
+        subtitleJob?.cancel()
+        subtitleJobAutomatic = automatic
+        if (!automatic) {
+            findSubtitleJob?.cancel()
+            embeddedChosen = null
+            chosenSubs.remove(sub.id)
+            chosenSubs.add(sub.id)
+        }
+        if (sub.id in subtitleFiles) return showSubtitle(sub)
+        subtitleJob = viewModelScope.launch {
+            fetchSubtitle(sub).join()
+            if (sub.id in subtitleFiles) showSubtitle(sub)
+            else if (automatic) {
+                subtitleJob = null
+                maybeAddSubtitle()
+            }
+        }
+    }
+
+    /** Turns a downloaded subtitle on: re-opens the stream with it added, at the same position. */
+    private fun showSubtitle(sub: SubtitleDto) {
+        embeddedOn = false
+        _session.update { it.copy(subtitle = sub.id, subtitlesOff = false, subtitleError = null) }
+        // A link still on its way takes the choice with it; what the player holds until then is the previous one.
+        if (!linkLoaded && _session.value.current != null) return
+        val current = player.currentMediaItem ?: return
+        val configs = current.localConfiguration?.subtitleConfigurations.orEmpty()
+        if (configs.any { it.id == SUB_PREFIX + sub.id }) return applySubtitleChoice(player.currentTracks)
+        val added = subtitleConfig(sub) ?: return
+        val pos = startPosition(currentPosition(), _session.value.item?.isLive == true)
+        player.setMediaItem(current.buildUpon().setSubtitleConfigurations(configs + added).build(), pos)
+        player.prepare()
+    }
+
+    /** Shows an embedded text track (from the stream itself) that the viewer picked. */
+    fun selectEmbedded(group: Tracks.Group, index: Int) {
+        findSubtitleJob?.cancel()
+        embeddedChosen = group.getTrackFormat(index).subtitleName()
+        showEmbedded(group, index)
+    }
+
+    private fun showEmbedded(group: Tracks.Group, index: Int) {
+        subtitleJob?.cancel()
+        embeddedOn = true
         _session.update { it.copy(subtitle = null, subtitlesOff = false, subtitleError = null) }
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -527,7 +868,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     fun subtitlesOff() {
+        findSubtitleJob?.cancel()
         subtitleJob?.cancel()
+        embeddedOn = false
+        embeddedChosen = null
         _session.update { it.copy(subtitle = null, subtitlesOff = true, subtitleError = null) }
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
     }
@@ -595,19 +939,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         player.trackSelectionParameters = params.build()
     }
 
+    private fun Format.subtitleName() = language to label
+
     /**
      * The stream's own English subtitle is timed to the very file being played, so it is shown unless the viewer chose
      * something else: a full track, or for a dub only a forced (signs and songs) one. It replaces a side-loaded
-     * subtitle picked automatically.
+     * subtitle picked automatically. One of the stream's own that the viewer picked is looked for in the next link.
      */
     private fun pickEmbeddedSubtitle(tracks: Tracks) {
-        if (embeddedPicked) return
+        if (embeddedPicked || !linkLoaded || tracks.isEmpty) return
         val s = _session.value
         val refs = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
             .flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) && g.getTrackFormat(it).id?.contains(SUB_PREFIX) != true }.map { g to it } }
         if (refs.isEmpty()) return
         embeddedPicked = true
-        if (s.subtitlesOff || chosenSubs.isNotEmpty() || (embeddedSubtitleChosen && !embeddedSubtitleAuto)) return
+        if (s.subtitlesOff) return
+        val same = refs.firstOrNull { (g, i) -> g.getTrackFormat(i).subtitleName() == embeddedChosen }
+        if (same != null) return showEmbedded(same.first, same.second)
+        // Without it one is picked as for any other link.
+        if (chosenSubs.isNotEmpty() || chosenLabels.isNotEmpty()) return
         val i = EmbeddedSubtitlePreference.pick(
             refs.map { (g, i) ->
                 val f = g.getTrackFormat(i)
@@ -616,7 +966,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             dubbed = s.item?.episode?.dub == "Dubbed",
         ) ?: return
         val (group, index) = refs[i]
-        selectEmbedded(group, index, automatic = true)
+        showEmbedded(group, index)
     }
 
     private fun applySubtitleChoice(tracks: Tracks) {
@@ -651,6 +1001,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 s.current?.let { l -> viewModelScope.launch { runCatching { api.report(l.id, success = true) } } }
             }
             saveProgress()
+            prefetchNext(item, pos, dur)
         }
         if (dur > 0 && !skipsRequested) {
             skipsRequested = true
@@ -659,11 +1010,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         val current = SkipRule.current(s.skips, pos)?.takeIf { settings.skipSegments != "off" && it !in skipped }
         if (settings.skipSegments == "auto") SkipRule.autoSkip(s.skips, pos, skipped)?.let { skip(it) }
         if (current != s.skip) _session.update { it.copy(skip = current) }
-        // Warm the server's link cache for the next episode near the end.
-        if (dur > 0 && pos > dur * Watched.PREFETCH_FRACTION && item.hasNext && prefetchJob == null) {
-            val next = item.at(item.index + 1)
-            prefetchJob = viewModelScope.launch { runCatching { api.links(next.details.provider, next.data).collect {} } }
-        }
+    }
+
+    /**
+     * Has the server look up the next episode's links near the end, so it starts at once, and again when they have got too
+     * old to be used.
+     */
+    private fun prefetchNext(item: Item, pos: Double, dur: Double) {
+        if (!item.hasNext || dur <= 0 || pos <= dur * Watched.PREFETCH_FRACTION) return
+        val now = SystemClock.elapsedRealtime()
+        if (prefetchedAt?.let { now - it <= LinkExpiry.TTL_MS } == true) return
+        prefetchedAt = now
+        val next = item.at(item.index + 1)
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch { runCatching { api.links(next.details.provider, next.data).collect {} } }
     }
 
     private fun loadSkips(item: Item, duration: Double) {
@@ -707,13 +1067,42 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         if (settings.autoplayNext && item.hasNext) {
             countdownJob?.cancel()
             countdownJob = viewModelScope.launch {
-                for (n in 5 downTo 1) {
+                var n = 5
+                while (n > 0) {
                     _session.update { it.copy(status = "ended", upNext = n) }
                     delay(1000)
+                    // Holds while the screen is away, to go on when it's back.
+                    if (!hidden) n--
                 }
                 next()
             }
         } else _session.update { it.copy(status = "ended", message = "Finished") }
+    }
+
+    /** A seek or a replay after the end: the countdown is off and the episode is playing again. */
+    private fun leaveEnd() {
+        if (_session.value.status != "ended") return
+        countdownJob?.cancel()
+        _session.update { it.copy(status = "playing", upNext = null, message = null) }
+    }
+
+    /** Whether the video stands still, or will once it has loaded, until the viewer plays it. */
+    val paused: Boolean get() =
+        if (linkLoaded) {
+            !player.playWhenReady || player.playbackState == Player.STATE_ENDED ||
+                player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+        } else !playWanted
+
+    /** Play, which after the end means from the start again. */
+    fun resume() {
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        player.play()
+    }
+
+    /** Pauses the video, also one that is still loading. */
+    fun pause() {
+        playWanted = false
+        player.pause()
     }
 
     fun cancelUpNext() {
@@ -743,7 +1132,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     fun dismissPicker() = _session.update { it.copy(pickSource = false) }
 
-    fun onStop() = saveProgress(force = true)
+    fun onStart() {
+        hidden = false
+    }
+
+    /** The screen is gone; [hide] when the sound goes with it (no background playback, or the player is closing). */
+    fun onStop(hide: Boolean) {
+        saveProgress(force = true)
+        if (!hide) return
+        hidden = true
+        // A video paused here stays paused; a link still on its way plays if the screen is back by then.
+        if (linkLoaded) playWanted = false
+        player.pause()
+    }
 
     override fun onCleared() {
         saveProgress(force = true)
@@ -763,10 +1164,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
+    override val castReady get() = !hidden
+
     override fun castState(): PlayerState {
         val s = _session.value
+        val error = _loadError.value
+        // The title asked for is still being looked up, or couldn't be.
+        val opening = lastRequest?.takeIf { error != null || requestJob?.isActive == true }
+        if (opening != null) return PlayerState(
+            status = if (error != null) "error" else "resolving",
+            message = if (error != null) "Couldn't load the title: ${error.message}" else "Loading the title…",
+            paused = true,
+            volume = deviceVolume(),
+            title = s.item?.details?.takeIf { it.provider == opening.provider && it.url == opening.url }?.name,
+            provider = opening.provider,
+            url = opening.url,
+            data = opening.data,
+        )
         val item = s.item ?: return PlayerState(paused = true)
-        val paused = !player.playWhenReady || s.status == "ended"
         val status = when (s.status) {
             "resolving", "loading" -> "resolving"
             "error" -> "error"
@@ -800,30 +1215,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     /** Another device cast something here while the player is open: play it in place. */
-    override fun castPlay(req: PlayRequest) {
-        started = true
-        viewModelScope.launch {
-            val current = _session.value.item?.details
-            val details = if (current != null && current.provider == req.provider && current.url == req.url) current
-            else runCatching { api.details(req.provider, req.url) }.getOrElse { e ->
-                _session.update { it.copy(status = "error", message = "Couldn't load the title: ${e.message}") }
-                return@launch
-            }
-            settings = runCatching { api.settings() }.getOrDefault(settings)
-            open(Item.of(details, req.data), req.startAt, req.linkId, req.subtitleIds)
-        }
-    }
+    override fun castPlay(req: PlayRequest) = request(req)
 
     /** A command from a controlling device, with the meaning it has for the desktop's mpv. */
     override fun castCommand(cmd: String, body: PlayerCommand) {
         val s = _session.value
         when (cmd) {
-            "toggle" -> {
-                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-                player.playWhenReady = !player.playWhenReady
-            }
-            "pause" -> player.playWhenReady = false
-            "resume" -> player.playWhenReady = true
+            "toggle" -> if (paused) resume() else pause()
+            "pause" -> pause()
+            "resume" -> resume()
             "seek" -> {
                 val to = if (body.relative) currentPosition() + (body.seconds ?: 0.0) else body.seconds ?: 0.0
                 player.seekTo((to.coerceAtLeast(0.0) * 1000).toLong())
@@ -831,7 +1231,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             "volume" -> setDeviceVolume(body.value ?: 100.0)
             "stop" -> {
                 saveProgress(force = true)
-                player.pause()
+                pause()
                 _closed.value = true
             }
             "next", "watched-next" -> next()
@@ -839,8 +1239,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             "episode" -> body.value?.toInt()?.let(::episode)
             "skip" -> skip()
             "track" -> castTrack(body.type, body.id)
-            "source" -> s.links.firstOrNull { it.id == body.linkId }?.let { play(it, currentPosition().takeIf { p -> p > 5 }) }
-            "sub-add" -> s.subtitles.firstOrNull { it.id == body.id }?.let(::selectSubtitle)
+            "source" -> {
+                findLinkJob?.cancel()
+                findLinkJob = whenListed({ it.links.firstOrNull { l -> l.id == body.linkId } }) { play(it, currentPosition().takeIf { p -> p > 5 }) }
+            }
+            "sub-add" -> {
+                findSubtitleJob?.cancel()
+                findSubtitleJob = whenListed({ it.subtitles.firstOrNull { sub -> sub.id == body.id } }) { selectSubtitle(it) }
+            }
         }
     }
 
@@ -888,12 +1294,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         return PlayRequest(
             item.details.provider, item.details.url, item.data,
             linkId = s.current?.id,
-            subtitleIds = chosenSubs.toList(),
+            subtitleIds = (chosen(s).asReversed().map { it.id } + chosenSubs).distinct(),
             startAt = currentPosition().takeIf { it > 5 },
         )
     }
 
     companion object {
         private const val SUB_PREFIX = "cs-sub-"
+        /** How long a link's start waits for its subtitles once the stream is known. */
+        private const val SUBTITLE_WAIT_MS = 3_000L
+        private const val CONNECTION_RETRY_MS = 3_000L
+        /** The first wait for a server that doesn't answer, and the longest. */
+        private val SERVER_RETRY_MS = 2_000L..15_000L
+        private const val SERVER_AWAY = "Can't reach the server, trying again…"
+        /** A link the server doesn't know although its list is this new is a bad link, not a forgotten one. */
+        private const val FORGOTTEN_AFTER_MS = 5_000L
     }
 }
+
+/**
+ * Where a link starts: [at] seconds in or at the beginning, and a [live] title at its live edge, where the player goes by
+ * itself. An episode's playlist can look like a live one's, so only the title says which it is.
+ */
+internal fun startPosition(at: Double?, live: Boolean): Long =
+    if (live) C.TIME_UNSET else ((at ?: 0.0) * 1000).toLong().coerceAtLeast(0)
+
+/** A dropped connection on a link that was playing says little about the link: it is tried again, twice, first. */
+internal fun retriesConnection(errorCode: Int, played: Boolean, retries: Int): Boolean = played && retries < 2 &&
+    (errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+
+/** [link] as it appears in another list of the same episode's links, where ids differ. */
+internal fun sameLink(links: List<LinkDto>, link: LinkDto): LinkDto? =
+    links.firstOrNull { it.playable && it.source == link.source && it.name == link.name && it.quality == link.quality }
+
+/**
+ * The subtitles the viewer chose, the latest choice first: by [labels] those picked from an earlier list, then by
+ * [ids] the ones picked from this one.
+ */
+internal fun chosenSubtitles(labels: List<String>, ids: List<String>, subtitles: List<SubtitleDto>): List<SubtitleDto> =
+    (labels.mapNotNull { label -> subtitles.firstOrNull { it.lang == label } } + ids.mapNotNull { id -> subtitles.firstOrNull { it.id == id } })
+        .asReversed().distinct()

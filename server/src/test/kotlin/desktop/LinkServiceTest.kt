@@ -7,10 +7,14 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import desktop.api.NotFound
 import desktop.db.Database
+import desktop.db.LinkStat
 import desktop.db.Store
 import desktop.links.LinkService
+import desktop.links.LinkSet
 import desktop.links.LocalMedia
 import desktop.api.SubtitleFormat
+import desktop.links.ResolvedLink
+import desktop.links.ResolvedSubtitle
 import desktop.links.readSubtitle
 import desktop.player.SourceProfile
 import desktop.player.SubtitlePreference
@@ -26,7 +30,9 @@ import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -134,10 +140,10 @@ class LinkServiceTest {
         assertNotNull(service.link(linkId))
         assertNotNull(service.subtitle(subId))
 
-        // Done, but not purged before three TTLs; gone after.
-        service.expire(old.created + LinkService.TTL * 3)
+        // Done, but not purged for half a day; gone after.
+        service.expire(old.created + 12 * 3600_000L)
         assertNotNull(service.link(linkId))
-        service.expire(old.created + LinkService.TTL * 3 + 1)
+        service.expire(old.created + 12 * 3600_000L + 1)
         assertNull(service.link(linkId))
         assertNull(service.subtitle(subId))
     }
@@ -198,5 +204,65 @@ class LinkServiceTest {
         assertEquals(file.readText(), String(bytes))
         assertTrue(file.delete())
         assertFailsWith<NotFound> { runBlocking { readSubtitle(sub, OkHttpClient()) } }
+    }
+
+    /** A film plays far longer than its links are offered. A subtitle or another source picked near its end still has to be found. */
+    @Test
+    fun whatAPlayerShowsCanBePickedLongAfterTheListIsTooOld() {
+        val api = GatedApi().apply { gate(1).complete(Unit) }
+        val set = service.resolve(provider(api), "ep1")
+        eventually { set.takeIf { it.done } }
+        val sub = set.subtitles.single()
+        sub.cached = SubtitleFormat.VTT to "WEBVTT".toByteArray()
+
+        service.expire(set.created + LinkService.TTL * 3)
+        assertSame(set, service.existing("Gate", "ep1"))
+        assertNotNull(sub.cached)
+        service.expire(set.created + LinkService.TTL * 3 + 1)
+        assertNull(service.existing("Gate", "ep1"), "not offered again")
+        assertNull(sub.cached, "the text isn't kept that long")
+        assertSame(sub, service.subtitle(sub.id))
+        assertSame(set.links.first(), service.link(set.links.first().id))
+        service.expire(set.created + 12 * 3600_000L + 1)
+        assertNull(service.subtitle(sub.id))
+        assertNull(service.link(set.links.first().id))
+    }
+
+    @Test
+    fun playersAskingAtOnceShareOneSet() {
+        val api = GatedApi()
+        val p = provider(api)
+        val callers = 8
+        repeat(50) { round ->
+            val barrier = CyclicBarrier(callers)
+            val sets = ConcurrentHashMap.newKeySet<LinkSet>()
+            List(callers) { thread { barrier.await(); sets += service.resolve(p, "ep$round").also { it.job.isActive } } }.forEach { it.join() }
+            assertEquals(1, sets.size, "round $round")
+        }
+        eventually { api.calls.get().takeIf { it >= 50 } }
+        assertEquals(50, api.calls.get())
+    }
+
+    @Test
+    fun anOldLinkThatFailsIsNotHeldAgainstItsSource() {
+        val link = runBlocking { newExtractorLink("S", "S", "https://cdn.example/1.m3u8", ExtractorLinkType.M3U8) }
+        val old = ResolvedLink("a", "Gate", link, null, 0, System.currentTimeMillis() - LinkService.TTL - 1_000)
+        val new = ResolvedLink("b", "Gate", link, null, 0)
+        service.report(old, success = false)
+        assertNull(store.linkStats("Gate")["S"])
+        service.report(new, success = false)
+        service.report(old, success = true)
+        assertEquals(LinkStat(1, 1), store.linkStats("Gate")["S"])
+    }
+
+    /** OkHttp only unpacks what it asked for itself. */
+    @Test
+    fun subtitlesAreNotAskedForPackedTheWayABrowserDoes() {
+        var asked: String? = null
+        LocalServer { ex -> asked = ex.requestHeaders.getFirst("Accept-Encoding"); ex.respond(200, "WEBVTT\n", "text/vtt") }.use { host ->
+            val sub = ResolvedSubtitle("s", SubtitleFile("en", "${host.url}/en.vtt").apply { headers = mapOf("accept-encoding" to "gzip, br") })
+            assertEquals("WEBVTT\n", runBlocking { readSubtitle(sub, OkHttpClient()) }.second.decodeToString())
+        }
+        assertEquals("gzip", asked)
     }
 }
