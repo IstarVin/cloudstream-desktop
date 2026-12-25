@@ -72,7 +72,7 @@
             >{auth.data?.serverName ? `${auth.data.serverName}, shared` : "Shared"} by every device</span
           >{/if}
       </h2>
-      <div class="rows">
+      <div class={["rows", { "rows-card": selected === undefined }]}>
         {#each SETTINGS_PAGES.filter((p) => p.scope === group.scope) as p (p.id)}
           {@const summary = summaries[p.id]}
           <!-- Beside an open page the list stays, so focus stays on the row you picked. -->
@@ -81,7 +81,7 @@
             data-sveltekit-reset={selected !== undefined ? "false" : undefined}
             aria-current={selected === p.id ? "page" : undefined}
           >
-            <span class="icon"><p.icon size={20} strokeWidth={1.8} aria-hidden="true" /></span>
+            <span class="row-tile"><p.icon size={20} strokeWidth={1.8} aria-hidden="true" /></span>
             <span class="copy">
               <span class="title">{p.title}</span>
               <span class={["summary", summary?.tone]}>{summary?.text ?? ""}</span>
@@ -97,46 +97,35 @@
 <style>
   nav {
     display: grid;
-    gap: 28px;
+    gap: 24px;
   }
   h2 {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 8px;
-    margin: 0 0 10px;
+    margin: 0 0 8px;
     padding-inline: 16px;
-    color: var(--text);
-    font-size: var(--fs-body);
+    color: var(--muted);
+    font-size: var(--fs-body-sm);
     font-weight: 600;
     letter-spacing: 0;
   }
   h2 span {
-    color: var(--muted);
-    font-size: var(--fs-body-sm);
     font-weight: 400;
   }
   .rows {
     display: grid;
-    gap: 2px;
   }
   a {
+    /* The hairline above starts where the text does. */
+    --inset: 66px;
     display: flex;
     align-items: center;
-    gap: 16px;
-    min-height: 68px;
-    padding: 12px 14px 12px 16px;
-    border-radius: var(--radius-xs);
-    background: var(--surface);
+    gap: 14px;
+    min-height: 56px;
+    padding: 14px 14px 14px 16px;
     transition: background-color 150ms;
-  }
-  a:first-child {
-    border-start-start-radius: var(--radius);
-    border-start-end-radius: var(--radius);
-  }
-  a:last-child {
-    border-end-start-radius: var(--radius);
-    border-end-end-radius: var(--radius);
   }
   a:active {
     background: var(--surface-3);
@@ -150,13 +139,6 @@
     z-index: 1;
     outline-offset: -2px;
   }
-  .icon {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 24px;
-    color: var(--muted);
-  }
   .copy {
     display: grid;
     flex: 1;
@@ -166,15 +148,15 @@
   .title {
     font-size: var(--fs-body-app);
     font-weight: 500;
-    line-height: 1.35;
+    line-height: 20px;
   }
   .summary {
     /* Holds its line while the value loads, so the list doesn't shift. */
-    min-height: 1.45em;
+    min-height: 20px;
     overflow: hidden;
     color: var(--muted);
-    font-size: var(--fs-body-sm);
-    line-height: 1.45;
+    font-size: var(--fs-body);
+    line-height: 20px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -188,25 +170,20 @@
     color: var(--muted);
   }
 
-  /* Beside an open page: no blocks, so the page's own rows lead. */
-  .sidebar {
-    gap: 24px;
-  }
+  /* Beside an open page: no cards, so the page's own rows lead. */
   .sidebar h2 {
     margin-bottom: 6px;
     padding-inline: 12px;
-    color: var(--muted);
-    font-size: var(--fs-body-sm);
   }
   .sidebar h2 span {
     display: none;
   }
+  .sidebar .rows {
+    gap: 2px;
+  }
   .sidebar a {
-    gap: 12px;
-    min-height: 56px;
     padding: 8px 12px;
     border-radius: var(--radius-control);
-    background: none;
   }
   .sidebar .title {
     font-size: var(--fs-body);
@@ -223,8 +200,7 @@
   .sidebar a[aria-current="page"] {
     background: var(--accent-soft);
   }
-  .sidebar a[aria-current="page"] .title,
-  .sidebar a[aria-current="page"] .icon {
+  .sidebar a[aria-current="page"] .title {
     color: var(--accent);
   }
   .sidebar a[aria-current="page"] .summary {

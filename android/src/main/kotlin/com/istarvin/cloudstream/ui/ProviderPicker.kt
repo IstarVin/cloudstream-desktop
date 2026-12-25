@@ -138,6 +138,8 @@ fun ProviderPicker(
     onManage: () -> Unit,
 ) {
     val tv = LocalTv.current
+    // How far the list's rows stay from the sheet's sides.
+    val edge = if (tv) 12.dp else 8.dp
     var query by rememberSaveable { mutableStateOf("") }
     // Keep persisted selections visible even if the installed sources have changed.
     val filters = remember(providers, categories) {
@@ -163,8 +165,6 @@ fun ProviderPicker(
     AdaptiveSheet(
         onDismissRequest = onDismiss,
         sheetGesturesEnabled = false,
-        dragHandle = null,
-        containerColor = MaterialTheme.colorScheme.surface,
         initialFocus = startFocus.takeIf { startName != null },
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).semantics { paneTitle = "Choose a source" }) {
@@ -196,10 +196,10 @@ fun ProviderPicker(
                 state = listState,
                 modifier = Modifier.weight(1f, fill = false).fillMaxWidth().selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                contentPadding = PaddingValues(start = edge, end = edge, top = 4.dp, bottom = 8.dp),
             ) {
                 item(key = "filters") {
-                    Column(Modifier.padding(horizontal = 8.dp)) {
+                    Column(Modifier.padding(horizontal = 20.dp - edge)) {
                         if (filters.isNotEmpty()) {
                             val chosen = remember { FocusRequester() }
                             Row(
@@ -244,7 +244,7 @@ fun ProviderPicker(
                     }
                 }
                 if (shown.isEmpty()) item(key = "empty") {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp - edge, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (providers.isEmpty()) "No home sources available" else "No matching sources", style = MaterialTheme.typography.titleMedium)
                         Text(
                             if (providers.isEmpty()) "Turn on a plugin with a home page to start browsing."
@@ -258,7 +258,8 @@ fun ProviderPicker(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(MaterialTheme.shapes.medium)
+                // Further from the foot on a touch screen, clear of the sheet's round corners.
+                Modifier.fillMaxWidth().padding(start = edge, end = edge, top = 4.dp, bottom = if (tv) 4.dp else 8.dp).clip(MaterialTheme.shapes.medium)
                     .tvFocusIndicator(MaterialTheme.shapes.medium).clickable(role = Role.Button, onClick = onManage)
                     .heightIn(min = 48.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -276,7 +277,8 @@ fun ProviderPicker(
 @Composable
 private fun SourceRow(provider: ProviderDto, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(if (selected) Palette.accentSoft else Color.Transparent)
+        modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+            .background(if (!selected) Color.Transparent else if (LocalTv.current) Palette.accentSoft else ChosenFill)
             .tvFocusIndicator(MaterialTheme.shapes.medium)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),

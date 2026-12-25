@@ -29,7 +29,7 @@
     align-items: center;
     gap: 12px 16px;
     padding: 14px 16px;
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     background: var(--surface);
     font-size: var(--fs-body);
     line-height: 1.5;

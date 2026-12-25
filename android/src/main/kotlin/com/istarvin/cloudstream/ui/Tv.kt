@@ -14,10 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,7 +37,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -132,13 +128,11 @@ private fun FocusWhenReady(requester: FocusRequester, memory: FocusMemory) {
     }
 }
 
-/** A focus-contained TV picker; phones retain their bottom sheet interaction. */
+/** A focus-contained TV picker; a floating bottom sheet on phones and tablets. */
 @Composable
 fun AdaptiveSheet(
     onDismissRequest: () -> Unit,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
     sheetGesturesEnabled: Boolean = true,
-    dragHandle: (@Composable () -> Unit)? = { BottomSheetDefaults.DragHandle() },
     /** What a remote starts on; the first control when null. */
     initialFocus: FocusRequester? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -152,23 +146,13 @@ fun AdaptiveSheet(
                 modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
                     .padding(24.dp).widthIn(max = 640.dp).fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
-                color = containerColor,
+                color = MaterialTheme.colorScheme.surface,
             ) {
                 Column(Modifier.heightIn(max = (availableHeight - 48.dp).coerceAtLeast(0.dp))
                     .focusRequester(focus).focusGroup(), content = content)
             }
         }
-    } else {
-        ModalBottomSheet(
-            onDismissRequest = onDismissRequest,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            sheetGesturesEnabled = sheetGesturesEnabled,
-            dragHandle = dragHandle,
-            sheetMaxWidth = 640.dp,
-            containerColor = containerColor,
-            content = content,
-        )
-    }
+    } else FloatingSheet(onDismissRequest, sheetGesturesEnabled, content)
 }
 
 /** Material sliders use Up/Down to change values; a remote needs those keys to leave the row. */

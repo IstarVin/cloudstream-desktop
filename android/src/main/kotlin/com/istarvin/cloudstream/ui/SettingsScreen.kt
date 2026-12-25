@@ -360,7 +360,7 @@ private fun SettingsList(
                 }
             }
             itemsIndexed(pages, key = { _, page -> page.id }) { i, page ->
-                Box(Modifier.padding(bottom = RowGap)) {
+                Box(Modifier.padding(bottom = if (selected == null) rowGap() else RowGap)) {
                     if (selected == null) JoinedRow(i, pages.size) { PageRow(page, summary(page), pending, Modifier.clickable(role = Role.Button) { onOpen(page) }) }
                     else PageRow(
                         page, summary(page), pending,
@@ -381,21 +381,25 @@ private fun SettingsList(
  */
 @Composable
 private fun PageRow(page: SettingsPage, summary: Summary?, pending: Boolean, modifier: Modifier = Modifier, selected: Boolean? = null) {
+    val tv = LocalTv.current
     val shape = if (selected == null) LocalRowShape.current else MaterialTheme.shapes.control
     Row(
         Modifier.fillMaxWidth().clip(shape)
             .background(if (selected == null) Palette.surface else if (selected) Palette.accentSoft else Color.Transparent)
-            .tvFocusIndicator(shape).then(modifier)
-            .heightIn(min = 64.dp).padding(horizontal = if (selected == null) 16.dp else 12.dp, vertical = 10.dp),
+            // Beside an open page the list is plain, without a card or its lines.
+            .then(if (selected == null) Modifier.rowDivider(lead = true) else Modifier)
+            .rowFocus(shape).then(modifier)
+            .heightIn(min = if (tv) 64.dp else 56.dp).padding(horizontal = if (selected == null) 16.dp else 12.dp, vertical = if (tv) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 14.dp),
     ) {
-        Icon(page.icon, null, Modifier.size(24.dp), tint = if (selected == true) Palette.accent else Palette.muted)
+        if (tv) Icon(page.icon, null, Modifier.size(24.dp), tint = if (selected == true) Palette.accent else Palette.muted)
+        else IconBadge(page.icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(page.title, style = MaterialTheme.typography.bodyLarge, color = if (selected == true) Palette.accent else Palette.text)
+            Text(page.title, style = rowTitleStyle(), color = if (selected == true) Palette.accent else Palette.text)
             // Takes its line before it is known, so the list doesn't jump when the server answers.
             if (summary != null || pending) Text(
-                summary?.text.orEmpty(), style = MaterialTheme.typography.bodySmall, color = toneColor(summary?.tone ?: Tone.Plain),
+                summary?.text.orEmpty(), style = rowHelpStyle(), color = toneColor(summary?.tone ?: Tone.Plain),
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

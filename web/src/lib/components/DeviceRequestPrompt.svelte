@@ -42,53 +42,25 @@
 
 {#if shown && !onActivate}
   <dialog
-    class="prompt"
+    class="dialog"
     aria-labelledby="device-request-heading"
     {@attach modal}
     {@attach focusHeading}
     oncancel={finish}
   >
-    {#key shown.id}
-      <DeviceRequestChoice request={shown} headingId="device-request-heading" onfinish={finish}>
-        {#snippet extra()}
-          <button class="btn" onclick={finish}>Not now</button>
-        {/snippet}
-      </DeviceRequestChoice>
-    {/key}
+    <div class="dialog-content">
+      {#key shown.id}
+        <DeviceRequestChoice
+          request={shown}
+          headingId="device-request-heading"
+          onfinish={finish}
+          inDialog
+        >
+          {#snippet extra()}
+            <button class="btn" onclick={finish}>Not now</button>
+          {/snippet}
+        </DeviceRequestChoice>
+      {/key}
+    </div>
   </dialog>
 {/if}
-
-<style>
-  .prompt {
-    width: min(440px, calc(100% - 32px));
-    max-height: 86dvh;
-    padding: 24px;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
-    z-index: 70;
-  }
-  .prompt::backdrop {
-    background: var(--overlay);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .prompt {
-      animation: pop 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-    .prompt::backdrop {
-      animation: scrim-in 200ms ease-out both;
-    }
-  }
-  @keyframes pop {
-    from {
-      transform: translateY(12px);
-      opacity: 0;
-    }
-  }
-  @keyframes scrim-in {
-    from {
-      opacity: 0;
-    }
-  }
-</style>

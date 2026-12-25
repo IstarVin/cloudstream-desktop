@@ -64,7 +64,7 @@
       aria-controls="plugin-details-{p.id}"
       onclick={ontoggle}
     >
-      <span class="picture" aria-hidden="true">
+      <span class="row-tile" aria-hidden="true">
         {#if p.iconUrl && failedIcon !== p.iconUrl}
           <img
             src={p.iconUrl}
@@ -146,9 +146,9 @@
 
 <style>
   li {
+    --inset: 66px;
     min-width: 0;
     padding: 6px 16px 6px 0;
-    background: var(--surface);
   }
   .main {
     display: flex;
@@ -161,29 +161,15 @@
     align-items: center;
     gap: 14px;
     min-width: 0;
-    min-height: 52px;
-    padding: 6px 0 6px 16px;
-    border-radius: var(--radius-xs);
+    min-height: 44px;
+    /* In from the card's edge, so that the focus ring isn't cut by its corners. */
+    margin-left: 4px;
+    padding: 8px 0 8px 12px;
+    border-radius: var(--radius);
     text-align: left;
   }
   .about:focus-visible {
     outline-offset: -2px;
-  }
-  .picture {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    overflow: hidden;
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-    color: var(--muted);
-  }
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
   }
   .copy {
     display: grid;
@@ -196,7 +182,7 @@
     gap: 6px;
     font-size: var(--fs-body-app);
     font-weight: 500;
-    line-height: 1.35;
+    line-height: 20px;
     overflow-wrap: anywhere;
   }
   .name :global(svg) {
@@ -216,8 +202,8 @@
     display: -webkit-box;
     overflow: hidden;
     color: var(--muted);
-    font-size: var(--fs-body-sm);
-    line-height: 1.45;
+    font-size: var(--fs-body);
+    line-height: 20px;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -238,7 +224,7 @@
     align-items: flex-start;
     gap: 8px;
     margin: 0;
-    padding: 2px 0 8px 70px;
+    padding: 2px 0 8px 66px;
     color: var(--muted);
     font-size: var(--fs-body-sm);
     line-height: 1.5;
@@ -260,7 +246,7 @@
   .details {
     display: grid;
     gap: 14px;
-    padding: 6px 0 12px 70px;
+    padding: 6px 0 12px 66px;
   }
   .details p {
     max-width: 65ch;

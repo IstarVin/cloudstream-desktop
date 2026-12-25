@@ -49,10 +49,16 @@
 
 <svelte:element
   this={as}
-  class={["row", tone, { active: active && !disabled, disabled, stacked, compact }, className]}
+  class={[
+    "row",
+    tone,
+    { active: active && !disabled, iconic: !!(Icon || lead), disabled, stacked, compact },
+    className,
+  ]}
   {...rest}
 >
-  {#if Icon}<span class="icon"><Icon size={20} strokeWidth={1.8} aria-hidden="true" /></span>{/if}
+  {#if Icon}<span class="row-tile"><Icon size={20} strokeWidth={1.8} aria-hidden="true" /></span
+    >{/if}
   {@render lead?.()}
   <span class="copy">
     <span class="label" id={labelId}>{label}</span>
@@ -67,12 +73,13 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 14px;
     width: 100%;
     min-width: 0;
     min-height: 56px;
-    padding: 12px 16px;
-    background: var(--row, var(--surface));
+    padding: 14px 16px;
+    /* The card it is in has the fill. */
+    background: transparent;
     text-align: left;
     transition: background-color 150ms;
   }
@@ -91,34 +98,33 @@
     z-index: 1;
     outline-offset: -2px;
   }
-  .icon {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 24px;
-    color: var(--muted);
+  /* The hairline above starts past the tile, where the text does. */
+  .iconic {
+    --inset: 66px;
   }
   .copy {
     display: grid;
     flex: 1;
-    gap: 3px;
+    gap: 2px;
     min-width: 0;
   }
   .label {
     font-size: var(--fs-body-app);
     font-weight: 500;
-    line-height: 1.35;
+    line-height: 20px;
     overflow-wrap: anywhere;
   }
   .help {
     max-width: 62ch;
     color: var(--muted);
-    font-size: var(--fs-body-sm);
-    line-height: 1.5;
+    font-size: var(--fs-body);
+    line-height: 20px;
     overflow-wrap: anywhere;
   }
-  .danger .label,
-  .danger .icon {
+  .danger {
+    --tone: var(--danger);
+  }
+  .danger .label {
     color: var(--danger);
   }
   .disabled {
@@ -128,7 +134,6 @@
     color: var(--muted);
   }
   .compact {
-    min-height: 48px;
     padding-block: 6px;
   }
   .stacked {

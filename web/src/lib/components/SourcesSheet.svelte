@@ -149,7 +149,7 @@
 
 {#if sources.open && t}
   <dialog
-    class="sheet"
+    class="sheet floating"
     aria-label="Sources"
     {@attach modal}
     oncancel={() => sources.hide()}
@@ -267,9 +267,7 @@
                     {#if failed.has(l.id) && l.id !== currentLink}
                       <span class="tag bad">Failed</span>
                     {:else if l.id === currentLink}
-                      <span class="tag selected"
-                        ><Check size={14} strokeWidth={2} aria-hidden="true" /> Playing</span
-                      >
+                      <span class="tag selected">Playing</span>
                     {:else if l.id === best}
                       <span class="tag">Best</span>
                     {/if}
@@ -288,6 +286,11 @@
                       : ""} · priority {linkPriority(l, profile)}</span
                   >
                 </span>
+                {#if l.id === currentLink}<Check
+                    size={20}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />{/if}
               </button>
               {#if t && downloads.available && canDownload && downloadable(l)}
                 <button
@@ -345,29 +348,25 @@
 
 <style>
   .sheet::backdrop {
-    background: var(--overlay);
+    background: var(--scrim);
     animation: scrim-in 200ms ease-out both;
   }
+  /* It floats clear of the window's edges. */
   .sheet {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: calc(10px + var(--safe-b));
     top: auto;
-    width: 100%;
+    width: min(560px, calc(100% - 20px));
     max-width: none;
-    margin: 0;
+    margin: 0 auto;
     padding: 0;
-    color: var(--text);
     max-height: 86dvh;
     z-index: 61;
-    background: var(--surface);
-    border: 0;
-    border-top: 1px solid var(--line);
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-radius: var(--radius-dialog);
     display: flex;
     flex-direction: column;
-    padding-bottom: var(--safe-b);
     animation: up 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
   @keyframes scrim-in {
@@ -382,17 +381,18 @@
     }
   }
   .grab {
-    width: 40px;
+    flex: none;
+    width: 36px;
     height: 4px;
     border-radius: 2px;
-    background: var(--surface-3);
-    margin: 8px auto 0;
+    background: rgb(255 255 255 / 0.25);
+    margin: 8px auto;
   }
   header {
     display: flex;
     align-items: flex-start;
     gap: 12px;
-    padding: 10px 16px 6px;
+    padding: 0 12px 6px 20px;
   }
   .head-text {
     flex: 1;
@@ -439,7 +439,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 16px 10px;
+    padding: 4px 12px 10px;
     font-size: var(--fs-body);
     color: var(--muted);
     flex-wrap: wrap;
@@ -449,7 +449,7 @@
   }
   .note {
     margin: 0;
-    padding: 4px 16px;
+    padding: 4px 20px;
     font-size: var(--fs-body);
     overflow-wrap: anywhere;
   }
@@ -468,7 +468,7 @@
     padding: 10px 8px 12px;
   }
   .empty {
-    padding: 12px 8px;
+    padding: 12px;
     color: var(--muted);
   }
   .group-name {
@@ -479,7 +479,7 @@
     font-size: var(--fs-body-sm);
     font-weight: 600;
     color: var(--muted);
-    padding: 20px 8px 8px;
+    padding: 20px 12px 8px;
   }
   .record {
     font-weight: 500;
@@ -540,23 +540,23 @@
   }
   .link {
     width: 100%;
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 12px;
     padding: 12px;
     margin-bottom: 4px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     text-align: left;
-    min-height: 52px;
-    background: var(--surface-2);
+    min-height: 56px;
     transition:
       background-color 150ms ease,
       color 150ms ease;
   }
   .link:hover:not(:disabled) {
-    background: var(--surface-3);
+    background: var(--surface-2);
   }
   .link.current {
-    background: var(--accent-soft);
-    color: var(--text);
+    background: var(--selected);
   }
   .link:disabled {
     opacity: 0.4;
@@ -646,18 +646,19 @@
   @media (min-width: 900px) {
     .sheet {
       left: auto;
-      right: 16px;
-      bottom: 16px;
-      top: 16px;
+      right: 10px;
+      top: 10px;
       width: 440px;
-      height: calc(100dvh - 32px);
+      height: calc(100dvh - 20px - var(--safe-b));
+      margin: 0;
       max-height: none;
-      border-radius: var(--radius-lg);
-      border: 1px solid var(--line);
       animation-name: side-in;
     }
     .grab {
       display: none;
+    }
+    header {
+      padding-top: 12px;
     }
   }
   @keyframes side-in {

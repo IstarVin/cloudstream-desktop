@@ -171,9 +171,9 @@ internal fun SubtitleSize(player: PlayerPrefs, onPreview: (Float) -> Unit = {}, 
     var scale by remember(player.subtitleScale) { mutableFloatStateOf(player.subtitleScale) }
     val percent = (scale * 100).roundToInt()
     fun move(to: Float) { scale = to; onPreview(to) }
-    Column(Modifier.fillMaxWidth().clip(LocalRowShape.current).background(Palette.surface).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
+    Column(Modifier.fillMaxWidth().clip(LocalRowShape.current).background(cardColor()).rowDivider().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
         Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Text size", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text("Text size", Modifier.weight(1f), style = rowTitleStyle())
             if (scale != 1f) TextButton(onClick = { move(1f); onChange(1f) }, modifier = Modifier.tvFocusIndicator()) { Text("Reset") }
             Text("$percent%", style = MaterialTheme.typography.bodyMedium.merge(TabularNumbers), color = Palette.muted, modifier = Modifier.padding(start = 8.dp))
         }

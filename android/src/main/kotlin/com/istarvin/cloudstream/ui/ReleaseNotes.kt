@@ -35,11 +35,14 @@ import com.istarvin.cloudstream.update.parseNotes
 /** A version in the changelog, which opens to show what changed in it. */
 @Composable
 internal fun ReleaseNotesRow(notes: ReleaseNotes, detail: String?, detailTone: Tone, open: Boolean, onToggle: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(LocalRowShape.current).background(Palette.surface)) {
-        SettingRow(
-            "Version ${notes.version}", Modifier.semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
-            help = detail, helpTone = detailTone, onClick = onToggle,
-        ) { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = Palette.muted) }
+    Column(Modifier.fillMaxWidth().clip(LocalRowShape.current).background(cardColor()).rowDivider()) {
+        // The hairline goes under the notes, not between them and their heading.
+        JoinedRowHead {
+            SettingRow(
+                "Version ${notes.version}", Modifier.semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
+                help = detail, helpTone = detailTone, onClick = onToggle,
+            ) { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = Palette.muted) }
+        }
         if (open) ReleaseNotesText(notes.text, Modifier.padding(start = 16.dp - notesInset(), end = 16.dp - notesInset(), bottom = 12.dp))
     }
 }

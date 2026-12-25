@@ -80,38 +80,34 @@ fun DeviceRequestPrompt() {
         if (tv && !busy) { withFrameNanos { }; runCatching { (if (gone) ok else notNow).requestFocus() } }
     }
 
-    AlertDialog(
-        onDismissRequest = { if (!busy) close() },
-        title = { Text("${request.deviceName} wants to sign in") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("From ${describe(request.address)} at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(request.requestedAt))}", color = Palette.muted)
-                val message = failure
-                if (message != null) Text(message, color = Palette.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
-                if (!gone) {
-                    Text("Pick the code shown on that device. Approve only if it's in front of you.", fontWeight = FontWeight.SemiBold)
-                    request.choices.forEach { choice ->
-                        OutlinedButton(
-                            onClick = {
-                                run {
-                                    val name = api.confirmDevice(request.id, choice).ifBlank { request.deviceName }
-                                    Toast.makeText(context, "$name is signed in.", Toast.LENGTH_LONG).show()
-                                    close()
-                                }
-                            },
-                            enabled = !busy, shape = MaterialTheme.shapes.control,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator(),
-                        ) { Text(choice.chunked(3).joinToString(" "), style = MaterialTheme.typography.titleMedium) }
-                    }
+    AppDialog(
+        { if (!busy) close() }, "${request.deviceName} wants to sign in",
+        // Declining is an answer too, but neither it nor "Not now" is the one the dialog asks for: the codes are.
+        answer = if (gone) DialogButton("OK", ::close, modifier = Modifier.heightIn(min = 48.dp).focusRequester(ok))
+        else DialogButton("Decline", { run { api.declineDevice(request.id); close() } }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)),
+        dismiss = if (gone) null else DialogButton("Not now", ::close, modifier = Modifier.heightIn(min = 48.dp).focusRequester(notNow)),
+        look = if (gone) AnswerLook.Primary else AnswerLook.Plain,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("From ${describe(request.address)} at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(request.requestedAt))}", color = Palette.muted)
+            val message = failure
+            if (message != null) Text(message, color = Palette.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+            if (!gone) {
+                Text("Pick the code shown on that device. Approve only if it's in front of you.", fontWeight = FontWeight.SemiBold)
+                request.choices.forEach { choice ->
+                    OutlinedButton(
+                        onClick = {
+                            run {
+                                val name = api.confirmDevice(request.id, choice).ifBlank { request.deviceName }
+                                Toast.makeText(context, "$name is signed in.", Toast.LENGTH_LONG).show()
+                                close()
+                            }
+                        },
+                        enabled = !busy, shape = MaterialTheme.shapes.control,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator(),
+                    ) { Text(choice.chunked(3).joinToString(" "), style = MaterialTheme.typography.titleMedium) }
                 }
             }
-        },
-        confirmButton = {
-            if (gone) TextButton(onClick = ::close, modifier = Modifier.heightIn(min = 48.dp).focusRequester(ok).tvFocusIndicator()) { Text("OK") }
-            else TextButton(onClick = { run { api.declineDevice(request.id); close() } }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) { Text("Decline") }
-        },
-        dismissButton = {
-            if (!gone) TextButton(onClick = ::close, modifier = Modifier.heightIn(min = 48.dp).focusRequester(notNow).tvFocusIndicator()) { Text("Not now") }
-        },
-    )
+        }
+    }
 }

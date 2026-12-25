@@ -626,92 +626,114 @@
 
 <dialog
   bind:this={dialog}
-  class="delete-dialog"
+  class="dialog delete-dialog"
   aria-labelledby="delete-title"
   oncancel={(e) => {
     if (working) e.preventDefault();
   }}
   onclose={() => (pending = null)}
 >
-  {#if pending?.kind === "deleteAll"}
-    <h2 id="delete-title">
-      {#if pending.title}Delete all {asked.length} downloads of {pending.title}?{:else}Delete
-        {asked.length} download{asked.length === 1 ? "" : "s"}?{/if}
-    </h2>
-    <p>
-      Delete the videos and their subtitles from the server, or only remove them from this list and
-      keep the files.
-    </p>
-    <div class="dialog-actions">
-      <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
-      <button class="btn" disabled={working} onclick={() => confirm(false)}>Keep files</button>
-      <button class="btn danger" disabled={working} onclick={() => confirm(true)}
-        >Delete files</button
+  <div class="dialog-content">
+    {#if pending?.kind === "deleteAll"}
+      <h2 class="dialog-title" id="delete-title">
+        {#if pending.title}Delete all {asked.length} downloads of {pending.title}?{:else}Delete
+          {asked.length} download{asked.length === 1 ? "" : "s"}?{/if}
+      </h2>
+      <div class="dialog-body">
+        <p>
+          Delete the videos and their subtitles from the server, or only remove them from this list
+          and keep the files.
+        </p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
+        <button class="btn" disabled={working} onclick={() => confirm(false)}>Keep files</button>
+        <button class="btn danger" disabled={working} onclick={() => confirm(true)}
+          >Delete files</button
+        >
+      </div>
+    {:else if pending?.kind === "cancelAll"}
+      <h2 class="dialog-title" id="delete-title">
+        Stop {asked.length} download{asked.length === 1 ? "" : "s"}?
+      </h2>
+      <div class="dialog-body">
+        <p>
+          {pending.selection
+            ? "The selected downloads that are running, waiting or paused stop"
+            : "Everything that is running, waiting or paused stops"}, and what it has saved so far
+          is deleted from the server. Finished downloads are not touched.
+        </p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" disabled={working} onclick={() => dialog.close()}
+          >Keep downloading</button
+        >
+        <button class="btn danger" disabled={working} onclick={() => confirm(true)}
+          >{pending.selection ? "Stop and delete" : "Stop all and delete"}</button
+        >
+      </div>
+    {:else if pending?.kind === "clearAll"}
+      <h2 class="dialog-title" id="delete-title">
+        Remove {asked.length} failed or stopped download{asked.length === 1 ? "" : "s"}?
+      </h2>
+      <div class="dialog-body">
+        <p>
+          They are removed from this list and the parts that were saved are deleted from the server.
+        </p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
+        <button class="btn danger" disabled={working} onclick={() => confirm(true)}>Remove</button>
+      </div>
+    {:else if pending?.kind === "cancel"}
+      <h2 class="dialog-title" id="delete-title">Stop {downloadLabel(pending.d)}?</h2>
+      <div class="dialog-body">
+        <p>The download stops and what it has saved so far is deleted from the server.</p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" disabled={working} onclick={() => dialog.close()}
+          >Keep downloading</button
+        >
+        <button class="btn danger" disabled={working} onclick={() => confirm(true)}
+          >Stop and delete</button
+        >
+      </div>
+    {:else if pending?.kind === "remove"}
+      <h2 class="dialog-title" id="delete-title">Remove {downloadLabel(pending.d)}?</h2>
+      <div class="dialog-body">
+        <p>It is removed from this list and the part that was saved is deleted from the server.</p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
+        <button class="btn danger" disabled={working} onclick={() => confirm(true)}>Remove</button>
+      </div>
+    {:else}
+      <h2 class="dialog-title" id="delete-title">
+        Delete {pending && "d" in pending ? downloadLabel(pending.d) : "download"}?
+      </h2>
+      <div class="dialog-body">
+        <p>
+          {pending && "d" in pending && pending.d.missing
+            ? "The video is no longer on the server. Delete what is left of it, such as subtitles, or only remove it from this list."
+            : "Delete the video and its subtitles from the server, or only remove it from this list and keep the files."}
+        </p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
+        <button class="btn" disabled={working} onclick={() => confirm(false)}>Keep files</button>
+        <button class="btn danger" disabled={working} onclick={() => confirm(true)}
+          >Delete files</button
+        >
+      </div>
+    {/if}
+    {#if failure}<p
+        class="failure"
+        role="alert"
+        {@attach (el) => el.scrollIntoView({ block: "nearest" })}
       >
-    </div>
-  {:else if pending?.kind === "cancelAll"}
-    <h2 id="delete-title">
-      Stop {asked.length} download{asked.length === 1 ? "" : "s"}?
-    </h2>
-    <p>
-      {pending.selection
-        ? "The selected downloads that are running, waiting or paused stop"
-        : "Everything that is running, waiting or paused stops"}, and what it has saved so far is
-      deleted from the server. Finished downloads are not touched.
-    </p>
-    <div class="dialog-actions">
-      <button class="btn" disabled={working} onclick={() => dialog.close()}>Keep downloading</button
-      >
-      <button class="btn danger" disabled={working} onclick={() => confirm(true)}
-        >{pending.selection ? "Stop and delete" : "Stop all and delete"}</button
-      >
-    </div>
-  {:else if pending?.kind === "clearAll"}
-    <h2 id="delete-title">
-      Remove {asked.length} failed or stopped download{asked.length === 1 ? "" : "s"}?
-    </h2>
-    <p>
-      They are removed from this list and the parts that were saved are deleted from the server.
-    </p>
-    <div class="dialog-actions">
-      <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
-      <button class="btn danger" disabled={working} onclick={() => confirm(true)}>Remove</button>
-    </div>
-  {:else if pending?.kind === "cancel"}
-    <h2 id="delete-title">Stop {downloadLabel(pending.d)}?</h2>
-    <p>The download stops and what it has saved so far is deleted from the server.</p>
-    <div class="dialog-actions">
-      <button class="btn" disabled={working} onclick={() => dialog.close()}>Keep downloading</button
-      >
-      <button class="btn danger" disabled={working} onclick={() => confirm(true)}
-        >Stop and delete</button
-      >
-    </div>
-  {:else if pending?.kind === "remove"}
-    <h2 id="delete-title">Remove {downloadLabel(pending.d)}?</h2>
-    <p>It is removed from this list and the part that was saved is deleted from the server.</p>
-    <div class="dialog-actions">
-      <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
-      <button class="btn danger" disabled={working} onclick={() => confirm(true)}>Remove</button>
-    </div>
-  {:else}
-    <h2 id="delete-title">
-      Delete {pending && "d" in pending ? downloadLabel(pending.d) : "download"}?
-    </h2>
-    <p>
-      {pending && "d" in pending && pending.d.missing
-        ? "The video is no longer on the server. Delete what is left of it, such as subtitles, or only remove it from this list."
-        : "Delete the video and its subtitles from the server, or only remove it from this list and keep the files."}
-    </p>
-    <div class="dialog-actions">
-      <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
-      <button class="btn" disabled={working} onclick={() => confirm(false)}>Keep files</button>
-      <button class="btn danger" disabled={working} onclick={() => confirm(true)}
-        >Delete files</button
-      >
-    </div>
-  {/if}
-  {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+        {failure}
+      </p>{/if}
+  </div>
 </dialog>
 
 <style>
@@ -989,33 +1011,11 @@
     margin: 10px 0 20px;
     font-size: var(--fs-body);
   }
-  .delete-dialog {
-    width: min(440px, calc(100% - 32px));
-    max-width: none;
-    padding: 24px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--text);
-  }
-  .delete-dialog::backdrop {
-    background: var(--overlay);
-  }
-  .delete-dialog p {
-    margin: 10px 0 20px;
-    color: var(--muted);
-    font-size: var(--fs-body);
-  }
   .delete-dialog .failure {
     margin: 16px 0 0;
     color: var(--danger);
+    font-size: var(--fs-body);
     overflow-wrap: anywhere;
-  }
-  .dialog-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
   }
   .btn.danger {
     color: var(--danger);

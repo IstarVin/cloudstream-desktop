@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -223,7 +222,7 @@ private fun LibraryCircle(current: String?, onPick: (String?) -> Unit) {
                 stateDescription = list?.let { "Saved to $it" } ?: "Not in your library"
             },
         ) { Icon(if (current != null) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) }
-        DropdownMenu(choosing, { choosing = false }) { BookmarkItems(current) { choosing = false; onPick(it) } }
+        AppMenu(choosing, { choosing = false }) { BookmarkItems(current) { choosing = false; onPick(it) } }
     }
 }
 

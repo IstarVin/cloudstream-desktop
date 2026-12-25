@@ -70,10 +70,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -972,18 +969,18 @@ private fun EpisodePagination(page: Int, pageCount: Int, onPage: (Int) -> Unit) 
                 Text("Page ${page + 1} of $pageCount", maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(Icons.Rounded.ExpandMore, "Choose page", Modifier.padding(start = 4.dp).size(18.dp))
             }
-            DropdownMenu(
+            AppMenu(
                 expanded = choosingPage,
                 onDismissRequest = { choosingPage = false },
                 modifier = Modifier.heightIn(max = 320.dp).widthIn(min = 180.dp),
                 scrollState = menuScroll,
             ) {
                 repeat(pageCount) { target ->
-                    DropdownMenuItem(
-                        text = { Text("Page ${target + 1}") },
+                    AppMenuItem(
+                        "Page ${target + 1}",
                         onClick = { choosingPage = false; onPage(target) },
-                        modifier = (Modifier.semantics { stateDescription = if (target == page) "Current page" else "" }).tvFocusIndicator(),
-                        trailingIcon = { if (target == page) Icon(Icons.Rounded.CheckCircle, "Current page", tint = Palette.accent) },
+                        modifier = Modifier.semantics { stateDescription = if (target == page) "Current page" else "" },
+                        selected = target == page, selectedName = "Current page",
                     )
                 }
             }
@@ -1183,18 +1180,12 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
     if (confirming) {
         // Cancel has the remote's focus: pressing OK again, or holding it, must never queue hundreds of episodes.
         val cancel = remember { FocusRequester() }
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text("Download ${todo.size} episodes?") },
-            text = { Text("Every episode of ${if (multipleSeasons) "this season" else "this title"} that isn't downloaded or queued yet is saved on the server.") },
-            confirmButton = {
-                TextButton(onClick = { confirming = false; queue() }, modifier = Modifier.tvFocusIndicator()) { Text("Download ${todo.size} episodes") }
-            },
-            dismissButton = {
-                InitialTvFocus(cancel)
-                TextButton(onClick = { confirming = false }, modifier = Modifier.focusRequester(cancel).tvFocusIndicator()) { Text("Cancel") }
-            },
-        )
+        AppDialog(
+            { confirming = false }, "Download ${todo.size} episodes?",
+            answer = DialogButton("Download ${todo.size} episodes", { confirming = false; queue() }),
+            dismiss = DialogButton("Cancel", { confirming = false }, modifier = Modifier.focusRequester(cancel)),
+            tvFocus = cancel,
+        ) { Text("Every episode of ${if (multipleSeasons) "this season" else "this title"} that isn't downloaded or queued yet is saved on the server.") }
     }
 }
 
@@ -1212,7 +1203,7 @@ private fun BookmarkMenu(current: String?, onPick: (String?) -> Unit, modifier: 
             if (current != null) Icon(Icons.Rounded.Bookmark, null, tint = Palette.accent) else Icon(Icons.Rounded.BookmarkBorder, null)
             Text(if (current != null) "Saved" else "Save", Modifier.padding(start = 8.dp), maxLines = 1)
         }
-        DropdownMenu(open, { open = false }) { BookmarkItems(current) { open = false; onPick(it) } }
+        AppMenu(open, { open = false }) { BookmarkItems(current) { open = false; onPick(it) } }
     }
 }
 
@@ -1220,12 +1211,7 @@ private fun BookmarkMenu(current: String?, onPick: (String?) -> Unit, modifier: 
 @Composable
 internal fun BookmarkItems(current: String?, onPick: (String?) -> Unit) {
     BOOKMARK_LISTS.forEach { (id, text) ->
-        DropdownMenuItem(
-            text = { Text(text) },
-            onClick = { onPick(id) },
-            trailingIcon = { if (id == current) Icon(Icons.Rounded.CheckCircle, "Current list", tint = Palette.accent) },
-            modifier = Modifier.tvFocusIndicator(),
-        )
+        AppMenuItem(text, onClick = { onPick(id) }, selected = id == current, selectedName = "Current list")
     }
-    if (current != null) DropdownMenuItem(text = { Text("Remove from library") }, onClick = { onPick(null) }, modifier = Modifier.tvFocusIndicator())
+    if (current != null) AppMenuItem("Remove from library", onClick = { onPick(null) })
 }

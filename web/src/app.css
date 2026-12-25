@@ -20,6 +20,15 @@
   --danger: #e36a8a;
   --overlay: rgb(0 0 0 / 0.7);
   --on-image: #fff;
+  /* Parts the rows of a card. */
+  --hairline: rgb(255 255 255 / 0.08);
+  /* The picked row of a sheet or menu. */
+  --selected: color-mix(in srgb, var(--accent) 8%, transparent);
+  /* Behind a sheet. */
+  --scrim: rgb(0 0 0 / 0.56);
+  --menu: #222222;
+  /* The lit line inside the edge of what floats over the page. */
+  --edge: linear-gradient(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.04));
 
   /* Artwork takes --radius; buttons, fields and what is picked in a bar take --radius-control. */
   --radius-xs: 4px;
@@ -28,6 +37,11 @@
   --radius-lg: 16px;
   --radius-control: var(--radius-lg);
   --radius-full: 999px;
+  /* Settings groups, dialogs and sheets, menus, and the items of a menu. */
+  --radius-card: 24px;
+  --radius-dialog: 28px;
+  --radius-menu: 20px;
+  --radius-item: 14px;
 
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -273,11 +287,13 @@ select option {
     max-height: min(320px, 50vh);
     /* Prefer the default position below before trying the browser's fallbacks. */
     position-try-order: normal;
+    min-inline-size: max(180px, anchor-size(self-inline));
     margin-block: 6px;
     padding: 6px;
-    border: 1px solid rgb(255 255 255 / 0.12);
-    border-radius: var(--radius);
-    background: var(--surface);
+    /* The lit edge can't be drawn on a picker. */
+    border: 1px solid rgb(255 255 255 / 0.1);
+    border-radius: var(--radius-menu);
+    background: var(--menu);
     box-shadow: 0 16px 36px rgb(0 0 0 / 0.48);
     scrollbar-color: var(--surface-3) transparent;
   }
@@ -294,11 +310,13 @@ select option {
   }
 
   select option {
-    min-height: 40px;
+    min-height: 44px;
     gap: 16px;
-    padding: 9px 12px;
-    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    border-radius: var(--radius-item);
     background: transparent;
+    font-size: var(--fs-body-app);
+    font-weight: 500;
     line-height: 1.35;
     cursor: pointer;
   }
@@ -310,19 +328,32 @@ select option {
 
   select option:checked {
     color: var(--accent);
-    background: var(--accent-soft);
-    font-weight: 600;
+    background: var(--selected);
   }
 
   select option:checked:hover,
   select option:checked:focus-visible {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
 
+  /* The same check as in sheets and menus, in place of the browser's character. */
   select option::checkmark {
+    content: "";
     order: 1;
+    flex: none;
+    width: 20px;
+    height: 20px;
     margin-left: auto;
-    color: var(--accent);
+    background: var(--accent);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
+  @media (forced-colors: active) {
+    select option::checkmark {
+      background: CanvasText;
+      forced-color-adjust: none;
+    }
   }
 
   select option:disabled {
@@ -476,6 +507,247 @@ h3 {
 .chip:hover:not(.on) {
   background: var(--surface-3);
   color: var(--text);
+}
+
+/* A group of rows on one card, parted by hairlines that start where a row's text does (--inset). */
+.rows-card {
+  overflow: clip;
+  border-radius: var(--radius-card);
+  background: var(--row, var(--surface));
+}
+
+/* No weight of its own, so that a child that places itself still does. */
+:where(.rows-card > *) {
+  position: relative;
+}
+
+.rows-card > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--inset, 16px);
+  height: 1px;
+  background: var(--hairline);
+  pointer-events: none;
+}
+
+/* Rings drawn inside the first and last row have to follow the card's corners. */
+.rows-card > :first-child {
+  border-start-start-radius: var(--radius-card);
+  border-start-end-radius: var(--radius-card);
+}
+
+.rows-card > :last-child {
+  border-end-start-radius: var(--radius-card);
+  border-end-end-radius: var(--radius-card);
+}
+
+/* A settings row's icon, or a plugin's or repository's picture. --tone colours a row that warns. */
+.row-tile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--tone, var(--accent)) 12%, transparent);
+  color: var(--tone, var(--accent));
+}
+
+.row-tile:has(img) {
+  background: var(--surface-2);
+}
+
+.row-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/*
+ * Dialogs, sheets and menus: the fill (--panel) and the edge. The edge is painted in the border, so it stays put while
+ * what is inside scrolls.
+ */
+.floating,
+.dialog {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--panel, var(--surface)), var(--panel, var(--surface))) padding-box,
+    var(--edge) border-box,
+    var(--panel, var(--surface));
+  color: var(--text);
+}
+
+/* A popover menu and its items. */
+.popup {
+  --panel: var(--menu);
+  position: fixed;
+  inset: auto;
+  min-width: 180px;
+  margin: 0;
+  padding: 6px;
+  border-radius: var(--radius-menu);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.5);
+}
+
+.popup-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-item);
+  text-align: left;
+  font-size: var(--fs-body-app);
+  font-weight: 500;
+}
+
+.popup-item[aria-checked="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+
+.popup-item:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.popup-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/*
+ * A modal <dialog class="dialog"> holds one .dialog-content with a .dialog-title, a .dialog-body that scrolls when it is
+ * tall, and .dialog-actions. The padding is the content's: a click that hits the dialog itself is on the backdrop.
+ */
+.dialog {
+  width: min(460px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border-radius: var(--radius-dialog);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.45);
+}
+
+.dialog::backdrop {
+  background: var(--overlay);
+}
+
+.dialog-content {
+  display: flex;
+  flex-direction: column;
+  /* The window less the margin and the edge. */
+  max-height: calc(100dvh - 34px);
+  padding: 20px;
+}
+
+.dialog-title {
+  flex: none;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+/* The padding is room for focus rings, which scrolling would cut off; the margins make it 8 above and 20 below. */
+.dialog-body {
+  min-height: 30px;
+  margin: 4px -4px 16px;
+  padding: 4px;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+/* Too short to keep the buttons in view beside a readable part of the text: all of it scrolls. */
+@media (max-height: 479px) {
+  .dialog-content {
+    max-height: none;
+  }
+  .dialog-body {
+    overflow-y: visible;
+  }
+}
+
+.dialog-body p {
+  margin: 0;
+}
+
+.dialog-body p + p {
+  margin-top: 8px;
+}
+
+.dialog-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Halves of the row. A label that needs more than its half takes a row to itself, and so does the other. */
+.dialog-actions > .btn {
+  flex: 1 1 calc(50% - 5px);
+  min-width: fit-content;
+  min-height: 48px;
+  padding: 8px 16px;
+  border-color: transparent;
+  background: var(--surface-3);
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
+}
+
+.dialog-actions:has(> :nth-child(3)) > .btn {
+  flex-basis: 100%;
+}
+
+.dialog-actions > .btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-3) 90%, white);
+}
+
+.dialog-actions > .btn.primary {
+  background: var(--accent);
+}
+
+.dialog-actions > .btn.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+/* Filled here, where it is the answer; elsewhere only its text is red. */
+.dialog .dialog-actions > .btn.danger {
+  background: var(--danger);
+  color: var(--accent-ink);
+}
+
+.dialog .dialog-actions > .btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 88%, white);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dialog[open] {
+    animation: dialog-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .dialog[open]::backdrop {
+    animation: fade-in 200ms ease-out both;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .muted {

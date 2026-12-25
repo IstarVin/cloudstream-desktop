@@ -48,8 +48,6 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -166,10 +164,10 @@ fun PlayOnSheet(
         options.forEach { o ->
             val on = o.id == selected
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).tvFocusIndicator()
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp).clip(SheetRowShape).tvFocusIndicator(SheetRowShape)
+                    .background(if (on) ChosenFill else Color.Transparent)
                     .selectable(on, enabled = !o.busy, role = Role.RadioButton) { onPick(o.id) }
-                    .background(if (on) Palette.accentSoft else Color.Transparent)
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -177,7 +175,7 @@ fun PlayOnSheet(
                 Icon(deviceIcon(o.kind, self), null, tint = color)
                 Text(o.label, Modifier.weight(1f), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (o.busy) Text("In use", style = MaterialTheme.typography.labelSmall, color = Palette.muted)
-                if (on) Icon(Icons.Rounded.Check, null, tint = Palette.accent)
+                if (on) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = Palette.accent)
             }
         }
         val note = when {
@@ -290,8 +288,8 @@ private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, Pl
     val isMpv = device.kind == DeviceKind.MPV
     val busy = s.status == "resolving"
     var sources by remember { mutableStateOf(false) }
-    AdaptiveSheet(onDismiss, dragHandle = null) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 20.dp, bottom = 16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    AdaptiveSheet(onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = if (LocalTv.current) 20.dp else 4.dp, bottom = 16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val online = if (isMpv) s.mpvRunning else true
                 Box(Modifier.size(8.dp).background(if (online) Palette.accent else Palette.muted, CircleShape))
@@ -444,14 +442,10 @@ private fun TrackMenu(label: String, kind: String, icon: ImageVector, tracks: Li
                 Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp), tint = Palette.muted)
             }
         }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            if (offLabel != null) DropdownMenuItem(text = { Text(offLabel) }, onClick = { open = false; onPick("no") })
+        AppMenu(open, onDismissRequest = { open = false }) {
+            if (offLabel != null) AppMenuItem(offLabel, onClick = { open = false; onPick("no") })
             tracks.forEachIndexed { i, t ->
-                DropdownMenuItem(
-                    text = { Text(names[i]) },
-                    trailingIcon = if (t.selected) ({ Icon(Icons.Rounded.Check, null) }) else null,
-                    onClick = { open = false; onPick(t.id.toString()) },
-                )
+                AppMenuItem(names[i], onClick = { open = false; onPick(t.id.toString()) }, selected = true.takeIf { t.selected }, tvMark = Icons.Rounded.Check)
             }
         }
     }
@@ -488,8 +482,8 @@ private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: Strin
     }
     val profile = settings.activeProfile
     val ranked = links.filter { it.playable }.sortedWith(LinkRanking.comparator(profile))
-    AdaptiveSheet(onDismiss, dragHandle = null) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    AdaptiveSheet(onDismiss) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = if (LocalTv.current) 16.dp else 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Sources", style = MaterialTheme.typography.titleLarge)
                 Text(
@@ -546,7 +540,7 @@ private fun SourceRow(title: String, detail: String?, selected: Boolean, dim: Bo
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).tvFocusIndicator(shape)
-            .background(if (selected) Palette.accent.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (!selected) Color.Transparent else if (LocalTv.current) Palette.accent.copy(alpha = 0.14f) else ChosenFill)
             .then(if (quality != null) Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
                 else Modifier.clickable(role = Role.Button, onClick = onClick))
             .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 12.dp),

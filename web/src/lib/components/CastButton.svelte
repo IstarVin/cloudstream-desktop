@@ -40,7 +40,7 @@
   <div
     bind:this={menu}
     id="cast-menu-{id}"
-    class="cast-menu"
+    class="cast-menu popup floating"
     popover="auto"
     ontoggle={(e) => place(e.newState === "open")}
   >
@@ -49,7 +49,7 @@
       {#each playTarget.options as target (target.id)}
         {@const Icon = DEVICE_ICONS[target.kind]}
         <button
-          class={["opt", { on: playTarget.effective === target.id }]}
+          class="opt popup-item"
           role="radio"
           aria-checked={playTarget.effective === target.id}
           disabled={target.disabled}
@@ -65,7 +65,7 @@
           {#if target.disabled}<span class="busy">{target.busy ? "In use" : "Not available"}</span
             >{/if}
           {#if playTarget.effective === target.id}<Check
-              size={18}
+              size={20}
               strokeWidth={2}
               aria-hidden="true"
             />{/if}
@@ -105,46 +105,18 @@
     color: var(--accent-ink);
   }
   .cast-menu {
-    position: fixed;
-    inset: auto;
-    margin: 0;
-    padding: 8px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface-2);
-    color: var(--text);
-    box-shadow: 0 12px 40px rgb(0 0 0 / 0.5);
     max-height: min(70dvh, 480px);
     overflow-y: auto;
   }
   h2 {
     margin: 0;
-    padding: 8px 10px 6px;
+    padding: 8px 12px 6px;
     font-size: var(--fs-body-sm);
     font-weight: 600;
     color: var(--muted);
   }
   .opt {
-    width: 100%;
     min-height: 48px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 0 10px;
-    border-radius: var(--radius-sm);
-    text-align: left;
-    font-size: var(--fs-body-app);
-  }
-  .opt:hover:not(:disabled) {
-    background: var(--surface-3);
-  }
-  .opt.on {
-    color: var(--accent);
-    background: var(--accent-soft);
-  }
-  .opt:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
   }
   .name {
     flex: 1;
@@ -159,7 +131,7 @@
   }
   .note {
     margin: 0;
-    padding: 8px 10px 6px;
+    padding: 8px 12px 6px;
     font-size: var(--fs-body-sm);
     color: var(--muted);
   }

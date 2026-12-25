@@ -235,11 +235,11 @@ private fun PriorityRow(
     }
     val name: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = if (plain && !changed) Palette.muted else Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = if (changed) Palette.warning else Palette.muted)
+            Text(label, style = rowTitleStyle(), color = if (plain && !changed) Palette.muted else Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (note != null) Text(note, style = rowHelpStyle(), color = if (changed) Palette.warning else Palette.muted)
         }
     }
-    val surface = Modifier.fillMaxWidth().clip(LocalRowShape.current).background(Palette.surface)
+    val surface = Modifier.fillMaxWidth().clip(LocalRowShape.current).background(cardColor()).rowDivider()
     if (stacked) Column(surface.padding(start = 16.dp, end = 4.dp, top = 10.dp)) {
         name(Modifier)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { controls() }

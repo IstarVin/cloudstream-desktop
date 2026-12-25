@@ -20,13 +20,11 @@ import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -116,10 +114,7 @@ internal fun AppUpdatePrompts() {
         )
     }
     installError?.let { message ->
-        AlertDialog(onDismissRequest = { installError = null }, title = { Text("Couldn't install update") },
-            text = { Text(message) }, confirmButton = {
-                TextButton(onClick = { installError = null }, modifier = Modifier.tvFocusIndicator()) { Text("OK") }
-            })
+        AppDialog({ installError = null }, "Couldn't install update", answer = DialogButton("OK", { installError = null })) { Text(message) }
     }
 }
 
@@ -128,36 +123,34 @@ internal fun AppUpdatePrompts() {
 internal fun AppUpdateDialog(release: AndroidRelease, newer: List<ReleaseNotes>, ready: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     val context = LocalContext.current
     val confirm = remember { FocusRequester() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (ready) "Update ready to install" else "Update available") },
-        text = {
-            // The notes can take a remote's focus to be scrolled, but it starts on the button.
-            InitialTvFocus(confirm)
-            Column(Modifier.sizeIn(maxHeight = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Cloudstream ${release.version}")
-                Text(if (ready) "The download is complete and verified. Android will ask you to confirm installation."
-                    else "Download ${formatUpdateSize(release.apk()!!.size)} in the app, then install the update.")
-                if (ready && !context.packageManager.canRequestPackageInstalls()) {
-                    Text("First, allow Cloudstream to install apps on the next screen. Return here to continue.")
-                }
-                newer.forEach { notes ->
-                    Column {
-                        // Only an update over several versions has to say what came with which.
-                        if (newer.size > 1) Text(
-                            "Version ${notes.version}", style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(start = notesInset(), bottom = 8.dp).semantics { heading() },
-                        )
-                        ReleaseNotesText(notes.text)
-                    }
+    // The notes can take a remote's focus to be scrolled, but it starts on the button.
+    AppDialog(
+        onDismiss, if (ready) "Update ready to install" else "Update available",
+        answer = DialogButton(if (ready) "Install update" else "Download update", onConfirm, modifier = Modifier.focusRequester(confirm)),
+        dismiss = DialogButton("Later", onDismiss),
+        tvFocus = confirm,
+    ) {
+        // On a touch screen the dialog scrolls them itself.
+        val scroll = if (LocalTv.current) Modifier.sizeIn(maxHeight = 320.dp).verticalScroll(rememberScrollState()) else Modifier
+        Column(scroll, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Cloudstream ${release.version}")
+            Text(if (ready) "The download is complete and verified. Android will ask you to confirm installation."
+                else "Download ${formatUpdateSize(release.apk()!!.size)} in the app, then install the update.")
+            if (ready && !context.packageManager.canRequestPackageInstalls()) {
+                Text("First, allow Cloudstream to install apps on the next screen. Return here to continue.")
+            }
+            newer.forEach { notes ->
+                Column {
+                    // Only an update over several versions has to say what came with which.
+                    if (newer.size > 1) Text(
+                        "Version ${notes.version}", style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = notesInset(), bottom = 8.dp).semantics { heading() },
+                    )
+                    ReleaseNotesText(notes.text)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm, modifier = Modifier.focusRequester(confirm).tvFocusIndicator()) { Text(if (ready) "Install update" else "Download update") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) { Text("Later") } },
-    )
+        }
+    }
 }
 
 @Composable
@@ -245,15 +238,18 @@ internal fun AppUpdateContent(
 /** What the updater is doing or found, with a bar while it downloads ([progress]: bytes received and in total). */
 @Composable
 private fun UpdateStatus(title: String, detail: String?, busy: Boolean, icon: ImageVector, tint: Color, progress: Pair<Long, Long>?) {
+    val tv = LocalTv.current
     Row(
-        Modifier.fillMaxWidth().clip(LocalRowShape.current).background(Palette.surface).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxWidth().clip(LocalRowShape.current).background(cardColor()).rowDivider(lead = true)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = if (tv) 12.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 14.dp),
     ) {
-        if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else Icon(icon, null, Modifier.size(24.dp), tint = tint)
+        if (busy) CircularProgressIndicator(Modifier.padding(if (tv) 0.dp else 6.dp).size(24.dp), strokeWidth = 2.dp)
+        else if (tv) Icon(icon, null, Modifier.size(24.dp), tint = tint) else IconBadge(icon, tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+            Text(title, style = rowTitleStyle())
+            if (detail != null) Text(detail, style = rowHelpStyle(), color = Palette.muted)
             if (progress != null) {
                 val (received, total) = progress
                 LinearProgressIndicator(progress = { (received.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())

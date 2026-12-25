@@ -28,7 +28,7 @@
       >{label}{#if count !== undefined}<span>{count}</span>{/if}</svelte:element
     >
   {/if}
-  <svelte:element this={as} class="rows">{@render children()}</svelte:element>
+  <svelte:element this={as} class="rows rows-card">{@render children()}</svelte:element>
   {#if typeof note === "string"}<p class="note">{note}</p>
   {:else if note}<div class="note">{@render note()}</div>{/if}
 </section>
@@ -38,7 +38,7 @@
     min-width: 0;
   }
   .label {
-    margin: 0 0 10px;
+    margin: 0 0 8px;
     padding-inline: 16px;
     color: var(--muted);
     font-size: var(--fs-body-sm);
@@ -54,22 +54,10 @@
     display: grid;
     /* Not `auto`: a wide control in one row must not push the whole block past the screen. */
     grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
     margin: 0;
     padding: 0;
     list-style: none;
     container-type: inline-size;
-  }
-  .rows > :global(*) {
-    border-radius: var(--radius-xs);
-  }
-  .rows > :global(:first-child) {
-    border-start-start-radius: var(--radius);
-    border-start-end-radius: var(--radius);
-  }
-  .rows > :global(:last-child) {
-    border-end-start-radius: var(--radius);
-    border-end-end-radius: var(--radius);
   }
   .note {
     max-width: 68ch;

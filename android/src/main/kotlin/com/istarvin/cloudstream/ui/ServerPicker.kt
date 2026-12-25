@@ -133,7 +133,10 @@ private fun ServerRow(server: SavedServer, active: Boolean, onRemove: (() -> Uni
         help = if (server.label == server.address) status else "$status · ${server.address}",
         helpTone = if (state == ServerState.SignedOut || state == ServerState.Unreachable) Tone.Danger else Tone.Plain,
         selected = active,
-        lead = { Icon(if (active) Icons.Rounded.CheckCircle else Icons.Rounded.Dns, null, tint = if (active) Palette.accent else Palette.muted) },
+        lead = {
+            val icon = if (active) Icons.Rounded.CheckCircle else Icons.Rounded.Dns
+            if (LocalTv.current) Icon(icon, null, tint = if (active) Palette.accent else Palette.muted) else IconBadge(icon)
+        },
         control = if (onRemove == null) null else ({
             IconButton(onClick = onRemove, modifier = Modifier.padding(end = 8.dp).tvFocusIndicator()) { Icon(Icons.Rounded.Delete, "Remove ${server.label}", tint = Palette.muted) }
         }),

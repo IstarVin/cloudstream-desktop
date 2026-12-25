@@ -314,7 +314,7 @@
             }}>{log === null ? "Show" : "Hide"}</button
           >
         </Row>
-        {#if log !== null}<pre>{log || "No build has run yet."}</pre>{/if}
+        {#if log !== null}<div><pre>{log || "No build has run yet."}</pre></div>{/if}
       </Group>
     {/if}
 
@@ -350,10 +350,14 @@
     margin: 0;
     padding: 12px 16px;
     overflow: auto;
-    background: var(--surface);
     color: var(--muted);
     font-size: var(--fs-sm);
     white-space: pre-wrap;
+    border-radius: 0 0 var(--radius-card) var(--radius-card);
+  }
+  /* The card would clip a ring outside it. */
+  pre:focus-visible {
+    outline-offset: -2px;
   }
   .spinner {
     width: 16px;

@@ -679,11 +679,11 @@
 <style>
   .profiles {
     display: grid;
-    gap: 28px;
+    gap: 24px;
     min-width: 0;
     container-type: inline-size;
   }
-  /* On a sheet, rows sit one step above it. */
+  /* On a sheet, cards sit one step above it. */
   .in-sources {
     --row: var(--surface-2);
     --row-hover: var(--surface-3);
@@ -691,40 +691,43 @@
   }
   fieldset {
     display: grid;
-    gap: 28px;
+    gap: 24px;
     min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
   }
+  /* A card of one row: the choice, and the button that edits it. */
   .picker {
     display: flex;
     align-items: stretch;
-    gap: 2px;
+    overflow: clip;
+    border-radius: var(--radius-card);
+    background: var(--row, var(--surface));
   }
   .picker > :global(.row) {
-    border-radius: var(--radius) var(--radius-xs) var(--radius-xs) var(--radius);
+    border-start-start-radius: var(--radius-card);
+    border-end-start-radius: var(--radius-card);
   }
   .picker .icon-button {
     width: 56px;
-    border-radius: var(--radius-xs) var(--radius) var(--radius) var(--radius-xs);
-    background: var(--row);
+    border-radius: 0 var(--radius-card) var(--radius-card) 0;
   }
   .columns {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
+    gap: 24px;
     align-items: start;
   }
   .side {
     display: grid;
-    gap: 28px;
+    gap: 24px;
     min-width: 0;
   }
   @container (min-width: 640px) {
     .columns {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 28px 20px;
+      gap: 24px 20px;
     }
   }
   .chevron {
@@ -739,7 +742,6 @@
   .tools,
   .add {
     padding: 14px 16px;
-    background: var(--row, var(--surface));
   }
   .guide {
     display: grid;
@@ -885,6 +887,9 @@
     border-radius: var(--radius-sm);
     color: var(--muted);
   }
+  .icon-button:focus-visible {
+    outline-offset: -2px;
+  }
   .picker .icon-button {
     height: auto;
   }
@@ -975,6 +980,8 @@
   }
   .profiles.in-sources .save-bar {
     bottom: 8px;
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
     background: var(--surface-3);
   }
   .save-status {

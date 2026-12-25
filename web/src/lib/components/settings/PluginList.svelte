@@ -120,7 +120,7 @@
 <style>
   .list {
     display: grid;
-    gap: 12px;
+    gap: 8px;
     min-width: 0;
   }
   .tools {
@@ -153,13 +153,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    min-height: 44px;
     padding-inline: 16px;
     color: var(--muted);
     font-size: var(--fs-body-sm);
   }
   .count p {
     margin: 0;
+  }
+  .count:has(button) {
+    min-height: 44px;
   }
   @media (max-width: 480px) {
     .tools select {

@@ -120,7 +120,7 @@ private fun rememberReducedMotion(): Boolean {
 }
 
 @Composable
-private fun windowHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+internal fun windowHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
 
 /** The title's logo, or its [name] while there is none, it loads, or it failed; never both. */
 @Composable

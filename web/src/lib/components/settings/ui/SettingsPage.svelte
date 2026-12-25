@@ -69,9 +69,11 @@
       {:else if store.settings.isError}
         <RetryNotice what="these settings" />
       {:else}
-        <div class="placeholder" role="status">
+        <div role="status">
           <span class="sr-only">Loading settings…</span>
-          {#each Array(4) as _, i (i)}<div></div>{/each}
+          <div class="placeholder rows-card">
+            {#each Array(4) as _, i (i)}<div></div>{/each}
+          </div>
         </div>
       {/if}
     {/if}
@@ -158,22 +160,10 @@
   }
   .groups {
     display: grid;
-    gap: 28px;
+    gap: 24px;
     min-width: 0;
-  }
-  .placeholder {
-    display: grid;
-    gap: 2px;
   }
   .placeholder div {
     height: 64px;
-    border-radius: var(--radius-xs);
-    background: var(--surface);
-  }
-  .placeholder div:first-of-type {
-    border-radius: var(--radius) var(--radius) var(--radius-xs) var(--radius-xs);
-  }
-  .placeholder div:last-of-type {
-    border-radius: var(--radius-xs) var(--radius-xs) var(--radius) var(--radius);
   }
 </style>

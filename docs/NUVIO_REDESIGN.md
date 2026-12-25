@@ -11,14 +11,14 @@ Work happens on the branch `design/nuvio-foundations`.
 | 1 | Foundations | Colors, Inter, type sizes and corners as shared values | `Theme.kt`, `app.css` | Done, `531039d` |
 | 2 | Navigation | Floating frosted pill on phones, names hide on scroll; top-center pill on wide screens | `FloatingBar.kt`, `MainActivity.kt`, `+layout.svelte` | Done, `a31f773` |
 | 3 | Shelves and cards | Nuvio's poster sizes and spacing; Continue watching text over the image | `Components.kt`, `HomeScreen.kt`, `Poster.svelte`, `HomeShelf.svelte` | Done, `b784b9d` |
-| 4 | Title page | Tall backdrop, centered logo, white Play pill, "…" button that fans out, episode cards | `TitleScreen.kt`, `title/+page.svelte`, `EpisodeBrowser.svelte` | Done |
-| 5 | Settings, sheets, dialogs | 24-unit cards, icon tiles, floating sheets | `SettingsRows.kt`, `settings/ui/*` | |
+| 4 | Title page | Tall backdrop, centered logo, white Play pill, "…" button that fans out, episode cards | `TitleScreen.kt`, `title/+page.svelte`, `EpisodeBrowser.svelte` | Done, `315b37d` |
+| 5 | Settings, sheets, dialogs | 24-unit cards, icon tiles, floating sheets | `SettingsRows.kt`, `settings/ui/*` | Done |
 | 6 | Player | Bare icons, timeline without a thumb | `PlayerScreen.kt`, `WebPlayer.svelte`, `SeekBar.svelte` | |
 | 7 | Home hero | Up to 5 rotating titles from the first shelf | Home on both clients | |
 
 Android TV comes after these, once the separate NuvioTV project has been looked at.
 
-Each step ends with the checks under [Finishing a step](#finishing-a-step) and screenshots to review, before the next one starts.
+Each step ends with the checks under [Finishing a step](#finishing-a-step) and its own commit.
 
 ## Decisions
 
@@ -37,23 +37,12 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and s
 - **Title page in a wide window:** the picture still spans the window, with the text on its left. Nuvio's measurements only cover phones, so this layout is ours.
 - **Behind "…":** the library lists, the download of a film and the source's page. On a phone the circles open to the left and Play makes room; in a wide window they open to the right, so that nothing moves.
 - **Episode cards:** for a season of up to 20 episodes where at least one has a picture of its own. Everything else keeps the list, because cards without pictures tell nothing apart.
+- **Answers in a dialog:** filled buttons side by side instead of bare words, with Cancel first and the destructive answer last, as before.
 - **Now-playing bar on Android:** stays behind the keyboard while typing, which leaves more room for search results. It used to stay above it, and can again if that is missed.
 
 ## Remaining steps
 
 Sizes are Nuvio's, in dp (px on the web), and type is size/line height. They were read from its source and not measured on a screen, so judge the result by eye.
-
-### 5. Settings, sheets and dialogs
-
-- **Groups:** one surface with 24 corners and hairlines inset to the text, instead of our separate rows with a 2 gap.
-- **Rows:** 16 × 14 padding, a 36 icon tile with 12 corners filled with the accent at 12%, 14 to the text, title 15 and description 14 muted.
-- **Dialogs:** at most 460 wide, 28 corners, 20 padding. Buttons side by side with 16 corners, at least 48 high, stacked when their labels don't fit.
-- **Sheets:** float 10 from every edge with 28 corners, a 36 × 4 handle, and black at 56% behind.
-- **Sheet rows:** at least 56 high, 12 corners; selected is the accent at 8%.
-- **Menus:** at least 180 wide, 20 corners, `#222222`.
-- **Edge:** sheets, dialogs and menus have a 1-unit line, white at 16% on top fading to 4%.
-
-**What to watch for:** each row keeps saying what its page is set to. A question keeps Cancel first and the destructive answer last. On TV sheets are dialogs that hold the focus. Tests nearby: `SettingsTest`, `AuthFlowTest`, `AppUpdatesTest`, `TvAppTest`.
 
 ### 6. Player
 

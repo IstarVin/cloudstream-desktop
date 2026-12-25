@@ -35,7 +35,7 @@
 {#each repos as repo (repo.url)}
   <Row as="a" active href={href(repo.url)} label={repo.name}>
     {#snippet lead()}
-      <span class="picture" aria-hidden="true">
+      <span class="row-tile" aria-hidden="true">
         {#if repo.iconUrl && failedIcons[repo.url] !== repo.iconUrl}
           <img
             src={repo.iconUrl}
@@ -75,22 +75,6 @@
 </form>
 
 <style>
-  .picture {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    overflow: hidden;
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-    color: var(--muted);
-  }
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-  }
   .error {
     color: var(--danger);
   }
@@ -102,7 +86,6 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 14px 16px 16px;
-    background: var(--surface);
   }
   label {
     font-size: var(--fs-body-app);

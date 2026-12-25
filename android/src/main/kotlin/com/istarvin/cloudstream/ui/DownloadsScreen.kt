@@ -2,8 +2,6 @@ package com.istarvin.cloudstream.ui
 
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -579,16 +577,15 @@ private fun MoreActions(actions: List<MenuAction>) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.MoreVert, "More actions") }
-        DropdownMenu(open, { open = false }) {
+        AppMenu(open, { open = false }) {
             val first = remember { FocusRequester() }
             InitialTvFocus(first)
             actions.forEachIndexed { i, action ->
                 val color = if (action.danger) Palette.danger else MaterialTheme.colorScheme.onSurface
-                DropdownMenuItem(
-                    text = { Text(action.label, color = color) },
-                    leadingIcon = { Icon(action.icon, null, tint = color) },
+                AppMenuItem(
+                    action.label, icon = action.icon, color = color,
                     onClick = { open = false; action.onClick() },
-                    modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).tvFocusIndicator(),
+                    modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
                 )
             }
         }

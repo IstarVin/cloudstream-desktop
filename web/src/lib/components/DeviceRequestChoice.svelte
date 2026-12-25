@@ -8,6 +8,7 @@
     headingId,
     onfinish,
     extra,
+    inDialog = false,
   }: {
     request: PendingDevice;
     headingId: string;
@@ -15,6 +16,8 @@
     onfinish: () => void;
     /** More buttons beside Decline, such as "Not now". */
     extra?: Snippet;
+    /** Inside a `.dialog-content`: the text scrolls and the buttons are the dialog's. */
+    inDialog?: boolean;
   } = $props();
 
   let phase = $state<"choose" | "signedIn" | "failed">("choose");
@@ -62,37 +65,52 @@
   }
 </script>
 
-<div class="request">
-  <p class="who" id={headingId} tabindex="-1">
-    <b>{request.deviceName}</b> wants to sign in · from {describeAddress(request.address)} · {time}
-  </p>
-  {#if phase === "signedIn"}
-    <p class="status" role="status">{message}</p>
-  {:else if phase === "failed"}
-    <p class="error" role="alert">{message}</p>
-    <div class="actions"><button class="btn" onclick={onfinish}>Close</button></div>
-  {:else}
-    <p class="help">Pick the code shown on that device.</p>
-    <div class="choices" role="group" aria-label="Codes">
-      {#each request.choices as choice (choice)}
-        <button class="choice" onclick={() => pick(choice)} disabled={busy}
-          >{formatCode(choice)}</button
-        >
-      {/each}
-    </div>
-    <p class="note">Picking the right code lets that device use this server for 30 days.</p>
-    {#if message}<p class="error" role="alert">{message}</p>{/if}
-    <div class="actions">
-      <button class="btn" onclick={decline} disabled={busy}>Decline</button>
-      {@render extra?.()}
+<div class={["request", { "in-dialog": inDialog }]}>
+  <div class={{ "dialog-body": inDialog }}>
+    <p class="who" id={headingId} tabindex="-1">
+      <b>{request.deviceName}</b> wants to sign in · from {describeAddress(request.address)} · {time}
+    </p>
+    {#if phase === "signedIn"}
+      <p class="status" role="status">{message}</p>
+    {:else if phase === "failed"}
+      <p class="error" role="alert">{message}</p>
+    {:else}
+      <p class="help">Pick the code shown on that device.</p>
+      <div class="choices" role="group" aria-label="Codes">
+        {#each request.choices as choice (choice)}
+          <button class="choice" onclick={() => pick(choice)} disabled={busy}
+            >{formatCode(choice)}</button
+          >
+        {/each}
+      </div>
+      <p class="note">Picking the right code lets that device use this server for 30 days.</p>
+      {#if message}<p class="error" role="alert">{message}</p>{/if}
+    {/if}
+  </div>
+  {#if phase !== "signedIn"}
+    <div class={inDialog ? "dialog-actions" : "actions"}>
+      {#if phase === "failed"}
+        <button class="btn" onclick={onfinish}>Close</button>
+      {:else}
+        <button class="btn" onclick={decline} disabled={busy}>Decline</button>
+        {@render extra?.()}
+      {/if}
     </div>
   {/if}
 </div>
 
 <style>
+  /* The text and the buttons take their places in the dialog's column. */
+  .in-dialog {
+    display: contents;
+  }
   .request p {
     margin: 0 0 16px;
     line-height: 1.5;
+  }
+  /* The dialog spaces its buttons itself. */
+  .in-dialog p:last-child {
+    margin-bottom: 0;
   }
   .who {
     color: var(--text);
