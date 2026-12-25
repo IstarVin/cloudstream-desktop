@@ -10,7 +10,7 @@ Work happens on the branch `design/nuvio-foundations`.
 |---|---|---|---|---|
 | 1 | Foundations | Colors, Inter, type sizes and corners as shared values | `Theme.kt`, `app.css` | Done, `531039d` |
 | 2 | Navigation | Floating frosted pill on phones, names hide on scroll; top-center pill on wide screens | `FloatingBar.kt`, `MainActivity.kt`, `+layout.svelte` | Done, `a31f773` |
-| 3 | Shelves and cards | Nuvio's poster sizes and spacing; Continue watching text over the image | `Components.kt`, `HomeScreen.kt`, `Poster.svelte`, `HomeShelf.svelte` | Next |
+| 3 | Shelves and cards | Nuvio's poster sizes and spacing; Continue watching text over the image | `Components.kt`, `HomeScreen.kt`, `Poster.svelte`, `HomeShelf.svelte` | Done |
 | 4 | Title page | Tall backdrop, centered logo, white Play pill, "…" button that fans out, episode cards | `TitleScreen.kt`, `title/+page.svelte`, `EpisodeBrowser.svelte` | |
 | 5 | Settings, sheets, dialogs | 24-unit cards, icon tiles, floating sheets | `SettingsRows.kt`, `settings/ui/*` | |
 | 6 | Player | Bare icons, timeline without a thumb | `PlayerScreen.kt`, `WebPlayer.svelte`, `SeekBar.svelte` | |
@@ -32,35 +32,13 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and s
 - **Left out:** glass refraction, the jelly drag of the navigation, the ash effect when something is removed, and Nuvio's extra themes.
 - **Glass:** 70% tint where Nuvio has 55%, with lighter names, so that they stay readable over a bright poster.
 - **Wide windows:** no sidebar, and so no logo beside the pages.
+- **Continue watching:** Nuvio's card look, with our two targets: the button plays, the rest opens the title. No "Up next" entries, because the server only lists what was started.
+- **Pictures for wide cards:** the server saves the backdrop and the episode's picture when something is played. Titles played before that keep the poster until they are opened and played again.
 - **Now-playing bar on Android:** stays behind the keyboard while typing, which leaves more room for search results. It used to stay above it, and can again if that is missed.
 
 ## Remaining steps
 
 Sizes are Nuvio's, in dp (px on the web), and type is size/line height. They were read from its source and not measured on a screen, so judge the result by eye.
-
-### 3. Shelves and cards
-
-**Posters**
-- 126 wide with a 0.675 ratio (about 126 × 187), 12 corners, 10 apart, no border or shadow. Ours are 140 wide on phones, and that includes the card's own 8 of padding on each side.
-- 6 below: title 14/20 on one line, then the date in muted small text. No image: the title centered, 3 lines, 14 padding.
-- Badge: 20 circle, 6 from the top right corner; a check for watched, a bookmark for in the library.
-
-**Shelves**
-- Side padding 16; 24 from 768, 28 from 1024, 32 from 1440. Heading 18/24 semibold, 10 above its row, about 24 between sections.
-- "View all" is a 32 square with a chevron and 16 corners.
-
-**Continue watching**
-- About 247 × 140, 12 corners. The scrim is in the background color: clear to 45% of the height, 70% at 60%, 95% at the bottom.
-- Bottom left, 10 padding, 2 apart: `S1 E2` at 10, show title at 14 semibold, episode title at 10.
-- Top right, 7 in: a badge with 4 corners, such as "19m left" or "Up next".
-- Progress: 3 high, rounded, 9 from the sides and 4 from the bottom, on black at 30%.
-
-**Loading:** skeletons shaped like the real cards, white at 6% with a 10% band sweeping across every 2.4s, all in step.
-
-**What to watch for**
-- Saved entries (`ContinueEntry`, `HistoryEntry`, `Bookmark`) keep only a poster, which a wide card would crop. Save the backdrop and the episode's image on the server too. Older entries keep the poster until they are played again.
-- Skeleton widths must match the cards. TV has no Play button on these cards and needs room for its focus ring.
-- Tests nearby: `HomeRefreshTest`, `SectionNavigationTest`, `SearchSourceTest`.
 
 ### 4. Title page
 

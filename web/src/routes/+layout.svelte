@@ -124,6 +124,11 @@
 </script>
 
 <svelte:window
+  onanimationstart={(e) => {
+    // Placeholders appear at different times; counted from the same moment, their light stays in step.
+    if (e.animationName !== "bone-sweep") return;
+    for (const a of (e.target as Element).getAnimations()) a.startTime = 0;
+  }}
   onscroll={() =>
     labels.scrolled(
       scrollY,

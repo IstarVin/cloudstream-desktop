@@ -2,6 +2,7 @@ package desktop
 
 import desktop.config.Settings
 import desktop.db.Database
+import desktop.db.Store
 import desktop.download.DownloadRow
 import desktop.download.DownloadStore
 import kotlinx.serialization.json.JsonObject
@@ -19,6 +20,21 @@ class DatabaseTest {
     private fun tempFile() = File(createTempDirectory().toFile(), "test.db")
     private fun Database.version() = query("PRAGMA user_version") { it.getInt(1) }.single()
     private fun Database.tables() = query("SELECT name FROM sqlite_master WHERE type = 'table'") { it.getString(1) }.toSet()
+
+    /** The history and progress tables as first released, which every database since has. */
+    private fun java.sql.Statement.createWatchTables() {
+        execute(
+            """CREATE TABLE history(
+                provider TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, poster TEXT, type TEXT,
+                nsfw INTEGER NOT NULL DEFAULT 0, last_watched INTEGER NOT NULL, PRIMARY KEY(provider, url))"""
+        )
+        execute(
+            """CREATE TABLE progress(
+                provider TEXT NOT NULL, episode_data TEXT NOT NULL, url TEXT NOT NULL, label TEXT,
+                position REAL NOT NULL, duration REAL NOT NULL, watched INTEGER NOT NULL DEFAULT 0,
+                updated INTEGER NOT NULL, PRIMARY KEY(provider, episode_data))"""
+        )
+    }
 
     @Test
     fun freshDatabaseEndsAtTheLatestVersion() {
@@ -71,6 +87,7 @@ class DatabaseTest {
                         UNIQUE(provider, episode_data))"""
                 )
                 st.execute("INSERT INTO downloads(provider, url, episode_data, title, mode, status, position, created, updated) VALUES('P', 'u', 'd', 'Show', 'auto', 'paused', 0, 1, 1)")
+                st.createWatchTables()
                 st.execute("PRAGMA user_version = 2")
             }
         }
@@ -106,6 +123,7 @@ class DatabaseTest {
                         UNIQUE(provider, episode_data))"""
                 )
                 st.execute("INSERT INTO downloads(provider, url, episode_data, title, mode, status, position, created, updated, folder, file_base) VALUES('P', 'u', 'd', 'Show', 'auto', 'done', 0, 1, 1, 'TV/Show', 'E1')")
+                st.createWatchTables()
                 st.execute("PRAGMA user_version = 3")
             }
         }
@@ -117,6 +135,27 @@ class DatabaseTest {
         assertNull(row.dub)
         DownloadStore(db).save(row.copy(dub = "Dubbed"))
         assertEquals("Dubbed", DownloadStore(Database(file)).get(row.id)!!.dub)
+    }
+
+    @Test
+    fun watchedTitlesSurviveTheWidePicturesMigration() {
+        val file = tempFile()
+        // A database at version 4, with a half-watched episode in it.
+        DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { c ->
+            c.createStatement().use { st ->
+                st.createWatchTables()
+                st.execute("INSERT INTO history VALUES('P', 'u', 'Show', 'poster', 'TvSeries', 0, 5)")
+                st.execute("INSERT INTO progress VALUES('P', 'e1', 'u', 'S1E1', 300, 1400, 0, 5)")
+                st.execute("PRAGMA user_version = 4")
+            }
+        }
+        val db = Database(file)
+        assertEquals(Database.LATEST_VERSION, db.version())
+        val entry = Store(db).continueWatching().single()
+        assertEquals(300.0, entry.position)
+        assertNull(entry.background)
+        assertNull(entry.episodeImage)
+        assertEquals("poster", entry.wideImages.single(), "the poster stands in until the title is played again")
     }
 
     @Test

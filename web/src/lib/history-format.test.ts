@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { timeLeft, watchedAgo } from "./history-format";
+import { shortTimeLeft, timeLeft, watchedAgo, wideImages } from "./history-format";
 
 describe("timeLeft", () => {
   it("counts in minutes, then hours", () => {
@@ -12,6 +12,30 @@ describe("timeLeft", () => {
   it("says nothing without a length", () => {
     expect(timeLeft(30, 0)).toBeNull();
     expect(timeLeft(30, undefined)).toBeNull();
+  });
+});
+
+describe("shortTimeLeft", () => {
+  it("fits a card's corner", () => {
+    expect(shortTimeLeft(60, 1200)).toBe("19m left");
+    expect(shortTimeLeft(0, 3900)).toBe("1h 5m left");
+    expect(shortTimeLeft(undefined, 7200)).toBe("2h left");
+    expect(shortTimeLeft(590, 600)).toBe("1m left");
+    expect(shortTimeLeft(30, 0)).toBeNull();
+    expect(shortTimeLeft(30, undefined)).toBeNull();
+  });
+});
+
+describe("wideImages", () => {
+  it("prefers the episode's picture, then the title's, then the poster", () => {
+    expect(wideImages({ poster: "p", background: "b", episodeImage: "e" })).toEqual([
+      "e",
+      "b",
+      "p",
+    ]);
+    expect(wideImages({ poster: "p", background: "b", episodeImage: null })).toEqual(["b", "p"]);
+    expect(wideImages({ poster: "p" })).toEqual(["p"]);
+    expect(wideImages({ poster: null })).toEqual([]);
   });
 });
 

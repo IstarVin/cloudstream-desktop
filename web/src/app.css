@@ -54,11 +54,56 @@
   --on-glass: #c3c8cd;
   --bar-h: 68px;
   --safe-b: env(safe-area-inset-bottom, 0px);
+  /* The page's side padding. */
+  --gutter: 16px;
+  /* Cards, so that the loaded ones, their placeholders and the pages can't drift apart. */
+  --card-w: 126px;
+  --card-w-h: 248px;
+  --card-ratio: 0.675;
+  /* The narrowest a grid's columns get: three posters across on a phone 360 wide. */
+  --grid-min: 96px;
+  --grid-min-h: 220px;
   /* Self-hosted, imported in the root layout. Scripts it lacks fall back to the system's fonts. */
   --font:
     "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
     sans-serif;
   color-scheme: dark;
+}
+
+@media (min-width: 600px) {
+  :root {
+    --card-w: 140px;
+    --card-w-h: 272px;
+    --grid-min: 132px;
+    --grid-min-h: 240px;
+  }
+}
+
+@media (min-width: 768px) {
+  :root {
+    --gutter: 24px;
+  }
+}
+
+@media (min-width: 900px) {
+  :root {
+    --card-w: 160px;
+    --card-w-h: 304px;
+    --grid-min: 150px;
+    --grid-min-h: 272px;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --gutter: 28px;
+  }
+}
+
+@media (min-width: 1440px) {
+  :root {
+    --gutter: 32px;
+  }
 }
 
 * {
@@ -438,7 +483,7 @@ h3 {
 }
 
 .page {
-  padding: 24px 20px 40px;
+  padding: 24px var(--gutter) 40px;
   max-width: 1400px;
   margin: 0 auto;
 }
@@ -483,9 +528,12 @@ h3 {
   scroll-snap-type: x proximity;
 }
 
-.scroll-x:has(> .card) {
+/* A row of cards: the padding is room for the focus ring and the hover, taken back by the margin. */
+.scroll-x:has(> .tile) {
+  gap: 10px;
   padding: 8px;
-  margin: -8px -8px 0;
+  margin: -8px;
+  scroll-padding-inline: 8px;
 }
 
 .scroll-x::-webkit-scrollbar {
@@ -508,7 +556,7 @@ h3 {
     --nav-top: calc(68px + env(safe-area-inset-top, 0px));
   }
   .page {
-    padding: calc(var(--nav-top) + 20px) clamp(28px, 4vw, 64px) 56px;
+    padding: calc(var(--nav-top) + 20px) var(--gutter) 56px;
   }
 }
 
@@ -519,9 +567,185 @@ h3 {
   }
 }
 
+/* A shelf of cards under its heading. Its own context, so that the row's negative margin stays inside. */
+.shelf {
+  display: flow-root;
+  margin-top: 24px;
+  min-width: 0;
+}
+
+/* The row runs to the edges of the page, so that cards leave the screen rather than stop short of it. */
+.shelf > .scroll-x:has(> .tile),
+.shelf > [role="status"] .scroll-x {
+  margin-inline: calc(-1 * var(--gutter));
+  padding-inline: var(--gutter);
+  scroll-padding-inline: var(--gutter);
+}
+
+.shelf-title {
+  /* Keeps a placeholder's margin inside the line it stands for. */
+  display: flow-root;
+  margin: 0 0 10px;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+/* A title's card: artwork with two lines of text under it. `Poster`, `ContinueCard` and `TileSkeleton` are built of these. */
+.tile {
+  position: relative;
+  width: var(--card-w);
+  flex-shrink: 0;
+  scroll-snap-align: start;
+}
+
+.tile.horizontal {
+  width: var(--card-w-h);
+}
+
+.tile-link {
+  display: block;
+  border-radius: var(--radius);
+}
+
+.tile-art {
+  position: relative;
+  aspect-ratio: var(--card-ratio);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-2);
+  transition: transform 0.25s;
+}
+
+.tile.horizontal .tile-art {
+  aspect-ratio: 16 / 9;
+}
+
+.tile:hover .tile-art:not(.bone) {
+  transform: scale(1.04);
+}
+
+/* The ring goes around the artwork: around the whole link, the picture would cover it. */
+.tile-link:focus-visible {
+  outline: none;
+}
+
+.tile-link:focus-visible .tile-art {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tile-name {
+  margin-top: 6px;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Keeps its line when it says nothing, so every card of a row is as tall as its placeholder. */
+.tile-meta {
+  height: 18px;
+  font-size: var(--fs-body-sm);
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* On phones, a compact row with the artwork beside the text. */
+@media (max-width: 599px) {
+  .tile.row {
+    width: 100%;
+  }
+  .tile.row .tile-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    /* A title, two lines of details and a note, so that wrapping seldom changes the row's height. */
+    min-height: 74px;
+  }
+  .tile.row .tile-art {
+    flex: 0 0 128px;
+  }
+  .tile.row:hover .tile-art {
+    transform: none;
+  }
+  .tile.row .tile-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .tile.row .tile-name {
+    margin-top: 0;
+  }
+  .tile.row .tile-meta:not(.note) {
+    /* Not cut short: the time left comes last. */
+    height: auto;
+    min-height: 18px;
+    white-space: normal;
+  }
+}
+
 @media (max-width: 359px) {
-  .page {
-    padding-inline: 16px;
+  .tile.row .tile-art {
+    flex-basis: 104px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile:hover .tile-art:not(.bone) {
+    transform: none;
+  }
+}
+
+/* Cards filling their columns. */
+.poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--grid-min)), 1fr));
+  gap: 18px 10px;
+  --card-w: 100%;
+  --card-w-h: 100%;
+}
+
+.poster-grid.horizontal {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--grid-min-h)), 1fr));
+}
+
+.poster-grid > .tile {
+  min-width: 0;
+}
+
+/*
+ * A placeholder: a faint fill that one light sweeps over. The light is fixed to the window, and the root layout starts
+ * every animation at the same moment, so it passes over all of them as one.
+ */
+.bone {
+  background-color: rgb(255 255 255 / 0.06);
+  background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.1), transparent);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  background-size: 70vw 100%;
+  animation: bone-sweep 2.4s linear infinite;
+}
+
+@keyframes bone-sweep {
+  from {
+    background-position: -70vw 0;
+  }
+  to {
+    background-position: 100vw 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bone {
+    background-image: none;
+    animation: none;
   }
 }
 
@@ -552,8 +776,5 @@ h3 {
     animation: none;
     border-color: var(--muted);
     border-top-color: var(--accent);
-  }
-  .card:hover img {
-    transform: none;
   }
 }

@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
@@ -207,7 +208,8 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = Gutter - CardInset, end = Gutter - CardInset, top = bar.top, bottom = 24.dp + bar.bottom),
             horizontalArrangement = Arrangement.spacedBy(if (tab == 0) 16.dp else layout.cardSpacing),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            // The same on both tabs, or the tabs themselves would move.
+            verticalArrangement = Arrangement.spacedBy(if (tv) 4.dp else 6.dp),
         ) {
             full("heading") {
                 ScreenHeading("Library", subtitle = "Your watchlist and the stories you’ve started.", gutter = 0.dp, bottom = 16.dp) { CastButton() }
@@ -220,7 +222,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 }
             }
             if (tab == 0) when (val h = history) {
-                Load.Loading -> full("loading") { CatalogLoading(0.dp) }
+                Load.Loading -> if (tv) full("loading") { CatalogLoading(0.dp) } else items(6) { HistoryPlaceholder(Modifier.loadingCell(it)) }
                 is Load.Failed -> full("failed") { LoadError("Couldn't load your history", h.message, { vm.reload() }, busy = vm.loading) }
                 is Load.Ok -> if (watched.isEmpty()) full("empty") {
                     EmptyState(
@@ -249,7 +251,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                     }
                 }
             } else when (val b = bookmarks) {
-                Load.Loading -> full("loading") { CatalogLoading(0.dp) }
+                Load.Loading -> if (tv) full("loading") { CatalogLoading(0.dp) } else items(12) { PosterPlaceholder(Modifier.loadingCell(it)) }
                 is Load.Failed -> full("failed") { LoadError("Couldn't load your bookmarks", b.message, { vm.reload() }, busy = vm.loading) }
                 is Load.Ok -> {
                     val shown = b.value.filter { list == null || it.list == list }
@@ -264,6 +266,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                         Poster(
                             e.title, e.poster, Modifier.tvRemembersFocus("bookmark:${e.provider}:${e.url}"), width = null,
                             subtitle = listOfNotNull(BOOKMARK_LISTS.firstOrNull { it.first == e.list }?.second.takeIf { list == null }, e.provider).joinToString(" · "),
+                            subtitleLines = 2,
                             onClick = { onTitle(e.provider, e.url) },
                         )
                     }
@@ -355,7 +358,6 @@ private fun BookmarkFilters(saved: List<Bookmark>, list: String?, onList: (Strin
 /** A thumbnail with its progress, what was watched and when; the remove button is beside it, where a remote reaches it. */
 @Composable
 private fun HistoryRow(entry: HistoryEntry, takeFocus: Boolean, onFocusTaken: () -> Unit, onOpen: () -> Unit, onRemove: () -> Unit) {
-    val layout = LocalCatalogLayout.current
     val arrival = remember { FocusRequester() }
     if (takeFocus) LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -364,31 +366,54 @@ private fun HistoryRow(entry: HistoryEntry, takeFocus: Boolean, onFocusTaken: ()
     }
     val meta = historyMeta(entry)
     val progress = watchedFraction(entry.position, entry.duration)
-    val pictureWidth = when {
-        layout.television || layout.expanded -> 144.dp
-        // Large text needs the width more than the picture does.
-        LocalDensity.current.fontScale > 1.2f -> 96.dp
-        else -> 120.dp
-    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).focusRequester(arrival).tvRemembersFocus("history:${entry.key}")
                 .clip(MaterialTheme.shapes.medium).tvFocusIndicator(MaterialTheme.shapes.medium)
                 .clickable(role = Role.Button, onClickLabel = "Open ${entry.title}", onClick = onOpen)
                 .semantics(mergeDescendants = true) { progress?.let { stateDescription = "${(it * 100).toInt()}% watched" } }
-                .padding(8.dp),
+                // The card's inset at the sides, so the picture starts at the gutter.
+                .padding(horizontal = CardInset, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Artwork(entry.title, entry.poster, Modifier.width(pictureWidth).aspectRatio(16f / 9f), progress = progress)
+            Artwork(entry.title, entry.wideImages, Modifier.width(historyPictureWidth()).aspectRatio(16f / 9f), progress = progress)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(historyNote(entry), style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         IconButton(onClick = onRemove, modifier = Modifier.tvFocusIndicator(CircleShape)) {
             Icon(Icons.Rounded.Close, "Remove ${entry.title} from history", Modifier.size(20.dp), tint = Palette.muted)
+        }
+    }
+}
+
+@Composable
+private fun historyPictureWidth(): Dp {
+    val layout = LocalCatalogLayout.current
+    return when {
+        layout.television || layout.expanded -> 144.dp
+        // Large text needs the width more than the picture does.
+        LocalDensity.current.fontScale > 1.2f -> 96.dp
+        else -> 120.dp
+    }
+}
+
+/** A [HistoryRow] that hasn't arrived. */
+@Composable
+private fun HistoryPlaceholder(modifier: Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = CardInset, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.width(historyPictureWidth()).aspectRatio(16f / 9f).loadingFill(MaterialTheme.shapes.medium))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LinePlaceholder(MaterialTheme.typography.titleSmall.lineHeight, Modifier.fillMaxWidth(0.7f))
+            LinePlaceholder(MaterialTheme.typography.bodySmall.lineHeight, Modifier.fillMaxWidth(0.5f))
+            LinePlaceholder(MaterialTheme.typography.bodySmall.lineHeight, Modifier.fillMaxWidth(0.4f))
         }
     }
 }

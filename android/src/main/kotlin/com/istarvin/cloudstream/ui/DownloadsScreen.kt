@@ -90,6 +90,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -693,7 +694,7 @@ private fun DownloadDto.statusLine(): String {
 }
 
 /** The card a download sits on. Its parts are side by side, each a target of its own, so a remote reaches all of them. */
-private fun Modifier.downloadRow(shape: Shape) = fillMaxWidth().padding(horizontal = Gutter - 8.dp, vertical = 4.dp).clip(shape).background(Palette.surface)
+private fun Modifier.downloadRow(shape: Shape, gutter: Dp) = fillMaxWidth().padding(horizontal = gutter - 8.dp, vertical = 4.dp).clip(shape).background(Palette.surface)
 
 @Composable
 private fun QueueRow(
@@ -712,7 +713,7 @@ private fun QueueRow(
     val fraction = d.fraction()
     val shape = MaterialTheme.shapes.medium
     val halted = d.status == "stopped" || d.status == "failed"
-    Row(Modifier.downloadRow(shape), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.downloadRow(shape, Gutter), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Row(
                 modifier.fillMaxWidth().tvRemembersFocus("q${d.id}").clip(shape).tvFocusIndicator(shape)
@@ -790,7 +791,7 @@ private fun FinishedRow(
 ) {
     val label = d.label()
     val shape = MaterialTheme.shapes.medium
-    Row(Modifier.downloadRow(shape), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.downloadRow(shape, Gutter), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Row(
                 modifier.fillMaxWidth().tvRemembersFocus("d${d.id}").clip(shape).tvFocusIndicator(shape)

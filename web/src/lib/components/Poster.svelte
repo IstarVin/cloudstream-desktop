@@ -1,6 +1,7 @@
 <script lang="ts">
   import { titleHref } from "../api";
-  import { Play } from "@lucide/svelte";
+  import { useSavedList } from "../saved";
+  import { Bookmark, Check } from "@lucide/svelte";
 
   let {
     provider,
@@ -12,14 +13,14 @@
     horizontal = false,
     row = false,
     progress = null,
-    href = null,
     showProvider = false,
-    onplay,
+    badge = true,
   }: {
     provider: string;
     url: string;
     name: string;
-    poster: string | null;
+    /** Several are tried in turn, where the best one may not load. */
+    poster: string | string[] | null;
     meta?: string;
     /** A second line under `meta`. */
     note?: string;
@@ -27,86 +28,63 @@
     /** On phones, a compact row with the artwork beside the text. */
     row?: boolean;
     progress?: number | null;
-    href?: string | null;
     showProvider?: boolean;
-    /** Adds a play button on the artwork; the rest of the card still opens the title. */
-    onplay?: () => void;
+    /** Marks a title that is in the library. */
+    badge?: boolean;
   } = $props();
 
-  let failed = $state<string | null>(null);
-  const initials = $derived(
-    name
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((w) => w[0])
-      .join("")
-      .toUpperCase(),
+  let failed = $state<string[]>([]);
+  const picture = $derived([poster ?? []].flat().find((p) => p && !failed.includes(p)));
+  const savedList = useSavedList(
+    () => ({ provider, url }),
+    () => badge,
   );
+  const saved = $derived(savedList());
 </script>
 
-<div class="card" class:horizontal class:row>
-  <a class="link" href={href ?? titleHref(provider, url)} title={name}>
-    <div class="art">
-      <!-- Stays underneath, so a slow, stalled or broken image never leaves an empty card. -->
-      <span class="initials" aria-hidden="true">{initials}</span>
-      {#if poster && poster !== failed}
+<div class="tile" class:horizontal class:row>
+  <a class="tile-link" href={titleHref(provider, url)} title={name}>
+    <div class="tile-art">
+      {#if picture}
         <img
-          src={poster}
+          src={picture}
           alt=""
           loading="lazy"
           referrerpolicy="no-referrer"
-          onerror={() => (failed = poster)}
+          onerror={() => failed.push(picture)}
         />
+      {:else}
+        <!-- Hidden from screen readers, which get the name from under the artwork. -->
+        <span class="untitled" aria-hidden="true"><span>{name}</span></span>
+      {/if}
+      {#if saved}
+        <span
+          class="badge"
+          role="img"
+          aria-label={saved === "completed" ? "Completed" : "In your library"}
+        >
+          {#if saved === "completed"}
+            <Check size={12} strokeWidth={3} aria-hidden="true" />
+          {:else}
+            <Bookmark size={12} fill="currentColor" aria-hidden="true" />
+          {/if}
+        </span>
       {/if}
       {#if progress != null}
         <div class="progress"><div style="width: {Math.min(100, progress * 100)}%"></div></div>
       {/if}
     </div>
-    <div class="text">
-      <div class="name">{name}</div>
-      {#if meta || showProvider}
-        <div class="meta">{[showProvider ? provider : "", meta].filter(Boolean).join(" · ")}</div>
-      {/if}
-      {#if note}<div class="meta">{note}</div>{/if}
+    <div class="tile-text">
+      <div class="tile-name">{name}</div>
+      <div class="tile-meta">
+        {[showProvider ? provider : "", meta].filter(Boolean).join(" · ")}
+      </div>
+      {#if note}<div class="tile-meta note">{note}</div>{/if}
     </div>
   </a>
-  {#if onplay}
-    <div class="play-area">
-      <button
-        class="play"
-        type="button"
-        aria-label={`Resume ${name}${meta ? `, ${meta}` : ""}`}
-        onclick={onplay}
-        ><Play size={20} fill="currentColor" strokeWidth={1.8} aria-hidden="true" /></button
-      >
-    </div>
-  {/if}
 </div>
 
 <style>
-  .card {
-    position: relative;
-    width: var(--card-w, 132px);
-    flex-shrink: 0;
-    scroll-snap-align: start;
-  }
-  .card.horizontal {
-    width: var(--card-w-h, 220px);
-  }
-  .art {
-    position: relative;
-    aspect-ratio: 2 / 3;
-    border-radius: var(--radius);
-    overflow: hidden;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    display: grid;
-    place-items: center;
-    transition: transform 0.25s;
-  }
-  .horizontal .art {
-    aspect-ratio: 16 / 9;
-  }
   img {
     position: absolute;
     inset: 0;
@@ -114,62 +92,38 @@
     height: 100%;
     object-fit: cover;
   }
-  .link {
-    display: block;
-    border-radius: var(--radius);
-  }
-  .card:hover .art,
-  .link:focus-visible .art {
-    transform: scale(1.04);
-    border-color: var(--muted);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .art {
-      transition: none;
-    }
-    .card:hover .art,
-    .link:focus-visible .art {
-      transform: none;
-    }
-  }
-  .card:hover .name,
-  .link:focus-visible .name {
-    color: var(--accent);
-  }
-  /* Lies over the artwork, so the button is beside the link rather than inside it. */
-  .play-area {
+  .untitled {
     position: absolute;
-    inset: 0 0 auto;
-    aspect-ratio: 2 / 3;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    padding: 14px;
+    color: var(--muted);
+    font-size: var(--fs-body-sm);
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+  }
+  .untitled span {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  .badge {
+    position: absolute;
+    top: 6px;
+    right: 6px;
     display: grid;
     place-items: center;
-    pointer-events: none;
-  }
-  .horizontal .play-area {
-    aspect-ratio: 16 / 9;
-  }
-  .play {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    padding-left: 2px;
-    border: 2px solid var(--on-image);
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
-    background: var(--overlay);
-    color: var(--on-image);
-    box-shadow: 0 2px 12px rgb(0 0 0 / 0.5);
-    pointer-events: auto;
-  }
-  .play:hover {
-    border-color: var(--accent);
-    background: var(--accent);
+    background: var(--on-image);
     color: var(--accent-ink);
-  }
-  .initials {
-    font-size: var(--fs-headline);
-    font-weight: 700;
-    color: var(--faint);
   }
   .progress {
     position: absolute;
@@ -183,61 +137,10 @@
     height: 100%;
     background: var(--accent);
   }
-  .name {
-    margin-top: 8px;
-    font-size: var(--fs-body);
-    font-weight: 600;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .meta {
-    font-size: var(--fs-body-sm);
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  /* The compact row's artwork is too low for that much room around the title. */
   @media (max-width: 599px) {
-    .card.row {
-      width: 100%;
-    }
-    .row .link {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .row .art {
-      flex: 0 0 128px;
-    }
-    .row:hover .art,
-    .row .link:focus-visible .art {
-      transform: none;
-    }
-    .row .text {
-      flex: 1;
-      min-width: 0;
-    }
-    .row .name {
-      margin-top: 0;
-    }
-    .row .meta {
-      white-space: normal;
-    }
-  }
-  @media (max-width: 359px) {
-    .row .art {
-      flex-basis: 104px;
-    }
-  }
-  @media (min-width: 900px) {
-    .card {
-      width: var(--card-w, 164px);
-    }
-    .card.horizontal {
-      width: var(--card-w-h, 272px);
+    .row .untitled {
+      padding: 8px;
     }
   }
 </style>

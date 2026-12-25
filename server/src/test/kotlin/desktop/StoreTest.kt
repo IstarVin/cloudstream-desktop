@@ -6,6 +6,7 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -49,6 +50,30 @@ class StoreTest {
         val entries = store.continueWatching()
         assertEquals(listOf("s1e2"), entries.map { it.episodeData }, "one entry per title; the film is under 30 s")
         assertEquals("S1E2", entries.single().episodeLabel)
+    }
+
+    @Test
+    fun widePicturesAreKeptAndPreferTheEpisodes() {
+        store.touchHistory("P", "show", "Show", "poster", "TvSeries", false)
+        store.saveProgress("P", "show", "e1", "S1E1", 300.0, 1400.0, false)
+        assertFalse(store.hasWideImages("P", "show", "e1"))
+        assertEquals("poster", store.continueWatching().single().wideImages.first())
+
+        val before = store.history().single().lastWatched
+        store.setBackground("P", "show", "backdrop")
+        assertEquals(before, store.history().single().lastWatched, "not a play")
+        assertFalse(store.hasWideImages("P", "show", "e1"), "the episode's is still wanted")
+        assertEquals("backdrop", store.continueWatching().single().wideImages.first())
+
+        store.saveProgress("P", "show", "e1", "S1E1", 400.0, 1400.0, false, "still")
+        assertTrue(store.hasWideImages("P", "show", "e1"))
+        // Neither a later save nor a play from a download, which know no pictures, take them away.
+        store.saveProgress("P", "show", "e1", "S1E1", 500.0, 1400.0, false)
+        store.touchHistory("P", "show", "Show", "poster", "TvSeries", false)
+        val entry = store.continueWatching().single()
+        assertEquals("still", entry.wideImages.first())
+        assertEquals("backdrop", entry.background)
+        assertEquals("still", store.history().single().wideImages.first())
     }
 
     @Test

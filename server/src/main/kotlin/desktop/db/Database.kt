@@ -124,6 +124,11 @@ class Database(file: File) {
             ),
             // The episode's dub/sub label, so a title shown from downloads alone (plugin gone) can still be filtered by it.
             listOf("ALTER TABLE downloads ADD COLUMN dub TEXT"),
+            // Wide pictures for Continue watching, which a poster doesn't fill: the title's and the episode's.
+            listOf(
+                "ALTER TABLE history ADD COLUMN background TEXT",
+                "ALTER TABLE progress ADD COLUMN image TEXT",
+            ),
         )
 
         /** The schema version of a fully migrated database. */

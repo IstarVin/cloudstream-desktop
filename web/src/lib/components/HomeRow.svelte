@@ -61,7 +61,14 @@
       {#if r.items.length}
         <HomeShelf
           title={r.name || section.name}
-          href={`/home-section?${new URLSearchParams({ provider, section: String(section.index), row: r.name, name: r.name || section.name })}`}
+          href={`/home-section?${new URLSearchParams({
+            provider,
+            section: String(section.index),
+            row: r.name,
+            name: r.name || section.name,
+            // So the page's placeholders have the right shape.
+            ...(r.horizontal && { horizontal: "1" }),
+          })}`}
         >
           {#each r.items as item (JSON.stringify([item.provider, item.url]))}
             <Poster
@@ -84,15 +91,17 @@
       {/if}
     {/each}
   {:else}
-    <h2 class="section-title">{section.name}</h2>
-    {#if row.isError}
-      <LoadError
-        title="Couldn't load this row"
-        message={row.error?.message}
-        onretry={() => row.refetch()}
-      />
-    {:else}
-      <LoadingSkeleton horizontal={section.horizontal} />
-    {/if}
+    <div class="shelf">
+      <h2 class="shelf-title">{section.name}</h2>
+      {#if row.isError}
+        <LoadError
+          title="Couldn't load this row"
+          message={row.error?.message}
+          onretry={() => row.refetch()}
+        />
+      {:else}
+        <LoadingSkeleton horizontal={section.horizontal} />
+      {/if}
+    </div>
   {/if}
 </section>

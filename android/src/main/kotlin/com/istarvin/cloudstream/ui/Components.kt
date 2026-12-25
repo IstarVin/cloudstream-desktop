@@ -9,10 +9,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,22 +29,25 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -65,12 +68,13 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
@@ -116,76 +120,79 @@ fun Poster(
     progress: Float? = null,
     badge: String? = null,
     width: Dp? = LocalCatalogLayout.current.posterWidth,
-    /** Width over height: posters are 2:3, landscape rows 16:9. */
-    aspect: Float = 2f / 3f,
-    /** Room for two title lines, so a shelf keeps its height while it scrolls. */
+    /** Width over height: landscape rows are 16:9. */
+    aspect: Float = LocalCatalogLayout.current.posterAspect,
+    /** Room for the text lines, so a shelf keeps its height while it scrolls. */
     reserveTextSpace: Boolean = false,
-    /** Adds a play button on the artwork; the rest of the card still does [onClick]. For touch: a remote can't reach it. */
-    onPlay: (() -> Unit)? = null,
-    /** What the play button is called. */
-    playLabel: String = "Play $title",
-    /** The play button is getting ready and ignores presses. */
-    playBusy: Boolean = false,
+    /** The bookmark list the title is in, for the mark on its picture. A TV doesn't show it. */
+    savedIn: String? = null,
+    /** What to try in turn, where there is more to show than the [poster]. */
+    pictures: List<String> = listOfNotNull(poster),
+    /** How far the [subtitle] may wrap. A shelf on a phone keeps to one line, and its height with it. */
+    subtitleLines: Int = if (LocalTv.current) 2 else 1,
     onClick: () -> Unit,
 ) {
+    val tv = LocalTv.current
     val sizing = if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()
-    val card: @Composable (Modifier) -> Unit = { outer ->
-        Column(
-            outer.clip(MaterialTheme.shapes.medium)
-                .tvFocusIndicator(shape = MaterialTheme.shapes.medium)
-                .clickable(role = Role.Button, onClickLabel = "Open $title", onClick = onClick)
-                .semantics(mergeDescendants = true) {
-                    progress?.takeIf { it.isFinite() }?.let { stateDescription = "${(it.coerceIn(0f, 1f) * 100).toInt()}% watched" }
-                }
-                .padding(CardInset),
+    Column(
+        modifier.then(sizing).clip(MaterialTheme.shapes.medium)
+            .tvFocusIndicator(shape = MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button, onClickLabel = "Open $title", onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                progress?.takeIf { it.isFinite() }?.let { stateDescription = "${(it.coerceIn(0f, 1f) * 100).toInt()}% watched" }
+            }
+            .padding(CardInset),
+    ) {
+        Artwork(
+            title, pictures, Modifier.fillMaxWidth().aspectRatio(aspect), headers, progress, badge,
+            bordered = tv, missing = { if (tv) Initials(title) else MissingTitle(title) },
         ) {
-            Artwork(title, poster, Modifier.fillMaxWidth().aspectRatio(aspect), headers, progress, badge)
-            val titleStyle = MaterialTheme.typography.titleSmall
-            val subtitleStyle = MaterialTheme.typography.bodySmall
-            val reserved = if (reserveTextSpace) with(LocalDensity.current) {
-                titleStyle.lineHeight.toDp() * 2 + if (subtitle.isNullOrBlank()) 0.dp else subtitleStyle.lineHeight.toDp()
-            } else 0.dp
-            Column(Modifier.padding(top = 8.dp).heightIn(min = reserved)) {
-                Text(title, style = titleStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (!subtitle.isNullOrBlank()) Text(subtitle, style = subtitleStyle, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            if (!tv && savedIn != null) SavedBadge(completed = savedIn == "completed", Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
-    }
-    if (onPlay == null) card(modifier.then(sizing))
-    else Box(modifier.then(sizing)) {
-        card(Modifier.fillMaxWidth())
-        // Lies over the artwork but beside the card, so it is a control of its own rather than part of what opens.
-        Box(Modifier.fillMaxWidth().padding(CardInset).aspectRatio(aspect), contentAlignment = Alignment.Center) {
-            IconButton(onClick = { if (!playBusy) onPlay() }, modifier = Modifier.size(48.dp).semantics { contentDescription = playLabel }) {
-                Box(
-                    Modifier.size(44.dp).background(Palette.scrim, CircleShape).border(2.dp, Palette.onImage, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (playBusy) CircularProgressIndicator(Modifier.size(22.dp), color = Palette.onImage, strokeWidth = 2.dp)
-                    else Icon(Icons.Rounded.PlayArrow, null, tint = Palette.onImage)
-                }
-            }
+        val titleStyle = MaterialTheme.typography.titleSmall
+        val subtitleStyle = MaterialTheme.typography.bodySmall
+        // A phone or tablet keeps to a line each.
+        val lines = if (tv) 2 else 1
+        val reserved = if (reserveTextSpace) with(LocalDensity.current) {
+            titleStyle.lineHeight.toDp() * lines + if (tv && subtitle.isNullOrBlank()) 0.dp else subtitleStyle.lineHeight.toDp()
+        } else 0.dp
+        Column(Modifier.padding(top = if (tv) 8.dp else 6.dp).heightIn(min = reserved)) {
+            Text(title, style = titleStyle, maxLines = lines, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = subtitleStyle, color = Palette.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
-/** A title's picture with its progress and quality over it; its initials stand in until or unless it loads. */
+/** The best of [pictures] that loads, filling its box: the next one takes over from one that doesn't. [missing] stands in for them all. */
 @Composable
-internal fun Artwork(title: String, poster: String?, modifier: Modifier, headers: Map<String, String>? = null, progress: Float? = null, badge: String? = null) {
+internal fun FirstPicture(pictures: List<String>, headers: Map<String, String>? = null, missing: @Composable () -> Unit) {
+    var at by remember(pictures) { mutableIntStateOf(0) }
+    val request = imageRequest(pictures.getOrNull(at), headers)
+    if (request == null) return missing()
+    AsyncImage(
+        request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+        onError = { at++ },
+    )
+}
+
+/** A title's picture with its progress and quality over it; [missing] stands in when there is none or it doesn't load. */
+@Composable
+internal fun Artwork(
+    title: String,
+    pictures: List<String>,
+    modifier: Modifier,
+    headers: Map<String, String>? = null,
+    progress: Float? = null,
+    badge: String? = null,
+    bordered: Boolean = true,
+    missing: @Composable () -> Unit = { Initials(title) },
+    overlay: @Composable BoxScope.() -> Unit = {},
+) {
     Box(
         modifier.clip(MaterialTheme.shapes.medium).background(Palette.surface2)
-            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), MaterialTheme.shapes.medium),
+            .then(if (bordered) Modifier.border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), MaterialTheme.shapes.medium) else Modifier),
     ) {
-        val request = imageRequest(poster, headers)
-        if (request != null) {
-            SubcomposeAsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                error = { Initials(title) },
-            )
-        } else Initials(title)
+        FirstPicture(pictures, headers, missing)
         if (badge != null) {
             Text(
                 badge,
@@ -195,6 +202,7 @@ internal fun Artwork(title: String, poster: String?, modifier: Modifier, headers
                     .background(Palette.scrim, MaterialTheme.shapes.extraSmall).padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
+        overlay()
         if (progress != null && progress > 0f) {
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.5f))) {
                 Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp).background(Palette.accent))
@@ -211,6 +219,26 @@ private fun Initials(title: String) {
     ) {
         val initials = title.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }
         Text(initials, style = MaterialTheme.typography.headlineSmall, color = Palette.muted, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** A poster without a picture says what it is. A screen reader has the name under it, so it isn't read twice. */
+@Composable
+private fun MissingTitle(title: String) {
+    Box(Modifier.fillMaxSize().padding(14.dp).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        // At a phone's width a long word may not fit.
+        Text(title, style = MaterialTheme.typography.titleSmall.copy(hyphens = Hyphens.Auto), color = Palette.muted, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SavedBadge(completed: Boolean, modifier: Modifier) {
+    Box(modifier.size(20.dp).background(Palette.onImage, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(
+            if (completed) Icons.Rounded.Check else Icons.Rounded.Bookmark,
+            if (completed) "Completed" else "In your library",
+            Modifier.size(12.dp), tint = Color.Black,
+        )
     }
 }
 
@@ -367,7 +395,8 @@ fun EmptyState(
  * A card's own padding, which a press and the remote's focus ring go around. Rows and grids of cards start that much
  * before the gutter, so the artwork lines up with the headings.
  */
-internal val CardInset = 8.dp
+internal val CardInset: Dp
+    @Composable @ReadOnlyComposable get() = LocalCatalogLayout.current.cardInset
 
 /** A row of [Poster] cards. */
 @Composable
@@ -380,27 +409,18 @@ internal fun Shelf(modifier: Modifier = Modifier, state: LazyListState = remembe
     )
 }
 
-/** Where a [Shelf]'s artwork will be. */
+/** A shelf's name and what sits at its end. Touch screens keep it 10 above the artwork and 24 under the shelf before. */
 @Composable
-fun PosterPlaceholders() {
-    val layout = LocalCatalogLayout.current
-    LazyRow(
-        Modifier.fillMaxWidth().padding(top = 16.dp).clearAndSetSemantics { contentDescription = "Loading titles" },
-        horizontalArrangement = Arrangement.spacedBy(CardInset * 2 + layout.cardSpacing),
-        userScrollEnabled = false,
-    ) {
-        items(8) {
-            Column(Modifier.width(layout.posterWidth - CardInset * 2)) {
-                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium).background(Palette.surface2))
-                Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth(0.8f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(Palette.surface2))
-            }
-        }
-    }
+internal fun ShelfHeading(content: @Composable RowScope.() -> Unit) {
+    val modifier = if (LocalTv.current) Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp).padding(horizontal = Gutter)
+    // The cards' own inset makes up the rest of both distances.
+    else Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 15.dp, bottom = 1.dp).heightIn(min = 32.dp)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
 /** The gutter every top-level screen shares. */
-val Gutter = 20.dp
+val Gutter: Dp
+    @Composable @ReadOnlyComposable get() = LocalCatalogLayout.current.gutter
 
 /** Based on the content pane's available width, including split-window and rail layouts. */
 data class CatalogLayout(
@@ -408,27 +428,33 @@ data class CatalogLayout(
     val television: Boolean = false,
     /** A phone on its side: headings give their height to the content. */
     val short: Boolean = false,
+    /** The pane's width, which sets the side padding of touch screens. */
+    val width: Dp = 0.dp,
 ) {
-    val posterWidth: Dp get() = if (television || expanded) 176.dp else 140.dp
-    val landscapeWidth: Dp get() = if (television || expanded) 304.dp else 248.dp
-    val gridMinWidth: Dp get() = if (television || expanded) 156.dp else 140.dp
-    /** Between cards, which already keep their artwork apart by [CardInset]; a remote's ring wants a little more. */
+    val gutter: Dp get() = when {
+        television -> 20.dp
+        width >= 1440.dp -> 32.dp
+        width >= 1024.dp -> 28.dp
+        width >= 768.dp -> 24.dp
+        else -> 16.dp
+    }
+    /** See [CardInset]. On touch screens two of them are the 10 between artworks. */
+    val cardInset: Dp get() = if (television) 8.dp else 5.dp
+    // A card's width includes its inset on both sides.
+    val posterWidth: Dp get() = if (television) 176.dp else (if (expanded) 160.dp else 126.dp) + cardInset * 2
+    val landscapeWidth: Dp get() = if (television) 304.dp else (if (expanded) 304.dp else 248.dp) + cardInset * 2
+    val posterAspect: Float get() = if (television) 2f / 3f else 0.675f
+    /** The narrowest a grid's column may be; a phone 360 wide still gets three. */
+    val gridMinWidth: Dp get() = when {
+        television || expanded -> 156.dp
+        width >= 600.dp -> 136.dp
+        else -> 112.dp
+    }
+    /** Between cards, which already keep their artwork apart by their inset; a remote's ring wants a little more. */
     val cardSpacing: Dp get() = if (television) 8.dp else 0.dp
 }
 
 val LocalCatalogLayout = staticCompositionLocalOf { CatalogLayout() }
-
-@Composable
-fun CatalogLoading(padding: Dp = Gutter) {
-    Column(Modifier.padding(padding).clearAndSetSemantics { contentDescription = "Loading titles" }, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        repeat(2) {
-            Column {
-                Box(Modifier.width(140.dp).height(20.dp).clip(RoundedCornerShape(4.dp)).background(Palette.surface2))
-                PosterPlaceholders()
-            }
-        }
-    }
-}
 
 /** Loading, loaded or failed, for screens that fetch one thing. */
 sealed interface Load<out T> {

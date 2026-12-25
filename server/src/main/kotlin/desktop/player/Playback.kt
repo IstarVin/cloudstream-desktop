@@ -239,7 +239,7 @@ class Playback internal constructor(
         s.subtitle = subtitle ?: s.chosenSubs.firstOrNull()?.let(SubtitleChoice::Added)
         session = s
         val d = item.details
-        store.touchHistory(d.provider, d.url, d.name, d.poster, d.type, d.nsfw)
+        store.touchHistory(d.provider, d.url, d.name, d.poster, d.type, d.nsfw, d.background)
         _state.update {
             it.copy(
                 status = "resolving", message = "Resolving links…", position = 0.0, duration = 0.0, paused = false, skip = null,
@@ -880,14 +880,14 @@ class Playback internal constructor(
         val s = session ?: return
         val st = _state.value
         if (s.link == null || !s.fileLoaded || st.duration <= 0 || st.position <= 0) return
-        store.saveProgress(s.item.provider, s.item.url, s.item.data, s.item.label, st.position, st.duration, st.position >= st.duration * 0.9)
+        store.saveProgress(s.item.provider, s.item.url, s.item.data, s.item.label, st.position, st.duration, st.position >= st.duration * 0.9, s.item.episode?.poster)
     }
 
     private fun onFinished(s: Session) {
         if (s.finished) return
         s.finished = true
         val st = _state.value
-        store.saveProgress(s.item.provider, s.item.url, s.item.data, s.item.label, st.duration, st.duration, true)
+        store.saveProgress(s.item.provider, s.item.url, s.item.data, s.item.label, st.duration, st.duration, true, s.item.episode?.poster)
         if (settings.bool(Settings.AUTOPLAY_NEXT) && s.item.hasNext) {
             launch { if (isCurrent(s)) start(s.item.at(s.item.index + 1)) }
         } else {

@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -333,7 +333,8 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 }
                 if (cont.isNotEmpty() && !nothing) {
                     item(key = "continue-title") {
-                        SectionTitle("Continue watching", Modifier.padding(start = Gutter, end = Gutter, top = 16.dp, bottom = 4.dp))
+                        if (tv) SectionTitle("Continue watching", Modifier.padding(start = Gutter, end = Gutter, top = 16.dp, bottom = 4.dp))
+                        else ShelfHeading { SectionTitle("Continue watching") }
                     }
                     item(key = "continue") {
                         Shelf {
@@ -459,21 +460,6 @@ internal fun HomeRefreshContainer(isRefreshing: Boolean, onRefresh: () -> Unit, 
     }
 }
 
-/** Landscape artwork, metadata and an edge progress track, matching the web shelf. */
-@Composable
-private fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPlay: (() -> Unit)?, playBusy: Boolean, onClick: () -> Unit) {
-    val progress = watchedFraction(entry.position, entry.duration)
-    Poster(
-        title = entry.title, poster = entry.poster, modifier = modifier,
-        width = LocalCatalogLayout.current.landscapeWidth, aspect = 16f / 9f,
-        subtitle = listOfNotNull(entry.provider, entry.episodeLabel, timeLeft(entry.position, entry.duration)).joinToString(" · "),
-        reserveTextSpace = true,
-        progress = progress, onPlay = onPlay, playBusy = playBusy,
-        playLabel = listOfNotNull("Resume ${entry.title}", entry.episodeLabel).joinToString(", "),
-        onClick = onClick,
-    )
-}
-
 /** Where a "Try again" that has worked was, so the remote stays there once what it asked for appears. */
 internal fun Modifier.arrivingFocus(active: Boolean, onArrived: () -> Unit): Modifier = composed {
     if (!active || !LocalTv.current) return@composed this
@@ -496,10 +482,7 @@ private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (S
     val pager = vm.pages[section.index]
     var retried by remember(provider) { mutableStateOf(false) }
     when {
-        pager == null || (pager.pages.isEmpty() && pager.error == null) -> Column(Modifier.padding(Gutter)) {
-            SectionTitle(section.name)
-            PosterPlaceholders()
-        }
+        pager == null || (pager.pages.isEmpty() && pager.error == null) -> ShelfPlaceholder(section.name, section.horizontal)
         pager.pages.isEmpty() -> Column(Modifier.padding(start = Gutter, end = Gutter, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle(section.name)
             LoadError("Couldn't load this row", pager.error, { retried = true; vm.loadSection(section.index) }, block = false, busy = pager.loading)
@@ -520,19 +503,21 @@ private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (S
                 // The first title a retry at the end of the shelf brings, if it has been asked for.
                 var arriveAt by remember { mutableStateOf<Int?>(null) }
                 val width = if (row.horizontal) LocalCatalogLayout.current.landscapeWidth else LocalCatalogLayout.current.posterWidth
-                val aspect = if (row.horizontal) 16f / 9f else 2f / 3f
-                Column(Modifier.padding(top = 16.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = Gutter, end = Gutter),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                val aspect = if (row.horizontal) 16f / 9f else LocalCatalogLayout.current.posterAspect
+                Column {
+                    ShelfHeading {
                         Text(row.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
                         // A remote passes over it here; on TV it is the last card of the shelf instead.
                         if (!tv) {
                             Spacer(Modifier.width(8.dp))
-                            TextButton(colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted), onClick = { onMore(row.name) }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "See all ${row.name}" }) {
-                                Text("See all")
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                            // Drawn 32 across; Compose takes presses up to 48 around it.
+                            Box(
+                                Modifier.size(32.dp).clip(CircleShape).background(Palette.surface2)
+                                    .clickable(role = Role.Button) { onMore(row.name) }
+                                    .semantics { contentDescription = "See all ${row.name}" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.muted, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -548,6 +533,7 @@ private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (S
                                 subtitle = item.year?.toString(),
                                 reserveTextSpace = true,
                                 badge = item.quality,
+                                savedIn = savedList(item.provider, item.url),
                                 onClick = { onTitle(item.provider, item.url) },
                             )
                         }

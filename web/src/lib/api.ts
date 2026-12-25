@@ -534,3 +534,17 @@ export function episodeLabel(
   ].join("");
   return [num, e.name ?? ""].filter(Boolean).join(" · ") || `Episode ${index + 1}`;
 }
+
+/**
+ * A saved label taken apart for a card that shows the two on lines of their own: "S1 E3" and "The Journey". The server
+ * and the Android app save ": " where `episodeLabel` has " · ". Same cases as `Labels.split` in `shared/`.
+ */
+export function splitEpisodeLabel(label: string | null | undefined): {
+  number: string | null;
+  name: string | null;
+} {
+  if (!label?.trim()) return { number: null, name: null };
+  const m = /^(?=[SE]\d)(S\d+)?(E\d+)?(?:(?:: | · )(.*))?$/s.exec(label);
+  if (!m) return { number: null, name: label };
+  return { number: [m[1], m[2]].filter(Boolean).join(" "), name: m[3]?.trim() ? m[3] : null };
+}

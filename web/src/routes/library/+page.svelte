@@ -9,7 +9,8 @@
   import LoadError from "#lib/components/LoadError.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import Poster from "#lib/components/Poster.svelte";
-  import { timeLeft, watchedAgo } from "#lib/history-format";
+  import TileSkeleton from "#lib/components/TileSkeleton.svelte";
+  import { timeLeft, watchedAgo, wideImages } from "#lib/history-format";
   import { entryKey, HistoryRemovals } from "#lib/history-removal.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { BOOKMARK_LISTS, type HistoryEntry } from "#lib/types";
@@ -117,7 +118,26 @@
   </div>
 
   {#if activeQuery.isPending}
-    <div class="library-loading"><LoadingSkeleton /></div>
+    <LoadingSkeleton>
+      {#if tab === "history"}
+        <div class="history-actions"><span class="bone heading-bone"></span></div>
+        <div class="history-grid placeholders">
+          {#each Array(6) as _, i (i)}
+            <div class="cell">
+              <TileSkeleton horizontal row note />
+              <span class="forget"></span>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <div class="section-title title-space"><span class="bone heading-bone"></span></div>
+        <div class="poster-grid bookmark-grid">
+          {#each Array(12) as _, i (i)}
+            <TileSkeleton />
+          {/each}
+        </div>
+      {/if}
+    </LoadingSkeleton>
   {:else if activeQuery.isError}
     <LoadError
       block
@@ -133,14 +153,15 @@
           <Trash2 size={16} strokeWidth={1.8} aria-hidden="true" /> Clear all
         </button>
       </div>
-      <div class="grid history-grid" bind:this={historyGrid}>
+      <div class="history-grid" bind:this={historyGrid}>
         {#each watched as h, i (entryKey(h))}
           <div class="cell">
             <Poster
               provider={h.provider}
               url={h.url}
               name={h.title}
-              poster={h.poster}
+              poster={wideImages(h)}
+              badge={false}
               meta={[h.episodeLabel, timeLeft(h.position, h.duration)].filter(Boolean).join(" · ")}
               note={`${h.provider} · ${watchedAgo(h.lastWatched)}`}
               progress={h.duration ? (h.position ?? 0) / h.duration : null}
@@ -172,13 +193,14 @@
           {list[0].toUpperCase() + list.slice(1)}
           <span class="muted">{items.length}</span>
         </h2>
-        <div class="grid">
+        <div class="poster-grid bookmark-grid">
           {#each items as b (b.provider + b.url)}
             <Poster
               provider={b.provider}
               url={b.url}
               name={b.title}
               poster={b.poster}
+              badge={false}
               showProvider
             />
           {/each}
@@ -236,20 +258,31 @@
     background: var(--surface-3);
     color: var(--text);
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-    gap: 16px 12px;
+  .bookmark-grid {
     margin-top: 12px;
-    --card-w: 100%;
   }
-  .library-loading {
-    margin-top: 28px;
-  }
-  .grid.history-grid {
+  .history-grid {
+    display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
     gap: 24px 16px;
+    margin-top: 12px;
     --card-w-h: 100%;
+  }
+  /* As tall as the headings these stand for. */
+  .title-space {
+    height: 1.2em;
+  }
+  .heading-bone {
+    display: block;
+    width: 180px;
+    height: 100%;
+    border-radius: var(--radius-sm);
+  }
+  .history-actions .heading-bone {
+    height: 22px;
+  }
+  .placeholders .forget {
+    visibility: hidden;
   }
   .library-empty {
     max-width: 440px;
@@ -271,6 +304,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 0 16px;
+    min-height: 44px;
     margin: 24px 0 12px;
   }
   .history-actions h2 {
@@ -315,14 +349,9 @@
     opacity: 1;
     background: rgb(0 0 0 / 0.85);
   }
-  @media (min-width: 900px) {
-    .grid {
-      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    }
-  }
   /* Phones list history as compact rows; the remove button sits beside the text, not on the artwork. */
   @media (max-width: 599px) {
-    .grid.history-grid {
+    .history-grid {
       grid-template-columns: minmax(0, 1fr);
       gap: 14px;
       margin-top: 0;
@@ -332,7 +361,7 @@
       align-items: center;
       gap: 4px;
     }
-    .history-grid .cell :global(.card) {
+    .history-grid .cell :global(.tile) {
       flex: 1;
       min-width: 0;
     }

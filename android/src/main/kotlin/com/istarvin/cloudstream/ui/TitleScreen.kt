@@ -463,7 +463,7 @@ private fun TitleContent(
                 SectionTitle("More like this", Modifier.padding(start = Gutter, top = 20.dp, bottom = 4.dp))
                 Shelf {
                     items(d.recommendations.distinctBy { it.provider to it.url }, key = { it.provider + it.url }) { r ->
-                        Poster(r.name, r.poster, Modifier.tvRemembersFocus("rec-${r.provider} ${r.url}"), headers = r.posterHeaders, onClick = { onTitle(r.provider, r.url) })
+                        Poster(r.name, r.poster, Modifier.tvRemembersFocus("rec-${r.provider} ${r.url}"), headers = r.posterHeaders, savedIn = savedList(r.provider, r.url), onClick = { onTitle(r.provider, r.url) })
                     }
                 }
             }

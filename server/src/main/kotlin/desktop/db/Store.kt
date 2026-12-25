@@ -9,24 +9,25 @@ import desktop.api.Progress
 class Store(private val db: Database) {
     private fun now() = System.currentTimeMillis()
 
-    fun touchHistory(provider: String, url: String, title: String, poster: String?, type: String?, nsfw: Boolean) {
+    fun touchHistory(provider: String, url: String, title: String, poster: String?, type: String?, nsfw: Boolean, background: String? = null) {
         if (nsfw || type == "NSFW") {
             db.update("DELETE FROM history WHERE provider = ? AND url = ?", provider, url)
             return
         }
 
         db.update(
-            """INSERT INTO history(provider, url, title, poster, type, nsfw, last_watched) VALUES(?,?,?,?,?,?,?)
+            """INSERT INTO history(provider, url, title, poster, type, nsfw, last_watched, background) VALUES(?,?,?,?,?,?,?,?)
                ON CONFLICT(provider, url) DO UPDATE SET title=excluded.title, poster=excluded.poster,
-               type=excluded.type, nsfw=excluded.nsfw, last_watched=excluded.last_watched""",
-            provider, url, title, poster, type, if (nsfw) 1 else 0, now(),
+               type=excluded.type, nsfw=excluded.nsfw, last_watched=excluded.last_watched,
+               background=COALESCE(excluded.background, history.background)""",
+            provider, url, title, poster, type, if (nsfw) 1 else 0, now(), background,
         )
     }
 
     fun history(limit: Int = 200): List<HistoryEntry> =
         db.query(
             """SELECT h.provider, h.url, h.title, h.poster, h.type, h.last_watched,
-                      p.label, COALESCE(p.position, 0), COALESCE(p.duration, 0)
+                      p.label, COALESCE(p.position, 0), COALESCE(p.duration, 0), h.background, p.image
                FROM history h LEFT JOIN progress p ON p.rowid = (
                    SELECT q.rowid FROM progress q WHERE q.provider = h.provider AND q.url = h.url
                    ORDER BY q.updated DESC, q.rowid DESC LIMIT 1
@@ -36,7 +37,7 @@ class Store(private val db: Database) {
             limit,
         ) {
             HistoryEntry(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5),
-                it.getLong(6), it.getString(7), it.getDouble(8), it.getDouble(9))
+                it.getLong(6), it.getString(7), it.getDouble(8), it.getDouble(9), it.getString(10), it.getString(11))
         }
 
     fun deleteHistory(provider: String, url: String) {
@@ -49,13 +50,30 @@ class Store(private val db: Database) {
         db.update("DELETE FROM history")
     }
 
-    fun saveProgress(provider: String, url: String, episodeData: String, label: String?, position: Double, duration: Double, watched: Boolean) {
+    /** [image] is the episode's own picture; without one, what was saved before stays. */
+    fun saveProgress(
+        provider: String, url: String, episodeData: String, label: String?, position: Double, duration: Double, watched: Boolean, image: String? = null,
+    ) {
         db.update(
-            """INSERT INTO progress(provider, episode_data, url, label, position, duration, watched, updated) VALUES(?,?,?,?,?,?,?,?)
+            """INSERT INTO progress(provider, episode_data, url, label, position, duration, watched, updated, image) VALUES(?,?,?,?,?,?,?,?,?)
                ON CONFLICT(provider, episode_data) DO UPDATE SET url=excluded.url, label=excluded.label, position=excluded.position,
-               duration=excluded.duration, watched=MAX(progress.watched, excluded.watched), updated=excluded.updated""",
-            provider, episodeData, url, label, position, duration, if (watched) 1 else 0, now(),
+               duration=excluded.duration, watched=MAX(progress.watched, excluded.watched), updated=excluded.updated,
+               image=COALESCE(excluded.image, progress.image)""",
+            provider, episodeData, url, label, position, duration, if (watched) 1 else 0, now(), image,
         )
+    }
+
+    /** Whether both wide pictures are kept, the title's and that of [episodeData]: what was played before they were has neither. */
+    fun hasWideImages(provider: String, url: String, episodeData: String): Boolean =
+        db.query(
+            """SELECT EXISTS(SELECT 1 FROM progress WHERE provider = ? AND episode_data = ? AND image IS NOT NULL)
+               AND EXISTS(SELECT 1 FROM history WHERE provider = ? AND url = ? AND background IS NOT NULL)""",
+            provider, episodeData, provider, url,
+        ) { it.getInt(1) == 1 }.single()
+
+    /** Adds the title's wide picture to its history entry, without counting as watching it. */
+    fun setBackground(provider: String, url: String, background: String) {
+        db.update("UPDATE history SET background = ? WHERE provider = ? AND url = ?", background, provider, url)
     }
 
     fun setWatched(provider: String, url: String, episodeData: String, watched: Boolean) {
@@ -84,7 +102,7 @@ class Store(private val db: Database) {
     /** Most recent unfinished item per title, newest first. */
     fun continueWatching(limit: Int = 30): List<ContinueEntry> =
         db.query(
-            """SELECT p.provider, p.url, h.title, h.poster, p.episode_data, p.label, p.position, p.duration, p.updated
+            """SELECT p.provider, p.url, h.title, h.poster, p.episode_data, p.label, p.position, p.duration, p.updated, h.background, p.image
                FROM progress p JOIN history h ON h.provider = p.provider AND h.url = p.url
                WHERE p.watched = 0 AND p.position > 30 AND h.nsfw = 0 AND (h.type IS NULL OR h.type != 'NSFW')
                AND p.updated = (SELECT MAX(updated) FROM progress q WHERE q.provider = p.provider AND q.url = p.url)
@@ -92,7 +110,7 @@ class Store(private val db: Database) {
             limit,
         ) {
             ContinueEntry(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5),
-                it.getString(6), it.getDouble(7), it.getDouble(8), it.getLong(9))
+                it.getString(6), it.getDouble(7), it.getDouble(8), it.getLong(9), it.getString(10), it.getString(11))
         }
 
     fun bookmarks(showNsfw: Boolean): List<Bookmark> =

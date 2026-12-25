@@ -141,7 +141,7 @@
     <h2 class="section-title">
       {r.provider} <span class="count">{r.items.length}</span>
     </h2>
-    <div class="results-grid">
+    <div class="poster-grid results">
       {#each all ? r.items : r.items.slice(0, limit) as item (item.url)}
         <Poster
           provider={item.provider}
@@ -259,17 +259,9 @@
     font-size: var(--fs-body-sm);
     overflow-wrap: anywhere;
   }
-  .results-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-    gap: 24px 16px;
-  }
-  .results-grid :global(.card) {
-    --card-w: 100%;
-    min-width: 0;
-  }
   /* "2019 · Anime movie" doesn't fit one line of a narrow card. */
-  .results-grid :global(.meta) {
+  .results :global(.tile-meta) {
+    height: auto;
     white-space: normal;
   }
   .search-empty {
@@ -315,17 +307,5 @@
   }
   .errors div {
     overflow-wrap: anywhere;
-  }
-  @media (max-width: 599px) {
-    /* Narrow enough for three across, so six titles make two rows. */
-    .results-grid {
-      grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-      gap: 20px 12px;
-    }
-  }
-  @media (min-width: 900px) {
-    .results-grid {
-      grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
-    }
   }
 </style>

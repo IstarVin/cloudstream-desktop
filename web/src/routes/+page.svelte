@@ -1,13 +1,13 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
-  import { api, titleHref } from "#lib/api";
+  import { api } from "#lib/api";
   import { Layers } from "@lucide/svelte";
+  import ContinueCard from "#lib/components/ContinueCard.svelte";
   import HomeShelf from "#lib/components/HomeShelf.svelte";
   import HomeRow from "#lib/components/HomeRow.svelte";
   import LoadError from "#lib/components/LoadError.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
-  import Poster from "#lib/components/Poster.svelte";
   import ProviderPicker from "#lib/components/ProviderPicker.svelte";
   import SearchField from "#lib/components/SearchField.svelte";
   import { homeEmptyState, type HomeEmpty } from "#lib/home";
@@ -205,18 +205,7 @@
     {#if continueQ.data?.length}
       <HomeShelf title="Continue watching">
         {#each continueQ.data as c (c.provider + c.url)}
-          <Poster
-            provider={c.provider}
-            url={c.url}
-            name={c.title}
-            poster={c.poster}
-            meta={c.episodeLabel ?? ""}
-            progress={c.duration ? c.position / c.duration : null}
-            href={titleHref(c.provider, c.url)}
-            horizontal
-            showProvider
-            onplay={() => resume(c)}
-          />
+          <ContinueCard entry={c} onplay={() => resume(c)} />
         {/each}
       </HomeShelf>
     {/if}
@@ -258,23 +247,6 @@
 </div>
 
 <style>
-  .home {
-    --card-w: 156px;
-    --card-w-h: 280px;
-  }
-  @media (min-width: 900px) {
-    .home {
-      --card-w: 176px;
-      --card-w-h: 304px;
-    }
-  }
-  @media (max-width: 599px) {
-    .home {
-      --card-w: 140px;
-      --card-w-h: 248px;
-    }
-  }
-
   .top {
     display: flex;
     align-items: center;
@@ -283,7 +255,7 @@
     justify-content: space-between;
     gap: 12px;
     /* Keeps the search form clear of the cast button floating in the corner. */
-    padding-right: max(0px, calc(68px - clamp(28px, 4vw, 64px)));
+    padding-right: max(0px, calc(68px - var(--gutter)));
   }
   .page-heading {
     margin-bottom: 0;

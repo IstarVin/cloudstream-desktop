@@ -339,7 +339,7 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
                             item.name, item.poster, Modifier.arrivingFocus(index == 0 && arrive == provider) { arrive = null }.tvRemembersFocus("result:${item.provider}:${item.url}"),
                             headers = item.posterHeaders,
                             subtitle = listOfNotNull(item.year?.toString(), item.type?.let(::typeLabel)).joinToString(" · "),
-                            badge = item.quality, onClick = { onTitle(item.provider, item.url) },
+                            badge = item.quality, savedIn = savedList(item.provider, item.url), onClick = { onTitle(item.provider, item.url) },
                         )
                     }
                 }

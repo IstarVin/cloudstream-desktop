@@ -240,7 +240,14 @@ data class HistoryEntry(
     val episodeLabel: String? = null,
     val position: Double = 0.0,
     val duration: Double = 0.0,
-)
+    /** The title's wide picture; null when its source has none, or it was last played before these were kept. */
+    val background: String? = null,
+    /** The picture of the episode in [episodeLabel]. */
+    val episodeImage: String? = null,
+) {
+    /** What to show in a wide frame, best first: the next stands in when one doesn't load. */
+    val wideImages: List<String> get() = listOfNotNull(episodeImage, background, poster).distinct()
+}
 
 @Serializable
 data class ContinueEntry(
@@ -253,7 +260,12 @@ data class ContinueEntry(
     val position: Double,
     val duration: Double,
     val updated: Long,
-)
+    /** As in [HistoryEntry]. */
+    val background: String? = null,
+    val episodeImage: String? = null,
+) {
+    val wideImages: List<String> get() = listOfNotNull(episodeImage, background, poster).distinct()
+}
 
 @Serializable
 data class Bookmark(

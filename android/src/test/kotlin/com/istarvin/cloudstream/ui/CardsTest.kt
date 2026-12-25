@@ -1,0 +1,61 @@
+package com.istarvin.cloudstream.ui
+
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class CardsTest {
+    @Test fun timeLeftInACardsCorner() {
+        assertEquals("19m left", shortTimeLeft(1560.0, 2700.0))
+        assertEquals("1h 5m left", shortTimeLeft(0.0, 3900.0))
+        assertEquals("2h left", shortTimeLeft(0.0, 7200.0))
+        assertEquals("1m left", shortTimeLeft(2690.0, 2700.0))
+        assertNull(shortTimeLeft(10.0, 0.0))
+        assertNull(shortTimeLeft(10.0, Double.NaN))
+    }
+
+    @Test fun gutterGrowsWithTheWidth() {
+        fun gutter(width: Int) = CatalogLayout(width = width.dp).gutter
+        assertEquals(16.dp, gutter(360))
+        assertEquals(24.dp, gutter(768))
+        assertEquals(28.dp, gutter(1024))
+        assertEquals(32.dp, gutter(1440))
+        assertEquals(20.dp, CatalogLayout(television = true, width = 1440.dp).gutter)
+    }
+
+    @Test fun artworkHasTheSameWidthInsideEveryInset() {
+        fun artwork(layout: CatalogLayout) = listOf(layout.posterWidth, layout.landscapeWidth).map { it - layout.cardInset * 2 }
+        assertEquals(listOf(126.dp, 248.dp), artwork(CatalogLayout()))
+        assertEquals(listOf(160.dp, 304.dp), artwork(CatalogLayout(expanded = true)))
+        // A TV's sizes include its inset, as they always have.
+        val tv = CatalogLayout(television = true)
+        assertEquals(176.dp, tv.posterWidth)
+        assertEquals(304.dp, tv.landscapeWidth)
+        assertEquals(8.dp, tv.cardInset)
+        assertEquals(156.dp, tv.gridMinWidth)
+    }
+
+    @Test fun aPhoneHasThreeColumns() {
+        for (width in listOf(360, 411)) {
+            val layout = CatalogLayout(width = width.dp)
+            val room = width.dp - (layout.gutter - layout.cardInset) * 2
+            assertEquals(3, (room / layout.gridMinWidth).toInt())
+        }
+    }
+
+    @Test fun playButtonStaysAboveTheWords() {
+        // Few lines on a tall picture: in the middle.
+        assertEquals(61.5.dp, playButtonTop(171.dp, 62.dp))
+        // Three lines on a phone's: moved up until the 44 drawn ends where they begin.
+        assertEquals(31.5.dp, playButtonTop(139.5.dp, 62.dp))
+        // Very large text can't push it off the picture.
+        assertEquals(0.dp, playButtonTop(139.5.dp, 120.dp))
+    }
+
+    @Test fun lightCrossesTheWholeScreen() {
+        assertEquals(-700f, sweepStart(0, 1000f), 0.01f)
+        assertEquals(150f, sweepStart(SweepMillis / 2, 1000f), 0.01f)
+        assertEquals(sweepStart(100, 1000f), sweepStart(SweepMillis + 100, 1000f), 0.01f)
+    }
+}

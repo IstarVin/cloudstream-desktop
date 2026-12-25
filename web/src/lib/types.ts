@@ -322,6 +322,10 @@ export interface HistoryEntry {
   episodeLabel?: string | null;
   position?: number;
   duration?: number;
+  /** The title's wide picture; missing when its source has none or it was last played before these were kept. */
+  background?: string | null;
+  /** The picture of the episode in `episodeLabel`. */
+  episodeImage?: string | null;
 }
 
 export interface ContinueEntry {
@@ -334,6 +338,8 @@ export interface ContinueEntry {
   position: number;
   duration: number;
   updated: number;
+  background?: string | null;
+  episodeImage?: string | null;
 }
 
 export interface Bookmark {

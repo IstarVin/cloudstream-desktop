@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -117,6 +118,10 @@ class Api(initial: ServerConfig?) {
     var showNsfw: Boolean?
         get() = _showNsfw.value
         set(value) { _showNsfw.value = value }
+
+    private val _bookmarkChanges = MutableStateFlow(0)
+    /** Counts the changes this device has made to the bookmark lists, for the screens that mark saved titles. */
+    val bookmarkChanges: StateFlow<Int> = _bookmarkChanges
 
     private val _unauthorized = MutableSharedFlow<ServerConfig>(extraBufferCapacity = 1)
     /** Fires with the refused session when it expires or is revoked; it may belong to a server the app has since left. */
@@ -322,6 +327,7 @@ class Api(initial: ServerConfig?) {
     suspend fun bookmarks(): List<Bookmark> = get("/api/bookmarks")
     suspend fun setBookmark(req: BookmarkRequest) {
         send("POST", "/api/bookmarks", req)
+        _bookmarkChanges.update { it + 1 }
     }
 
     // ---- downloads, which run on the server ----------------------------------------------------------------------

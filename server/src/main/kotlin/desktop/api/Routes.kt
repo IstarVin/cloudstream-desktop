@@ -291,12 +291,21 @@ fun Route.apiRoutes(s: Services) {
             if (position == null) {
                 s.store.setWatched(req.provider, req.url, req.data, req.watched)
             } else {
+                var image: String? = null
                 if (s.store.progress(req.provider, req.data) == null) {
                     // The first save of a title played elsewhere puts it in the history, as starting it in mpv does.
                     val d = s.catalog.details(req.provider, req.url, call.showNsfwFor(s, req.provider))
-                    s.store.touchHistory(d.provider, d.url, d.name, d.poster, d.type, d.nsfw)
+                    s.store.touchHistory(d.provider, d.url, d.name, d.poster, d.type, d.nsfw, d.background)
+                    image = d.episodeImage(req.data)
+                } else if (!s.store.hasWideImages(req.provider, req.url, req.data)) {
+                    // Started before they were kept, or marked before it was played. This runs every few seconds, so only a
+                    // title already at hand is asked.
+                    s.catalog.cachedDetails(req.provider, req.url, call.showNsfwFor(s, req.provider))?.let { d ->
+                        d.background?.let { s.store.setBackground(req.provider, req.url, it) }
+                        image = d.episodeImage(req.data)
+                    }
                 }
-                s.store.saveProgress(req.provider, req.url, req.data, req.label, position, duration, req.watched || Watched.watched(position, duration))
+                s.store.saveProgress(req.provider, req.url, req.data, req.label, position, duration, req.watched || Watched.watched(position, duration), image)
             }
             call.respond(mapOf("ok" to true))
         }
@@ -546,6 +555,8 @@ private val webAssets = ConcurrentHashMap<String, WebAsset>()
 /** Packaged resources never change while the server runs, so they're read once; dev `file:` resources change on rebuild. */
 private fun webAsset(key: String, res: java.net.URL): WebAsset =
     if (res.protocol == "file") WebAsset(res.readBytes()) else webAssets.getOrPut(key) { WebAsset(res.readBytes()) }
+
+private fun Details.episodeImage(data: String): String? = episodes.firstOrNull { it.data == data }?.poster
 
 private fun etagMatches(header: String?, etag: String): Boolean =
     header != null && header.split(',').map { it.trim().removePrefix("W/") }.any { it == etag || it == "*" }

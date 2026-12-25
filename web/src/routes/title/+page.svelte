@@ -93,6 +93,8 @@
         list,
       });
       client.invalidateQueries({ queryKey: ["details", provider, url] });
+      // The badges on cards.
+      client.invalidateQueries({ queryKey: ["bookmarks"] });
       toasts.show(list ? `Added to ${list}` : "Removed from library");
     } catch (e) {
       toasts.error(e);
@@ -782,8 +784,8 @@
       margin-bottom: 14px;
     }
     .detail .scroll-x {
-      margin-right: -20px;
-      padding-right: 20px;
+      margin-right: calc(-1 * var(--gutter));
+      padding-right: var(--gutter);
       overscroll-behavior-inline: contain;
     }
     .actor {
@@ -813,10 +815,6 @@
     .head {
       grid-template-columns: 82px minmax(0, 1fr);
       gap: 0 14px;
-    }
-    .detail .scroll-x {
-      margin-right: -16px;
-      padding-right: 16px;
     }
   }
   @media (min-width: 900px) {

@@ -168,6 +168,13 @@ class Catalog internal constructor(
         return p to call.await()
     }
 
+    /** The title as its source gave it in the last 10 minutes, or null; never asks the source. */
+    fun cachedDetails(name: String, url: String, nsfw: Boolean): Details? {
+        val p = runCatching { provider(name, nsfw) }.getOrNull() ?: return null
+        val cached = loadCache[name to url]?.takeIf { System.currentTimeMillis() - it.at < LOAD_TTL } ?: return null
+        return runCatching { Mapper.details(p.id, cached.response, p.nsfw, nsfw) }.getOrNull()
+    }
+
     /** Runs a call into [p]'s plugin, recording linkage errors, and rethrows failures as [PluginFailure]. */
     private suspend fun <T> guarded(p: PluginHost.Provider, block: suspend () -> T): T =
         try {

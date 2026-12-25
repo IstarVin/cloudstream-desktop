@@ -116,6 +116,7 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 6 } }
     LaunchedEffect(nearEnd, pages.size) { if (nearEnd && error == null) more() }
 
+    val tv = LocalTv.current
     val bar = LocalBarSpace.current
     Scaffold(
         modifier = Modifier.padding(top = bar.top),
@@ -141,10 +142,15 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
                     item.name, item.poster,
                     modifier = (if (index == 0) Modifier.tvInitialFocus() else Modifier).tvRemembersFocus("section:${item.provider}:${item.url}"),
                     headers = item.posterHeaders, width = null, subtitle = item.year?.toString(), badge = item.quality,
+                    savedIn = savedList(item.provider, item.url),
                     onClick = { onTitle(item.provider, item.url) },
                 )
             }
-            if (loading && error == null) item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
+            // The first page has posters' places to fill; a TV, and later pages, show that more is coming.
+            if (loading && error == null) {
+                if (!tv && pages.isEmpty()) items(12) { PosterPlaceholder(Modifier.loadingCell(it)) }
+                else item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
+            }
             error?.let { item(span = { GridItemSpan(maxLineSpan) }) { LoadError("Couldn't load this collection", it, { more() }, busy = loading) } }
             if (!loading && error == null && pages.isNotEmpty() && items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(Icons.Rounded.VideoLibrary, "No titles available", "This collection is empty right now. Go back to browse another collection.", actionLabel = "Back to browsing", onAction = onBack)

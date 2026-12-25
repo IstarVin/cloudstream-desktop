@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { api, episodeLabel, formatTime, titleHref } from "./api";
+import shared from "../../../testdata/episode-label-cases.json";
+import { api, episodeLabel, formatTime, splitEpisodeLabel, titleHref } from "./api";
 import { content } from "./nsfw.svelte";
 
 describe("requests", () => {
@@ -93,4 +94,12 @@ describe("titleHref", () => {
       "/title?provider=Dulo&url=https%3A%2F%2Fdulo.mov%2Ftitle%2Fmovie%2F1%2F%3Fa%3Db%26c",
     );
   });
+});
+
+describe("splitEpisodeLabel", () => {
+  for (const c of shared) {
+    it(JSON.stringify(c.label), () => {
+      expect(splitEpisodeLabel(c.label)).toEqual({ number: c.number, name: c.name });
+    });
+  }
 });

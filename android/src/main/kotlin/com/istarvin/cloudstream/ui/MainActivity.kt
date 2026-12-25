@@ -423,12 +423,16 @@ private fun MainScaffold(
                     .then(if (tv) Modifier.padding(horizontal = 24.dp, vertical = 12.dp) else Modifier),
                 contentAlignment = Alignment.TopCenter,
             ) {
+                // A wide window's extra side space. On touch screens the gutter grows instead, except around the settings,
+                // whose own padding doesn't.
+                val side = if (maxWidth >= 900.dp) 20.dp else 0.dp
                 CompositionLocalProvider(
-                    LocalCatalogLayout provides CatalogLayout(expanded = maxWidth >= 720.dp, television = tv, short = short),
+                    LocalCatalogLayout provides CatalogLayout(expanded = maxWidth >= 720.dp, television = tv, short = short, width = maxWidth),
+                    LocalSavedTitles provides rememberSavedTitles(context.app.api),
                     // The browser checks stand under the bar, and the screen under them.
                     LocalBarSpace provides if (checks) space.copy(top = 0.dp) else space,
                 ) {
-                    Column(Modifier.widthIn(max = 1400.dp).fillMaxSize().padding(horizontal = if (maxWidth >= 900.dp) 20.dp else 0.dp)) {
+                    Column(Modifier.widthIn(max = 1400.dp).fillMaxSize().padding(horizontal = if (tv) side else 0.dp)) {
                         BrowserChecks(top = space.top, onShown = { checks = it })
                         NavHost(
                             nav, startDestination = HomeRoute, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().focusRequester(contentFocus).focusGroup(),
@@ -467,12 +471,14 @@ private fun MainScaffold(
                                 // Two quick taps must not open a page twice, or leave two.
                                 val ready = { settings.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
                                 Screen(railFocus.takeUnless { settings.isDetail() }, { onRail }) {
-                                    SettingsScreen(
-                                        onUnpair = onUnpair, onPickServer = onPickServer, onAddServer = onAddServer,
-                                        route = settings.toRoute(),
-                                        onOpen = { if (ready()) nav.navigate(it) }, onBack = { if (ready()) nav.popBackStack() },
-                                        vm = vm,
-                                    )
+                                    Box(Modifier.padding(horizontal = if (tv) 0.dp else side), propagateMinConstraints = true) {
+                                        SettingsScreen(
+                                            onUnpair = onUnpair, onPickServer = onPickServer, onAddServer = onAddServer,
+                                            route = settings.toRoute(),
+                                            onOpen = { if (ready()) nav.navigate(it) }, onBack = { if (ready()) nav.popBackStack() },
+                                            vm = vm,
+                                        )
+                                    }
                                 }
                             }
                             composable<SectionRoute> {

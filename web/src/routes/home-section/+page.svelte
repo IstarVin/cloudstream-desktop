@@ -26,7 +26,8 @@
   }));
 
   const row = $derived(mergeHomeRows(titles.data?.pages ?? []).find((r) => r.name === rowName));
-  const horizontal = $derived(row?.horizontal ?? false);
+  // Until the titles are in, the link says which shape they have.
+  const horizontal = $derived(row?.horizontal ?? page.url.searchParams.get("horizontal") === "1");
   const items = $derived(row?.items ?? []);
 
   function loadMore() {
@@ -53,7 +54,7 @@
       This section link is incomplete. Return home and choose “View all” from a section.
     </p>
   {:else if titles.isPending}
-    <LoadingSkeleton />
+    <LoadingSkeleton variant="grid" {horizontal} />
   {:else if titles.isError && !titles.data}
     <LoadError
       block
@@ -71,8 +72,6 @@
           poster={item.poster}
           {horizontal}
           meta={[item.year, item.quality].filter(Boolean).join(" · ")}
-          --card-w="100%"
-          --card-w-h="100%"
         />
       {/each}
     </div>
@@ -112,27 +111,11 @@
   .back:hover {
     color: var(--text);
   }
-  .poster-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr));
-    gap: 24px 16px;
-  }
-  .poster-grid.horizontal {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  }
   .pagination {
     margin-top: 32px;
     text-align: center;
   }
   .pagination p {
     margin: 0 0 16px;
-  }
-  @media (min-width: 900px) {
-    .poster-grid {
-      grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
-    }
-    .poster-grid.horizontal {
-      grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
-    }
   }
 </style>

@@ -1,23 +1,26 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
+  import TileSkeleton from "./TileSkeleton.svelte";
+
   let {
     variant = "row",
     horizontal = false,
     showProviders = true,
+    children,
   }: {
-    variant?: "home" | "row" | "title";
+    variant?: "home" | "row" | "grid" | "title";
     horizontal?: boolean;
     showProviders?: boolean;
+    /** A page's own arrangement of placeholders, in place of a row. */
+    children?: Snippet;
   } = $props();
 </script>
 
 {#snippet cards()}
-  <div class={["cards", { horizontal }]}>
+  <!-- Always scrolls, so that it keeps the room a scrollbar takes once the titles are in. -->
+  <div class="scroll-x still" tabindex="-1">
     {#each Array(8) as _, i (i)}
-      <div class="card">
-        <div class="bone artwork"></div>
-        <div class="bone card-title"></div>
-        <div class="bone card-meta"></div>
-      </div>
+      <TileSkeleton {horizontal} />
     {/each}
   </div>
 {/snippet}
@@ -51,65 +54,57 @@
   <div role="status" aria-label="Loading home">
     <div aria-hidden="true">
       {#if showProviders}<div class="bone source"></div>{/if}
-      <div class="bone heading"></div>
-      {@render cards()}
-      <div class="bone heading"></div>
-      {@render cards()}
+      {#each [0, 1] as shelf (shelf)}
+        <div class="shelf">
+          <div class="shelf-title"><div class="bone shelf-name"></div></div>
+          {@render cards()}
+        </div>
+      {/each}
     </div>
     <span class="sr-only">Loading home…</span>
   </div>
 {:else}
   <div role="status" aria-label="Loading titles">
-    <div aria-hidden="true">{@render cards()}</div>
+    <div aria-hidden="true">
+      {#if children}
+        {@render children()}
+      {:else if variant === "grid"}
+        <div class={["poster-grid", { horizontal }]}>
+          {#each Array(18) as _, i (i)}
+            <TileSkeleton {horizontal} />
+          {/each}
+        </div>
+      {:else}
+        {@render cards()}
+      {/if}
+    </div>
     <span class="sr-only">Loading titles…</span>
   </div>
 {/if}
 
 <style>
   .bone {
-    background: var(--surface-2);
     border-radius: var(--radius-sm);
-    animation: breathe 1.6s ease-in-out infinite;
   }
-  .cards {
-    display: flex;
-    gap: 16px;
-    overflow: hidden;
-    padding-bottom: 8px;
-  }
-  .card {
-    width: 132px;
-    flex: 0 0 auto;
-  }
-  .artwork {
-    width: 100%;
-    aspect-ratio: 2 / 3;
-    border-radius: var(--radius);
-  }
-  .horizontal .card {
-    width: 220px;
-  }
-  .horizontal .artwork {
-    aspect-ratio: 16 / 9;
-  }
-  .card-title {
-    width: 80%;
-    height: 12px;
-    margin-top: 10px;
-  }
-  .card-meta {
-    width: 48%;
-    height: 10px;
-    margin-top: 8px;
+  .still {
+    overflow-x: scroll;
+    pointer-events: none;
+    scrollbar-color: transparent transparent;
   }
   .buttons {
     display: flex;
     gap: 8px;
   }
+  /* As tall as the source picker's button. */
   .source {
     width: min(100%, 360px);
-    height: 62px;
+    height: 64px;
     border-radius: var(--radius);
+  }
+  .shelf-name {
+    width: 156px;
+    height: 18px;
+    margin: 3px 0;
   }
   .heading {
     width: 156px;
@@ -174,15 +169,10 @@
   .line.short {
     width: 72%;
   }
-  @keyframes breathe {
-    50% {
-      opacity: 0.55;
-    }
-  }
   @media (max-width: 599px) {
     .source {
       width: 100%;
-      height: 50px;
+      height: 56px;
     }
     .detail-head {
       align-items: flex-start;
@@ -203,16 +193,8 @@
     }
   }
   @media (min-width: 900px) {
-    .card {
-      width: 156px;
-    }
     .detail-poster {
       width: 208px;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .bone {
-      animation: none;
     }
   }
 </style>

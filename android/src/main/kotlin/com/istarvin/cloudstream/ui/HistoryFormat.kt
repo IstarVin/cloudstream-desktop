@@ -15,6 +15,15 @@ fun timeLeft(position: Double, duration: Double): String? {
     return "${minutes / 60} h${if (rest > 0) " $rest min" else ""} left"
 }
 
+/** [timeLeft] in the little room of a card's corner: "19m left", "1h 5m left". */
+fun shortTimeLeft(position: Double, duration: Double): String? {
+    if (!duration.isFinite() || duration <= 0) return null
+    val minutes = Math.round((duration - (position.takeIf { it.isFinite() } ?: 0.0)) / 60).coerceAtLeast(1)
+    if (minutes < 60) return "${minutes}m left"
+    val rest = minutes % 60
+    return "${minutes / 60}h${if (rest > 0) " ${rest}m" else ""} left"
+}
+
 /** When something was watched: relative for a day, then the date. */
 fun watchedAgo(time: Long, now: Long = System.currentTimeMillis()): String {
     val minutes = Math.round((now - time) / 60_000.0)

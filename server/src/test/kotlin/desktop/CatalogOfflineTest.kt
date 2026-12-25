@@ -61,6 +61,18 @@ class CatalogOfflineTest {
         }
 
     @Test
+    fun `cached details never ask the source`() = runBlocking {
+        val api = FlakyApi().apply { failing = false }
+        val c = catalog(provider(api))
+        assertNull(c.cachedDetails("Flaky", "https://flaky.example/a", nsfw = false))
+        assertEquals(0, api.calls.get())
+        c.details("Flaky", "https://flaky.example/a", nsfw = false)
+        assertEquals("Live title", c.cachedDetails("Flaky", "https://flaky.example/a", nsfw = false)?.name)
+        assertEquals(1, api.calls.get())
+        assertNull(c.cachedDetails("Gone", "https://flaky.example/a", nsfw = false), "a source that isn't loaded")
+    }
+
+    @Test
     fun `a missing provider falls back to the downloaded episodes`() = runBlocking {
         val c = catalog(rows = listOf(episode(2), episode(1)))
         val d = c.details("Gone", "https://gone.example/show", nsfw = false)

@@ -44,23 +44,25 @@
 
 <section class="shelf" aria-labelledby="{id}-heading">
   <div class="heading">
-    <h2 id="{id}-heading">{title}</h2>
+    <h2 class="shelf-title" id="{id}-heading">{title}</h2>
     <div class="actions">
-      {#if href}<a class="view-all" {href} aria-label={`View all ${title}`}
-          >View all <ChevronRight size={16} aria-hidden="true" /></a
+      {#if href}<a class="round all" {href} aria-label={`View all ${title}`}
+          ><span>View all</span><ChevronRight size={18} aria-hidden="true" /></a
         >{/if}
       <div class="arrows">
         <button
+          class="round"
           aria-label={`Scroll ${title} backward`}
           aria-controls="{id}-track"
           disabled={!canBack}
-          onclick={() => scroll(-1)}><ChevronLeft size={19} aria-hidden="true" /></button
+          onclick={() => scroll(-1)}><ChevronLeft size={18} aria-hidden="true" /></button
         >
         <button
+          class="round"
           aria-label={`Scroll ${title} forward`}
           aria-controls="{id}-track"
           disabled={!canForward}
-          onclick={() => scroll(1)}><ChevronRight size={19} aria-hidden="true" /></button
+          onclick={() => scroll(1)}><ChevronRight size={18} aria-hidden="true" /></button
         >
       </div>
     </div>
@@ -71,87 +73,84 @@
 </section>
 
 <style>
-  .shelf {
-    margin-top: 36px;
-    min-width: 0;
-  }
   .heading {
+    position: relative;
+    /* The buttons reach a little below the heading, over the row's padding. */
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    margin-bottom: 14px;
+    margin-bottom: 10px;
   }
-  h2 {
+  .heading h2 {
     min-width: 0;
-    font-size: var(--fs-title);
-    font-weight: 600;
-    letter-spacing: -0.025em;
-    overflow-wrap: anywhere;
+    margin: 0;
   }
   .actions,
   .arrows {
     display: flex;
     align-items: center;
-    gap: 8px;
+    /* Keeps the touch targets of neighbours apart. */
+    gap: 12px;
   }
   .actions {
     flex-shrink: 0;
-    gap: 16px;
+    /* Taller than the heading's line, without making the heading taller. */
+    margin-block: -4px;
   }
-  .view-all {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    min-height: 44px;
-    color: var(--muted);
-    font-size: var(--fs-body-sm);
-    font-weight: 600;
-  }
-  .view-all:hover {
-    color: var(--accent);
-  }
-  button {
+  .round {
+    position: relative;
     display: grid;
     place-items: center;
-    width: 44px;
-    height: 44px;
-    border: 1px solid var(--line);
-    border-radius: 50%;
-    transition:
-      background 160ms,
-      border-color 160ms;
-  }
-  button:hover:not(:disabled) {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-lg);
     background: var(--surface-2);
-    border-color: var(--muted);
+    transition: background 160ms;
+  }
+  .all span {
+    display: none;
+  }
+  /* Beside the scroll arrows, a chevron alone would look like one of them. */
+  @media (min-width: 600px) {
+    .all {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      width: auto;
+      padding: 0 8px 0 14px;
+      color: var(--muted);
+      font-size: var(--fs-body-sm);
+      font-weight: 600;
+    }
+    .all:hover {
+      color: var(--text);
+    }
+    .all span {
+      display: inline;
+    }
+  }
+  /* A 44 touch target. */
+  .round::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+  .round:hover:not(:disabled) {
+    background: var(--surface-3);
   }
   button:disabled {
     opacity: 0.3;
     cursor: default;
   }
-  .scroll-x {
-    gap: 18px;
-    scroll-padding-inline-start: 8px;
-    padding-top: 6px;
-    padding-bottom: 14px;
-  }
   @media (max-width: 599px) {
     .arrows {
       display: none;
     }
-    .shelf {
-      margin-top: 28px;
-    }
-    .scroll-x {
-      gap: 12px;
-    }
-    .heading {
-      gap: 12px;
-    }
   }
   @media (prefers-reduced-motion: reduce) {
-    button {
+    .round {
       transition: none;
     }
   }
