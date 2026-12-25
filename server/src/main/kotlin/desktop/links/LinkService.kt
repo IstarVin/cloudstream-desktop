@@ -24,14 +24,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
-/** A copy of an episode on this server's disk, offered as a link of its own; [url] is served by this server. */
-class LocalMedia(val url: String, val quality: Int, val headers: Map<String, String>)
+/** A copy of an episode on this server's disk, offered as a link of its own; [url] is served by this server. [subtitles] are the files saved with it, by language. */
+class LocalMedia(val url: String, val quality: Int, val headers: Map<String, String>, val subtitles: List<Pair<String, File>> = emptyList())
 
 class ResolvedLink(
     val id: String,
@@ -94,6 +95,8 @@ object ClearKey {
 class ResolvedSubtitle(
     val id: String,
     val sub: SubtitleFile,
+    /** The subtitle's file, for one saved with a download; it is read from here instead of the URL. */
+    val file: File? = null,
     /** Resolved lazily because a provider can emit subtitles before its video links. */
     val interceptor: () -> Interceptor? = { null },
 ) {
@@ -214,6 +217,12 @@ class LinkService(
             val r = ResolvedLink(newId("l"), set.provider, link, null, set.links.size)
             links[r.id] = r
             set.links.add(r)
+            for ((lang, file) in media.subtitles) {
+                // Labelled with this link's source, so players take them for this copy before the provider's own (SubtitlePreference).
+                val s = ResolvedSubtitle(newId("s"), SubtitleFile("$lang (${SourceProfile.DOWNLOADED_SOURCE})", file.name), file = file)
+                subtitles[s.id] = s
+                set.subtitles.add(s)
+            }
             set.bump()
         }
     }

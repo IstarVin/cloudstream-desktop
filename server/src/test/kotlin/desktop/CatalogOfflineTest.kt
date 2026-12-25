@@ -95,6 +95,14 @@ class CatalogOfflineTest {
     }
 
     @Test
+    fun `a download can't be started from the stand-in for a title that doesn't load`() {
+        // Replacing a finished download would delete its file, with nothing to download it from.
+        assertFailsWith<NotFound> { runBlocking { catalog(rows = listOf(episode(1))).details("Gone", "https://gone.example/show", nsfw = true, offline = false) } }
+        val rows = listOf(episode(1).copy(provider = "Flaky", url = "u"))
+        assertFailsWith<PluginFailure> { runBlocking { catalog(provider(FlakyApi()), rows = rows).details("Flaky", "u", nsfw = true, offline = false) } }
+    }
+
+    @Test
     fun `NSFW downloads stay hidden from a caller that can't see them`() = runBlocking {
         val c = catalog(rows = listOf(episode(1, nsfw = true), episode(2)))
         assertEquals(listOf("ep2"), c.details("Gone", "https://gone.example/show", nsfw = false).episodes.map { it.data })

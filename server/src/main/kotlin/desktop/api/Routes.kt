@@ -85,6 +85,8 @@ class Services(
     val cast: DeviceHub,
     val downloads: desktop.download.DownloadManager,
     val downloadTools: () -> DownloadToolsDto = { DownloadToolsDto() },
+    /** Looks for the download tools again. */
+    val detectDownloadTools: suspend () -> DownloadToolsDto = { downloadTools() },
     val converter: AudioConverter = AudioConverter("ffmpeg", port),
 )
 
@@ -597,11 +599,24 @@ private fun contentDisposition(kind: String, name: String): String {
     return "$kind; filename=\"$ascii\"; filename*=UTF-8''$encoded"
 }
 
+/** What turns the list [before] into [now]. */
+internal fun downloadChanges(before: List<DownloadDto>, now: List<DownloadDto>): DownloadChanges {
+    val old = before.associateBy { it.id }
+    val kept = now.mapTo(HashSet()) { it.id }
+    return DownloadChanges(now.filter { it != old[it.id] }, before.map { it.id }.filter { it !in kept })
+}
+
 /** Server-side downloads (desktop.download): the queue, its live state, and finished files. */
 private fun Route.downloadRoutes(s: Services) = route("/downloads") {
-    get { call.respond(s.downloads.list(call.showNsfw(s))) }
-    // Snapshots of the whole list whenever it changes (at most once a second while downloads report progress).
+    get {
+        s.downloads.checkFiles()
+        call.respond(s.downloads.list(call.showNsfw(s)))
+    }
+    // The whole list, then again whenever it changes (at most once a second while downloads report progress); for a client
+    // that asks for them (`delta=1`) only the changes, since a long list is mostly finished rows that never change.
     get("/events") {
+        val delta = call.request.queryParameters["delta"] == "1"
+        s.downloads.checkFiles()
         call.sse { emit ->
             var last: List<DownloadDto>? = null
             var sent = System.nanoTime()
@@ -611,7 +626,9 @@ private fun Route.downloadRoutes(s: Services) = route("/downloads") {
                 // Read per emit, so turning NSFW off takes effect on streams already open.
                 val now = s.downloads.list(call.showNsfw(s))
                 if (now != last) {
-                    emit("downloads", sseJson.encodeToString(now))
+                    val before = last.takeIf { delta }
+                    if (before == null) emit("downloads", sseJson.encodeToString(now))
+                    else emit("changes", sseJson.encodeToString(downloadChanges(before, now)))
                     last = now
                     sent = System.nanoTime()
                 } else if (System.nanoTime() - sent >= 15_000_000_000) {
@@ -628,6 +645,8 @@ private fun Route.downloadRoutes(s: Services) = route("/downloads") {
         val req = call.receive<DownloadRequest>()
         call.respond(s.downloads.enqueue(req.provider, req.url, req.data, req.linkId, call.showNsfw(s), req.replace))
     }
+    // For someone who has just installed a missing tool.
+    post("/tools") { call.respond(s.detectDownloadTools()) }
     // Rows hidden from the caller (NSFW) look like they don't exist, for actions as for the list.
     fun ApplicationCall.visibleDownload(): DownloadRow {
         val id = parameters["id"]?.toLongOrNull() ?: throw IllegalArgumentException("Bad download id")

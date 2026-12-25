@@ -70,17 +70,19 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import desktop.api.DownloadDto
 import desktop.api.LinkDto
 import desktop.api.SubtitleDto
 import desktop.player.SourceProfile
 import desktop.player.SubtitlePreference
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import com.istarvin.cloudstream.app
+import com.istarvin.cloudstream.ui.ConfirmDialog
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.tvFocusIndicator
@@ -215,20 +217,42 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
     val downloads = context.app.downloads
     val tools by downloads.tools.collectAsState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { if (!downloads.available) downloads.refreshTools() }
+    // Followed while the panel is up, to know whether this already has a download.
+    LifecycleStartEffect(Unit) {
+        val release = downloads.use(scope)
+        onStopOrDispose { release() }
+    }
     val item = s.item
-    fun download(l: LinkDto) {
-        val details = item?.details ?: return
-        scope.launch {
-            val text = try {
-                val d = downloads.start(details.provider, details.url, item.data, l.id)
-                if (d.status == "done") "Already downloaded" else "Downloading on the server"
+    /** The download waiting for a yes to replace the file that's already there. Not once the player has moved on to another episode. */
+    var replacing by remember(item?.details?.provider, item?.data) { mutableStateOf<Pair<Item, LinkDto>?>(null) }
+    fun say(text: String) = Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show()
+    /** The server leaves a running download on the link it has; one that is still waiting changes to the one picked. */
+    fun running(d: DownloadDto) = d.status == "resolving" || d.status == "downloading"
+    fun sayRunning(d: DownloadDto) = say("Already downloading" + (d.source?.takeIf { it.isNotEmpty() }?.let { " from $it" } ?: "") + ". Stop it first to switch.")
+    fun send(target: Item, l: LinkDto, replace: Boolean = false) {
+        downloads.launch {
+            try {
+                val d = downloads.start(target.details.provider, target.details.url, target.data, l.id, replace)
+                when {
+                    // Finished before the list here had heard of it: the server kept the file, so ask now.
+                    d.status == "done" && !replace -> replacing = target to l
+                    running(d) -> sayRunning(d)
+                    else -> say("Downloading on the server")
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                e.userMessage()
+                say(e.userMessage())
             }
-            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun download(l: LinkDto) {
+        val target = item ?: return
+        val d = downloads.current(target.details.provider, target.data)
+        when {
+            d != null && running(d) -> sayRunning(d)
+            d != null && d.status == "done" && !d.missing -> replacing = target to l
+            else -> send(target, l)
         }
     }
 
@@ -271,7 +295,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                             selected = l.id == link,
                             badges = badges,
                             dim = l.id in s.failed,
-                            onDownload = if (tools?.available == true && l.downloadable() && item != null) ({ download(l) }) else null,
+                            onDownload = if (tools?.available == true && l.downloadable() && item != null && item.details.kind != "live") ({ download(l) }) else null,
                             modifier = if (l.id == link) Modifier.focusRequester(current) else Modifier,
                             onClick = { link = l.id },
                         )
@@ -312,6 +336,12 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                 onDismiss()
             }, modifier = Modifier.tvFocusIndicator(onAccent = true), shape = MaterialTheme.shapes.small) { Text("Apply") }
         }
+    }
+    replacing?.let { (target, l) ->
+        ConfirmDialog(
+            "Replace the downloaded file?", "The current file is deleted before this source starts downloading.", "Replace file",
+            onDismiss = { replacing = null },
+        ) { replacing = null; send(target, l, replace = true) }
     }
 }
 

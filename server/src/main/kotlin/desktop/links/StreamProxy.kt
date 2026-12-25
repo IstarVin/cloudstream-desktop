@@ -1,6 +1,7 @@
 package desktop.links
 
 import com.lagradost.cloudstream3.app
+import desktop.auth.Auth
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -8,8 +9,10 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.header
 import io.ktor.server.response.header
 import io.ktor.server.response.respondBytes
-import io.ktor.server.response.respondOutputStream
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondText
+import io.ktor.utils.io.cancel
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -19,7 +22,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okio.BufferedSource
+import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import java.io.IOException
@@ -29,6 +34,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+
+/** Whether a host gives [status] for a while (busy, too many requests, its own backend down), as opposed to refusing the file. */
+internal fun passes(status: Int): Boolean = status == 408 || status == 429 || status >= 500
 
 /**
  * `/proxy/{token}/{b64url}`: fetches through the plugins' own OkHttp client with the link's headers and the
@@ -42,12 +50,18 @@ import java.util.concurrent.ConcurrentHashMap
  * hand out playlist URLs that work only once. Playlists that can't change, masters and VOD media playlists, are
  * kept per token so a repeat request never reaches the upstream.
  */
-class StreamProxy(scope: CoroutineScope? = null) {
-    private class Target(val headers: Map<String, String>, val client: OkHttpClient, created: Long, val key: ByteArray? = null, decryptHls: Boolean = false, aes128: Boolean = false) {
+class StreamProxy(
+    scope: CoroutineScope? = null,
+    /** The waits before each new try at a segment for a download's ffmpeg ([whole]), like yt-dlp's for the ones it fetches itself. */
+    private val segmentRetryMs: List<Long> = listOf(1, 2, 4, 8, 8, 8).map { it * 1_000L },
+) {
+    private class Target(val headers: Map<String, String>, val client: OkHttpClient, created: Long, val key: ByteArray? = null, decryptHls: Boolean = false,
+                         aes128: Boolean = false, val signed: Boolean = false) {
         val hls = if (decryptHls || aes128) HlsDecryptor(aes128) { url ->
             if (url.startsWith("data:", true)) dataUri(url) ?: throw IOException("Malformed HLS key")
             else client.newCall(Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use {
-                if (!it.isSuccessful) throw IOException("The media host answered ${it.code}")
+                if (!it.isSuccessful) throw UpstreamAnswer(it.code)
+                if (isNoPart(it)) throw IOException(NO_PART)
                 it.body.bytes()
             }
         } else null
@@ -62,7 +76,12 @@ class StreamProxy(scope: CoroutineScope? = null) {
         /** Subtitles read from the Matroska files fetched here, by URL; [notMatroska] for files found not to be one. */
         val matroska = ConcurrentHashMap<String, MkvSubtitles>()
         val notMatroska: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        /** Segments found behind a picture: served without it, so a client's byte positions in them aren't the host's. */
+        val disguised: MutableSet<String> = ConcurrentHashMap.newKeySet()
     }
+
+    /** The host's own error answer to a file this proxy fetches whole (to decrypt it). */
+    private class UpstreamAnswer(val code: Int) : IOException("The media host answered $code")
 
     private val targets = ConcurrentHashMap<String, Target>()
     private val random = SecureRandom()
@@ -79,14 +98,15 @@ class StreamProxy(scope: CoroutineScope? = null) {
 
     /**
      * Registers [url]'s request context and returns the proxied URL path (relative to the server root). [decryptHls]
-     * serves SAMPLE-AES fMP4 clear; [decryptAes128] does the same for AES-128 segments (downloads).
+     * serves SAMPLE-AES fMP4 clear; [decryptAes128] does the same for AES-128 segments (downloads). With [signed] the
+     * path, and every address in a playlist behind it, opens by itself, with a ticket ([Auth.streamTicket]).
      */
     fun register(url: String, headers: Map<String, String>, interceptor: Interceptor?, key: ByteArray? = null, decryptHls: Boolean = false,
-                 decryptAes128: Boolean = false): String {
+                 decryptAes128: Boolean = false, signed: Boolean = false): String {
         expire()
         val token = ByteArray(12).also(random::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
         val client = interceptor?.let { app.baseClient.newBuilder().addInterceptor(it).build() } ?: app.baseClient
-        targets[token] = Target(headers, client, System.currentTimeMillis(), key, decryptHls, decryptAes128)
+        targets[token] = Target(headers, client, System.currentTimeMillis(), key, decryptHls, decryptAes128, signed)
         return path(token, url)
     }
 
@@ -154,17 +174,61 @@ class StreamProxy(scope: CoroutineScope? = null) {
         val name = runCatching { URI(url).path }.getOrNull().orEmpty().substringAfterLast('/').takeIf { it.contains('.') }?.let { "/" + it.take(60) } ?: ""
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(url.toByteArray())
         val target = used(token)
-        if ((!compact && encoded.length <= MAX_ENCODED) || target == null) return "/proxy/$token/$encoded$name"
+        fun signed(path: String) = if (target?.signed == true) "$path?ticket=${Auth.streamTicket(path)}" else path
+        if ((!compact && encoded.length <= MAX_ENCODED) || target == null) return signed("/proxy/$token/$encoded$name")
         val alias = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
             .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it).take(22) }
         target.aliases[alias] = url
-        return "/proxy/$token/~$alias$name"
+        return signed("/proxy/$token/~$alias$name")
     }
 
     private fun url(target: Target, encoded: String): String? =
         if (encoded.startsWith("~")) target.aliases[encoded.drop(1)] else String(Base64.getUrlDecoder().decode(encoded))
 
-    suspend fun serve(call: ApplicationCall, token: String, encoded: String) {
+    suspend fun serve(call: ApplicationCall, token: String, encoded: String) = try {
+        answer(call, token, encoded)
+    } catch (e: IOException) {
+        // The host is down or dropped the connection, which isn't this server failing (500, with a stack trace per try).
+        // Once the headers are out nothing can be answered any more; the client sees the connection close.
+        if (!call.response.isCommitted) {
+            val status = (e as? UpstreamAnswer)?.let { HttpStatusCode.fromValue(it.code) } ?: HttpStatusCode.BadGateway
+            call.respondText("Couldn't fetch this from the media host: ${e.message}", status = status)
+        }
+        Unit
+    }
+
+    /**
+     * The host's answer to [request], for the ffmpeg of a download, with all of it here already (up to [MAX_WHOLE]). ffmpeg asks
+     * for a segment once: it leaves out one it doesn't get, and takes one that breaks off for whole when nothing said how long
+     * it is. So the host is asked again while it only seems to be in trouble, and ffmpeg gets a whole segment in the end, or an error.
+     * Whatever is no segment counts as trouble too, see [isNoPart].
+     */
+    private suspend fun whole(client: OkHttpClient, request: Request): Response {
+        for (wait in segmentRetryMs) {
+            try {
+                val res = fetchWhole(client, request)
+                if (!passes(res.code) && !isNoPart(res)) return res
+                res.close()
+            } catch (_: IOException) {
+                // Not there, or gone in the middle of it.
+            }
+            delay(wait)
+        }
+        return fetchWhole(client, request)
+    }
+
+    private fun fetchWhole(client: OkHttpClient, request: Request): Response {
+        val res = client.newCall(request).execute()
+        try {
+            res.body.source().request(MAX_WHOLE)
+        } catch (e: IOException) {
+            res.close()
+            throw e
+        }
+        return res
+    }
+
+    private suspend fun answer(call: ApplicationCall, token: String, encoded: String) {
         // The upstream is untrusted: whatever it sends must never run as a page on this origin.
         call.response.header("X-Content-Type-Options", "nosniff")
         call.response.header("Content-Security-Policy", "sandbox")
@@ -193,23 +257,31 @@ class StreamProxy(scope: CoroutineScope? = null) {
         val request = Request.Builder().url(url).apply {
             target.headers.forEach { (k, v) -> header(k, v) }
             // A manifest is rewritten whole, so it's fetched whole; [respondDocument] answers the range.
-            if (!url.substringBefore('?').endsWith(".mpd")) call.request.header(HttpHeaders.Range)?.let { header(HttpHeaders.Range, it) }
+            // So is a segment behind a picture: a client resuming one counts from after the picture, the host from before it.
+            if (!url.substringBefore('?').endsWith(".mpd") && url !in target.disguised) call.request.header(HttpHeaders.Range)?.let { header(HttpHeaders.Range, it) }
         }.build()
 
-        val res = withContext(Dispatchers.IO) { target.client.newCall(request).execute() }
-        // The streaming writer may run after respondOutputStream returns, so it closes the response itself.
+        val forFfmpeg = target.signed && call.request.header(FFMPEG_HEADER) != null
+        val res = withContext(Dispatchers.IO) { if (forFfmpeg) whole(target.client, request) else target.client.newCall(request).execute() }
+        // The streaming writer may run after respondBytesWriter returns, so it closes the response itself.
         var handedOff = false
         try {
             val type = res.header("Content-Type").orEmpty()
             val body = res.body
-            // A manifest is a manifest whatever the CDN labels it (GoPlay's .mpd comes as mpegurl).
+            // The tools of a download would take it for a part of the film and leave a hole there, or, instead of the playlist, look for
+            // other videos in it.
+            if (target.signed && target.hls != null && withContext(Dispatchers.IO) { isNoPart(res) }) throw IOException(NO_PART)
+            // ffmpeg asks for segments with `bytes=0-`, so the whole file may also come as a 206.
+            val entire = isEntire(res, askedForAll = call.request.header(HttpHeaders.Range).let { it == null || it.trim() == "bytes=0-" })
+            // A manifest is a manifest whatever the CDN labels it (GoPlay's .mpd comes as mpegurl). A playlist is one too, also as text.
             val isManifest = type.contains("dash+xml", true) || url.substringBefore('?').endsWith(".mpd")
-            val isPlaylist = !isManifest && (type.contains("mpegurl", true) || url.substringBefore('?').endsWith(".m3u8"))
+            val isPlaylist = !isManifest && (type.contains("mpegurl", true) || url.substringBefore('?').endsWith(".m3u8") ||
+                res.isSuccessful && withContext(Dispatchers.IO) { body.source().rangeEquals(0, PLAYLIST_START) })
             if (isPlaylist && res.isSuccessful) {
                 // Some CDNs label every file mpegurl, init segments included; those bytes must not go through a charset.
                 val bytes = withContext(Dispatchers.IO) { body.bytes() }
                 if (bytes.take(PLAYLIST_SNIFF).toByteArray().decodeToString().trimStart().startsWith("#EXTM3U")) {
-                    call.respondText(keep(target, token, url, bytes.decodeToString(), res.request.url.toString()), ContentType.parse("application/vnd.apple.mpegurl"))
+                    call.respondText(keep(target, token, url, bytes.decodeToString(), res.request.url.toString(), entire), ContentType.parse("application/vnd.apple.mpegurl"))
                     return
                 }
                 call.respondBytes(bytes, safeType(type), HttpStatusCode.fromValue(res.code))
@@ -220,46 +292,56 @@ class StreamProxy(scope: CoroutineScope? = null) {
                 respondDocument(call, rewriteMpd(text, res.request.url.toString(), token))
                 return
             }
-            // Some hosts hide MPEG-TS segments behind a tiny PNG (served as image/png) so they pass for images; tools
-            // would then read the whole stream as a picture. The picture is dropped and the segment served as video.
-            // ffmpeg asks for segments with `bytes=0-`, so the whole file may also come as a 206.
-            val whole = res.code == 200 || res.code == 206 && coversWholeFile(res.header(HttpHeaders.ContentRange))
-            val disguise = if (whole && type.startsWith("image/", true)) withContext(Dispatchers.IO) { disguisedImageLength(body.source()) } else 0L
+            // Some hosts hide MPEG-TS segments behind a tiny picture (mostly a PNG, served as image/png) so they pass for images;
+            // tools would then read the whole stream as a picture. The picture is dropped and the segment served as video.
+            val disguise = if (entire) withContext(Dispatchers.IO) { disguisedImageLength(body.source()) } else 0L
+            if (disguise > 0) target.disguised += url
             // Upstream byte positions don't match what's served once the picture is gone, so no ranges are offered then.
             if (disguise == 0L) {
                 for (h in listOf(HttpHeaders.ContentRange, HttpHeaders.AcceptRanges)) res.header(h)?.let { call.response.header(h, it) }
             }
             val servedType = if (disguise > 0) "video/mp2t" else type
-            val length = body.contentLength().takeIf { it >= 0 }?.let { it - disguise }
+            val here = forFfmpeg && withContext(Dispatchers.IO) { !body.source().request(MAX_WHOLE) }
+            val length = (if (here) body.source().buffer.size else body.contentLength()).takeIf { it >= 0 }?.let { it - disguise }
             val cenc = if (target.key != null && res.isSuccessful) {
                 try { withContext(Dispatchers.IO) { cencFor(target, url) } }
                 catch (e: Exception) { return call.respondText("Can't decrypt this stream: ${e.message}", status = HttpStatusCode.BadGateway) }
             } else null
-            var position = res.header(HttpHeaders.ContentRange)?.let { CONTENT_RANGE.find(it) }?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            var position = startOf(res)
             val tap = if (res.isSuccessful) tap(target, url, res.header(HttpHeaders.ContentRange)) else null
             handedOff = true
-            call.respondOutputStream(
+            call.respondBytesWriter(
                 contentType = safeType(servedType),
                 status = if (disguise > 0) HttpStatusCode.OK else HttpStatusCode.fromValue(res.code),
                 contentLength = length,
             ) {
-                // mpv drops connections when it seeks or switches streams; that isn't an error.
                 try {
                     withContext(Dispatchers.IO) {
                         if (disguise > 0) body.source().skip(disguise)
-                        body.byteStream().use { input ->
-                            val chunk = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(chunk)
-                                if (n < 0) break
-                                cenc?.apply(chunk, 0, n, position)
-                                position += n
-                                this@respondOutputStream.write(chunk, 0, n)
-                                tap?.feed(chunk, 0, n)
+                        val input = body.byteStream()
+                        val chunk = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = try {
+                                input.read(chunk)
+                            } catch (e: IOException) {
+                                // The host dropped the connection. Ending the response normally would pass half a segment
+                                // off as a whole one (or leave the client waiting for the rest), so it is broken off too:
+                                // players and yt-dlp then fetch the segment again. Not at once: while Ktor is still picking up
+                                // what came before, it takes this for a normal end, and keeps the connection for the next request.
+                                delay(BREAK_OFF_MS)
+                                cancel(e)
+                                break
                             }
+                            if (n < 0) break
+                            cenc?.apply(chunk, 0, n, position)
+                            position += n
+                            writeFully(chunk, 0, n)
+                            flush()
+                            tap?.feed(chunk, 0, n)
                         }
                     }
                 } catch (_: IOException) {
+                    // mpv drops connections when it seeks or switches streams; that isn't an error.
                 } finally {
                     res.close()
                 }
@@ -421,10 +503,13 @@ class StreamProxy(scope: CoroutineScope? = null) {
         }
     }
 
-    /** [playlist] rewritten, and kept when it's a master or a complete media playlist (a live one changes on every reload). */
-    private fun keep(target: Target, token: String, url: String, playlist: String, finalUrl: String): String {
+    /**
+     * [playlist] rewritten, and kept when it's a master or a complete media playlist (a live one changes on every reload). Not
+     * when it isn't [entire], but the part of the file that a client asked for.
+     */
+    private fun keep(target: Target, token: String, url: String, playlist: String, finalUrl: String, entire: Boolean = true): String {
         val rewritten = rewrite(target.hls?.prepare(playlist, finalUrl) ?: playlist, finalUrl, token)
-        if ("#EXT-X-STREAM-INF" in playlist || "#EXT-X-ENDLIST" in playlist) target.playlists[url] = rewritten
+        if (entire && ("#EXT-X-STREAM-INF" in playlist || "#EXT-X-ENDLIST" in playlist)) target.playlists[url] = rewritten
         return rewritten
     }
 
@@ -497,34 +582,90 @@ class StreamProxy(scope: CoroutineScope? = null) {
         }
 
         private const val PLAYLIST_SNIFF = 16
-        private const val DISGUISE_PROBE = 8192L
-        private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A).toByteString()
-        private val PNG_END = "IEND".encodeUtf8()
+        private val PLAYLIST_START = "#EXTM3U".encodeUtf8()
+        /** How much of a file is looked at to tell that it is text. */
+        private const val TEXT_PROBE = 8192L
+        private const val NO_PART = "it sent nothing, or something else"
+        /** Far longer than Ktor needs to pass on what it has been given, or to be waiting for the client. */
+        private const val BREAK_OFF_MS = 100L
+        /** ffmpeg asks for this (the song titles of internet radio) with every request. yt-dlp and aria2c never do. */
+        private const val FFMPEG_HEADER = "Icy-MetaData"
+        /** The largest segment that is kept in memory until all of it is there. */
+        private const val MAX_WHOLE = 64L shl 20
+        /** What the pictures on web pages start with: PNG, JPEG and GIF. WebP has its name further on, see [isPicture]. */
+        private val PICTURES = listOf(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()).toByteString(),
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()).toByteString(), "GIF8".encodeUtf8())
+        private val RIFF = "RIFF".encodeUtf8()
+        private val WEBP = "WEBP".encodeUtf8()
+        private const val TS_PACKET = 188
+        private const val TS_SYNC = 0x47.toByte()
+        /** So many packets in a row are no chance. */
+        private const val TS_PACKETS = 5
+        /** How far into a file MPEG-TS is looked for, which is as far as ffmpeg does. */
+        private const val TS_SEARCH = 65_536L
+        private const val KEY_SIZE = 16
+
+        /** The first bytes of [source], up to [limit] of them. Nothing is consumed. */
+        private fun head(source: BufferedSource, limit: Long): ByteString {
+            source.request(limit)
+            return source.buffer.snapshot(minOf(source.buffer.size, limit).toInt())
+        }
 
         /**
-         * How many leading bytes of [source] are a PNG picture put in front of an MPEG-TS stream, or 0 when it isn't one.
-         * The picture ends after its `IEND` chunk's CRC (found by name: the fakes are not always well-formed PNGs), and it
-         * only counts when two TS packets (0x47 every 188 bytes) follow, so a real image is left alone. Nothing is consumed.
+         * How many leading bytes of [source] are a picture put in front of an MPEG-TS stream, or 0 when it isn't one. It only counts
+         * when TS packets (0x47 every 188 bytes) follow, so a real image is left alone. They are looked for by themselves: the fakes
+         * are not always well-formed enough to say where they end. Nothing is consumed.
          */
         internal fun disguisedImageLength(source: BufferedSource): Long {
-            source.request(DISGUISE_PROBE)
-            val head = source.buffer.snapshot(minOf(source.buffer.size, DISGUISE_PROBE).toInt())
-            if (!head.startsWith(PNG_SIGNATURE)) return 0L
-            val iend = head.indexOf(PNG_END)
-            if (iend < 0) return 0L
-            val end = iend + PNG_END.size + 4
-            return if (head.size > end + 188 && head[end] == 0x47.toByte() && head[end + 188] == 0x47.toByte()) end.toLong() else 0L
+            if (!isPicture(source)) return 0L
+            val head = head(source, TS_SEARCH)
+            fun packets(at: Int, count: Int) = at > 0 && (0 until count).all { head[at + it * TS_PACKET] == TS_SYNC }
+            val start = (0..head.size - TS_PACKETS * TS_PACKET).firstOrNull { packets(it, TS_PACKETS) }
+                // The last segment can be shorter than that (silence often is). Then its packets go on to the very end of the file.
+                ?: (TS_PACKETS - 1 downTo 2).map { head.size - it * TS_PACKET to it }.firstOrNull { (at, count) -> head.size < TS_SEARCH && packets(at, count) }?.first
+            return start?.toLong() ?: 0L
         }
+
+        /** Whether [source] starts like a picture on a web page does. No stream does; a film as AVI is a `RIFF` file too. */
+        private fun isPicture(source: BufferedSource): Boolean =
+            PICTURES.any { source.rangeEquals(0, it) } || source.rangeEquals(0, RIFF) && source.rangeEquals(8, WEBP)
+
+        /**
+         * Whether [res] can't be the part of a stream that was asked for, though the host calls it a success: there is nothing in it, or
+         * a page, a message or a picture instead. The only text in a stream is its playlists. All else has bytes in it that no text
+         * has, also when it is encrypted; only a key is too short for that, and so may be the rest of a file. A key can be a word,
+         * but not several, as in `error code: 1015`.
+         */
+        private fun isNoPart(res: Response): Boolean {
+            if (!res.isSuccessful) return false
+            val head = head(res.body.source(), TEXT_PROBE)
+            return when {
+                head.size == 0 -> true
+                startOf(res) > 0 -> false
+                head.size < KEY_SIZE -> true
+                head.size == KEY_SIZE -> head.utf8().let { text -> ' ' in text && text.all { it in ' '..'~' || it.isWhitespace() } }
+                isPicture(res.body.source()) -> disguisedImageLength(res.body.source()) == 0L
+                else -> (0 until head.size).all { inText(head[it]) } && !head.utf8().trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith('#')
+            }
+        }
+
+        /** Whether text has bytes like this one, whatever its charset: all but the control characters that don't move the cursor. */
+        private fun inText(byte: Byte): Boolean = (byte.toInt() and 0xFF).let { it in 9..13 || it >= 0x20 && it != 0x7F }
+
+        /** Where in its file the body of [res] starts. */
+        private fun startOf(res: Response): Long = res.header(HttpHeaders.ContentRange)?.let { CONTENT_RANGE.find(it) }?.groupValues?.get(1)?.toLongOrNull() ?: 0L
 
         /** What [embeddedSubtitles] answers for a stream that isn't a Matroska file. */
         val NOT_MATROSKA = MkvSubtitles()
         private val CONTENT_RANGE = Regex("""bytes (\d+)-""")
-        private val FULL_CONTENT_RANGE = Regex("""bytes 0-(\d+)/(\d+)""")
+        private val FROM_THE_START = Regex("""bytes 0-(\d+)/(\d+|\*)""")
 
-        /** [contentRange] runs from the file's first byte to its last. */
-        private fun coversWholeFile(contentRange: String?): Boolean {
-            val (last, size) = contentRange?.let { FULL_CONTENT_RANGE.matchEntire(it.trim()) }?.destructured ?: return false
-            return (last.toLongOrNull() ?: return false) + 1 == size.toLongOrNull()
+        /** Whether the body of [res] is the whole file, and not a part of it. A 206 doesn't always say; then it counts whether the client [askedForAll] of it. */
+        private fun isEntire(res: Response, askedForAll: Boolean): Boolean {
+            if (res.code != 206) return res.code == 200
+            val range = res.header(HttpHeaders.ContentRange) ?: return askedForAll
+            val (last, size) = FROM_THE_START.matchEntire(range.trim())?.destructured ?: return false
+            return if (size == "*") askedForAll else last.toLongOrNull()?.plus(1) == size.toLongOrNull()
         }
 
         private val SUBTITLES_ATTR = Regex(""",SUBTITLES="[^"]*"""")

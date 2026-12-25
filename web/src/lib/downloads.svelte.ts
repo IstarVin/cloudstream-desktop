@@ -22,6 +22,29 @@ function sameRow(a: Download, b: Download): boolean {
 /** Statuses where the download is still going (or waiting its turn). */
 export const ACTIVE: ReadonlySet<DownloadStatus> = new Set(["pending", "resolving", "downloading"]);
 
+/** What can be asked before acting on one download: delete a finished one, stop an unfinished one, remove a failed or stopped one. */
+export type Question = "delete" | "cancel" | "remove";
+
+/** Whether a question asked about a download still says what answering it would do, now that the row is `status`. */
+export function questionFits(kind: Question, status: DownloadStatus) {
+  if (kind === "delete") return status === "done";
+  if (kind === "cancel") return ACTIVE.has(status) || status === "paused";
+  return status === "failed" || status === "stopped";
+}
+
+/**
+ * Those of the downloads a question was `asked` about that it still fits, as they are in `list` now. The others have moved
+ * on since (retried and finished on another device, say) or are gone.
+ */
+export function stillAsked(
+  kind: Question,
+  asked: readonly Download[],
+  list: readonly Download[],
+): Download[] {
+  const ids = new Set(asked.map((d) => d.id));
+  return list.filter((d) => ids.has(d.id) && questionFits(kind, d.status));
+}
+
 /** The statuses each "all" control acts on; the server skips the rest the same way. */
 const BULK_STATUSES: Record<DownloadBulkAction, ReadonlySet<DownloadStatus>> = {
   pause: ACTIVE,
@@ -91,25 +114,31 @@ export function downloadFraction(d: Download): number | null {
   return d.bytesTotal > 0 ? Math.min(1, d.bytesDone / d.bytesTotal) : null;
 }
 
+/** Two rows can be the two versions of one episode, so a label says which, unless the name already does. */
+function withDub(label: string, d: Download): string {
+  const said = d.dub === "Dubbed" ? /\bdub(bed)?\b/i : /\bsub(bed)?\b/i;
+  return !d.dub || said.test(d.episodeName ?? "") ? label : `${label} · ${d.dub}`;
+}
+
 /** "Season 1 · Episode 2: Name", or the title for a movie. */
 export function downloadLabel(d: Download): string {
-  if (d.episode == null) return d.episodeName || d.title;
+  if (d.episode == null) return withDub(d.episodeName || d.title, d);
   const where = [d.season != null ? `S${d.season}` : null, `E${d.episode}`]
     .filter(Boolean)
     .join(" ");
-  return d.episodeName ? `${where} · ${d.episodeName}` : where;
+  return withDub(d.episodeName ? `${where} · ${d.episodeName}` : where, d);
 }
 
 /** {@link downloadLabel} for a row that already shows the title: a movie is just "Movie". */
 export function rowLabel(d: Download): string {
   const movie = d.episode == null && (!d.episodeName || d.episodeName === d.title);
-  return movie ? "Movie" : downloadLabel(d);
+  return movie ? withDub("Movie", d) : downloadLabel(d);
 }
 
 export function downloadStatusText(d: Download): string {
   switch (d.status) {
     case "pending":
-      return "Queued";
+      return d.error ? `Waiting: ${d.error}` : "Queued";
     case "resolving":
       return "Loading links…";
     case "downloading": {
@@ -122,6 +151,7 @@ export function downloadStatusText(d: Download): string {
     case "paused":
       return d.bytesDone > 0 ? `Paused · ${formatBytes(d.bytesDone)}` : "Paused";
     case "done":
+      if (d.missing) return "File no longer on the server";
       return d.bytesDone > 0 ? `Downloaded · ${formatBytes(d.bytesDone)}` : "Downloaded";
     case "failed":
       return d.error ? `Failed: ${d.error}` : "Failed";
@@ -152,6 +182,8 @@ class Downloads {
   /** Whether the live stream is up; false while it is reconnecting. */
   connected = $state(true);
   tools = $state<DownloadTools | null>(null);
+  /** True while the server is looking for its tools again. */
+  checking = $state(false);
   /** Provider and item of the starts in flight, so a double click doesn't start the same download twice. */
   private starting = new SvelteSet<string>();
   /** How far {@link startMany} is, and for which title, while it runs. */
@@ -201,6 +233,26 @@ class Downloads {
     }
   }
 
+  /** The "Re-check" button: the server looks for its tools again, and this says what it still lacks. */
+  async recheckTools(): Promise<void> {
+    if (this.checking) return;
+    this.checking = true;
+    try {
+      const t = await api.downloadTools();
+      this.tools = t;
+      const missing = [!t.ytDlp && "yt-dlp", !t.aria2c && "aria2c", !t.ffmpeg && "ffmpeg"].filter(
+        Boolean,
+      );
+      if (!t.enabled) toasts.show(this.unavailableReason, true);
+      else if (missing.length)
+        toasts.show(`Still not installed on the server: ${missing.join(", ")}`, true);
+    } catch (e) {
+      toasts.error(e);
+    } finally {
+      this.checking = false;
+    }
+  }
+
   /** Makes `next` the list, keeping the earlier object of every row that hasn't changed. */
   private commit(next: Download[]) {
     this.version++;
@@ -236,6 +288,17 @@ class Downloads {
     if (!this.stop || !this.connected) void this.refresh();
   }
 
+  /** The stream going down or coming back. */
+  streamUp(up: boolean) {
+    const was = this.connected;
+    this.connected = up;
+    if (up && !was) {
+      void this.refresh();
+      // The server may have restarted, with other tools.
+      void this.refreshTools();
+    }
+  }
+
   /** Reopens the stream and refetches, for when the first connection never came up. */
   reconnect() {
     this.connected = true;
@@ -263,11 +326,7 @@ class Downloads {
               this.commit(list);
               this.loaded = true;
             },
-            (up) => {
-              const was = this.connected;
-              this.connected = up;
-              if (up && !was) void this.refresh();
-            },
+            (up) => this.streamUp(up),
           );
         });
       });
@@ -325,12 +384,14 @@ class Downloads {
   /**
    * Starts downloading; only the identifying fields are sent, not the episode list a target may carry along. A second
    * call for the same item while one is in flight is ignored, and an item the server already has is reported as such,
-   * unless `replace` asks to download a finished one again.
+   * unless `replace` asks to download a finished one again. The outcome is a toast, or goes to `say` when given (a
+   * toast is dimmed and out of reach behind a modal).
    */
   async start(
     t: { provider: string; url: string; data: string },
     linkId?: string,
     replace = false,
+    say?: (text: string, failed: boolean) => void,
   ) {
     const k = keyOf(t.provider, t.data);
     if (this.starting.has(k)) return;
@@ -348,25 +409,28 @@ class Downloads {
       };
       const d = await api.download(request);
       this.upsert(d);
-      const started = d.status !== "done" && !existed;
-      toasts.show(
+      // The server leaves a running download as it is, whatever link was asked for.
+      const kept = !!linkId && (d.status === "resolving" || d.status === "downloading");
+      const text =
         d.status === "done"
           ? "Already downloaded"
-          : existed
-            ? "Already queued"
-            : "Downloading on the server",
-        false,
-        viewAction(),
-        {
+          : kept
+            ? `Already downloading${d.source ? ` from ${d.source}` : ""}. Stop it first to switch.`
+            : existed
+              ? "Already queued"
+              : "Downloading on the server";
+      if (say) say(text, false);
+      else
+        toasts.show(text, false, viewAction(), {
           detail:
             [d.title, d.episode != null ? downloadLabel(d) : ""].filter(Boolean).join(" · ") ||
             undefined,
-          icon: started ? "download" : "success",
-        },
-      );
+          icon: d.status !== "done" && !existed && !kept ? "download" : "success",
+        });
       this.catchUp();
     } catch (e) {
-      toasts.error(e);
+      if (say) say(e instanceof Error ? e.message : String(e), true);
+      else toasts.error(e);
     } finally {
       this.starting.delete(k);
     }
@@ -374,6 +438,14 @@ class Downloads {
 
   /** True while {@link startMany} is running, so a second click doesn't queue the same episodes twice. */
   bulkBusy = $state(false);
+  private queueStopped = false;
+  /** The request {@link startMany} has out, whose row an "all" control can't have known about. */
+  private sending: Promise<Download> | null = null;
+
+  /** Stops {@link startMany} once the request it has out is answered. */
+  stopQueuing() {
+    this.queueStopped = true;
+  }
 
   /** Whether an episode still needs queuing: it has no download, or its download was stopped. */
   needsDownload(provider: string, data: string): boolean {
@@ -398,7 +470,8 @@ class Downloads {
   /**
    * Queues several episodes of one title, in order, with a single summary toast. Episodes that are already queued,
    * running, paused, failed or done are left alone (retrying those is a choice for the Downloads page). Stops at the
-   * first error, since one failure (the title gone, the server's tools missing) would repeat for the rest.
+   * first error, since one failure (the title gone, the server's tools missing) would repeat for the rest, or when
+   * {@link stopQueuing} is called.
    */
   async startMany(title: { provider: string; url: string }, data: string[]): Promise<void> {
     if (this.bulkBusy) return;
@@ -413,6 +486,7 @@ class Downloads {
       return;
     }
     this.bulkBusy = true;
+    this.queueStopped = false;
     const { provider, url } = title;
     this.progress = { provider, url, done: 0, total: todo.length };
     const keys = todo.map((x) => keyOf(title.provider, x));
@@ -420,13 +494,17 @@ class Downloads {
     let queued = 0;
     try {
       for (const [i, x] of todo.entries()) {
-        this.upsert(await api.download({ provider: title.provider, url: title.url, data: x }));
+        if (this.queueStopped) break;
+        this.sending = api.download({ provider: title.provider, url: title.url, data: x });
+        this.upsert(await this.sending);
         this.starting.delete(keys[i]);
         queued++;
         this.progress = { provider, url, done: queued, total: todo.length };
       }
       toasts.show(
-        `Queued ${queued} episode${queued === 1 ? "" : "s"} to download on the server`,
+        queued < todo.length
+          ? `Stopped queuing. Queued ${queued} of ${todo.length} episodes`
+          : `Queued ${queued} episode${queued === 1 ? "" : "s"} to download on the server`,
         false,
         viewAction(),
       );
@@ -434,6 +512,7 @@ class Downloads {
       if (queued) toasts.show(`Queued ${queued} of ${todo.length} before it failed`);
       toasts.error(e);
     } finally {
+      this.sending = null;
       for (const k of keys) this.starting.delete(k);
       this.progress = null;
       this.bulkBusy = false;
@@ -441,29 +520,47 @@ class Downloads {
     }
   }
 
-  /** Resolves to whether the server accepted it (a failure is shown as a toast). */
-  async action(d: Download, action: "pause" | "resume" | "retry" | "cancel"): Promise<boolean> {
+  /** Resolves to whether the server accepted it; a failure goes to `report` (a toast by default). */
+  async action(
+    d: Download,
+    action: "pause" | "resume" | "retry" | "cancel",
+    report: (e: unknown) => void = toasts.error,
+  ): Promise<boolean> {
     try {
       await api.downloadAction(d.id, action);
       this.catchUp();
       return true;
     } catch (e) {
-      toasts.error(e);
+      report(e);
       return false;
     }
   }
 
   /**
    * Applies [action] to [targets] on the server in one step (so a slot freed by pausing can't start one about to be
-   * paused). Resolves to whether the server accepted it; a failure is shown as a toast, a success as a summary.
+   * paused). Resolves to whether the server accepted it; a failure goes to `report` (a toast by default), a success is
+   * shown as a summary. Pausing or stopping also ends {@link startMany}.
    */
-  async bulk(action: DownloadBulkAction, targets: readonly Download[]): Promise<boolean> {
-    if (!targets.length) return true;
+  async bulk(
+    action: DownloadBulkAction,
+    targets: readonly Download[],
+    report: (e: unknown) => void = toasts.error,
+  ): Promise<boolean> {
+    const ids = targets.map((d) => d.id);
+    if (action === "pause" || action === "cancel") {
+      this.stopQueuing();
+      const late = this.sending && (await this.sending.catch(() => null));
+      // Covering every other row the action applies to means "all", which includes the one just queued.
+      if (
+        late &&
+        !ids.includes(late.id) &&
+        bulkTargets(this.list, action).every((d) => d.id === late.id || ids.includes(d.id))
+      )
+        ids.push(late.id);
+    }
+    if (!ids.length) return true;
     try {
-      const { changed } = await api.bulkDownloads(
-        action,
-        targets.map((d) => d.id),
-      );
+      const { changed } = await api.bulkDownloads(action, ids);
       if (action === "clear") {
         const gone = new Set(targets.map((d) => d.id));
         this.commit(this.list.filter((d) => !gone.has(d.id)));
@@ -474,7 +571,7 @@ class Downloads {
       else this.catchUp();
       return true;
     } catch (e) {
-      toasts.error(e);
+      report(e);
       return false;
     }
   }
@@ -489,23 +586,45 @@ class Downloads {
     this.commit(this.list.filter((x) => x.id !== id));
   }
 
-  /** Resolves to whether the server removed it (a failure is shown as a toast). */
-  async remove(d: Download, files: boolean): Promise<boolean> {
+  /** Resolves to whether the server removed it; a failure goes to `report` (a toast by default). */
+  async remove(
+    d: Download,
+    files: boolean,
+    report: (e: unknown) => void = toasts.error,
+  ): Promise<boolean> {
     try {
       await this.discard(d.id, files);
       this.catchUp();
       return true;
     } catch (e) {
-      toasts.error(e);
+      report(e);
       return false;
     }
   }
 
+  /** Does what the question about one download asked; `files` is whether a finished one's files go too. Resolves like the calls it makes. */
+  answer(
+    kind: Question,
+    d: Download,
+    files: boolean,
+    report?: (e: unknown) => void,
+  ): Promise<boolean> {
+    if (kind === "delete") return this.remove(d, files, report);
+    if (kind === "cancel") return this.action(d, "cancel", report);
+    // Unlike a delete, clearing leaves a row that has finished since, and so its video.
+    return this.bulk("clear", [d], report);
+  }
+
   /**
    * Removes several downloads one after another, with a single summary toast. Resolves to whether all of them went;
-   * it stops at the first failure (shown as a toast), leaving the rest in the list so the action can be retried.
+   * it stops at the first failure, leaving the rest in the list so the action can be retried. The failure is shown as
+   * toasts, or goes to `report` when given.
    */
-  async removeMany(targets: readonly Download[], files: boolean): Promise<boolean> {
+  async removeMany(
+    targets: readonly Download[],
+    files: boolean,
+    report?: (e: unknown) => void,
+  ): Promise<boolean> {
     let removed = 0;
     try {
       for (const d of targets) {
@@ -515,8 +634,14 @@ class Downloads {
       toasts.show(`Deleted ${removed} download${removed === 1 ? "" : "s"}`);
       return true;
     } catch (e) {
-      if (removed) toasts.show(`Deleted ${removed} of ${targets.length} before it failed`);
-      toasts.error(e);
+      const partly = removed ? `Deleted ${removed} of ${targets.length} before it failed` : "";
+      if (report) {
+        const why = e instanceof Error ? e.message : String(e);
+        report(partly ? new Error(`${partly}: ${why}`) : e);
+      } else {
+        if (partly) toasts.show(partly);
+        toasts.error(e);
+      }
       return false;
     } finally {
       if (removed) this.catchUp();
@@ -534,8 +659,9 @@ class Downloads {
 
   private upsert(d: Download) {
     const i = this.list.findIndex((x) => x.id === d.id);
-    // The stream can deliver a newer state before the request's own response arrives.
-    if (i !== -1 && this.list[i].updated > d.updated) return;
+    // The stream can deliver a newer state before the request's own response arrives. Not every change moves `updated`:
+    // the note that a queued download waits for room doesn't.
+    if (i !== -1 && this.list[i].updated >= d.updated) return;
     this.commit(i === -1 ? [...this.list, d] : this.list.with(i, d));
   }
 }

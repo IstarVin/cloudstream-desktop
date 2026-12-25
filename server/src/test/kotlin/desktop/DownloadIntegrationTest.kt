@@ -8,8 +8,6 @@ import desktop.download.DownloadLinks
 import desktop.download.DownloadManager
 import desktop.download.DownloadRow
 import desktop.download.DownloadStore
-import desktop.download.EngineRequest
-import desktop.download.Outcome
 import desktop.download.Resolved
 import desktop.download.YtDlpEngine
 import desktop.download.runTool
@@ -30,7 +28,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -47,18 +44,20 @@ class DownloadIntegrationTest {
 
     private fun has(tool: String, flag: String = "--version") = runCatching { runBlocking { runTool(listOf(tool, flag)).exit == 0 } }.getOrDefault(false)
 
-    private class Links(val url: () -> String) : DownloadLinks {
+    /** Offers one link; [type] says which tool takes it. */
+    private class Links(val type: String = "VIDEO", val title: String = "Real Movie", val url: () -> String) : DownloadLinks {
         override suspend fun ready() {}
         override suspend fun describe(provider: String, url: String, data: String, showNsfw: Boolean) =
-            DownloadRow(provider = provider, url = url, data = data, title = "Real Movie", type = "Movie")
+            DownloadRow(provider = provider, url = url, data = data, title = title, type = "Movie")
         override fun pinned(linkId: String) = Triple(linkId, linkId, 1080)
-        override suspend fun resolve(row: DownloadRow) =
-            Resolved(listOf(Candidate("cdn", "cdn", 1080, "VIDEO", prepare = { url() to mapOf("X-Token" to "abc") })), emptyList())
+        override suspend fun resolve(row: DownloadRow, fresh: Boolean) =
+            Resolved(listOf(Candidate("cdn", "cdn", 1080, type, prepare = { url() to mapOf("X-Token" to "abc") })), emptyList())
     }
 
-    private fun manager(links: DownloadLinks): DownloadManager {
+    private fun manager(links: DownloadLinks, root: File = this.root): DownloadManager {
         val store = DownloadStore(Database(File(createTempDirectory("dl-db").toFile(), "dl.db")))
-        return DownloadManager(scope, store, links, root, { Aria2cEngine("aria2c") }, { 2 }, { 4 }, { false }).also { it.start() }
+        val engine = { type: String -> if (type == "M3U8") YtDlpEngine("yt-dlp", "ffmpeg") else Aria2cEngine("aria2c") }
+        return DownloadManager(scope, store, links, root, engine, { 2 }, { 4 }, { false }).also { it.start() }
     }
 
     private fun DownloadManager.await(id: Long, what: String, predicate: (DownloadDto) -> Boolean): DownloadDto = runBlocking {
@@ -184,14 +183,14 @@ class DownloadIntegrationTest {
             val file = File(media, if (name == "playlist") "index.m3u8" else name)
             if (file.isFile) ex.respond(200, file.readBytes(), "application/octet-stream") else ex.respond(404, "")
         }.use { server ->
-            for (base in listOf("Show 50% S1", "\$HOME S1E2", "~root S1", "%(title)s \$(id) \${x}")) {
-                val dir = File(createTempDirectory("dl").toFile(), "100% %(title)s \$HOME ~").apply { mkdirs() }
-                val r = runBlocking { YtDlpEngine("yt-dlp", "ffmpeg").download(EngineRequest("${server.url}/playlist", emptyMap(), dir, base, 2)) {} }
-                assertIs<Outcome.Success>(r, "$base: $r")
-                assertEquals("$base.mkv", r.file.name, base)
-                assertEquals(dir, r.file.parentFile)
-                assertTrue(r.file.length() > 1000, base)
-                assertEquals(listOf("$base.mkv"), dir.list().orEmpty().toList(), "$base left other files behind")
+            for (title in listOf("Show 50% S1", "\$HOME S1E2", "~root S1", "%(title)s \$(id) \${x}")) {
+                val root = File(createTempDirectory("dl").toFile(), "100% %(title)s \$HOME ~").apply { mkdirs() }
+                val m = manager(Links("M3U8", title) { "${server.url}/playlist" }, root)
+                val d = runBlocking { m.enqueue("Prov", "https://site.example/m", title, null, showNsfw = false) }
+                m.await(d.id, title) { it.status == DownloadRow.DONE }
+                val movies = File(root, "Movies")
+                assertEquals(listOf("$title.mkv"), movies.list().orEmpty().toList(), "$title left other files behind")
+                assertTrue(File(movies, "$title.mkv").length() > 1000, title)
             }
         }
     }

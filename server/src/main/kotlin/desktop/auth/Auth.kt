@@ -170,7 +170,8 @@ class Auth(
      * The server's own mpv process fetches `/proxy/…` and subtitle URLs over loopback and holds no user session, so it
      * presents a per-process secret instead; so does a link to a downloaded file (`/api/downloads/{id}/file`), which
      * mpv plays directly and the proxy fetches for the other clients. It is never sent anywhere but 127.0.0.1 and is
-     * not valid elsewhere. ffmpeg, whose command line other users of the machine can read, gets a [streamTicket] instead.
+     * not valid elsewhere. Tools whose command line other users of the machine can read (ffmpeg, also when yt-dlp runs it)
+     * get a [streamTicket] instead.
      */
     fun isInternal(call: ApplicationCall): Boolean {
         if (!isLoopback(call)) return false
@@ -275,10 +276,10 @@ class Auth(
         const val INTERNAL_HEADER = "X-Cloudstream-Internal"
         val INTERNAL_TOKEN: String = Secrets.random()
         /**
-         * Opens the one `/proxy/…` address [path] over loopback, and nothing else. The token in it isn't enough to go by: the
-         * proxy fetches any address under it, with the headers it was registered with.
+         * Opens the one `/proxy/{token}/{url}` address [path] over loopback, and nothing else. The token in it isn't enough to go
+         * by: the proxy fetches any address under it, with the headers it was registered with. A file name after it is for show.
          */
-        fun streamTicket(path: String): String = Secrets.sha256("$INTERNAL_TOKEN:$path")
+        fun streamTicket(path: String): String = Secrets.sha256("$INTERNAL_TOKEN:${path.split('/').take(4).joinToString("/")}")
         private val PUBLIC_API = setOf("/api/auth/status", "/api/auth/device", "/api/auth/device/poll", "/api/auth/login", "/api/auth/claim")
         /** Container and VM bridges a phone can't reach (docker0, br-…, virbr0, veth…, podman…). */
         private val bridgeInterface = Regex("^(docker|br-|virbr|veth|vmnet|vboxnet|podman|cni|flannel|lxc|lxd)")

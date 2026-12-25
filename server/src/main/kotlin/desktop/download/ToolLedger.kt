@@ -15,11 +15,18 @@ import java.util.concurrent.TimeUnit
 object ToolLedger {
     private val log = LoggerFactory.getLogger(ToolLedger::class.java)
 
-    /** Outside the downloads folder: it is server state, not something to show or sync. */
-    @Volatile var file: File? = null
-
     private val lock = Any()
     private val running = HashMap<Long, Long>()
+
+    /** Outside the downloads folder: it is server state, not something to show or sync. */
+    @Volatile var file: File? = null
+        set(value) = synchronized(lock) { field = value; inherited = null }
+
+    /**
+     * What an earlier server left in the file, until [reapOrphans] has dealt with it. The first tool can be recorded
+     * before that (looking up the tools' versions runs them), and must not write these records away. Null until read.
+     */
+    private var inherited: Map<Long, Long>? = null
 
     /** What [track] last saw below each recorded tool (child pid to start time); those are in [running] too. */
     private val children = HashMap<Long, Map<Long, Long>>()
@@ -63,31 +70,35 @@ object ToolLedger {
         }
     }
 
+    /** The pid and start time of each process [f] lists; a corrupt file or line is ignored. */
+    private fun read(f: File): Map<Long, Long> = runCatching {
+        f.takeIf { it.isFile }?.readLines().orEmpty().mapNotNull { line ->
+            val parts = line.trim().split(' ')
+            val pid = parts.getOrNull(0)?.toLongOrNull()
+            val start = parts.getOrNull(1)?.toLongOrNull()
+            if (parts.size == 2 && pid != null && start != null) pid to start else null
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
     private fun write() {
         val f = file ?: return
         runCatching {
-            if (running.isEmpty()) { f.delete(); return }
+            val all = (inherited ?: read(f).also { inherited = it }) + running
+            if (all.isEmpty()) { f.delete(); return }
             f.parentFile?.mkdirs()
             val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(running.entries.joinToString("") { "${it.key} ${it.value}\n" })
+            tmp.writeText(all.entries.joinToString("") { "${it.key} ${it.value}\n" })
             Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }.onFailure { log.warn("Couldn't record the running download tools: {}", it.toString()) }
     }
 
     /**
      * Stops what the file lists, each with its descendants (yt-dlp runs ffmpeg), when the pid is alive and started at the
-     * recorded time; then forgets them. A corrupt file or line is ignored. Returns how many processes were stopped.
+     * recorded time; then forgets them. Returns how many processes were stopped.
      */
     fun reapOrphans(): Int {
         val f = file ?: return 0
-        val records = runCatching {
-            f.takeIf { it.isFile }?.readLines().orEmpty().mapNotNull { line ->
-                val parts = line.trim().split(' ')
-                val pid = parts.getOrNull(0)?.toLongOrNull()
-                val start = parts.getOrNull(1)?.toLongOrNull()
-                if (parts.size == 2 && pid != null && start != null) pid to start else null
-            }
-        }.getOrDefault(emptyList())
+        val records = read(f)
         val mine = ProcessHandle.current().pid()
         val victims = records.filter { (pid, start) ->
             pid != mine && synchronized(lock) { pid !in running } &&
@@ -101,8 +112,8 @@ object ToolLedger {
             while (all.any { it.isAlive } && System.nanoTime() < deadline) Thread.sleep(50)
             all.filter { it.isAlive }.forEach { it.destroyForcibly() }
         }
-        // Rewrites the file with what this process runs (nothing, at startup), so stale records never survive.
-        synchronized(lock) { write() }
+        // Rewrites the file with what this process runs, so stale records never survive.
+        synchronized(lock) { inherited = emptyMap(); write() }
         return victims.size
     }
 }

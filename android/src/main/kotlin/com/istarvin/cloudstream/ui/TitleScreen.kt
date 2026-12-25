@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
@@ -127,6 +128,7 @@ import desktop.api.Episode
 import desktop.api.ProgressRequest
 import desktop.player.NextUp
 import com.istarvin.cloudstream.app
+import com.istarvin.cloudstream.data.BulkResult
 import com.istarvin.cloudstream.data.needsDownload
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -227,7 +229,7 @@ fun TitleScreen(
                     onBack = onBack,
                     onDub = { dubChoice = it },
                     onPlay = { data -> play(d, data) },
-                    downloadUi = downloadUi,
+                    downloadUi = downloadUi?.takeIf { d.kind != "live" },
                     onTitle = onTitle,
                     onSearch = onSearch?.let { search -> { search(d.name) } },
                     onBookmark = { list ->
@@ -927,6 +929,15 @@ private fun EpisodeRow(
     }
 }
 
+/** What to say once [Downloads.startMany] has ended; null when it had nothing to do. */
+internal fun BulkResult.summary(): String? = when {
+    error != null -> if (queued > 0) "Queued $queued of $wanted before it failed: ${error.userMessage()}" else error.userMessage()
+    // Paused, stopped, or the app moved to another server.
+    queued < wanted -> "Queued $queued of $wanted episodes before stopping"
+    queued > 0 -> "Queued $queued episode${if (queued == 1) "" else "s"} to download on the server"
+    else -> null
+}
+
 /**
  * "Download season" / "Download all": queues the episodes of the selected season that have no download yet, in order.
  * It stays enabled when there is nothing to queue; pressing it then says why.
@@ -936,8 +947,9 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
     val downloads = LocalContext.current.app.downloads
     val index by downloads.index.collectAsState()
     val tools by downloads.tools.collectAsState()
-    val busy by downloads.bulkBusy.collectAsState()
-    val coroutines = rememberCoroutineScope()
+    val queuing by downloads.queuing.collectAsState()
+    val progress = queuing?.takeIf { it.provider == d.provider && it.url == d.url }
+    val context = LocalContext.current
     var confirming by remember { mutableStateOf(false) }
     val todo = remember(index, inSeason) { inSeason.filter { index.needsDownload(d.provider, it.data) } }
     // Failed or paused episodes aren't queued again from here, so say they're the reason nothing is left (as the web does).
@@ -950,19 +962,24 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
     }
     val available = tools?.available == true
 
-    fun queue() = coroutines.launch {
-        val result = downloads.startMany(d.provider, d.url, todo.map { it.data })
-        val error = result.error
-        if (error != null) {
-            if (result.queued > 0) ui.say("Queued ${result.queued} of ${result.wanted} before it failed: ${error.userMessage()}") else ui.say(error.userMessage())
-        } else if (result.queued > 0) ui.say("Queued ${result.queued} episode${if (result.queued == 1) "" else "s"} to download on the server")
+    fun queue() {
+        // The summary is said app-wide: the queuing carries on after this page has gone.
+        val app = context.applicationContext
+        downloads.startMany(d.provider, d.url, todo.map { it.data }) { result ->
+            result.summary()?.let { Toast.makeText(app, it, Toast.LENGTH_LONG).show() }
+        }
     }
 
     val label = if (multipleSeasons) "Download season" else "Download all"
-    HeaderButton(Icons.Rounded.Download, label) {
+    // The same button says how far it is, so a remote keeps its place on it.
+    HeaderButton(
+        Icons.Rounded.Download, progress?.let { "Queuing ${it.done} of ${it.wanted}" } ?: label,
+        words = progress != null || LocalTv.current,
+    ) {
         when {
+            progress != null -> {}
+            queuing != null -> ui.say("Still queuing another title's episodes")
             !available -> ui.say(downloads.unavailableReason())
-            busy -> {}
             todo.isEmpty() && held.isNotEmpty() -> ui.say("Nothing new to queue: $held. Retry or resume them in Downloads")
             todo.isEmpty() -> ui.say("Everything here is already downloaded or queued")
             todo.size > 12 -> confirming = true

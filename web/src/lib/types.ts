@@ -469,6 +469,8 @@ export interface Download {
   season?: number | null;
   episode?: number | null;
   episodeName?: string | null;
+  /** Both versions of an episode can be downloaded, as two rows; absent for everything else. */
+  dub?: "Dubbed" | "Subbed" | null;
   mode: "auto" | "mirror";
   status: DownloadStatus;
   source?: string | null;
@@ -477,11 +479,20 @@ export interface Download {
   bytesTotal: number;
   speed: number;
   eta?: number | null;
+  /** Why it failed; on a `pending` row, why it waits before the server tries again by itself. */
   error?: string | null;
   fileName?: string | null;
+  /** A `done` row whose file is no longer on the server's disk. */
+  missing?: boolean;
   position: number;
   created: number;
   updated: number;
+}
+
+/** What changed since the previous event of one download stream connection (see `DownloadChanges`). */
+export interface DownloadChanges {
+  rows: Download[];
+  removed: number[];
 }
 
 export const BOOKMARK_LISTS = ["watching", "planned", "completed", "dropped"] as const;

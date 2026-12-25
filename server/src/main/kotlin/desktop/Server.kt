@@ -37,6 +37,7 @@ import desktop.plugins.PluginHost
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.install
 import io.ktor.server.request.uri
@@ -58,9 +59,15 @@ import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
 import io.ktor.server.websocket.timeout
+import io.ktor.util.cio.ChannelWriteException
+import io.ktor.utils.io.ClosedByteChannelException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 import java.net.InetAddress
@@ -142,16 +149,19 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
                 "http://127.0.0.1:${config.bindPort}/api/downloads/${row.id}/file",
                 row.linkQuality ?: row.pinnedQuality ?: Quality.Unknown.value,
                 mapOf(desktop.auth.Auth.INTERNAL_HEADER to desktop.auth.Auth.INTERNAL_TOKEN),
+                downloads.subtitles(row),
             )
         }
     }
-    val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort, config.devPath,
-        clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) },
-        converter)
-    scope.launch {
-        downloadTools.set(DownloadTools.detect(config.downloads))
-        downloads.refresh()
+    // Looked up at startup and whenever a client asks, so installing a missing tool needs no restart.
+    val detecting = Mutex()
+    suspend fun detectTools(): DownloadToolsDto = detecting.withLock {
+        DownloadTools.detect(config.downloads).also { downloadTools.set(it); downloads.refresh() }
     }
+    val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort, config.devPath,
+        clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) }, ::detectTools,
+        converter)
+    scope.launch { detectTools() }
     downloads.start()
     settings.onChange { key -> if (key == Settings.DOWNLOAD_CONCURRENT) downloads.refresh() }
 
@@ -193,10 +203,16 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
             exception<AudioConverter.Unavailable> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
             exception<PluginFailure> { call, e -> call.respond(HttpStatusCode.BadGateway, mapOf("error" to e.message)) }
             exception<TimeoutCancellationException> { call, _ -> call.respond(HttpStatusCode.GatewayTimeout, mapOf("error" to "The provider took too long")) }
-            exception<Throwable> { call, e ->
+            suspend fun failed(call: ApplicationCall, e: Throwable) {
                 log.warn("Request {} failed", call.request.local.uri, e)
                 call.respond(HttpStatusCode.InternalServerError, mapOf("error" to (e.message ?: e.javaClass.simpleName)))
             }
+            // The client left while it was being answered (a closed tab with an event stream, a player that skips), or the
+            // server is stopping: nothing went wrong, and nobody is there to hear about it.
+            exception<ChannelWriteException> { _, _ -> }
+            exception<ClosedByteChannelException> { _, _ -> }
+            exception<CancellationException> { call, e -> if (call.isActive) failed(call, e) }
+            exception<Throwable> { call, e -> failed(call, e) }
         }
         routing {
             apiRoutes(services)

@@ -87,6 +87,10 @@ internal suspend fun readSubtitle(resolved: ResolvedSubtitle, http: OkHttpClient
     resolved.requestLock.withLock {
         resolved.cached?.let { return@withLock it }
         val sub = resolved.sub
+        resolved.file?.let { file ->
+            val bytes = withContext(Dispatchers.IO) { file.takeIf { it.isFile }?.readBytes() } ?: throw NotFound("The subtitle file is gone")
+            return@withLock SubtitleFormat.sniff(String(bytes.copyOf(minOf(bytes.size, 1024))), file.name) to bytes
+        }
         val request = Request.Builder().url(sub.url).apply {
             header("User-Agent", USER_AGENT)
             sub.headers?.forEach { (k, v) -> header(k, v) }

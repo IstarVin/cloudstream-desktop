@@ -9,6 +9,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class HlsAes128Test {
     private val key = ByteArray(16) { (it * 7).toByte() }
@@ -42,6 +43,27 @@ class HlsAes128Test {
         assertContentEquals(clear0, d.decrypt("https://cdn.example/a/seg-0.webp"))
         assertContentEquals(clear1, d.decrypt("https://cdn.example/a/seg-1.jpg"))
         assertNull(d.decrypt("https://cdn.example/a/other.ts"))
+    }
+
+    @Test
+    fun decryptsTheHeaderOfAnMp4StreamToo() {
+        val header = "    ftypisom".toByteArray() + ByteArray(600)
+        val iv = ByteArray(16) { 0x22 }
+        val data = mapOf("https://h/key" to key, "https://h/init.mp4" to encrypt(header, iv), "https://h/s0.m4s" to encrypt(ByteArray(500) { 5 }, iv))
+        fun playlist(iv: String) = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"$iv\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\ns0.m4s\n#EXT-X-ENDLIST"
+        val d = HlsDecryptor(aes128 = true) { data.getValue(it) }
+        val prepared = d.prepare(playlist(",IV=0x22222222222222222222222222222222"), "https://h/x.m3u8")
+        assertFalse("#EXT-X-KEY" in prepared)
+        assertTrue("#EXT-X-MAP:URI=\"init.mp4\"" in prepared)
+        assertContentEquals(header, d.decrypt("https://h/init.mp4"))
+        assertContentEquals(ByteArray(500) { 5 }, d.decrypt("https://h/s0.m4s"))
+        // It has no number to go by, unlike a segment, so without an IV there is no telling.
+        assertEquals(playlist(""), HlsDecryptor(aes128 = true) { error("no reads") }.prepare(playlist(""), "https://h/x.m3u8"))
+        // In front of the key tag it isn't encrypted.
+        val clear = "#EXTM3U\n#EXT-X-MAP:URI=\"clear.mp4\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:4,\ns0.m4s\n#EXT-X-ENDLIST"
+        val c = HlsDecryptor(aes128 = true) { data.getValue(it) }
+        assertFalse("#EXT-X-KEY" in c.prepare(clear, "https://h/x.m3u8"))
+        assertNull(c.decrypt("https://h/clear.mp4"))
     }
 
     @Test

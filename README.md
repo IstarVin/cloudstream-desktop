@@ -28,7 +28,8 @@ and watch progress together across desktop, phone, tablet, and Android TV.
 - **Download on the server.** Download an episode or movie, or one particular source, to the server's disk,
   as Cloudstream does: a separate download profile ranks the links, and a failed link hands over to the next.
   yt-dlp fetches HLS streams and aria2c fetches files; subtitles in your language are saved next to the video.
-  Downloads queue, pause, resume across restarts, and show on the **Downloads** page.
+  Downloads queue, pause, resume across restarts, and show on the **Downloads** page. After an outage or a
+  full disk they go on by themselves.
 - **Control playback across devices.** Send playback to the desktop, an open browser tab,
   or another connected Android phone/TV. Use the now-playing remote or continue an episode
   on another device from the player's cast button.
@@ -288,7 +289,12 @@ retried automatically within the same playback session.
 
 Downloads rank links with their own profile, chosen in **Settings → Downloads** (Cloudstream's
 Download profile type), and only download plain video files and HLS without DRM. Use the download
-button on a link in the **Sources** sheet to download that link instead.
+button on a link in the **Sources** sheet to download that link instead. Live streams can't be downloaded.
+
+When the network, the host or the disk is the trouble, a download waits in the queue and tries again
+after 1, 3, 10, 30 and 60 minutes. It fails only when none of these tries gets further than the ones before.
+Unfinished files are in a hidden `.cs-<number>` folder beside the finished ones, so a media library that
+watches the downloads folder finds complete videos only.
 
 See [Source profiles](docs/SOURCE_PROFILES.md) for scoring and configuration details.
 **Settings → Auto-play and skipping** also controls next-episode auto-play and AniSkip behavior;

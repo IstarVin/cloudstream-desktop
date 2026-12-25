@@ -240,6 +240,11 @@
       <p>
         {#if queuing}
           Queuing {queuing.done}/{queuing.total}…
+          <button
+            class="link-btn stop-queuing"
+            onclick={() => downloads.stopQueuing()}
+            aria-label="Cancel queuing">Cancel</button
+          >
         {:else}
           {watched} of {inSeason.length} watched{seasonNumbers.length > 1
             ? ` in ${seasonName(activeSeason)}`
@@ -481,6 +486,11 @@
     margin: 7px 0 0;
     color: var(--muted);
     font-size: 13px;
+  }
+  .stop-queuing {
+    margin-left: 8px;
+    /* A 44px target that doesn't push the heading's line apart. */
+    margin-block: -14px;
   }
   .toolbar {
     flex-wrap: wrap;

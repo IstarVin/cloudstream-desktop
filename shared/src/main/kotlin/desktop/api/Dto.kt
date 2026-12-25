@@ -477,6 +477,8 @@ data class DownloadDto(
     val season: Int? = null,
     val episode: Int? = null,
     val episodeName: String? = null,
+    /** "Dubbed" or "Subbed" for anime, as the episode's list showed it: both versions of an episode can be downloaded. */
+    val dub: String? = null,
     /** auto (the download profile picks the link) | mirror (the user picked one). */
     val mode: String,
     val status: String,
@@ -490,13 +492,23 @@ data class DownloadDto(
     val speed: Long = 0,
     /** Seconds left, when known. */
     val eta: Long? = null,
+    /** Why it failed; on a `pending` row, what it waits for before the server tries again by itself. */
     val error: String? = null,
     /** The finished file's name, once done. */
     val fileName: String? = null,
+    /** A finished download whose file is no longer on the server's disk (moved or deleted outside the app); starting it again downloads it anew. */
+    val missing: Boolean = false,
     val position: Int = 0,
     val created: Long,
     val updated: Long,
 )
+
+/**
+ * What changed since the last event of one `/api/downloads/events?delta=1` stream (its `changes` event; the first event is
+ * always the whole list): [rows] are new or changed, [removed] are gone. The list is ordered by position, then id.
+ */
+@Serializable
+data class DownloadChanges(val rows: List<DownloadDto> = emptyList(), val removed: List<Long> = emptyList())
 
 /**
  * Starts a download of one episode or movie. With [linkId] (from /api/links) that link is downloaded, as Cloudstream's "download mirror".

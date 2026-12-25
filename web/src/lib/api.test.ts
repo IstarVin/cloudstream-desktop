@@ -1,5 +1,65 @@
-import { describe, expect, it } from "vite-plus/test";
-import { episodeLabel, formatTime, titleHref } from "./api";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { api, episodeLabel, formatTime, titleHref } from "./api";
+import { content } from "./nsfw.svelte";
+
+describe("requests", () => {
+  afterEach(() => {
+    content.showNsfw = null;
+    vi.unstubAllGlobals();
+  });
+
+  const serve = (...responses: Response[]) => {
+    const fetch = vi.fn();
+    for (const r of responses) fetch.mockResolvedValueOnce(r);
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  };
+
+  it("reports an error page by its status, not as a parse error", async () => {
+    serve(new Response("<html>Bad gateway</html>", { status: 502, statusText: "Bad Gateway" }));
+    await expect(api.downloads()).rejects.toMatchObject({ message: "Bad Gateway", status: 502 });
+  });
+
+  it("notices a signed-out session whatever the body is", async () => {
+    const window = new EventTarget();
+    const expired = vi.fn();
+    window.addEventListener("auth-expired", expired);
+    vi.stubGlobal("window", window);
+    serve(new Response("<html>Sign in</html>", { status: 401 }));
+    await expect(api.downloads()).rejects.toMatchObject({ message: "HTTP 401", status: 401 });
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts this device's NSFW choice in the link to a file", () => {
+    expect(api.downloadFileUrl(3)).toBe("/api/downloads/3/file");
+    expect(api.downloadFileUrl(3, true)).toBe("/api/downloads/3/file?download=1");
+    content.showNsfw = true;
+    expect(api.downloadFileUrl(3)).toBe("/api/downloads/3/file?nsfw=1");
+    expect(api.downloadFileUrl(3, true)).toBe("/api/downloads/3/file?download=1&nsfw=1");
+  });
+
+  it("has the server look for its tools again", async () => {
+    const fetch = serve(new Response('{"enabled":true,"ytDlp":"1"}'));
+    expect(await api.downloadTools()).toEqual({ enabled: true, ytDlp: "1" });
+    expect(fetch.mock.calls[0]).toMatchObject(["/api/downloads/tools", { method: "POST" }]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([404, 405])("reads the status from a server without that (%i)", async (status) => {
+    const fetch = serve(
+      new Response("", { status }),
+      new Response('{"downloads":{"enabled":true,"aria2c":"1"}}'),
+    );
+    expect(await api.downloadTools()).toEqual({ enabled: true, aria2c: "1" });
+    expect(fetch.mock.calls[1][0]).toBe("/api/status");
+  });
+
+  it("doesn't hide another failure behind the status", async () => {
+    const fetch = serve(new Response('{"error":"Broken"}', { status: 500 }));
+    await expect(api.downloadTools()).rejects.toMatchObject({ message: "Broken" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("formatTime", () => {
   it("formats minutes and hours", () => {

@@ -29,7 +29,9 @@
     done: "Downloaded",
     failed: "Failed",
   };
-  const idle = $derived(!d || d.status === "stopped");
+  /** Finished, but the file has since left the server: downloading it again is what's on offer. */
+  const gone = $derived(d?.status === "done" && !!d.missing);
+  const idle = $derived(!d || d.status === "stopped" || gone);
   const unavailable = $derived(!downloads.available && idle);
   /** What a click does. */
   const hint = $derived(
@@ -45,7 +47,13 @@
   );
   /** Stable while it downloads: no bytes, speed or time left, which would be re-announced on every update. */
   const name = $derived(
-    unavailable ? downloads.unavailableReason : idle ? "Download" : `${WORD[d!.status]} (${hint})`,
+    unavailable
+      ? downloads.unavailableReason
+      : gone
+        ? "File no longer on the server (click to download again)"
+        : idle
+          ? "Download"
+          : `${d!.status === "pending" && d!.error ? "Waiting" : WORD[d!.status]} (${hint})`,
   );
   const ariaLabel = $derived(`${label}: ${name}`);
   /** The tooltip carries the live progress. */
@@ -61,7 +69,7 @@
     if (working) return;
     busy = true;
     try {
-      if (!d || d.status === "stopped") await downloads.start({ provider, url, data });
+      if (!d || idle) await downloads.start({ provider, url, data });
       else if (d.status === "downloading") await downloads.action(d, "pause");
       else if (d.status === "paused") await downloads.action(d, "resume");
       else if (d.status === "failed") await downloads.action(d, "retry");
@@ -73,14 +81,14 @@
 </script>
 
 <button
-  class={["download", d?.status]}
+  class={["download", !gone && d?.status]}
   onclick={click}
   disabled={unavailable}
   aria-label={ariaLabel}
   aria-busy={working}
   {title}
 >
-  {#if !d || d.status === "stopped"}
+  {#if !d || idle}
     <Download {size} strokeWidth={1.8} aria-hidden="true" />
   {:else if d.status === "done"}
     <CircleCheck {size} strokeWidth={1.8} aria-hidden="true" />

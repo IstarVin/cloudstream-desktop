@@ -2,6 +2,7 @@ package desktop.download
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlin.math.roundToLong
@@ -46,13 +47,36 @@ object YtDlpProgress {
     const val PREFIX = "CSDL "
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun parse(line: String): ToolProgress? {
+    /**
+     * One line about [file], the stream being fetched (picture and sound come one after the other when they are separate),
+     * of whose [fragments] it is at number [fragment].
+     */
+    class Report(val finished: Boolean, val file: String?, val fragment: Int?, val fragments: Int?, val progress: ToolProgress) {
+        /**
+         * [progress] with the [count] fragments ([bytes] in all) that were there before this run. yt-dlp passes over them: it
+         * counts them in [fragment] but not their bytes, so both what it has and the size it works out from that are too small.
+         * [again] of those bytes it does fetch, once more, and they don't count twice.
+         */
+        fun with(count: Int, bytes: Long, again: Long = 0): ToolProgress {
+            if (count == 0 || fragment == null || fragments == null) return progress
+            val done = bytes + (progress.done - again).coerceAtLeast(0)
+            val total = if (fragment < count) bytes * fragments / count else progress.total + (bytes - again) * fragments / (fragment + 1)
+            return ToolProgress(done, maxOf(done, total), progress.speed, if (progress.speed > 0 && total > done) (total - done) / progress.speed else null)
+        }
+    }
+
+    fun report(line: String): Report? {
         if (!line.startsWith(PREFIX)) return null
         val o = runCatching { json.parseToJsonElement(line.removePrefix(PREFIX)).jsonObject }.getOrNull() ?: return null
         fun num(key: String) = (o[key] as? JsonPrimitive)?.doubleOrNull
-        if ((o["status"] as? JsonPrimitive)?.content != "downloading") return null
-        val done = num("downloaded_bytes") ?: return null
+        fun text(key: String) = (o[key] as? JsonPrimitive)?.contentOrNull
+        val finished = when (text("status")) { "finished" -> true; "downloading" -> false; else -> return null }
         val total = num("total_bytes") ?: num("total_bytes_estimate") ?: 0.0
-        return ToolProgress(done.roundToLong(), total.roundToLong(), (num("speed") ?: 0.0).roundToLong(), num("eta")?.roundToLong())
+        // A stream that was already complete is reported finished with only its size.
+        val done = num("downloaded_bytes") ?: if (finished) total else return null
+        return Report(finished, text("filename"), num("fragment_index")?.toInt(), num("fragment_count")?.toInt(),
+            ToolProgress(done.roundToLong(), total.roundToLong(), (num("speed") ?: 0.0).roundToLong(), num("eta")?.roundToLong()))
     }
+
+    fun parse(line: String): ToolProgress? = report(line)?.takeIf { !it.finished }?.progress
 }

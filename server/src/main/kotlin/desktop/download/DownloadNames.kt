@@ -4,6 +4,7 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.getFolderPrefix
 import com.lagradost.cloudstream3.isEpisodeBased
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Where a download lands, laid out as Cloudstream does: `<TypePrefix>/<Title>/Season 1 Episode 2 - Name.ext` for
@@ -75,46 +76,48 @@ object DownloadNames {
     /** Whether [file] lies under [root]; the file route serves only those. */
     fun isInside(root: File, file: File): Boolean = file.canonicalFile.toPath().startsWith(root.canonicalFile.toPath())
 
+    /**
+     * Where the unfinished download of row [id] lives, inside the folder its video ends up in (so finishing is a rename):
+     * hidden, so nothing that watches the folder takes half a video for a whole one, and its own, so deleting it can't
+     * touch another file.
+     */
+    fun workDir(folder: File, id: Long): File = File(folder, ".cs-$id")
+
+    /** What the tools call the files of [item]'s download through one link: another item or link never continues them. */
+    fun stem(item: String, link: String): String =
+        MessageDigest.getInstance("SHA-1").digest("$item\n$link".toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+
     private const val VIDEO = "mp4|mkv|webm|avi|mov|m4v|flv|ts|m2ts|mts|wmv|mpg|mpeg|3gp|ogv|ogm|mka|m4a|mp3|aac|opus|ogg|flac|wav"
     /** The extensions subtitles are saved with. */
     val SUBTITLE_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "sub", "ttml", "dfxp", "sbv", "smi", "sup", "idx")
-    private const val SUBTITLE = "srt|vtt|ass|ssa|sub|ttml|dfxp|sbv|smi|sup|idx"
     private const val MARKER = """(?:\.(?:part|ytdl|aria2|temp)|\.part-Frag\d+)"""
     private val IC = RegexOption.IGNORE_CASE
 
-    // What follows "<base>." for a file this download wrote: the video, a subtitle ("<label>.<ext>", the label has no dots),
-    // or a partial: yt-dlp's `.part`/`.ytdl`/fragments and `.fNNN.<ext>` streams, aria2c's control file.
+    // What follows "<base>.": the video, or a subtitle ("<label>.<ext>", the label has no dots).
     private val OWN_VIDEO = Regex("""(?:$VIDEO)""", IC)
-    private val OWN_SUBTITLE = Regex("""[^.]+\.(?:$SUBTITLE)""", IC)
+    private val OWN_SUBTITLE = Regex("""([^.]+)\.(?:${SUBTITLE_EXTENSIONS.joinToString("|")})""", IC)
     // `temp.<ext>` is yt-dlp's remux target while it merges/remuxes (`X.temp.mkv`), before it moves it to `X.mkv`.
     private val OWN_PARTIAL = Regex("""(?:(?:$VIDEO)$MARKER+|temp\.(?:$VIDEO)(?:$MARKER)*|f\d+\.\w+(?:$MARKER)*)""", IC)
 
-    private fun ownFiles(dir: File, base: String): List<File> {
-        val prefix = "$base."
-        return dir.listFiles().orEmpty().filter { f ->
-            val rest = f.name.removePrefix(prefix)
-            f.isFile && f.name.startsWith(prefix) &&
-                (OWN_VIDEO.matches(rest) || OWN_SUBTITLE.matches(rest) || OWN_PARTIAL.matches(rest))
-        }
-    }
+    /** The files in [dir] called "[base].<rest>" whose rest matches [pattern]; not another title that merely starts with it. */
+    private fun named(dir: File, base: String, pattern: Regex): List<File> =
+        dir.listFiles().orEmpty().filter { it.isFile && it.name.startsWith("$base.") && pattern.matches(it.name.substring(base.length + 1)) }
 
-    /** Leftovers of an unfinished download of [base] in [dir]: yt-dlp's `.part`/`.ytdl`/fragments, aria2c's control file. */
-    fun partialFiles(dir: File, base: String): List<File> {
-        val files = ownFiles(dir, base)
-        // aria2c writes straight into the final name and marks it unfinished with a `.aria2` control file beside it.
-        val controlled = files.filter { it.name.endsWith(".aria2") }.map { it.name.removeSuffix(".aria2") }.toSet()
-        return files.filter { f -> f.name in controlled || OWN_PARTIAL.matches(f.name.removePrefix("$base.")) }
-    }
+    /** The subtitles beside the video [base] in [dir], with the language each is labelled with. */
+    fun subtitles(dir: File, base: String): List<Pair<String, File>> =
+        named(dir, base, OWN_SUBTITLE).map { OWN_SUBTITLE.matchEntire(it.name.substring(base.length + 1))!!.groupValues[1] to it }.sortedBy { it.second.name }
 
     /**
-     * The complete videos called [base] in [dir], whoever they belong to: downloading to that name would write into them.
-     * One with an aria2c control file beside it is unfinished and doesn't count. Case is ignored, as some file systems do.
+     * Leftovers of an unfinished download of [base] by an earlier server (0.0.15 and before), whose tools wrote beside the
+     * finished files under the video's own name: yt-dlp's `.part`/`.ytdl`/fragments, and aria2c's file with its `.aria2`.
      */
-    fun finishedVideos(dir: File, base: String): List<File> {
-        val names = dir.list().orEmpty().toSet()
-        return names.filter { it.startsWith("$base.", ignoreCase = true) && OWN_VIDEO.matches(it.substring(base.length + 1)) && "$it.aria2" !in names }.map { File(dir, it) }
+    fun partialFiles(dir: File, base: String): List<File> {
+        val files = named(dir, base, OWN_PARTIAL)
+        // aria2c wrote straight into the final name and marked it unfinished with a `.aria2` control file beside it.
+        return files + files.filter { it.name.endsWith(".aria2") }.map { File(dir, it.name.removeSuffix(".aria2")) }.filter { it.isFile }
     }
 
-    /** Every file belonging to [base] in [dir]: the video, its subtitles and any partial files; not another title that merely starts with it. */
-    fun allFiles(dir: File, base: String): List<File> = ownFiles(dir, base)
+    /** Whether [dir] has a video called [base], complete or not and whoever it belongs to. Case is ignored, as some file systems do. */
+    fun taken(dir: File, base: String): Boolean =
+        dir.list().orEmpty().any { it.startsWith("$base.", ignoreCase = true) && OWN_VIDEO.matches(it.substring(base.length + 1)) }
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -75,6 +76,20 @@ class ToolLedgerTest {
     }
 
     @Test
+    fun aStoppedToolIsOnlyOverWhenItsLastLineIsDealtWith() {
+        unix()
+        val (begun, done) = AtomicBoolean() to AtomicBoolean()
+        runBlocking {
+            val job = launch(Dispatchers.Default) {
+                runTool(listOf("sh", "-c", "echo line; exec sleep 120")) { begun.set(true); Thread.sleep(300); done.set(true) }
+            }
+            assertTrue(withTimeoutPoll { begun.get() })
+            job.cancelAndJoin()
+        }
+        assertTrue(done.get(), "the caller cleans up by what the tool has said")
+    }
+
+    @Test
     fun anOrphanedChildOfACrashedToolIsReapedToo() {
         unix()
         val parent = spawn("sh", "-c", "sleep 120 & wait")
@@ -92,6 +107,24 @@ class ToolLedgerTest {
         ledger.writeText(recorded)
         assertEquals(1, ToolLedger.reapOrphans())
         assertTrue(withTimeoutPoll { !child.isAlive }, "the orphaned child is stopped")
+        assertFalse(ledger.exists())
+    }
+
+    @Test
+    fun aToolStartedBeforeTheOrphansAreReapedDoesNotHideThem() {
+        unix()
+        val orphan = spawn("sleep", "120")
+        ledger.writeText("${orphan.pid()} ${startOf(orphan)}\n")
+        ToolLedger.file = ledger // a server starting with what the last one left
+        // Looking up a tool's version is the first thing that runs, and may well be before the reaping.
+        runBlocking { runTool(listOf("true")) }
+        val mine = spawn("sleep", "120")
+        ToolLedger.add(mine)
+        assertEquals(1, ToolLedger.reapOrphans())
+        assertTrue(orphan.waitFor(10, TimeUnit.SECONDS), "the orphan is stopped")
+        assertTrue(mine.isAlive, "this server's own tool is left alone")
+        assertEquals("${mine.pid()}", ledger.readText().trim().substringBefore(' '))
+        ToolLedger.remove(mine)
         assertFalse(ledger.exists())
     }
 

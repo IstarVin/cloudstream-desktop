@@ -5,11 +5,15 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import desktop.api.NotFound
 import desktop.db.Database
 import desktop.db.Store
 import desktop.links.LinkService
 import desktop.links.LocalMedia
+import desktop.api.SubtitleFormat
+import desktop.links.readSubtitle
 import desktop.player.SourceProfile
+import desktop.player.SubtitlePreference
 import desktop.plugins.ModuleInfo
 import desktop.plugins.PluginHost
 import kotlinx.coroutines.CompletableDeferred
@@ -19,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -26,6 +31,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -173,5 +179,24 @@ class LinkServiceTest {
         assertSame(link, service.link(link.id), "/api/stream?link= can find it")
         assertNull(service.existing("Gone", "ep1"), "not registered, so a later resolve with the plugin back runs normally")
         assertNull(service.resolveLocal("Gone", "ep2"))
+    }
+
+    @Test
+    fun `subtitles saved with a download are offered with it and read from disk`() {
+        val file = File(createTempDirectory().toFile(), "Ep.English.srt").apply { writeText("1\n00:00:01,000 --> 00:00:02,000\nHi\n") }
+        service.local = { _, _ -> LocalMedia("http://127.0.0.1:1/api/downloads/7/file", 720, emptyMap(), listOf("English (Dulo)" to file)) }
+        val set = assertNotNull(service.resolveLocal("Gone", "ep1"))
+        val sub = set.subtitles.single()
+        assertSame(sub, service.subtitle(sub.id), "/api/subtitle?id= can find it")
+        // Players show the subtitles of the link's own source first, and don't wait for the other links with them.
+        val copy = set.links.single().link
+        assertEquals(listOf("English (Dulo) (Downloaded)"), SubtitlePreference.order(listOf("English", sub.sub.lang), copy.source, copy.name, done = false) { it })
+        assertTrue(SubtitlePreference.preferredLanguage(sub.sub.lang))
+
+        val (format, bytes) = runBlocking { readSubtitle(sub, OkHttpClient()) }
+        assertEquals(SubtitleFormat.SRT, format)
+        assertEquals(file.readText(), String(bytes))
+        assertTrue(file.delete())
+        assertFailsWith<NotFound> { runBlocking { readSubtitle(sub, OkHttpClient()) } }
     }
 }

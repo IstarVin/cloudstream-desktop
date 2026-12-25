@@ -225,16 +225,16 @@ class Catalog internal constructor(
 
     /**
      * Details through [loadRaw]; when the provider isn't loaded or its `load()` fails, a minimal title from the finished
-     * downloads ([offlineDetails]) if there are any, else the original error. The fallback isn't cached.
+     * downloads ([offlineDetails]) if there are any and [offline] allows it, else the original error. The fallback isn't cached.
      */
-    suspend fun details(name: String, url: String, nsfw: Boolean): Details {
+    suspend fun details(name: String, url: String, nsfw: Boolean, offline: Boolean = true): Details {
         val d = try {
             val (p, r) = loadRaw(name, url, nsfw)
             Mapper.details(p.id, r, p.nsfw, nsfw)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            offlineDetails(name, url, nsfw) ?: throw e
+            if (offline) offlineDetails(name, url, nsfw) ?: throw e else throw e
         }
         val progress = store.progressFor(d.provider)
         return d.copy(

@@ -29,8 +29,9 @@ data class DownloadRow(
     val bytesDone: Long = 0,
     val bytesTotal: Long = 0,
     val error: String? = null,
-    /** The folder (relative to the downloads root) and file name (no extension) fixed when the download first started. */
+    /** The folder (relative to the downloads root), fixed when the download first started: its unfinished files are there. */
     val folder: String? = null,
+    /** The finished file's name (no extension). On an unfinished row, what an earlier server called its files; see [DownloadNames.partialFiles]. */
     val fileBase: String? = null,
     /** "Dubbed"/"Subbed" for anime, as the episode's list showed it; kept so the offline list can still filter by it. */
     val dub: String? = null,

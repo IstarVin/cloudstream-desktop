@@ -10,6 +10,7 @@ import desktop.api.BrowserStatusDto
 import desktop.api.DeviceInfo
 import desktop.api.DownloadBulkRequest
 import desktop.api.DownloadBulkResult
+import desktop.api.DownloadChanges
 import desktop.api.DownloadDto
 import desktop.api.DownloadRequest
 import desktop.api.PlayRequest
@@ -35,12 +36,14 @@ import desktop.api.SubtitleDto
 import desktop.api.UpdateResult
 import desktop.player.SkipRange
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -127,13 +130,22 @@ class Api(initial: ServerConfig?) {
             val s = req.tag(ServerConfig::class.java) ?: server
             // Only the paired server gets the token; direct stream hosts and image CDNs don't.
             val authed = if (s != null && req.url.scheme == s.url.scheme && req.url.host == s.url.host && req.url.port == s.url.port) {
-                req.newBuilder().header("Authorization", "Bearer ${s.token}").apply { showNsfw?.let { header("X-Show-NSFW", if (it) "1" else "0") } }.build()
+                req.newBuilder().apply { sessionHeaders(s).forEach { (name, value) -> header(name, value) } }.build()
             } else req
             val res = chain.proceed(authed)
             if (res.code == 401 && s != null && authed !== req) _unauthorized.tryEmit(s)
             res
         }
         .build()
+
+    /**
+     * The headers that say who this device is and what it wants shown. Every request to [to] needs them, including one
+     * made outside [http], such as the system downloader's.
+     */
+    fun sessionHeaders(to: ServerConfig? = server): Map<String, String> = buildMap {
+        to?.token?.takeIf { it.isNotEmpty() }?.let { put("Authorization", "Bearer $it") }
+        showNsfw?.let { put("X-Show-NSFW", if (it) "1" else "0") }
+    }
 
     /** A server path (or a root-relative `/proxy/…` URL from the API) as an absolute URL. */
     fun resolve(path: String): String {
@@ -200,7 +212,8 @@ class Api(initial: ServerConfig?) {
             }
         })
         awaitClose { source.cancel() }
-    }.flowOn(Dispatchers.IO)
+        // Without a limit: an event that found the buffer full would be lost, and what only says what changed can't be made up for.
+    }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
     // ---- endpoints ----------------------------------------------------------------------------------------------
 
@@ -298,14 +311,17 @@ class Api(initial: ServerConfig?) {
     suspend fun download(req: DownloadRequest): DownloadDto = json.decodeFromString(send("POST", "/api/downloads", req))
     /** [action] is pause | resume | retry | cancel. */
     suspend fun downloadAction(id: Long, action: String) { post("/api/downloads/$id/$action") }
-    /** Where a finished download's file is served as an attachment; fetching it needs this device's `Authorization: Bearer` token. */
+    /** Where a finished download's file is served as an attachment; fetching it needs [sessionHeaders]. */
     fun downloadFileUrl(id: Long): String = url("/api/downloads/$id/file", mapOf("download" to 1)).toString()
     suspend fun deleteDownload(id: Long, files: Boolean) = delete("/api/downloads/$id", mapOf("files" to if (files) 1 else null))
     suspend fun reorderDownloads(ids: List<Long>) { send("PUT", "/api/downloads/order", ids) }
     /** [action] is pause | resume | retry | cancel | clear; returns how many downloads it changed. */
     suspend fun bulkDownloads(action: String, ids: List<Long>): Int = json.decodeFromString<DownloadBulkResult>(send("POST", "/api/downloads/bulk", DownloadBulkRequest(action, ids))).changed
-    /** Snapshots of the whole list as it changes (`downloads` events), with a `ping` now and then. */
-    fun downloadEvents(): Flow<SseEvent> = sse("/api/downloads/events", emptyMap())
+    /**
+     * The whole list (`downloads` events), then what changed in it (`changes`), with a `ping` now and then. An older
+     * server ignores `delta` and keeps sending the whole list.
+     */
+    fun downloadEvents(): Flow<SseEvent> = sse("/api/downloads/events", mapOf("delta" to 1))
 
     suspend fun settings(): ServerSettings = json.decodeFromString(call(Request.Builder().url(url("/api/settings")).build()))
 
@@ -380,5 +396,6 @@ fun SseEvent.link(): LinkDto = json.decodeFromString(data)
 fun SseEvent.subtitle(): SubtitleDto = json.decodeFromString(data)
 fun SseEvent.results(): SearchResults = json.decodeFromString(data)
 fun SseEvent.downloads(): List<DownloadDto> = json.decodeFromString(data)
+fun SseEvent.downloadChanges(): DownloadChanges = json.decodeFromString(data)
 fun SseEvent.error(): String? = runCatching { json.parseToJsonElement(data).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
 fun SseEvent.provider(): String? = runCatching { json.parseToJsonElement(data).jsonObject["provider"]?.jsonPrimitive?.content }.getOrNull()

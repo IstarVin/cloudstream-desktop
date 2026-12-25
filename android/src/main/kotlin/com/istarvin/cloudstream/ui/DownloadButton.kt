@@ -18,7 +18,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,9 +30,9 @@ import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.fraction
 import com.istarvin.cloudstream.data.label
 import com.istarvin.cloudstream.data.statusName
+import com.istarvin.cloudstream.data.statusText
 import desktop.api.DownloadDto
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /**
  * How a download control reports back and opens the Downloads screen; null where downloading isn't offered. [sayWithView]
@@ -41,9 +40,13 @@ import kotlinx.coroutines.launch
  */
 class DownloadUi(val say: (String) -> Unit, val openDownloads: () -> Unit, val sayWithView: (String) -> Unit = say)
 
+/** Nothing to show or act on: never downloaded, stopped, or finished with its file since taken off the server. */
+internal fun DownloadDto?.downloadable(): Boolean = this == null || status == "stopped" || (status == "done" && missing)
+
 /** What tapping the button does now, and the words a screen reader hears for it. */
 private fun DownloadDto?.describe(available: Boolean, reason: String): String = when {
-    (this == null || status == "stopped") && !available -> reason
+    downloadable() && !available -> reason
+    this?.status == "done" && missing -> "${statusText()} (tap to download again)"
     this == null || status == "stopped" -> "Download"
     status == "downloading" -> "${statusName()} (tap to pause)"
     status == "paused" -> "${statusName()} (tap to resume)"
@@ -54,7 +57,7 @@ private fun DownloadDto?.describe(available: Boolean, reason: String): String = 
 
 /** One episode's or movie's download as its controls show it, and what pressing one does now. */
 class DownloadControl(private val download: DownloadDto?, val available: Boolean, val description: String, val click: () -> Unit) {
-    private val idle get() = download == null || download.status == "stopped"
+    private val idle get() = download.downloadable()
     val status: String? get() = download?.status?.takeUnless { idle }
     val fraction: Float? get() = download?.fraction()
 
@@ -63,7 +66,7 @@ class DownloadControl(private val download: DownloadDto?, val available: Boolean
 
     /** The press in words, for menus and accessibility actions. */
     val action get() = when (status) {
-        null -> "Download"
+        null -> if (download?.missing == true) "Download again" else "Download"
         "downloading" -> "Pause download"
         "paused" -> "Resume download"
         "failed" -> "Retry download"
@@ -75,13 +78,12 @@ class DownloadControl(private val download: DownloadDto?, val available: Boolean
 fun rememberDownloadControl(provider: String, url: String, data: String, ui: DownloadUi): DownloadControl {
     val context = LocalContext.current
     val downloads = context.app.downloads
-    val scope = rememberCoroutineScope()
     val tools by downloads.tools.collectAsState()
     // Only this episode's own row is watched, so the button recomposes when that row changes and not on every snapshot.
     val watched by remember(provider, data) { downloads.watch(provider, data) }.collectAsState(downloads.current(provider, data))
     val available = tools?.available == true
     val d = watched
-    val idle = d == null || d.status == "stopped"
+    val idle = d.downloadable()
     // A request in flight, so a double tap doesn't send it twice.
     var busy by remember { mutableStateOf(false) }
 
@@ -89,10 +91,10 @@ fun rememberDownloadControl(provider: String, url: String, data: String, ui: Dow
         if (busy) return
         if (idle && !available) return ui.say(downloads.unavailableReason())
         busy = true
-        scope.launch {
+        downloads.launch {
             try {
                 when {
-                    idle -> {
+                    d == null || idle -> {
                         val started = downloads.start(provider, url, data)
                         if (started.status == "done") ui.say("Already downloaded") else ui.sayWithView("Downloading ${started.label()} on the server")
                     }

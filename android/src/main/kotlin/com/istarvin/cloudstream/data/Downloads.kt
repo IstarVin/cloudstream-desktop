@@ -6,10 +6,14 @@ import desktop.api.DownloadDto
 import desktop.api.DownloadRequest
 import desktop.api.DownloadToolsDto
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -70,15 +75,18 @@ fun DownloadDto.fraction(): Float? {
     return if (bytesTotal > 0) (bytesDone.toDouble() / bytesTotal).coerceAtMost(1.0).toFloat() else null
 }
 
-/** "S1 E2 · Name", or the title for a movie. */
+/** "S1 E2 · Name", or the title for a movie; then "Dubbed" or "Subbed", since both versions can be downloaded. */
 fun DownloadDto.label(): String {
-    if (episode == null) return episodeName?.takeIf { it.isNotEmpty() } ?: title
-    val where = listOfNotNull(season?.let { "S$it" }, "E$episode").joinToString(" ")
-    return if (!episodeName.isNullOrEmpty()) "$where · $episodeName" else where
+    val name = if (episode == null) episodeName?.takeIf { it.isNotEmpty() } ?: title else {
+        val where = listOfNotNull(season?.let { "S$it" }, "E$episode").joinToString(" ")
+        if (!episodeName.isNullOrEmpty()) "$where · $episodeName" else where
+    }
+    return if (!dub.isNullOrEmpty()) "$name · $dub" else name
 }
 
 fun DownloadDto.statusText(): String = when (status) {
-    "pending" -> "Queued"
+    // An error here isn't a failure: the server tries again by itself.
+    "pending" -> if (!error.isNullOrEmpty()) "Waiting: $error" else "Queued"
     "resolving" -> "Loading links…"
     "downloading" -> buildList {
         add(formatBytes(bytesDone) + if (bytesTotal > 0) " of ${formatBytes(bytesTotal)}" else "")
@@ -86,7 +94,7 @@ fun DownloadDto.statusText(): String = when (status) {
         eta?.takeIf { it > 0 }?.let { add("${formatEta(it.toDouble())} left") }
     }.joinToString(" · ")
     "paused" -> if (bytesDone > 0) "Paused · ${formatBytes(bytesDone)}" else "Paused"
-    "done" -> if (bytesDone > 0) "Downloaded · ${formatBytes(bytesDone)}" else "Downloaded"
+    "done" -> if (missing) "File no longer on the server" else if (bytesDone > 0) "Downloaded · ${formatBytes(bytesDone)}" else "Downloaded"
     "failed" -> if (!error.isNullOrEmpty()) "Failed: $error" else "Failed"
     "stopped" -> "Stopped"
     else -> status
@@ -136,11 +144,44 @@ fun List<DownloadDto>.targets(action: BulkAction): List<DownloadDto> = filter { 
 /** How a bulk queue ended: how many went in, of how many wanted, and the error that stopped it, if any. */
 data class BulkResult(val queued: Int, val wanted: Int, val error: Throwable? = null)
 
+/** How far [Downloads.startMany] has got, and for which title. */
+data class Queuing(val provider: String, val url: String, val done: Int, val wanted: Int)
+
+/**
+ * The list as one stream's events describe it. `changes` apply to what the server last sent, never to the list on
+ * screen, which can hold a guess (a row dropped that the server kept) that no later change would put right.
+ */
+private class DownloadStream {
+    private var rows: Map<Long, DownloadDto>? = null
+
+    /**
+     * The whole list after [event], or null when it says nothing about it. Throws when changes can't be applied: the
+     * stream then has to be opened again, since the list would stay wrong.
+     */
+    fun read(event: SseEvent): List<DownloadDto>? = when (event.event) {
+        "downloads" -> {
+            val all = runCatching { event.downloads() }.getOrNull()
+            // Without this snapshot, later changes have nothing to apply to.
+            rows = all?.associateBy { it.id }
+            all
+        }
+        "changes" -> {
+            val changes = event.downloadChanges()
+            val next = checkNotNull(rows) { "Changes without a list" }.toMutableMap()
+            changes.removed.forEach(next::remove)
+            changes.rows.forEach { next[it.id] = it }
+            rows = next
+            next.values.sortedWith(compareBy<DownloadDto>({ it.position }, { it.id }))
+        }
+        else -> null
+    }
+}
+
 /**
  * The server's downloads, kept current over server-sent events while a screen that shows them is open ([use]). Downloads
  * run on the server, so leaving the screen (or the app) doesn't stop them; only the live view stops.
  */
-class Downloads(private val api: Api, scope: CoroutineScope) {
+class Downloads(private val api: Api, private val scope: CoroutineScope) {
     private val _list = MutableStateFlow<List<DownloadDto>>(emptyList())
     val list: StateFlow<List<DownloadDto>> = _list
 
@@ -172,15 +213,20 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
     private val _tools = MutableStateFlow<DownloadToolsDto?>(null)
     val tools: StateFlow<DownloadToolsDto?> = _tools
 
-    private val _bulkBusy = MutableStateFlow(false)
-    /** True while [startMany] runs, so a second tap doesn't queue the same episodes twice. */
-    val bulkBusy: StateFlow<Boolean> = _bulkBusy
+    private val _queuing = MutableStateFlow<Queuing?>(null)
+    /** Set while [startMany] runs, so a second tap doesn't queue the same episodes twice. */
+    val queuing: StateFlow<Queuing?> = _queuing
+    private var queuingJob: Job? = null
+    @Volatile private var stopQueuing = false
+    /** The download that was being added when [startMany] was told to stop. */
+    @Volatile private var lastQueued: Long? = null
 
     private val users = MutableStateFlow(0)
     private val foreground = MutableStateFlow(true)
     /** The server the list was read from, so a different pairing doesn't show the old one's rows. */
     private var listServer: ServerConfig? = null
-    @Volatile private var fetchingTools = false
+    /** The servers being asked for their tools: a slow one mustn't keep the next server from being asked. */
+    private val fetchingTools = ConcurrentHashMap.newKeySet<ServerConfig>()
 
     init {
         // A short grace before stopping, so handing the stream from one screen to the next doesn't reopen it.
@@ -235,11 +281,10 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
 
     /** Asks the server which tools it has. A failure leaves the last answer, so the next call tries again. */
     suspend fun refreshTools() {
-        if (fetchingTools) return
-        fetchingTools = true
+        syncServer()
+        val asked = api.server ?: return
+        if (!fetchingTools.add(asked)) return
         try {
-            syncServer()
-            val asked = api.server
             val found = api.status().downloads
             // The pairing changed while asking: that answer belongs to the old server.
             if (api.server == asked) _tools.value = found
@@ -248,7 +293,7 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
         } catch (_: Exception) {
             // Offline or signed out: keep what we knew.
         } finally {
-            fetchingTools = false
+            fetchingTools.remove(asked)
         }
     }
 
@@ -270,26 +315,25 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
         _connected.value = true
         _denied.value = false
         var wait = 1000L
+        /** Whether there was a connection before this one. */
+        var again = false
         while (true) {
             val opened = TimeSource.Monotonic.markNow()
+            val stream = DownloadStream()
+            var silent = true
             try {
                 // Decoding a snapshot is off the main thread: one arrives about every second while anything downloads.
-                // A bad frame is skipped. The server pings every 15 s, so silence for 40 s means a half-open connection.
+                // A bad snapshot is skipped. The server pings every 15 s, so silence for 40 s means a half-open connection.
                 api.downloadEvents()
-                    .map { ev -> ev to (if (ev.event == "downloads") runCatching { ev.downloads() }.getOrNull() else null) }
+                    .map { ev -> ev to stream.read(ev) }
                     .flowOn(Dispatchers.Default)
                     .timeout(40.seconds)
-                    .collect { (ev, snapshot) ->
-                        when (ev.event) {
-                            "downloads" -> if (snapshot != null) {
-                                // Keep the instance of a download that didn't change, so its row doesn't recompose.
-                                val before = _list.value.associateBy { it.id }
-                                _list.value = snapshot.map { d -> before[d.id]?.takeIf { it == d } ?: d }
-                                _loaded.value = true
-                                _connected.value = true
-                            }
-                            "ping" -> _connected.value = true
-                        }
+                    .collect { (ev, all) ->
+                        if (all != null) show(all)
+                        if (all != null || ev.event == "ping") _connected.value = true
+                        // It may have been restarted because the tools have been installed.
+                        if (silent && again && !available) scope.launch { refreshTools() }
+                        silent = false
                     }
             } catch (_: TimeoutCancellationException) {
                 // Silent too long: reconnect below.
@@ -307,15 +351,60 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
             // Only a stream that stayed up for a while starts the backoff over, so a proxy that drops after one frame isn't retried every second.
             if (opened.elapsedNow() >= 10.seconds) wait = 1000L
             _connected.value = false
+            again = true
             delay(wait)
             wait = (wait * 2).coerceAtMost(15_000L)
         }
     }
 
-    /** Starts downloading one episode or movie; with [linkId] (from the sources list) that link is downloaded. */
-    suspend fun start(provider: String, url: String, data: String, linkId: String? = null): DownloadDto {
-        val d = api.download(DownloadRequest(provider, url, data, linkId))
-        upsert(d)
+    private fun show(all: List<DownloadDto>) {
+        // Keep the instance of a download that didn't change, so its row doesn't recompose.
+        val before = _list.value.associateBy { it.id }
+        _list.value = all.map { d -> before[d.id]?.takeIf { it == d } ?: d }
+        _loaded.value = true
+    }
+
+    /** After a change on the server: a connected stream sends it, so this fetches only without one. */
+    private suspend fun catchUp() {
+        if (_connected.value) return
+        val asked = api.server
+        try {
+            val all = api.downloads()
+            // A stream that came back meanwhile is newer than this.
+            if (!_connected.value && api.server == asked) show(all)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The change went through; the stream brings the list when it is back.
+        }
+    }
+
+    /**
+     * Has the server look whether the finished files are still there, as it does when asked for the list: the badge can
+     * have had the stream open for hours. The stream brings what it finds. Nothing to do while the first list is on its way.
+     */
+    suspend fun checkFiles() {
+        if (!_loaded.value) return
+        try {
+            api.downloads()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The rows stay as they are.
+        }
+    }
+
+    /** Runs a request a control made in the app's scope: a row that scrolls away mustn't take the answer with it. */
+    fun launch(block: suspend () -> Unit): Job = scope.launch { block() }
+
+    /**
+     * Starts downloading one episode or movie; with [linkId] (from the sources list) that link is downloaded. A
+     * finished download stays as it is unless [replace] is set.
+     */
+    suspend fun start(provider: String, url: String, data: String, linkId: String? = null, replace: Boolean = false): DownloadDto {
+        val server = api.server
+        val d = api.download(DownloadRequest(provider, url, data, linkId, replace))
+        if (api.server == server) upsert(d)
         return d
     }
 
@@ -323,46 +412,80 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
      * Queues several episodes of one title, in order. Episodes already queued, running, paused, failed or done are left
      * alone (retrying those is a choice for the Downloads screen). Stops at the first error, since one failure (the
      * title gone, the server's tools missing) would repeat for the rest.
+     *
+     * Runs in the app's scope, as a long season outlasts the page that asked for it; [report] gets the result there.
+     * Pausing or stopping in [bulk] ends it, and so does pairing with another server.
      */
-    suspend fun startMany(provider: String, url: String, data: List<String>): BulkResult {
-        if (!_bulkBusy.compareAndSet(expect = false, update = true)) return BulkResult(0, 0)
+    fun startMany(provider: String, url: String, data: List<String>, report: (BulkResult) -> Unit = {}): Deferred<BulkResult> {
         val todo = data.filter { _list.value.needsDownload(provider, it) }
-        var queued = 0
-        try {
-            for (x in todo) {
-                upsert(api.download(DownloadRequest(provider, url, x)))
-                queued++
+        if (todo.isEmpty() || !_queuing.compareAndSet(null, Queuing(provider, url, 0, todo.size))) return CompletableDeferred(BulkResult(0, 0))
+        val server = api.server
+        stopQueuing = false
+        lastQueued = null
+        return scope.async {
+            var queued = 0
+            var failure: Throwable? = null
+            try {
+                for (x in todo) {
+                    if (stopQueuing || api.server != server) break
+                    val d = api.download(DownloadRequest(provider, url, x))
+                    queued++
+                    // The answer of a server that was left doesn't belong in the new one's list.
+                    if (api.server != server) break
+                    upsert(d)
+                    if (stopQueuing) lastQueued = d.id
+                    _queuing.value = Queuing(provider, url, queued, todo.size)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = e
+            } finally {
+                _queuing.value = null
             }
-            return BulkResult(queued, todo.size)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return BulkResult(queued, todo.size, e)
-        } finally {
-            _bulkBusy.value = false
-        }
+            BulkResult(queued, todo.size, failure).also(report)
+        }.also { queuingJob = it }
     }
 
-    suspend fun action(d: DownloadDto, action: String) = api.downloadAction(d.id, action)
+    /** Ends [startMany] once its request in flight has been answered, and says which download that one added. */
+    private suspend fun endQueuing(): Long? {
+        val job = queuingJob?.takeIf { it.isActive } ?: return null
+        stopQueuing = true
+        job.join()
+        return lastQueued
+    }
+
+    suspend fun action(d: DownloadDto, action: String) {
+        api.downloadAction(d.id, action)
+        catchUp()
+    }
 
     /** A download the server no longer has counts as removed, so retrying after a partial failure gets past it. */
     suspend fun remove(d: DownloadDto, files: Boolean) {
+        val server = api.server
         try {
             api.deleteDownload(d.id, files)
         } catch (e: ApiException) {
             if (e.code != 404) throw e
         }
-        _list.value = _list.value.filter { it.id != d.id }
+        if (api.server == server) drop(setOf(d.id))
     }
+
+    private fun drop(ids: Set<Long>) { _list.value = _list.value.filter { it.id !in ids } }
+
+    /** Fails once the app has left [server]: the same ids are other downloads on the next one. (An IOException would be shown as a server that can't be reached.) */
+    private fun requireStill(server: ServerConfig?) = check(api.server == server) { "The app is connected to another server now" }
 
     /**
      * Removes [targets] one after another (the server deletes one download per call). Stops at the first failure, so the
      * rest stay in the list and the same action can be retried; the result says how many went and what stopped it.
      */
     suspend fun removeMany(targets: List<DownloadDto>, files: Boolean): BulkResult {
+        val server = api.server
         var removed = 0
         try {
             for (d in targets) {
+                requireStill(server)
                 remove(d, files)
                 removed++
             }
@@ -374,24 +497,38 @@ class Downloads(private val api: Api, scope: CoroutineScope) {
         }
     }
 
-    suspend fun reorder(ids: List<Long>) = api.reorderDownloads(ids)
+    /** [removeMany] in the app's scope, so leaving or rotating the screen doesn't end it half way; [report] gets the result there. */
+    fun removeInBackground(targets: List<DownloadDto>, files: Boolean, report: (BulkResult) -> Unit = {}): Deferred<BulkResult> =
+        scope.async { removeMany(targets, files).also(report) }
+
+    suspend fun reorder(ids: List<Long>) {
+        api.reorderDownloads(ids)
+        catchUp()
+    }
 
     /**
      * Applies [action] to [targets] on the server in one step, so a slot freed by pausing can't start a download that is
      * about to be paused too. Returns how many it changed.
      */
-    suspend fun bulk(action: BulkAction, targets: List<DownloadDto>): Int {
-        if (targets.isEmpty()) return 0
-        val changed = api.bulkDownloads(action.wire, targets.map { it.id })
-        if (action == BulkAction.Clear) {
-            val gone = targets.mapTo(HashSet()) { it.id }
-            _list.value = _list.value.filter { it.id !in gone }
-        }
-        return changed
-    }
+    suspend fun bulk(action: BulkAction, targets: List<DownloadDto>): Int = scope.async {
+        val server = api.server
+        // What is still being queued would start right after the others were paused or stopped.
+        val late = if (action == BulkAction.Pause || action == BulkAction.Stop) endQueuing() else null
+        requireStill(server)
+        val ids = (targets.map { it.id } + listOfNotNull(late)).toSet()
+        if (ids.isEmpty()) return@async 0
+        val changed = api.bulkDownloads(action.wire, ids.toList())
+        // Fewer when some have moved on since, which the server leaves alone. It says itself which are gone.
+        if (action == BulkAction.Clear && changed == ids.size && api.server == server) drop(ids)
+        catchUp()
+        changed
+    }.await()
 
+    /** Lists the answer to a request, unless the stream was faster: what it brought about the row is at least as new. */
     private fun upsert(d: DownloadDto) {
         val now = _list.value
-        _list.value = if (now.any { it.id == d.id }) now.map { if (it.id == d.id) d else it } else now + d
+        val listed = now.find { it.id == d.id }
+        if (listed != null && listed.updated >= d.updated) return
+        _list.value = if (listed != null) now.map { if (it.id == d.id) d else it } else now + d
     }
 }

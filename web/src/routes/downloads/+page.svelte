@@ -10,8 +10,10 @@
     downloads,
     downloadStatusText,
     formatBytes,
+    type Question,
     queueTitle,
     rowLabel,
+    stillAsked,
   } from "#lib/downloads.svelte";
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
@@ -30,7 +32,12 @@
   import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
 
-  onMount(() => downloads.useWhileVisible());
+  onMount(() => {
+    // The server looks whether the finished files are still there when it is asked for the list, and the menu's badge can
+    // have had the stream open for hours.
+    if (downloads.loaded) void downloads.refresh();
+    return downloads.useWhileVisible();
+  });
 
   /** Actions can't reach the server while the stream is down; they would only fail or act on a stale list. */
   const offline = $derived(!downloads.connected);
@@ -126,10 +133,17 @@
       .filter(Boolean)
       .join(" · ");
   }
-  /** A finished row: its size and the source it came from. */
+  /** A finished row: its size and the source it came from, or that the file is gone. */
   const savedLine = (d: Download) =>
-    [d.bytesDone > 0 && formatBytes(d.bytesDone), linkName(d)].filter(Boolean).join(" · ") ||
-    "Downloaded";
+    d.missing
+      ? downloadStatusText(d)
+      : [d.bytesDone > 0 && formatBytes(d.bytesDone), linkName(d)].filter(Boolean).join(" · ") ||
+        "Downloaded";
+  function again(d: Download) {
+    void guard(rowKey(d), () =>
+      downloads.start({ provider: d.provider, url: d.url, data: d.data }),
+    );
+  }
 
   function rank(d: Download) {
     return ACTIVE.has(d.status) ? (d.status === "pending" ? 1 : 0) : 2;
@@ -196,21 +210,37 @@
    * same for every download in `targets` (stop them all, or clear the failed and stopped ones).
    */
   type Pending =
-    | { d: Download; kind: "delete" | "cancel" | "remove" }
+    | { d: Download; kind: Question }
     | { targets: Download[]; kind: "cancelAll" | "clearAll"; selection?: boolean }
     | { targets: Download[]; kind: "deleteAll"; title?: string };
+  const EACH = { deleteAll: "delete", cancelAll: "cancel", clearAll: "remove" } as const;
   let pending = $state<Pending | null>(null);
   let working = $state(false);
+  /** Why the last answer didn't go through. Said in the dialog: a toast is dimmed and out of reach behind it. */
+  let failure = $state("");
+  /** How many "Stop all" would stop now; more may have been queued since it was asked. */
+  const stoppable = $derived(bulkTargets(downloads.list, "cancel"));
+  /**
+   * What answering the question about several downloads acts on: those it still fits, or for "Stop all" whatever could be
+   * stopped now. While that is being done they stay as they were.
+   */
+  const asked = $derived.by(() => {
+    if (!pending || !("targets" in pending)) return [];
+    if (working) return pending.targets;
+    if (pending.kind === "cancelAll" && !pending.selection) return stoppable;
+    return stillAsked(EACH[pending.kind], pending.targets, downloads.list);
+  });
   const busy = $derived(offline || inflight.has("bulk") || working);
   let dialog: HTMLDialogElement;
   /** Renders the question before opening, so the focus doesn't land on a node that is then replaced; starts on Cancel. */
   async function open(p: Pending) {
     pending = p;
+    failure = "";
     await tick();
     dialog.showModal();
     dialog.querySelector<HTMLElement>(".dialog-actions .btn")?.focus();
   }
-  function ask(d: Download, kind: "delete" | "cancel" | "remove") {
+  function ask(d: Download, kind: Question) {
     void open({ d, kind });
   }
   function askAll(targets: Download[], kind: "cancelAll" | "clearAll", selection = false) {
@@ -225,25 +255,37 @@
     if (targets.some((d) => d.bytesDone > 0)) askAll(targets, "clearAll");
     else void bulk("clear", targets);
   }
-  /** A failed or stopped row with nothing on disk can go without asking. */
+  /** A failed or stopped row with nothing on disk can go without asking. If it has moved on since, it stays. */
   function removeRow(d: Download) {
     if (d.bytesDone > 0) ask(d, "remove");
-    else void guard(rowKey(d), () => downloads.remove(d, true));
+    else void guard(rowKey(d), () => downloads.answer("remove", d, true));
   }
+  // Rows can move on while a question about them is open (retried and finished on another device), and then the answer
+  // would do something else than was asked.
+  $effect(() => {
+    if (!pending || working) return;
+    const left =
+      "targets" in pending ? asked : stillAsked(pending.kind, [pending.d], downloads.list);
+    if (!left.length) dialog.close();
+  });
   /** Stays open and can be retried when the server refuses; ignores clicks while one is in flight. */
   async function confirm(files: boolean) {
     if (!pending || working) return;
     const p = pending;
+    const targets = asked;
+    if ("targets" in p) p.targets = targets;
     working = true;
+    failure = "";
+    const report = (e: unknown) => {
+      if (pending === p) failure = e instanceof Error ? e.message : String(e);
+    };
     try {
       const ok =
         "targets" in p
           ? p.kind === "deleteAll"
-            ? await downloads.removeMany(p.targets, files)
-            : await downloads.bulk(p.kind === "cancelAll" ? "cancel" : "clear", p.targets)
-          : p.kind === "cancel"
-            ? await downloads.action(p.d, "cancel")
-            : await downloads.remove(p.d, files);
+            ? await downloads.removeMany(targets, files, report)
+            : await downloads.bulk(p.kind === "clearAll" ? "clear" : "cancel", targets, report)
+          : await downloads.answer(p.kind, p.d, files, report);
       // The dialog may have been closed and reopened with another question meanwhile.
       if (ok && pending === p) dialog.close();
     } finally {
@@ -307,7 +349,12 @@
     <div class="notice" role="status">
       <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
       <span>{downloads.unavailableReason}</span>
-      <button class="btn" onclick={() => downloads.refreshTools()}>Re-check</button>
+      <button
+        class="btn"
+        onclick={() => downloads.recheckTools()}
+        disabled={downloads.checking}
+        aria-busy={downloads.checking}>{downloads.checking ? "Checking…" : "Re-check"}</button
+      >
     </div>
   {/if}
 
@@ -453,22 +500,33 @@
                 <span class="status">{savedLine(d)}</span>
               </div>
               {#if !selecting}<div class="actions">
-                  <button
-                    class="icon"
-                    disabled={offline}
-                    onclick={() => play(d)}
-                    aria-label="Play {downloadLabel(d)}"
-                    title="Play"><Play size={18} strokeWidth={1.8} aria-hidden="true" /></button
-                  >
-                  <a
-                    class="icon"
-                    href={api.downloadFileUrl(d.id, true)}
-                    download
-                    data-sveltekit-reload
-                    aria-label="Save {downloadLabel(d)} to this device"
-                    title="Save to this device"
-                    ><DownloadIcon size={18} strokeWidth={1.8} aria-hidden="true" /></a
-                  >
+                  {#if d.missing}
+                    <button
+                      class="icon"
+                      disabled={offline || !downloads.available}
+                      onclick={() => again(d)}
+                      aria-label="Download {downloadLabel(d)} again"
+                      title={downloads.available ? "Download again" : downloads.unavailableReason}
+                      ><RotateCw size={18} strokeWidth={1.8} aria-hidden="true" /></button
+                    >
+                  {:else}
+                    <button
+                      class="icon"
+                      disabled={offline}
+                      onclick={() => play(d)}
+                      aria-label="Play {downloadLabel(d)}"
+                      title="Play"><Play size={18} strokeWidth={1.8} aria-hidden="true" /></button
+                    >
+                    <a
+                      class="icon"
+                      href={api.downloadFileUrl(d.id, true)}
+                      download
+                      data-sveltekit-reload
+                      aria-label="Save {downloadLabel(d)} to this device"
+                      title="Save to this device"
+                      ><DownloadIcon size={18} strokeWidth={1.8} aria-hidden="true" /></a
+                    >
+                  {/if}
                   <button
                     class="icon"
                     disabled={offline}
@@ -577,8 +635,8 @@
 >
   {#if pending?.kind === "deleteAll"}
     <h2 id="delete-title">
-      {#if pending.title}Delete all {pending.targets.length} downloads of {pending.title}?{:else}Delete
-        {pending.targets.length} download{pending.targets.length === 1 ? "" : "s"}?{/if}
+      {#if pending.title}Delete all {asked.length} downloads of {pending.title}?{:else}Delete
+        {asked.length} download{asked.length === 1 ? "" : "s"}?{/if}
     </h2>
     <p>
       Delete the videos and their subtitles from the server, or only remove them from this list and
@@ -593,7 +651,7 @@
     </div>
   {:else if pending?.kind === "cancelAll"}
     <h2 id="delete-title">
-      Stop {pending.targets.length} download{pending.targets.length === 1 ? "" : "s"}?
+      Stop {asked.length} download{asked.length === 1 ? "" : "s"}?
     </h2>
     <p>
       {pending.selection
@@ -610,9 +668,7 @@
     </div>
   {:else if pending?.kind === "clearAll"}
     <h2 id="delete-title">
-      Remove {pending.targets.length} failed or stopped download{pending.targets.length === 1
-        ? ""
-        : "s"}?
+      Remove {asked.length} failed or stopped download{asked.length === 1 ? "" : "s"}?
     </h2>
     <p>
       They are removed from this list and the parts that were saved are deleted from the server.
@@ -643,8 +699,9 @@
       Delete {pending && "d" in pending ? downloadLabel(pending.d) : "download"}?
     </h2>
     <p>
-      Delete the video and its subtitles from the server, or only remove it from this list and keep
-      the files.
+      {pending && "d" in pending && pending.d.missing
+        ? "The video is no longer on the server. Delete what is left of it, such as subtitles, or only remove it from this list."
+        : "Delete the video and its subtitles from the server, or only remove it from this list and keep the files."}
     </p>
     <div class="dialog-actions">
       <button class="btn" disabled={working} onclick={() => dialog.close()}>Cancel</button>
@@ -654,6 +711,7 @@
       >
     </div>
   {/if}
+  {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
 </dialog>
 
 <style>
@@ -947,6 +1005,11 @@
     margin: 10px 0 20px;
     color: var(--muted);
     font-size: 14px;
+  }
+  .delete-dialog .failure {
+    margin: 16px 0 0;
+    color: var(--danger);
+    overflow-wrap: anywhere;
   }
   .dialog-actions {
     display: flex;

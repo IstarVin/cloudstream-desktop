@@ -7,7 +7,9 @@ import type {
   Details,
   Download,
   DownloadBulkAction,
+  DownloadChanges,
   DownloadRequest,
+  DownloadTools,
   DeviceInfo,
   HistoryEntry,
   HomePage,
@@ -48,13 +50,19 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
-  const json = text ? JSON.parse(text) : null;
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith("/api/auth/"))
       window.dispatchEvent(new Event("auth-expired"));
-    throw new ApiError(json?.error ?? res.statusText, res.status);
+    // A reverse proxy answers with a page of its own, which is not the server's JSON.
+    let error: string | undefined;
+    try {
+      error = JSON.parse(text)?.error;
+    } catch {
+      // Not JSON.
+    }
+    throw new ApiError(error ?? (res.statusText || `HTTP ${res.status}`), res.status);
   }
-  return json as T;
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 const get = <T>(path: string) => request<T>("GET", path);
@@ -222,8 +230,20 @@ export const api = {
   /** One action on several downloads at once; resolves to how many it changed. */
   bulkDownloads: (action: DownloadBulkAction, ids: number[]) =>
     post<{ changed: number }>("/api/downloads/bulk", { action, ids }),
-  downloadFileUrl: (id: number, attachment = false) =>
-    `/api/downloads/${id}/file${attachment ? "?download=1" : ""}`,
+  /** A link can't send the `X-Show-NSFW` header either, so the choice goes in the query. */
+  downloadFileUrl: (id: number, attachment = false) => {
+    const query = withNsfw(attachment ? { download: "1" } : {});
+    return `/api/downloads/${id}/file${query ? `?${query}` : ""}`;
+  },
+  /** Makes the server look for its tools again. One too old for that reports what it found when it started. */
+  downloadTools: async (): Promise<DownloadTools> => {
+    try {
+      return await request<DownloadTools>("POST", "/api/downloads/tools");
+    } catch (e) {
+      if (!(e instanceof ApiError && (e.status === 404 || e.status === 405))) throw e;
+      return (await get<Status>("/api/status")).downloads ?? { enabled: false };
+    }
+  },
 
   settings: () => get<Settings>("/api/settings"),
   saveSettings: (s: Partial<Settings>) => put<Settings>("/api/settings", s),
@@ -333,9 +353,11 @@ export function streamLinks(
 const DOWNLOADS_SILENCE_MS = 40_000;
 
 /**
- * Snapshots of the server's download list as it changes. EventSource retries on its own after a network drop, but gives
- * up (readyState CLOSED) on an HTTP error or a restarting server, and never notices a connection that died without being
- * closed; then this reconnects with a growing delay (capped at 15 s). `onConnected` reports whether the stream is currently up. Returns a stop function.
+ * The server's download list each time it changes. The server sends the whole list first and only the changes after
+ * that (an older one sends the whole list every time); either way `onList` gets the complete, ordered list.
+ * EventSource retries on its own after a network drop, but gives up (readyState CLOSED) on an HTTP error or a
+ * restarting server, and never notices a connection that died without being closed; then this reconnects with a growing
+ * delay (capped at 15 s). `onConnected` reports whether the stream is currently up. Returns a stop function.
  */
 export function streamDownloads(
   onList: (list: Download[]) => void,
@@ -346,24 +368,41 @@ export function streamDownloads(
   let retry: ReturnType<typeof setTimeout> | undefined;
   let silence: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
+  /** Whether the server has been asked why it closed the stream, so one outage doesn't ask on every retry. */
+  let asked = false;
+  /** EventSource hides the status; an ordinary request lets a signed-out session show itself as one. */
+  const askWhy = () => {
+    if (asked) return;
+    asked = true;
+    api.downloads().catch((e) => {
+      // No answer from the server itself (down, or a proxy standing in for it): ask again next time.
+      if (!(e instanceof ApiError) || e.status >= 500) asked = false;
+    });
+  };
   const connect = () => {
-    const src = new EventSource(`/api/downloads/events?${withNsfw({})}`);
+    const src = new EventSource(`/api/downloads/events?${withNsfw({ delta: "1" })}`);
     es = src;
+    /** This connection's rows as the server last sent them, which its changes apply to; null without a good list. */
+    let rows: Map<number, Download> | null = null;
     const reconnect = () => {
       clearTimeout(silence);
       src.close();
       retry = setTimeout(connect, delay);
       delay = Math.min(delay * 2, 15_000);
     };
+    const drop = () => {
+      onConnected?.(false);
+      reconnect();
+    };
     const heard = () => {
       clearTimeout(silence);
-      silence = setTimeout(() => {
-        onConnected?.(false);
-        reconnect();
-      }, DOWNLOADS_SILENCE_MS);
+      silence = setTimeout(drop, DOWNLOADS_SILENCE_MS);
     };
+    const publish = () =>
+      onList([...rows!.values()].sort((a, b) => a.position - b.position || a.id - b.id));
     src.onopen = () => {
       delay = 1000;
+      asked = false;
       heard();
       onConnected?.(true);
     };
@@ -371,16 +410,35 @@ export function streamDownloads(
     src.addEventListener("downloads", (e) => {
       heard();
       try {
-        onList(JSON.parse((e as MessageEvent).data));
+        const list: Download[] = JSON.parse((e as MessageEvent).data);
+        rows = new Map(list.map((d) => [d.id, d]));
+        publish();
       } catch {
-        // A malformed frame; the next snapshot replaces it.
+        // A malformed frame; the next whole list replaces it, and changes can't apply until then.
+        rows = null;
+      }
+    });
+    src.addEventListener("changes", (e) => {
+      heard();
+      try {
+        const changes: DownloadChanges = JSON.parse((e as MessageEvent).data);
+        if (!rows) throw new Error("Changes without a list");
+        for (const d of changes.rows) rows.set(d.id, d);
+        for (const id of changes.removed) rows.delete(id);
+        publish();
+      } catch {
+        // Skipping it would leave the list wrong for good; a new connection starts with the whole list.
+        drop();
       }
     });
     src.onerror = () => {
       if (stopped) return;
       onConnected?.(false);
       clearTimeout(silence);
-      if (src.readyState === EventSource.CLOSED) reconnect(); // otherwise the browser is already retrying
+      // Otherwise the browser is already retrying.
+      if (src.readyState !== EventSource.CLOSED) return;
+      askWhy();
+      reconnect();
     };
   };
   connect();

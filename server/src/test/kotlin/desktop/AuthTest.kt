@@ -127,7 +127,7 @@ class AuthTest {
             routing {
                 authRoutes(auth)
                 get("/api/providers") { call.respondText("[]") }
-                get("/proxy/t/x") { call.respondText("stream") }
+                get("/proxy/t/x/{name?}") { call.respondText("stream") }
                 get("/api/cast") { call.respondText("socket") }
                 get("/api/subtitle") { call.respondText("sub") }
                 get("/api/downloads/{id}/file") { call.respondText("video") }
@@ -140,6 +140,9 @@ class AuthTest {
         // ffmpeg's ticket opens the one stream it was made for, and no other address under the same token.
         val ticket = Auth.streamTicket("/proxy/t/x")
         assertEquals(HttpStatusCode.OK, client.get("/proxy/t/x?ticket=$ticket").status)
+        // The name a tool sees after it is only for show.
+        assertEquals(ticket, Auth.streamTicket("/proxy/t/x/My film (2020).mkv"))
+        assertEquals(HttpStatusCode.OK, client.get("/proxy/t/x/My%20film%20(2020).mkv?ticket=$ticket").status)
         for (other in listOf("/proxy/t/y", "/proxy/other/x", "/api/providers")) assertEquals(HttpStatusCode.Unauthorized, client.get("$other?ticket=$ticket").status, other)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/proxy/t/x?ticket=").status)
         // ... and a finished download's file, which the server's own player is handed as a link.

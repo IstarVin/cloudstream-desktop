@@ -18,6 +18,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +72,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -94,6 +97,8 @@ import coil3.compose.AsyncImage
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.ActiveDownloadStatuses
 import com.istarvin.cloudstream.data.BulkAction
+import com.istarvin.cloudstream.data.BulkResult
+import com.istarvin.cloudstream.data.json
 import com.istarvin.cloudstream.data.targets
 import com.istarvin.cloudstream.data.formatBytes
 import com.istarvin.cloudstream.data.fraction
@@ -103,6 +108,7 @@ import com.istarvin.cloudstream.data.statusText
 import desktop.api.DownloadDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 
 /** Still to finish, in queue order: running and waiting first, then paused, failed and stopped. */
 internal fun downloadQueue(all: List<DownloadDto>): List<DownloadDto> {
@@ -127,14 +133,30 @@ internal fun queueTitle(queue: List<DownloadDto>): String = when {
 
 /** A queue row already names its title, so a movie says "Movie" instead of saying it twice. */
 internal fun rowLabel(d: DownloadDto): String =
-    if (d.episode == null && (d.episodeName.isNullOrEmpty() || d.episodeName == d.title)) "Movie" else d.label()
+    if (d.episode == null && (d.episodeName.isNullOrEmpty() || d.episodeName == d.title)) d.copy(episodeName = "Movie").label() else d.label()
 
-private enum class Ask { Delete, Cancel, Remove }
+internal enum class Ask { Delete, Cancel, Remove }
+
+/**
+ * Whether the question about [asked] still applies to that row in [list]. Stopping applies for as long as the row can
+ * be stopped. The questions that delete what was saved only hold while the status they spoke of does: a question about
+ * a failed download must never delete one that has finished meanwhile.
+ */
+internal fun stillApplies(kind: Ask, asked: DownloadDto, list: List<DownloadDto>): Boolean {
+    val now = list.firstOrNull { it.id == asked.id } ?: return false
+    return if (kind == Ask.Cancel) now.status in BulkAction.Stop.statuses else now.status == asked.status
+}
 
 /** Those of [items] that are still finished downloads in [all]: what a delete can still act on. */
 internal fun stillFinished(items: List<DownloadDto>, all: List<DownloadDto>): List<DownloadDto> {
     val done = all.filter { it.status == "done" }.mapTo(HashSet()) { it.id }
     return items.filter { it.id in done }
+}
+
+private fun BulkResult.deletedSummary(): String = when {
+    error == null -> "Deleted $queued download${if (queued == 1) "" else "s"}"
+    queued > 0 -> "Deleted $queued of $wanted before it failed: ${error.userMessage()}"
+    else -> error.userMessage()
 }
 
 /** Under the 255 bytes a file name may take, leaving room for what Android adds to tell duplicates and unfinished files apart. */
@@ -165,6 +187,12 @@ internal fun saveFileName(d: DownloadDto): String {
     return stem.ifEmpty { "download" } + extension
 }
 
+/** [saveFileName] as the system downloader takes it: it appends the name as an already encoded path, where a `#` or `%` means something else. */
+internal fun saveDestination(d: DownloadDto): String = URLEncoder.encode(saveFileName(d), "UTF-8").replace("+", "%20")
+
+/** A selection outlives rotation; a set isn't something a saved state takes as it is. */
+private val IdsSaver = Saver<Set<Long>, LongArray>(save = { it.toLongArray() }, restore = { it.toSet() })
+
 /** A question about every download an "all" control acts on: stop them all, or clear the failed and stopped ones. */
 private class AskAll(val action: BulkAction, val ids: Set<Long>? = null) {
     /** What the question applies to now: every download the action fits, or only the selected ones that it fits. */
@@ -192,6 +220,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     // Follow the list only while this screen is on screen: a player in front of the app stops it too.
     LifecycleStartEffect(Unit) {
         val release = downloads.use(scope)
+        downloads.launch { downloads.checkFiles() }
         onStopOrDispose { release() }
     }
 
@@ -209,8 +238,8 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     var working by remember { mutableStateOf(false) }
     var playingId by remember { mutableStateOf<Long?>(null) }
     // Selection mode: rows get checkboxes and a bar at the bottom acts on the ticked ones.
-    var selecting by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable(stateSaver = IdsSaver) { mutableStateOf<Set<Long>>(emptySet()) }
     val chosen = remember(list, selected) { list.filter { it.id in selected } }
     val chosenPausable = remember(chosen) { chosen.targets(BulkAction.Pause) }
     val chosenResumable = remember(chosen) { chosen.targets(BulkAction.Resume) }
@@ -233,14 +262,15 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     BackHandler(enabled = selecting) { toggleSelecting() }
     // Rows that disappear (finished elsewhere, removed, cleared) drop out of the selection.
     LaunchedEffect(list) {
-        if (selected.isNotEmpty()) {
+        // Before the first list arrives, a restored selection has nothing to be checked against.
+        if (loaded && selected.isNotEmpty()) {
             val ids = list.mapTo(HashSet()) { it.id }
             if (selected.any { it !in ids }) selected = selected.filterTo(HashSet()) { it in ids }
         }
         if (selecting && loaded && list.isEmpty()) selecting = false
     }
     // Selecting starts on the first row, ready to tick; leaving it goes back to the button that started it.
-    var wasSelecting by remember { mutableStateOf(false) }
+    var wasSelecting by remember { mutableStateOf(selecting) }
     val listState = rememberLazyListState()
     LaunchedEffect(selecting) {
         if (tv && selecting != wasSelecting) {
@@ -263,14 +293,13 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     fun say(text: String) { scope.launch { show(text) } }
     /** Hands a finished file to the system downloader, which fetches it from the server with this device's token and shows its own progress notification. */
     fun save(d: DownloadDto) {
-        val token = api.server?.token
         try {
             val request = DownloadManager.Request(Uri.parse(api.downloadFileUrl(d.id)))
                 .setTitle(d.label())
                 .setDescription(d.title)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, saveFileName(d))
-            if (!token.isNullOrEmpty()) request.addRequestHeader("Authorization", "Bearer $token")
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, saveDestination(d))
+            api.sessionHeaders().forEach { (name, value) -> request.addRequestHeader(name, value) }
             (context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
             say("Saving ${d.label()} to Downloads")
         } catch (e: Exception) {
@@ -278,9 +307,10 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         }
     }
     // Android 9 and older need storage access to write to the public Downloads folder; newer versions don't.
-    var savingAfterPermission by remember { mutableStateOf<DownloadDto?>(null) }
+    // As JSON, so rotating while the system asks doesn't forget which file was wanted.
+    var savingAfterPermission by rememberSaveable { mutableStateOf<String?>(null) }
     val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val d = savingAfterPermission
+        val d = savingAfterPermission?.let { json.decodeFromString<DownloadDto>(it) }
         savingAfterPermission = null
         if (d != null) { if (granted) save(d) else say("Allow storage access to save ${d.label()} to Downloads") }
     }
@@ -288,14 +318,14 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
-            savingAfterPermission = d
+            savingAfterPermission = json.encodeToString(d)
             storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else save(d)
     }
 
     // A question about a row that has since gone, or changed what it can do, no longer applies.
     LaunchedEffect(list) {
-        asking?.let { (d, _) -> if (list.none { it.id == d.id && it.status == d.status }) asking = null }
+        asking?.let { (d, kind) -> if (!stillApplies(kind, d, list)) asking = null }
         askingAll?.let { all -> if (all.targets(list).isEmpty()) askingAll = null }
         askingSeries?.let { ask -> if (!working && ask.items.any { d -> list.none { it.id == d.id && it.status == "done" } }) askingSeries = null }
     }
@@ -321,8 +351,8 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         false
     }
     fun act(d: DownloadDto, action: String) { scope.launch { attempt { downloads.action(d, action) } } }
-    /** A failed or stopped row with nothing on disk can go without asking. */
-    fun removeRow(d: DownloadDto) { if (d.bytesDone > 0) asking = d to Ask.Remove else scope.launch { attempt { downloads.remove(d, true) } } }
+    /** A failed or stopped row with nothing on disk can go without asking. If it has moved on since, it stays. */
+    fun removeRow(d: DownloadDto) { if (d.bytesDone > 0) asking = d to Ask.Remove else scope.launch { attempt { downloads.bulk(BulkAction.Clear, listOf(d)) } } }
     fun bulk(action: BulkAction, targets: List<DownloadDto>, then: () -> Unit = {}) {
         if (working) return
         working = true
@@ -344,6 +374,8 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     fun clearChosen() {
         if (chosenClearable.any { it.bytesDone > 0 }) askingAll = AskAll(BulkAction.Clear, selected) else bulk(BulkAction.Clear, chosenClearable) { scope.launch { refocusBar() } }
     }
+    /** A finished download whose file is gone from the server starts over. */
+    fun again(d: DownloadDto) { scope.launch { attempt { downloads.start(d.provider, d.url, d.data) } } }
     fun first(d: DownloadDto) { scope.launch { attempt { downloads.reorder(listOf(d.id) + pendingIds.filter { it != d.id }) } } }
     /** Plays the finished copy: the server puts its "Downloaded" link first, so this is the same as playing the episode. */
     fun play(d: DownloadDto) {
@@ -366,17 +398,16 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     fun deleteSeries(ask: AskDelete, files: Boolean) {
         if (working) return
         working = true
+        // Said app-wide, and deleted in the app's scope: rotating mustn't leave the rest behind.
+        val app = context.applicationContext
+        val deletion = downloads.removeInBackground(ask.items, files) { result ->
+            Toast.makeText(app, result.deletedSummary(), Toast.LENGTH_LONG).show()
+        }
         scope.launch {
             try {
-                val result = downloads.removeMany(ask.items, files)
-                if (result.error == null) {
-                    askingSeries = null
-                    say("Deleted ${result.queued} download${if (result.queued == 1) "" else "s"}")
-                } else {
-                    askingSeries = stillFinished(ask.items, downloads.list.value).takeIf { it.isNotEmpty() }?.let { AskDelete(it, ask.title) }
-                    if (result.queued > 0) say("Deleted ${result.queued} of ${result.wanted} before it failed: ${result.error.userMessage()}")
-                    else say(result.error.userMessage())
-                }
+                val result = deletion.await()
+                askingSeries = if (result.error == null) null
+                else stillFinished(ask.items, downloads.list.value).takeIf { it.isNotEmpty() }?.let { AskDelete(it, ask.title) }
             } finally {
                 working = false
             }
@@ -387,7 +418,14 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         working = true
         scope.launch {
             try {
-                val ok = attempt { if (kind == Ask.Cancel) downloads.action(d, "cancel") else downloads.remove(d, files) }
+                val ok = attempt {
+                    when (kind) {
+                        Ask.Cancel -> downloads.action(d, "cancel")
+                        Ask.Delete -> downloads.remove(d, files)
+                        // Unlike a delete, clearing leaves a row that has finished since, and so its video.
+                        Ask.Remove -> downloads.bulk(BulkAction.Clear, listOf(d))
+                    }
+                }
                 if (ok) asking = null
             } finally {
                 working = false
@@ -445,7 +483,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                     for (group in finished) {
                         val head = group.first()
                         item(key = "g" + head.provider + head.url) { GroupHead(head, onOpen = { onTitle(head.provider, head.url) }, onDeleteAll = if (group.size > 1 && !selecting) ({ askingSeries = AskDelete(group, head.title) }) else null) }
-                        items(group, key = { "d" + it.id }) { d -> FinishedRow(d, playing = playingId == d.id, selecting = selecting, picked = d.id in selected, onPick = { pick(d) }, onPlay = { play(d) }, onSave = { saveToDevice(d) }, onDelete = { asking = d to Ask.Delete }, modifier = entry(d)) }
+                        items(group, key = { "d" + it.id }) { d -> FinishedRow(d, playing = playingId == d.id, selecting = selecting, picked = d.id in selected, onPick = { pick(d) }, onPlay = { play(d) }, onOpen = { onTitle(d.provider, d.url) }, onAgain = { again(d) }, onSave = { saveToDevice(d) }, onDelete = { asking = d to Ask.Delete }, modifier = entry(d)) }
                     }
                 }
                 if (!loaded) item {
@@ -522,7 +560,9 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 "Remove", dismiss, busy = working,
             ) { confirm(d, kind, true) }
             Ask.Delete -> ConfirmDialog(
-                "Delete $name?", "Delete the video and its subtitles from the server, or only remove it from this list and keep the files.",
+                "Delete $name?",
+                if (d.missing) "The video is no longer on the server. Delete what is left of it, such as subtitles, or only remove it from this list."
+                else "Delete the video and its subtitles from the server, or only remove it from this list and keep the files.",
                 "Delete files", dismiss, other = "Keep files", onOther = { confirm(d, kind, false) }, busy = working,
             ) { confirm(d, kind, true) }
         }
@@ -743,33 +783,48 @@ private fun GroupHead(head: DownloadDto, onOpen: () -> Unit, onDeleteAll: (() ->
 
 @Composable
 private fun FinishedRow(
-    d: DownloadDto, playing: Boolean, selecting: Boolean, picked: Boolean, onPick: () -> Unit, onPlay: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit,
+    d: DownloadDto, playing: Boolean, selecting: Boolean, picked: Boolean, onPick: () -> Unit, onPlay: () -> Unit, onOpen: () -> Unit, onAgain: () -> Unit,
+    onSave: () -> Unit, onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val label = d.label()
     val shape = MaterialTheme.shapes.medium
     Row(Modifier.downloadRow(shape), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            modifier.weight(1f).tvRemembersFocus("d${d.id}").clip(shape).tvFocusIndicator(shape)
-                .then(
-                    if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
-                    // Stays enabled while it opens, so the remote doesn't lose its place; a second press is ignored.
-                    else Modifier.clickable(role = Role.Button, onClickLabel = "Play $label", onClick = onPlay),
-                )
-                .padding(start = 12.dp).heightIn(min = 64.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.semantics { contentDescription = d.pickLabel() })
-            else if (playing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Palette.accent, trackColor = Palette.surface3)
-            else Icon(Icons.Rounded.PlayArrow, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                Text(rowLabel(d), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(d.savedLine(), style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Row(
+                modifier.fillMaxWidth().tvRemembersFocus("d${d.id}").clip(shape).tvFocusIndicator(shape)
+                    .then(
+                        if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
+                        // With no file there is nothing to play, so the row opens the title, as one in the queue does.
+                        else if (d.missing) Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen)
+                        // Stays enabled while it opens, so the remote doesn't lose its place; a second press is ignored.
+                        else Modifier.clickable(role = Role.Button, onClickLabel = "Play $label", onClick = onPlay),
+                    )
+                    .padding(start = 12.dp).heightIn(min = 64.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.semantics { contentDescription = d.pickLabel() })
+                else if (d.missing) Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
+                else if (playing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Palette.accent, trackColor = Palette.surface3)
+                else Icon(Icons.Rounded.PlayArrow, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Text(rowLabel(d), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (d.missing) d.statusText() else d.savedLine(), style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (d.missing && !selecting) TextButton(
+                onClick = onAgain,
+                // Its words start under the row's text.
+                modifier = Modifier.padding(start = 32.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Download $label again" }.tvFocusIndicator(),
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                Text("Download again", Modifier.padding(start = 8.dp))
             }
         }
         // The system downloader is a phone affordance; on TV the file stays on the server's machine.
         if (!selecting) Row(Modifier.padding(horizontal = 4.dp)) {
-            if (!LocalTv.current) RowAction(Icons.Rounded.SaveAlt, "Save $label to this device", onSave)
+            if (!d.missing && !LocalTv.current) RowAction(Icons.Rounded.SaveAlt, "Save $label to this device", onSave)
             RowAction(Icons.Rounded.Delete, "Delete $label", onDelete)
         }
     }

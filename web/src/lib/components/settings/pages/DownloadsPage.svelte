@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { downloads } from "#lib/downloads.svelte";
   import { settingsHref } from "#lib/settings/pages";
   import { useSettings } from "#lib/settings/store.svelte";
   import { missingTools } from "#lib/settings/summary";
@@ -12,6 +13,11 @@
   const store = useSettings();
   const tools = $derived(store.status.data?.downloads);
   const missing = $derived(tools ? missingTools(tools) : []);
+
+  async function recheck() {
+    await downloads.recheckTools();
+    await store.status.refetch();
+  }
 
   /** The choices, plus the stored value when it isn't one of them, so the row never shows a value that isn't set. */
   const numbers = (choices: number[], current: number) =>
@@ -33,6 +39,7 @@
         {missing.length > 1 ? "are" : "is"} installed.
       </p>
       <p>Install {missing.length > 1 ? "them" : "it"} on the computer that runs the server.</p>
+      {#snippet action()}{@render recheckButton()}{/snippet}
     </Notice>
   {/if}
 
@@ -96,10 +103,27 @@
           tools.ffmpeg,
           false,
         )}
+        <!-- The notice above has the button when a needed tool is missing. -->
+        {#if !tools.ffmpeg && !missing.length}
+          <Row label="Installed it since?" help="The server looks for its tools again.">
+            {@render recheckButton()}
+          </Row>
+        {/if}
       </Group>
     {/if}
   {/snippet}
 </SettingsPage>
+
+{#snippet recheckButton()}
+  <button
+    class="btn"
+    onclick={recheck}
+    disabled={downloads.checking}
+    aria-busy={downloads.checking}
+  >
+    {downloads.checking ? "Checking…" : "Re-check"}
+  </button>
+{/snippet}
 
 {#snippet tool(name: string, what: string, version: string | null | undefined, needed: boolean)}
   <Row label={name} help={what}>

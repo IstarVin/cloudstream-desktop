@@ -61,27 +61,51 @@
   const groups = $derived(groupLinks(visible));
   const best = $derived(visible.find((l) => l.playable && !failed.has(l.id))?.id);
   let subsOpen = $state(false);
+  // A live stream has no end to download. A target that didn't bring its details has them asked for here.
+  const details = createQuery(() => ({
+    queryKey: ["details", t?.provider, t?.url],
+    queryFn: () => api.details(t!.provider, t!.url),
+    enabled: sources.open && !!t && !t.details && downloads.available,
+  }));
+  const kind = $derived(t?.details?.kind ?? details.data?.kind);
+  // Offered when the details can't be had too: the server refuses a live one anyway.
+  const canDownload = $derived(kind ? kind !== "live" : details.isError);
   // Cloudstream's "download mirror": these links can be downloaded on the server (plain files and HLS, no DRM).
   $effect(() => (sources.open ? untrack(() => downloads.useWhileVisible()) : undefined));
   /** The download waiting for a yes to replace the file that's already there. */
   let replacing = $state<{ target: NonNullable<typeof sources.target>; linkId: string } | null>(
     null,
   );
+  const item = $derived(t ? `${t.provider}\n${t.data}` : "");
+  /** How starting a download went. Shown in the sheet, since a toast is dimmed and out of reach behind it. */
+  let note = $state<{ text: string; failed: boolean } | null>(null);
+  // Both are about this item, and the sheet moves on with what is playing.
+  $effect(() => {
+    void item;
+    void sources.open;
+    note = null;
+    replacing = null;
+  });
+  function start(t: NonNullable<typeof sources.target>, linkId: string, replace = false) {
+    const from = item;
+    // Emptied first, so the same answer twice is announced twice.
+    note = null;
+    void downloads.start(t, linkId, replace, (text, failed) => {
+      if (from === item) note = { text, failed };
+    });
+  }
   /** Downloads one link; when the item is already downloaded, replaces the file only after asking. */
   function downloadLink(t: NonNullable<typeof sources.target>, linkId: string) {
     if (downloads.isStarting(t.provider, t.data)) return;
-    if (downloads.find(t.provider, t.data)?.status === "done") replacing = { target: t, linkId };
-    else void downloads.start(t, linkId);
+    const d = downloads.find(t.provider, t.data);
+    if (d?.status === "done" && !d.missing) replacing = { target: t, linkId };
+    else start(t, linkId);
   }
   function replaceFile() {
     const r = replacing;
     replacing = null;
-    if (r) void downloads.start(r.target, r.linkId, true);
+    if (r) start(r.target, r.linkId, true);
   }
-  // A question left open goes with the sheet.
-  $effect(() => {
-    if (!sources.open) replacing = null;
-  });
   const downloadable = (l: (typeof sources.links)[number]) =>
     l.playable &&
     !l.drm &&
@@ -165,6 +189,7 @@
         ><X size={22} strokeWidth={1.8} aria-hidden="true" /></button
       >
     </header>
+    <p class={["note", { err: note?.failed }]} role="status">{note?.text}</p>
     <div class="list">
       <div class="profile-controls">
         {#if settings.data}
@@ -258,7 +283,7 @@
                   >
                 </span>
               </button>
-              {#if t && downloads.available && downloadable(l)}
+              {#if t && downloads.available && canDownload && downloadable(l)}
                 <button
                   class="link-download"
                   onclick={() => downloadLink(t, l.id)}
@@ -415,6 +440,15 @@
   }
   .err {
     color: var(--danger);
+  }
+  .note {
+    margin: 0;
+    padding: 4px 16px;
+    font-size: 13.5px;
+    overflow-wrap: anywhere;
+  }
+  .note:empty {
+    padding: 0;
   }
   .accent {
     color: var(--accent);

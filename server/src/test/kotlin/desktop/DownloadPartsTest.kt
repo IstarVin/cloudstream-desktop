@@ -1,5 +1,12 @@
 package desktop
 
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.newExtractorLink
+import desktop.api.DownloadChanges
+import desktop.api.DownloadDto
+import desktop.api.downloadChanges
+import desktop.auth.Auth
 import desktop.config.Settings
 import desktop.db.Database
 import desktop.download.Aria2Progress
@@ -8,10 +15,19 @@ import desktop.download.DownloadRow
 import desktop.download.DownloadStore
 import desktop.download.ToolProgress
 import desktop.download.YtDlpProgress
+import desktop.download.Aria2Control
+import desktop.download.aria2Done
 import desktop.download.aria2Failure
+import desktop.download.candidate
+import desktop.download.resumable
+import desktop.download.ytDlpFailure
+import desktop.links.ResolvedLink
+import desktop.links.StreamProxy
 import desktop.player.SourceProfile
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.DataOutputStream
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -45,12 +61,52 @@ class DownloadPartsTest {
     }
 
     @Test
+    fun aria2ControlFilesTellHowMuchThereIs() {
+        val control = File(createTempDirectory().toFile(), "x.aria2")
+        /** A control file of a 2.5 MB file in pieces of 1 MiB, with these [bits] set for the ones it has. */
+        fun write(bits: Int) = DataOutputStream(control.outputStream()).use { o ->
+            o.writeShort(1); o.writeInt(0); o.writeInt(0)
+            o.writeInt(1 shl 20); o.writeLong(2_500_000); o.writeLong(0)
+            o.writeInt(1); o.writeByte(bits); o.writeInt(0)
+        }
+        write(0b01000000)
+        assertEquals(1L shl 20, aria2Done(control))
+        write(0b11100000)
+        assertEquals(2_500_000, aria2Done(control), "the last piece is shorter")
+        // Only a host that sends parts of a file leaves one with a gap.
+        for ((bits, gap) in listOf(0b11000000 to false, 0b11100000 to false, 0 to false, 0b01000000 to true, 0b10100000 to true)) {
+            write(bits)
+            assertEquals(gap, Aria2Control.read(control)!!.scattered, bits.toString(2))
+        }
+        assertEquals(2_500_000, Aria2Control.read(control)!!.total)
+        control.writeText("")
+        assertEquals(0, aria2Done(control))
+        assertNull(Aria2Control.read(control))
+    }
+
+    @Test
     fun parsesYtDlpProgressTemplate() {
         // Captured from yt-dlp 2026.11.23 downloading HLS with --progress-template "download:CSDL %(progress)j".
         val line = """CSDL {"status": "downloading", "downloaded_bytes": 15360, "fragment_index": 0, "fragment_count": 2, "filename": "/tmp/x.mp4", "tmpfilename": "/tmp/x.mp4.part", "elapsed": 0.0045, "total_bytes_estimate": 355744.0, "speed": 2048.5, "eta": null, "_percent_str": "  4.3%"}"""
         assertEquals(ToolProgress(15360, 355744, 2049, null), YtDlpProgress.parse(line))
         assertNull(YtDlpProgress.parse("""CSDL {"status": "finished", "downloaded_bytes": 1}"""))
         assertNull(YtDlpProgress.parse("/tmp/x.mkv"))
+        // A run that goes on with 36 fragments (23.9 MB) of a 200 MB stream counts only what it fetches itself.
+        fun after(line: String) = YtDlpProgress.report(line)!!.with(36, 23_909_464)
+        assertEquals(ToolProgress(23_909_464, 199_245_533, 0, null),
+            after("""CSDL {"status": "downloading", "downloaded_bytes": 0, "fragment_index": 1, "fragment_count": 300, "total_bytes_estimate": 207270000.0, "speed": null}"""),
+            "still passing over them, so all there is to go by is their size")
+        assertEquals(ToolProgress(28_938_584, 207_545_299, 2_926_761, 61),
+            after("""CSDL {"status": "downloading", "downloaded_bytes": 5029120, "fragment_index": 42, "fragment_count": 300, "total_bytes_estimate": 40735085.6, "speed": 2926761.0, "eta": 8.78}"""))
+        // One of them is fetched once more, to see whether it is still the same. The bar waits until something new arrives.
+        fun fetched(bytes: Long) = YtDlpProgress.report("""CSDL {"status": "downloading", "downloaded_bytes": $bytes, "fragment_index": 37, "fragment_count": 300, "total_bytes_estimate": 40735085.6}""")!!
+            .with(36, 23_909_464, again = 700_000).done
+        assertEquals(listOf(23_909_464L, 23_909_464L, 24_209_464L), listOf(300_000L, 700_000L, 1_000_000L).map(::fetched))
+        // With picture and sound apart there is one of each per stream, so a report says which it is about.
+        val r = YtDlpProgress.report("""CSDL {"status": "finished", "downloaded_bytes": 900, "total_bytes": 900, "filename": "ab.f1580.mp4", "fragment_index": 10, "fragment_count": 10}""")!!
+        assertEquals(listOf(true, "ab.f1580.mp4", 10, 900L), listOf(r.finished, r.file, r.fragments, r.progress.done))
+        // One that was already complete only has its size.
+        assertEquals(900, YtDlpProgress.report("""CSDL {"status": "finished", "total_bytes": 900, "filename": "ab.f1580.mp4"}""")!!.progress.done)
     }
 
     @Test
@@ -86,7 +142,7 @@ class DownloadPartsTest {
             "Episode 1.mp4.part-Frag3", "Episode 10.mkv").forEach { File(dir, it).writeText("x") }
         assertEquals(setOf("Episode 1.mp4.part", "Episode 1.mp4.ytdl", "Episode 1.mp4.aria2", "Episode 1.mp4.part-Frag3"),
             DownloadNames.partialFiles(dir, "Episode 1").map { it.name }.toSet())
-        assertEquals(6, DownloadNames.allFiles(dir, "Episode 1").size)
+        assertEquals(listOf("en" to File(dir, "Episode 1.en.vtt")), DownloadNames.subtitles(dir, "Episode 1"))
     }
 
     @Test
@@ -94,20 +150,47 @@ class DownloadPartsTest {
         val dir = createTempDirectory().toFile()
         listOf("Ep.mkv", "Ep.temp.mkv", "Ep.f137.mp4", "Ep.en.srt").forEach { File(dir, it).writeText("x") }
         assertEquals(setOf("Ep.temp.mkv", "Ep.f137.mp4"), DownloadNames.partialFiles(dir, "Ep").map { it.name }.toSet())
-        assertEquals(4, DownloadNames.allFiles(dir, "Ep").size)
     }
 
     @Test
     fun aria2FailuresNameTheCauseWithoutLeakingUrls() {
         val leak = listOf("12/07 [ERROR] CUID#7 - Download aborted. URI=http://user:pw@proxy.example:8080/x?token=s3cret errorCode=1 https://cdn.example/v.mp4?sig=abc")
         assertEquals("Not enough disk space", aria2Failure(9, leak))
-        assertEquals("The file wasn't found on the server", aria2Failure(3, leak))
+        assertEquals("The host doesn't have the file", aria2Failure(3, leak))
         assertEquals("Name lookup failed (DNS)", aria2Failure(19, leak))
-        assertEquals("The server sent a bad HTTP response", aria2Failure(22, leak))
+        assertEquals("The host sent a bad HTTP response", aria2Failure(22, leak))
         assertTrue(aria2Failure(24, leak).contains("authorization failed"))
         val other = aria2Failure(1, leak)
         assertTrue("s3cret" !in other && "sig=abc" !in other && "pw@" !in other && "[url]" in other, other)
         assertEquals("aria2c exited with 7", aria2Failure(7, listOf("nothing useful")))
+        // Captured from aria2c 1.37.0. By "the server" it means the host.
+        assertEquals("The host cut off the connection", aria2Failure(1, listOf("12/25 02:07:55 [ERROR] CUID#7 - Download aborted. URI=http://127.0.0.1:38471/f.mp4",
+            "Exception: [DownloadCommand.cc:234] errorCode=1 Got EOF from the server.")))
+        assertEquals("The host sent a bad HTTP response (503)", aria2Failure(22, listOf("errorCode=22 The response status is not successful. status=503")))
+    }
+
+    @Test
+    fun ytDlpFailuresNameTheCauseWithoutLeakingUrls() {
+        // Captured from yt-dlp 2026.12.12: a segment that stays missing, then a dead address.
+        assertEquals("HTTP Error 404: Not Found", ytDlpFailure(1, listOf(
+            "[download] Got error: HTTP Error 404: Not Found. Retrying fragment 6 (1/1)...",
+            "[download] Got error: HTTP Error 404: Not Found. Giving up after 1 retries",
+            "ERROR: fragment 6 not found, unable to continue")))
+        val dead = ytDlpFailure(1, listOf("ERROR: [generic] Unable to download webpage: <urlopen error [Errno 111] Connection refused> (caused by TransportError('http://127.0.0.1:6969/proxy/s3cret'))"))
+        assertEquals("<urlopen error [Errno 111] Connection refused>", dead)
+        assertEquals("HTTP Error 404: Not Found", ytDlpFailure(1, listOf("ERROR: [generic] index: Unable to download webpage: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)")))
+        assertEquals("HTTP Error 410: Gone", ytDlpFailure(1, listOf("ERROR: unable to download video data: HTTP Error 410: Gone")))
+        // The host's trouble, and called the same for files and for streams.
+        assertEquals("The host sent a bad HTTP response (502)", ytDlpFailure(1, listOf("ERROR: [generic] index: Unable to download webpage: HTTP Error 502: Bad Gateway")))
+        // What it calls a connection that breaks off, or says nothing any more. Behind the server's proxy the address is the server's own.
+        for (cut in listOf("8696 bytes read, 892 more expected", "1426 bytes read"))
+            assertEquals("The host cut off the connection", ytDlpFailure(1, listOf("[download] Got error: $cut. Giving up after 1 retries")))
+        assertEquals("The host stopped answering", ytDlpFailure(1, listOf(
+            "[download] Got error: HTTPConnectionPool(host='127.0.0.1', port=6969): Read timed out. (read timeout=30.0). Giving up after 1 retries")))
+        assertEquals("Requested format is not available. Use --list-formats for a list of available formats",
+            ytDlpFailure(1, listOf("ERROR: [generic] index: Requested format is not available. Use --list-formats for a list of available formats")))
+        assertTrue("s3cret" !in ytDlpFailure(1, listOf("ERROR: Unsupported URL: http://127.0.0.1:6969/proxy/s3cret")))
+        assertEquals("yt-dlp exited with 2", ytDlpFailure(2, emptyList()))
     }
 
     @Test
@@ -118,14 +201,46 @@ class DownloadPartsTest {
     }
 
     @Test
+    fun aVideoFinishedWithoutTheServerCountsOnlyWhenThereIsAFilmInIt() {
+        val dir = createTempDirectory().toFile()
+        val video = File(dir, "ab12.mkv").apply { writeBytes(ByteArray(600_000)) }
+        fun worth(joined: Long): Long {
+            File(dir, "ab12.cut").writeText("format\tv 720 100\nab12.mp4\t12\njoined ab12.mp4\t$joined\n")
+            return resumable(dir, "ab12")
+        }
+        assertEquals(video.length(), worth(5_000_000))
+        // ffmpeg keeps next to nothing of a stream that is made of pictures.
+        assertEquals(0, worth(6_500_000))
+    }
+
+    @Test
+    fun theToolsGetNoSecretOfTheServers() = runBlocking {
+        val api = object : MainAPI() { override var name = "Prov" }
+        suspend fun prepared(url: String, type: ExtractorLinkType) = newExtractorLink("S", "S", url, type) { headers = mapOf("Cookie" to "theirs") }
+            .let { candidate(api, ResolvedLink("id", "Prov", it, null, 0), StreamProxy(), 6969) }.let { it.host to it.prepare() }
+
+        // yt-dlp hands the headers it gets to ffmpeg, on a command line that others on this machine can read.
+        val (host, stream) = prepared("https://cdn7.host.co.uk/x/index.m3u8", ExtractorLinkType.M3U8)
+        val (path, ticket) = stream.first.removePrefix("http://127.0.0.1:6969").split("?ticket=")
+        assertEquals(Auth.streamTicket(path), ticket)
+        assertEquals(emptyMap(), stream.second)
+        assertEquals("host.co.uk", host, "whichever of its machines answers")
+        // A plain file comes straight from its host, which gets to see what the provider said it wants.
+        val (url, headers) = prepared("https://cdn7.host.co.uk/x.mp4", ExtractorLinkType.VIDEO).second
+        assertEquals("https://cdn7.host.co.uk/x.mp4", url)
+        assertEquals("theirs", headers["Cookie"])
+        assertTrue(headers.values.none { Auth.INTERNAL_TOKEN in it })
+    }
+
+    @Test
     fun renamesToTheRealContainer() {
         val dir = createTempDirectory().toFile()
         val mkv = File(dir, "a.mp4").apply { writeBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()) + ByteArray(40)) }
-        assertEquals("a.mkv", desktop.download.withRealExtension(mkv).name)
+        assertEquals("a.whole.mkv", desktop.download.finish(mkv, "a").file.name)
         val mp4 = File(dir, "b.mp4").apply { writeBytes(byteArrayOf(0, 0, 0, 0x20) + "ftypisom".toByteArray() + ByteArray(40)) }
-        assertEquals("b.mp4", desktop.download.withRealExtension(mp4).name)
+        assertEquals("b.whole.mp4", desktop.download.finish(mp4, "b", otherwise = "avi").file.name)
         val unknown = File(dir, "c.mp4").apply { writeText("hello") }
-        assertEquals("c.mp4", desktop.download.withRealExtension(unknown).name)
+        assertEquals("c.whole.mp4", desktop.download.finish(unknown, "c").file.name)
     }
 
     @Test
@@ -167,16 +282,16 @@ class DownloadPartsTest {
         val dir = createTempDirectory().toFile()
         val own = listOf("Dune.mkv", "Dune.English.srt", "Dune.English_2.vtt", "Dune.mkv.part", "Dune.mp4.aria2", "Dune.f137.mp4", "Dune.f140.m4a.ytdl",
             "Dune.mp4.part-Frag3")
+        fun found(base: String) = (DownloadNames.partialFiles(dir, base) + DownloadNames.subtitles(dir, base).map { it.second }).map { it.name }.toSet()
         val others = listOf("Dune.Part.Two.mkv", "Dune.Part.Two.mkv.part", "Dune.Part.Two.en.srt", "Dune.2021.mkv", "Dune 2.mkv", "Dune [7].mkv",
             "Dune.txt", "Dune.mkv.bak")
         (own + others).forEach { File(dir, it).writeText("x") }
-        assertEquals(own.toSet(), DownloadNames.allFiles(dir, "Dune").map { it.name }.toSet())
+        assertEquals(own.toSet() - "Dune.mkv", found("Dune"))
         assertEquals(setOf("Dune.mkv.part", "Dune.mp4.aria2", "Dune.f137.mp4", "Dune.f140.m4a.ytdl", "Dune.mp4.part-Frag3"),
             DownloadNames.partialFiles(dir, "Dune").map { it.name }.toSet())
         // The other title and the id-suffixed copy each find only their own.
-        assertEquals(setOf("Dune.Part.Two.mkv", "Dune.Part.Two.mkv.part", "Dune.Part.Two.en.srt"),
-            DownloadNames.allFiles(dir, "Dune.Part.Two").map { it.name }.toSet())
-        assertEquals(setOf("Dune [7].mkv"), DownloadNames.allFiles(dir, DownloadNames.withId("Dune", 7)).map { it.name }.toSet())
+        assertEquals(setOf("Dune.Part.Two.mkv.part", "Dune.Part.Two.en.srt"), found("Dune.Part.Two"))
+        assertEquals(emptySet(), found(DownloadNames.withId("Dune", 7)))
     }
 
     @Test
@@ -200,12 +315,42 @@ class DownloadPartsTest {
     }
 
     @Test
-    fun onlyACompleteVideoOfThatNameCountsAsFinished() {
+    fun aNameIsTakenByAnyVideoCalledSo() {
         val dir = createTempDirectory().toFile()
+        // "Half" is an unfinished file of an earlier server, which wrote to the video's own name.
         listOf("Kept.mkv", "Half.mp4", "Half.mp4.aria2", "Part.mp4.part", "Part.f137.mp4", "Subs.English.srt", "Longer.Name.mkv").forEach { File(dir, it).writeText("x") }
-        for (base in listOf("Kept", "kept")) assertEquals(listOf(File(dir, "Kept.mkv")), DownloadNames.finishedVideos(dir, base))
-        for (base in listOf("Half", "Part", "Subs", "Longer", "Missing")) assertEquals(emptyList(), DownloadNames.finishedVideos(dir, base), base)
-        assertEquals(emptyList(), DownloadNames.finishedVideos(File(dir, "nowhere"), "Kept"))
+        for (base in listOf("Kept", "kept", "Half")) assertTrue(DownloadNames.taken(dir, base), base)
+        for (base in listOf("Part", "Subs", "Longer", "Missing")) assertFalse(DownloadNames.taken(dir, base), base)
+        assertFalse(DownloadNames.taken(File(dir, "nowhere"), "Kept"))
+    }
+
+    @Test
+    fun theToolsOnlySeePlainNamesOfTheServersOwn() {
+        val stem = DownloadNames.stem("Prov\n\$HOME/%(title)s", "VIDEO|A|~x|1080")
+        assertTrue(Regex("[0-9a-f]{16}").matches(stem), stem)
+        assertEquals(stem, DownloadNames.stem("Prov\n\$HOME/%(title)s", "VIDEO|A|~x|1080"))
+        assertTrue(stem != DownloadNames.stem("Prov\n\$HOME/%(title)s", "VIDEO|B|~x|1080"), "another link")
+        assertTrue(stem != DownloadNames.stem("Prov\nother", "VIDEO|A|~x|1080"), "another episode")
+        assertTrue(DownloadNames.workDir(File("/x"), 7).name.startsWith("."), "hidden from media libraries that watch the folder")
+    }
+
+    @Test
+    fun changesTurnOneListIntoTheNext() {
+        fun row(id: Long, done: Long = 0, position: Int = id.toInt()) =
+            DownloadDto(id = id, provider = "P", url = "u", data = "$id", title = "T", mode = "auto", status = "downloading", bytesDone = done, position = position, created = 1, updated = 1)
+        val before = listOf(row(1), row(2), row(3), row(4))
+        // One got further, one was deleted, one is new, and two changed places.
+        val now = listOf(row(2, position = 1), row(1, position = 2), row(3, done = 5), row(5))
+        val changes = downloadChanges(before, now)
+        assertEquals(listOf(4L), changes.removed)
+        assertEquals(setOf(1L, 2L, 3L, 5L), changes.rows.map { it.id }.toSet())
+        // What a client does with them.
+        val merged = (before.associateBy { it.id } - changes.removed.toSet() + changes.rows.associateBy { it.id }).values.sortedWith(compareBy({ it.position }, { it.id }))
+        assertEquals(now, merged)
+
+        val progress = downloadChanges(now, now.map { if (it.id == 3L) it.copy(bytesDone = 9) else it })
+        assertEquals(listOf(3L), progress.rows.map { it.id }, "finished and waiting rows aren't sent again every second")
+        assertEquals(DownloadChanges(), downloadChanges(now, now))
     }
 
     @Test

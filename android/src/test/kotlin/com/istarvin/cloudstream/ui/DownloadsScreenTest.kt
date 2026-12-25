@@ -4,6 +4,8 @@ import desktop.api.DownloadDto
 import com.istarvin.cloudstream.data.BulkAction
 import com.istarvin.cloudstream.data.targets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownloadsScreenTest {
@@ -72,7 +74,28 @@ class DownloadsScreenTest {
         val movie = d(1, "done").copy(title = "Dune")
         assertEquals("Movie", rowLabel(movie))
         assertEquals("Movie", rowLabel(movie.copy(episodeName = "Dune")))
+        assertEquals("Movie · Dubbed", rowLabel(movie.copy(dub = "Dubbed")))
         assertEquals("Director's cut", rowLabel(movie.copy(episodeName = "Director's cut")))
         assertEquals("S1 E2 · Two", rowLabel(movie.copy(season = 1, episode = 2, episodeName = "Two")))
+    }
+
+    @Test fun theStopQuestionStaysWhileTheDownloadCanStillBeStopped() {
+        val asked = d(1, "pending")
+        for (now in listOf("pending", "resolving", "downloading", "paused")) assertTrue(now, stillApplies(Ask.Cancel, asked, listOf(d(1, now))))
+        for (now in listOf("done", "failed", "stopped")) assertFalse(now, stillApplies(Ask.Cancel, asked, listOf(d(1, now))))
+        assertFalse(stillApplies(Ask.Cancel, asked, listOf(d(2, "pending"))))
+    }
+
+    @Test fun aQuestionThatDeletesFilesHoldsOnlyForTheStatusItSpokeOf() {
+        assertTrue(stillApplies(Ask.Remove, d(1, "failed"), listOf(d(1, "failed"))))
+        for (now in listOf("done", "pending", "downloading", "stopped")) assertFalse(now, stillApplies(Ask.Remove, d(1, "failed"), listOf(d(1, now))))
+        assertTrue(stillApplies(Ask.Delete, d(1, "done"), listOf(d(1, "done"))))
+        assertFalse(stillApplies(Ask.Delete, d(1, "done"), listOf(d(1, "pending"))))
+        assertFalse(stillApplies(Ask.Delete, d(1, "done"), emptyList()))
+    }
+
+    @Test fun theSavedNameIsEncodedForTheSystemDownloader() {
+        val name = d(1, "done").copy(fileName = "Show #1 100%25 + more.mp4")
+        assertEquals("Show%20%231%20100%2525%20%2B%20more.mp4", saveDestination(name))
     }
 }

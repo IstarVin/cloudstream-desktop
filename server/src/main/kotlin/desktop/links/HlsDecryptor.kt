@@ -1,5 +1,6 @@
 package desktop.links
 
+import java.io.IOException
 import java.net.URI
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -58,8 +59,8 @@ internal class HlsDecryptor(private val aes128: Boolean = false, private val rea
 
     /**
      * AES-128 playlists: every segment gets its key and IV (the IV attribute, else the media sequence number) and the
-     * key tags go. Null, leaving the playlist alone, for what this doesn't handle: byte ranges, other methods, key
-     * formats other than identity, or an encrypted init section.
+     * key tags go. So does an init section that follows a key tag, which has to have the attribute. Null, leaving the
+     * playlist alone, for what this doesn't handle: byte ranges, other methods, or key formats other than identity.
      */
     private fun prepareAes128(lines: List<String>, base: String): String? {
         val pending = HashMap<String, Aes>()
@@ -70,7 +71,10 @@ internal class HlsDecryptor(private val aes128: Boolean = false, private val rea
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-BYTERANGE:") -> return null
-                line.startsWith("#EXT-X-MAP:") -> if (key != null) return null
+                line.startsWith("#EXT-X-MAP:") -> key?.let { k ->
+                    if ("BYTERANGE=" in line) return null
+                    pending[uri(line) ?: return null] = Aes(k, iv ?: return null)
+                }
                 line.startsWith("#EXT-X-KEY:") -> {
                     if (METHOD_NONE.containsMatchIn(line)) { key = null; iv = null; continue }
                     if (!AES_128.containsMatchIn(line) || ("KEYFORMAT=" in line && "KEYFORMAT=\"identity\"" !in line)) return null
@@ -93,6 +97,7 @@ internal class HlsDecryptor(private val aes128: Boolean = false, private val rea
             read(it).also { bytes -> require(bytes.size == 16) { "AES-128 needs a 16-byte key" } }
         }
         val data = read(url)
+        if (data.size % 16 != 0) throw IOException("it sent something else than the encrypted segment")
         fun run(padding: String) = Cipher.getInstance("AES/CBC/$padding")
             .apply { init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(aes.iv)) }.doFinal(data)
         // PKCS7 as the spec says; some packagers leave it out.

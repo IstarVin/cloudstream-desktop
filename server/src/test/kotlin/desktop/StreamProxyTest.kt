@@ -1,5 +1,6 @@
 package desktop
 
+import desktop.auth.Auth
 import desktop.links.StreamProxy
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -177,6 +178,35 @@ class StreamProxyTest {
         assertEquals("https://host.example/v/init.mp4", decode(Regex("""URI="([^"]+)"""").find(out[6])!!.groupValues[1]))
     }
 
+    /** The download tools get an address on their command line, which others on this machine can read, so it opens only itself. */
+    @Test
+    fun aSignedStreamNeedsNoOtherSecret() {
+        val long = "a-long-cdn-path/".repeat(60)
+        LocalServer { ex ->
+            val path = ex.requestURI.path
+            if (path.endsWith("master.m3u8")) ex.respond(200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv/index.m3u8\n", "application/x-mpegURL")
+            else if (path.endsWith("index.m3u8")) ex.respond(200, "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg-1.mp4\n#EXTINF:4.0,\n${long}seg-2.mp4\n#EXT-X-ENDLIST\n", "application/x-mpegURL")
+            else ex.respond(200, path, "video/mp4")
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                suspend fun open(address: String): String {
+                    val (path, ticket) = address.split("?ticket=")
+                    assertEquals(Auth.streamTicket(path), ticket, address)
+                    assertTrue(Auth.INTERNAL_TOKEN !in address)
+                    return client.get(address).bodyAsText()
+                }
+                val master = open(proxy.register("${upstream.url}/master.m3u8", emptyMap(), null, signed = true))
+                val playlist = open(master.lines().single { it.startsWith("/proxy/") })
+                assertEquals("/v/init.mp4", open(Regex("""URI="([^"]+)"""").find(playlist)!!.groupValues[1]))
+                assertEquals(listOf("/v/seg-1.mp4", "/v/${long}seg-2.mp4"), playlist.lines().filter { it.startsWith("/proxy/") }.map { open(it) })
+                // The players' streams go without: these addresses are handed to other machines too.
+                assertTrue("ticket" !in client.get(proxy.register("${upstream.url}/v/index.m3u8", emptyMap(), null)).bodyAsText())
+            }
+        }
+    }
+
     /** ffmpeg won't open a `data:` key itself (GoPlay's SAMPLE-AES keys), so the proxy answers it. */
     @Test
     fun servesInlineKeys() {
@@ -205,6 +235,136 @@ class StreamProxyTest {
             testApplication {
                 routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
                 assertContentEquals(init, client.get(proxy.register("${upstream.url}/snd/i.mp4", emptyMap(), null)).readRawBytes())
+            }
+        }
+    }
+
+    /** Some hosts pass their playlists off as text. Players see what they are, and so do the download tools. */
+    @Test
+    fun aPlaylistIsOneWhateverTheHostCallsIt() {
+        val ts = tsPackets(5)
+        LocalServer { ex ->
+            when (ex.requestURI.path) {
+                "/master.txt" -> ex.respond(200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlist/index.txt\n", "text/plain")
+                "/list/index.txt" -> ex.respond(200, "#EXTM3U\n#EXTINF:4.0,\nseg.txt\n#EXT-X-ENDLIST\n", "text/plain")
+                "/list/seg.txt" -> ex.respond(200, ts, "text/plain")
+                else -> ex.respond(404, "")
+            }
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                val master = client.get(proxy.register("${upstream.url}/master.txt", emptyMap(), null))
+                assertEquals("application/vnd.apple.mpegurl", master.headers[HttpHeaders.ContentType])
+                val index = client.get(master.bodyAsText().lines().single { it.startsWith("/proxy/") }).bodyAsText()
+                assertContentEquals(ts, client.get(index.lines().single { it.startsWith("/proxy/") }).readRawBytes())
+            }
+        }
+    }
+
+    /** With a 200, the tools of a download take any of these for a part of the film, and the film has a hole there. */
+    @Test
+    fun whatIsNoPartOfAStreamIsNotPassedOffAsOne() {
+        val page = "<!DOCTYPE html>\n<html><body>Please try again later</body></html>".toByteArray()
+        assertEquals(0, page.size % 16, "it could be decrypted")
+        val none = mapOf(
+            "page.ts" to page, "error.ts" to """{"error": "This link has expired"}""".toByteArray(), "message.ts" to "Too many requests, slow down".toByteArray(),
+            "foreign.ts" to "Слишком много запросов".toByteArray(charset("windows-1251")), "short.ts" to "Not found".toByteArray(), "empty.ts" to ByteArray(0),
+            "as-long-as-a-key.ts" to "error code: 1015".toByteArray(), "that-long-too.ts" to "File not found.\n".toByteArray(),
+            "png.ts" to tinyPng, "gif.ts" to "GIF89a".toByteArray() + ByteArray(37) { it.toByte() }, "jpeg.ts" to tinyJpeg, "webp.ts" to tinyWebp,
+        )
+        // Encrypted, but it begins like a page. Its only control character is one of the last.
+        val encrypted = "<".toByteArray() + ByteArray(8000) { (0x80 + it % 0x80).toByte() } + ByteArray(31) { 1 }
+        val some = mapOf(
+            "behind-a-page.ts" to page + tsPackets(5), "a-film.avi" to "RIFF....AVI LIST".toByteArray() + ByteArray(90),
+            "encrypted.mp4" to encrypted, "sound.aac" to byteArrayOf(-1, 0xF1.toByte(), 0x50, 0x80.toByte(), 2) + ByteArray(30) { 0x21 }, "key" to "<0123456789abcd>".toByteArray(),
+            "another-key" to " words and bytes".toByteArray().also { it[9] = 0xE9.toByte() },
+            "list" to "\uFEFF\r\n#EXT-X-VERSION:3\n#EXTINF:4.0,\nseg.ts\n".toByteArray(),
+        )
+        val playlist = (none.keys + "damaged.ts").joinToString("") { "#EXTINF:4.0,\n$it\n" } + "#EXT-X-ENDLIST\n"
+        LocalServer { ex ->
+            when (val name = ex.requestURI.path.removePrefix("/")) {
+                "encrypted.m3u8" -> ex.respond(200, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n$playlist", "application/vnd.apple.mpegurl")
+                "no-key.m3u8" -> ex.respond(200, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"empty.ts\"\n#EXTINF:4.0,\nencrypted.mp4\n#EXT-X-ENDLIST\n", "application/vnd.apple.mpegurl")
+                "damaged.ts" -> ex.respond(200, tsPackets(8).copyOf(1001), "video/mp2t")
+                else -> ex.respond(200, (none + some).getValue(name), "text/html")
+            }
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            fun register(name: String, stream: Boolean = true, signed: Boolean = true) =
+                proxy.register("${upstream.url}/$name", emptyMap(), null, decryptHls = stream, decryptAes128 = stream, signed = signed)
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                for ((name, body) in none) {
+                    assertEquals(502, client.get(register(name)).status.value, name)
+                    // A file is looked at once it is there, and a player gets what the host has sent.
+                    for (path in listOf(register(name, stream = false), register(name, signed = false))) assertContentEquals(body, client.get(path).readRawBytes(), name)
+                }
+                for ((name, body) in some) assertContentEquals(body, client.get(register(name)).readRawBytes(), name)
+                for (list in listOf("encrypted.m3u8", "no-key.m3u8")) {
+                    val segments = client.get(register(list)).bodyAsText().lines().filter { it.startsWith("/proxy/") }
+                    assertEquals(if (list == "no-key.m3u8") 1 else none.size + 1, segments.size)
+                    for (segment in segments) assertEquals(502, client.get(segment).status.value, segment)
+                }
+            }
+        }
+    }
+
+    /** What is left of a segment that broke off can be a few bytes, or look like text. */
+    @Test
+    fun theRestOfASegmentCanBeAnything() {
+        for ((rest, status) in listOf("G" to 206, "Just some letters in the middle of a film" to 206, "" to 502)) {
+            LocalServer { ex ->
+                assertEquals("bytes=1000-", ex.requestHeaders.getFirst("Range"))
+                ex.respond(206, rest.toByteArray(), "video/mp2t", mapOf("Content-Range" to "bytes 1000-${999 + rest.length}/${1000 + rest.length}"))
+            }.use { upstream ->
+                val proxy = StreamProxy()
+                testApplication {
+                    routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                    val res = client.get(proxy.register("${upstream.url}/seg.ts", emptyMap(), null, decryptHls = true, signed = true)) { header(HttpHeaders.Range, "bytes=1000-") }
+                    assertEquals(status, res.status.value, rest)
+                    if (status == 206) assertEquals(rest, res.bodyAsText())
+                }
+            }
+        }
+    }
+
+    /** Someone who only looks at the beginning of a file must not leave the others with half of a playlist. */
+    @Test
+    fun thePartOfAPlaylistThatAClientAskedForIsNotKept() {
+        val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow\n#EXT-X-STREAM-INF:BANDWIDTH=2\nhigh\n"
+        for (length in listOf("${master.length}", "*", null)) LocalServer { ex ->
+            val to = ex.requestHeaders.getFirst("Range")?.substringAfter('-')?.toIntOrNull()
+            if (to == null) ex.respond(200, master, "text/plain")
+            else ex.respond(206, master.take(to + 1), "text/plain", if (length == null) emptyMap() else mapOf("Content-Range" to "bytes 0-$to/$length"))
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                val path = proxy.register("${upstream.url}/list", emptyMap(), null)
+                suspend fun variants(range: String?) = client.get(path) { range?.let { header(HttpHeaders.Range, it) } }.bodyAsText().lines().count { it.startsWith("/proxy/") }
+                assertEquals(1, variants("bytes=0-${master.indexOf("low") + 3}"))
+                assertEquals(2, variants(null), "$length")
+            }
+        }
+    }
+
+    /** ffmpeg asks for playlists with `bytes=0-` too, and for a master twice. What it gets is all there is, if the host doesn't say otherwise. */
+    @Test
+    fun aPlaylistThatComesAsAPartFromTheStartIsKeptWhenItIsWhole() {
+        val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow\n"
+        val length = master.length
+        for ((said, kept) in listOf("bytes 0-${length - 1}/$length" to true, "bytes 0-${length - 1}/*" to true, null to true, "bytes 0-${length - 1}/9999" to false, "bytes 5-${length + 4}/*" to false)) {
+            var asked = 0
+            LocalServer { ex -> asked++; ex.respond(206, master, "text/plain", if (said == null) emptyMap() else mapOf("Content-Range" to said)) }.use { upstream ->
+                val proxy = StreamProxy()
+                testApplication {
+                    routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                    val path = proxy.register("${upstream.url}/list", emptyMap(), null)
+                    val first = client.get(path) { header(HttpHeaders.Range, "bytes=0-") }.bodyAsText()
+                    assertEquals(first, client.get(path) { header(HttpHeaders.Range, "bytes=0-") }.bodyAsText())
+                }
+                assertEquals(if (kept) 1 else 2, asked, "$said")
             }
         }
     }
@@ -407,29 +567,49 @@ class StreamProxyTest {
         0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(), 0x42, 0x60, 0x82.toByte(),
     )
 
+    private val tinyJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 16) + ByteArray(400) { (it * 7).toByte() }
+
+    private val tinyWebp = "RIFF....WEBPVP8 ".toByteArray() + ByteArray(90)
+
     private fun tsPackets(count: Int) = ByteArray(188 * count) { if (it % 188 == 0) 0x47 else (it % 251).toByte() }
 
     @Test
-    fun segmentsHiddenBehindAPngAreServedAsPlainTransportStream() {
-        val ts = tsPackets(3)
+    fun segmentsHiddenBehindAPictureAreServedAsPlainTransportStream() {
+        val ts = tsPackets(5)
+        // Nothing is behind them, or only what may be chance: too little, and not up to the end of the file.
+        val pictures = mapOf("picture" to tinyPng, "chance" to tinyPng + tsPackets(4) + 1, "large" to ("GIF89a".toByteArray() + ByteArray(65_536 - 6 - 376) + tsPackets(2) + ByteArray(9_000)))
         LocalServer { ex ->
             when (ex.requestURI.path) {
                 "/disguised" -> ex.respond(200, tinyPng + ts, "image/png")
-                "/picture" -> ex.respond(200, tinyPng, "image/png")
-                else -> ex.respond(404, "")
+                "/unnamed" -> ex.respond(200, tinyPng + ts, "application/octet-stream")
+                "/jpeg" -> ex.respond(200, tinyJpeg + ts, "image/jpeg")
+                // As far on as ffmpeg would look for it.
+                "/gif" -> ex.respond(200, "GIF89a".toByteArray() + ByteArray(64_500) + ts, "image/gif")
+                "/webp" -> ex.respond(200, tinyWebp + ts, "image/webp")
+                // It starts with the byte that a packet starts with, and is just as long.
+                "/packet" -> ex.respond(200, "GIF89a".toByteArray() + ByteArray(182) + ts, "image/gif")
+                else -> ex.respond(200, pictures[ex.requestURI.path.drop(1)] ?: (tinyPng + tsPackets(ex.requestURI.path.drop(1).toInt())), "image/png")
             }
         }.use { upstream ->
             val proxy = StreamProxy()
             testApplication {
                 routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
-                val segment = client.get(proxy.register("${upstream.url}/disguised", emptyMap(), null))
-                assertContentEquals(ts, segment.readRawBytes())
-                assertEquals("video/mp2t", segment.headers[HttpHeaders.ContentType])
-                assertEquals(ts.size.toString(), segment.headers[HttpHeaders.ContentLength])
-                // A real picture has nothing after its IEND chunk and passes through as it is.
-                val picture = client.get(proxy.register("${upstream.url}/picture", emptyMap(), null))
-                assertContentEquals(tinyPng, picture.readRawBytes())
-                assertEquals("image/png", picture.headers[HttpHeaders.ContentType])
+                for (name in listOf("disguised", "unnamed", "jpeg", "gif", "webp", "packet")) for (download in listOf(false, true)) {
+                    val segment = client.get(proxy.register("${upstream.url}/$name", emptyMap(), null, decryptHls = download, signed = download))
+                    assertContentEquals(ts, segment.readRawBytes())
+                    assertEquals("video/mp2t", segment.headers[HttpHeaders.ContentType])
+                    assertEquals(ts.size.toString(), segment.headers[HttpHeaders.ContentLength])
+                }
+                // The last bit of the sound is often as short as this.
+                for (count in 2..4) for (download in listOf(false, true)) {
+                    assertContentEquals(tsPackets(count), client.get(proxy.register("${upstream.url}/$count", emptyMap(), null, decryptHls = download, signed = download)).readRawBytes())
+                }
+                // A real picture passes through as it is.
+                for ((name, body) in pictures) {
+                    val picture = client.get(proxy.register("${upstream.url}/$name", emptyMap(), null))
+                    assertContentEquals(body, picture.readRawBytes())
+                    assertEquals("image/png", picture.headers[HttpHeaders.ContentType])
+                }
             }
         }
     }
@@ -437,7 +617,7 @@ class StreamProxyTest {
     /** ffmpeg asks for every segment with `Range: bytes=0-`, and some CDNs answer that with a 206 of the whole file. */
     @Test
     fun aDisguisedSegmentServedAsOneFullRangeIsStrippedToo() {
-        val ts = tsPackets(3)
+        val ts = tsPackets(5)
         val file = tinyPng + ts
         LocalServer { ex ->
             when (ex.requestURI.path) {
@@ -464,6 +644,64 @@ class StreamProxyTest {
                 assertContentEquals(file, part.readRawBytes(), "a real part keeps its bytes")
                 assertEquals("bytes 0-${file.size - 1}/99999", part.headers[HttpHeaders.ContentRange])
                 assertEquals("bytes", part.headers[HttpHeaders.AcceptRanges])
+            }
+        }
+    }
+
+    /** A client resuming such a segment counts from after the picture; the host would count from before it. */
+    @Test
+    fun aDisguisedSegmentIsServedWholeToAClientResumingIt() {
+        val ts = tsPackets(8)
+        val file = tinyPng + ts
+        LocalServer { ex ->
+            val from = ex.requestHeaders.getFirst("Range")?.removePrefix("bytes=")?.removeSuffix("-")?.toInt()
+            if (from == null) ex.respond(200, file, "image/png", mapOf("Accept-Ranges" to "bytes"))
+            else ex.respond(206, file.copyOfRange(from, file.size), "image/png", mapOf("Content-Range" to "bytes $from-${file.size - 1}/${file.size}"))
+        }.use { upstream ->
+            val proxy = StreamProxy()
+            testApplication {
+                routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                val path = proxy.register("${upstream.url}/seg", emptyMap(), null)
+                assertContentEquals(ts, client.get(path).readRawBytes())
+                val again = client.get(path) { header(HttpHeaders.Range, "bytes=376-") }
+                assertEquals(200, again.status.value, "not a part, so the client starts the segment over")
+                assertContentEquals(ts, again.readRawBytes())
+            }
+        }
+    }
+
+    /** Players and yt-dlp try a 502 again; a 500 says this server broke, and is logged with a stack trace each time. */
+    @Test
+    fun aHostThatIsDownIsABadGateway() {
+        val address = LocalServer { }.use { it.url }
+        val proxy = StreamProxy()
+        testApplication {
+            routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+            for (name in listOf("index.m3u8", "seg-1.ts", "manifest.mpd")) {
+                assertEquals(502, client.get(proxy.register("$address/$name", emptyMap(), null)).status.value, name)
+            }
+        }
+    }
+
+    /** What this server fetches whole to decrypt it keeps the host's own answer: yt-dlp gives up on a 403 but not on a 503. */
+    @Test
+    fun aRefusedKeyIsAnsweredTheWayTheHostDid() {
+        var status = 403
+        LocalServer { ex ->
+            when (ex.requestURI.path) {
+                "/index.m3u8" -> ex.respond(200, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:4.0,\nseg.ts\n#EXT-X-ENDLIST\n", "application/vnd.apple.mpegurl")
+                "/key" -> ex.respond(status, "")
+                else -> ex.respond(200, ByteArray(1600), "video/mp2t")
+            }
+        }.use { upstream ->
+            for (code in listOf(403, 503)) {
+                status = code
+                val proxy = StreamProxy()
+                testApplication {
+                    routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
+                    val playlist = client.get(proxy.register("${upstream.url}/index.m3u8", emptyMap(), null, decryptHls = true, decryptAes128 = true)).bodyAsText()
+                    assertEquals(code, client.get(playlist.lines().first { it.startsWith("/proxy/") }).status.value, playlist)
+                }
             }
         }
     }
