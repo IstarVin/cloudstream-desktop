@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -184,13 +185,9 @@ fun SettingsScreen(
         CompositionLocalProvider(LocalPageChrome provides chrome) {
             when {
                 beside -> ListAndPage(vm, place ?: SettingsPlace(SettingsPage.General), routed != null, actions, pages, content)
-                place == null -> Scaffold(
-                    snackbarHost = { SnackbarHost(snackbar) },
-                    containerColor = MaterialTheme.colorScheme.background,
-                ) { padding ->
-                    SettingsList(
-                        vm, rememberLazyListState(), selected = null, onOpen = { open(SettingsPlace(it)) }, Modifier.fillMaxSize().padding(padding),
-                    )
+                place == null -> Box(Modifier.fillMaxSize()) {
+                    SettingsList(vm, rememberLazyListState(), selected = null, onOpen = { open(SettingsPlace(it)) }, Modifier.fillMaxSize())
+                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarSpace.current.bottom))
                 }
                 else -> {
                     BackHandler(enabled = picked != null) { back() }
@@ -330,9 +327,10 @@ private fun SettingsList(
     val pending = vm.problem == null
     val beside = selected != null
     val inset = if (beside) 12.dp else 16.dp
+    val bar = LocalBarSpace.current
     LazyColumn(
         modifier.testTag("settings-list"), state,
-        contentPadding = PaddingValues(start = inset, end = inset, bottom = 24.dp),
+        contentPadding = PaddingValues(start = inset, end = inset, top = bar.top, bottom = 24.dp + bar.bottom),
     ) {
         item("title") {
             Text(
@@ -417,8 +415,10 @@ internal fun SettingsPageFrame(
     val chrome = LocalPageChrome.current
     val tv = LocalTv.current
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val bar = LocalBarSpace.current
     Scaffold(
-        modifier = if (chrome.alone) modifier.nestedScroll(scroll.nestedScrollConnection) else modifier,
+        // Its own title bar stays, below the bar of a wide window; beside the list the page scrolls under that.
+        modifier = if (chrome.alone) modifier.padding(top = bar.top).nestedScroll(scroll.nestedScrollConnection) else modifier,
         topBar = {
             if (chrome.alone) TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
@@ -427,13 +427,20 @@ internal fun SettingsPageFrame(
                 scrollBehavior = scroll,
             )
         },
-        bottomBar = bottomBar,
+        // As content insets the space would lose the system's bar, which the main screen has taken out already.
+        bottomBar = { Box(Modifier.heightIn(min = bar.bottom), contentAlignment = Alignment.BottomCenter) { bottomBar() } },
         snackbarHost = { SnackbarHost(chrome.snackbar) },
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0),
     ) { padding ->
+        // Over the navigation, or over the page's own bar.
+        val covered = padding.calculateBottomPadding()
+        // A remote only reaches what is on screen, so there the list ends above that bar.
+        val below = 32.dp + if (tv) 0.dp else covered
         LazyColumn(
-            Modifier.padding(padding).fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth().testTag("settings-content"),
-            contentPadding = if (chrome.alone) SettingsPadding else PaddingValues(start = if (tv) 8.dp else 24.dp, end = if (tv) 8.dp else 24.dp, top = 12.dp, bottom = 32.dp),
+            Modifier.padding(top = padding.calculateTopPadding(), bottom = if (tv) covered else 0.dp).fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth().testTag("settings-content"),
+            contentPadding = if (chrome.alone) PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = below)
+            else PaddingValues(start = if (tv) 8.dp else 24.dp, end = if (tv) 8.dp else 24.dp, top = 12.dp + bar.top, bottom = below),
         ) {
             if (!chrome.alone) item("title") {
                 Row(Modifier.padding(bottom = if (intro == null) 8.dp else 0.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

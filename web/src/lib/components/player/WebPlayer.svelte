@@ -399,6 +399,8 @@
 
   const DOCK_KEY = "player-mini";
   const EDGE_GAP = 12;
+  /** How near the top it may settle: below the navigation, which is up there in a wide window (--nav-top). */
+  const topGap = () => (matchMedia("(min-width: 900px)").matches ? 68 : EDGE_GAP);
   const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
   /** Which side edge the window sits on, and how far it has been lifted off the bottom. */
@@ -450,7 +452,7 @@
     dock = { side, lift: 0 };
     await tick();
     const rest = el.getBoundingClientRect();
-    const lift = clamp(rest.bottom - first.bottom, 0, rest.bottom - rest.height - EDGE_GAP);
+    const lift = clamp(rest.bottom - first.bottom, 0, rest.bottom - rest.height - topGap());
     dock = { side, lift };
     saveLocal(DOCK_KEY, dock);
     await tick();
@@ -460,7 +462,7 @@
   /** A shorter screen can leave the window above the top edge; bring it back down. */
   function fitDock() {
     if (!p.minimized || !root) return;
-    const over = EDGE_GAP - root.getBoundingClientRect().top;
+    const over = topGap() - root.getBoundingClientRect().top;
     if (over > 0 && dock.lift > 0) dock = { ...dock, lift: Math.max(0, dock.lift - over) };
   }
 

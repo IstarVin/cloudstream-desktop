@@ -42,6 +42,9 @@ object Palette {
     /** Text and icons over artwork: the image behind them is unknown, so they never take the theme's text role. */
     val onImage = Color.White
     val scrim = Color.Black.copy(alpha = 0.55f)
+    /** The tint of the floating navigation, over what it blurs, and what is not selected on it. */
+    val glass = Color(0xFF1C1C1E)
+    val onGlass = Color(0xFFC3C8CD)
 }
 
 private val colors = darkColorScheme(

@@ -253,7 +253,7 @@ private fun PriorityRow(
 private fun SaveBar(changes: Int, vm: SettingsViewModel, modifier: Modifier, save: FocusRequester) {
     // A control that turns disabled drops the remote's focus, so on TV they stay and only ignore presses.
     val enabled = LocalTv.current || !vm.savingProfile
-    Column(modifier.fillMaxWidth().background(Palette.surface)) {
+    Column(modifier.fillMaxWidth().background(Palette.surface).padding(bottom = LocalBarSpace.current.bottom)) {
         HorizontalDivider(color = Palette.line)
         Row(
             Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

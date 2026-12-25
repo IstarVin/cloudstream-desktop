@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
 import desktop.api.BrowserCheckDto
@@ -45,10 +46,10 @@ import kotlinx.coroutines.launch
 /**
  * Checks the desktop's background browser couldn't pass (usually Cloudflare's Turnstile), as the web UI shows them.
  * Solving opens a Chromium window on the desktop; the request that hit the check waits for it, and later ones reuse
- * the cookies.
+ * the cookies. [top] is the room to leave above them, and [onShown] says whether there are any.
  */
 @Composable
-fun BrowserChecks() {
+fun BrowserChecks(top: Dp = 0.dp, onShown: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val api = context.app.api
     val scope = rememberCoroutineScope()
@@ -69,8 +70,9 @@ fun BrowserChecks() {
         }
     }
     val checks = status?.checks.orEmpty()
+    LaunchedEffect(checks.isEmpty()) { onShown(checks.isNotEmpty()) }
     if (checks.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = top).padding(horizontal = Gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         checks.forEach { c -> CheckCard(c, onSolve = { act { api.solveCheck(c.id) } }, onDismiss = { act { api.dismissCheck(c.id) } }) }
     }
 }

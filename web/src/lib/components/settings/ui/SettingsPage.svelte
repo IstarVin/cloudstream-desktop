@@ -93,14 +93,20 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    min-height: 60px;
+    min-height: calc(var(--nav-top) + 60px);
+    padding-top: var(--nav-top);
     /* Room for the cast button in the corner of the screen. */
     padding-right: 48px;
     background: var(--bg);
   }
+  /* What takes the focus stops below the heading. */
+  :global(html:has(.page-pane:not(.wide) > header)) {
+    scroll-padding-top: calc(var(--nav-top) + 68px);
+  }
   .wide header {
     position: static;
     min-height: 0;
+    padding-top: 0;
     padding-right: 0;
   }
   .back {

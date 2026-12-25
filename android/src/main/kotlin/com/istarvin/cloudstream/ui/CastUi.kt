@@ -251,6 +251,7 @@ fun NowPlayingBar(onTitle: (String, String) -> Unit) {
     Surface(
         onClick = { expanded = true },
         color = Palette.surface2,
+        contentColor = Palette.text,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).tvFocusIndicator(),

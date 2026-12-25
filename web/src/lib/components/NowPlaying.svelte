@@ -22,6 +22,9 @@
   import { sources } from "../sources.svelte";
   import { toasts } from "../toast.svelte";
 
+  /** The navigation under it is showing its icons alone, so there is less to stay clear of. */
+  let { low = false }: { low?: boolean } = $props();
+
   const s = $derived(player.state);
   const info = $derived(player.info);
   const isMpv = $derived(info?.kind === "mpv");
@@ -108,7 +111,7 @@
 </script>
 
 {#if player.active}
-  <div class={["bar", { hidden: player.expanded }]}>
+  <div class={["bar", { hidden: player.expanded, low }]}>
     <div class="line"><div style="width: {pct}%"></div></div>
     <button class="info" onclick={() => (player.expanded = true)} aria-label="Open remote">
       {#if s.poster}<img src={s.poster} alt="" referrerpolicy="no-referrer" />{/if}
@@ -903,6 +906,16 @@
       margin-top: 14px;
     }
   }
+  @media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
+    .bar {
+      transition: translate var(--nav-motion);
+    }
+  }
+  @media (max-width: 899px) {
+    .bar.low {
+      translate: 0 16px;
+    }
+  }
   @media (max-width: 380px) {
     .body {
       padding-inline: 18px;
@@ -914,7 +927,7 @@
   }
   @media (min-width: 900px) {
     .bar {
-      left: calc(var(--rail-w) + 16px);
+      left: 16px;
       right: 16px;
       bottom: 16px;
       max-width: 760px;

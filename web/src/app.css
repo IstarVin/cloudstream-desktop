@@ -40,9 +40,19 @@
   --fs-headline: 26px;
   --fs-page: clamp(32px, 3.5vw, 38px);
 
-  --nav-h: 64px;
+  /*
+   * The navigation floats: a pill at the bottom, or from 900px at the top. --nav-h and --nav-top are the room it takes
+   * there, which what is fixed or sticky keeps clear of and what scrolls passes under.
+   */
+  --nav-pill: 64px;
+  --nav-gap: 14px;
+  --nav-h: calc(var(--nav-pill) + var(--nav-gap));
+  --nav-top: 0px;
+  --nav-motion: 300ms cubic-bezier(0.2, 0, 0, 1);
+  /* Dark enough that the names on it stay readable over a white poster. */
+  --glass: rgb(28 28 30 / 0.7);
+  --on-glass: #c3c8cd;
   --bar-h: 68px;
-  --rail-w: 220px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   /* Self-hosted, imported in the root layout. Scripts it lacks fall back to the system's fonts. */
   --font:
@@ -96,6 +106,17 @@ svg {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass: rgb(28 28 30 / 0.92);
+  }
+}
+
+/* What takes the focus must not stay hidden under the navigation. */
+html {
+  scroll-padding: calc(var(--nav-top) + 8px) 0 calc(var(--nav-h) + var(--safe-b) + 8px);
 }
 
 html,
@@ -482,8 +503,12 @@ h3 {
 }
 
 @media (min-width: 900px) {
+  :root {
+    --nav-h: 0px;
+    --nav-top: calc(68px + env(safe-area-inset-top, 0px));
+  }
   .page {
-    padding: 40px clamp(28px, 4vw, 64px) 56px;
+    padding: calc(var(--nav-top) + 20px) clamp(28px, 4vw, 64px) 56px;
   }
 }
 

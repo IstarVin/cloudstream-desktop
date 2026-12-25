@@ -568,6 +568,3 @@ internal fun <T> LazyListScope.longGroup(
     itemsIndexed(after) { i, content -> Box(Modifier.padding(bottom = RowGap)) { JoinedRow(items.size + i, count, content) } }
     item { Column(Modifier.padding(bottom = GroupGap)) { if (note != null) SettingsNote(note) } }
 }
-
-/** The space around a settings page's content. */
-internal val SettingsPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)

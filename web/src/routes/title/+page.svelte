@@ -827,7 +827,6 @@
       font-size: clamp(32px, 3.5vw, 46px);
     }
     .hero {
-      left: var(--rail-w);
       height: 520px;
     }
   }

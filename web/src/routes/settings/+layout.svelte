@@ -51,8 +51,8 @@
     top: 0;
     width: 272px;
     max-height: 100dvh;
-    margin: -40px 0 0 -12px;
-    padding: 40px 0 24px;
+    margin: calc(-20px - var(--nav-top)) 0 0 -12px;
+    padding: calc(var(--nav-top) + 20px) 0 24px;
     overflow-y: auto;
   }
   .wide .page-title {

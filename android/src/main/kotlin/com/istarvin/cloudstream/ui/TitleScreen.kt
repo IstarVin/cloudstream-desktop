@@ -228,6 +228,7 @@ fun TitleScreen(
     // Back from the player: progress and watched marks changed.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (details is Load.Ok) load(quiet = true) }
 
+    val bar = LocalBarSpace.current
     Box(Modifier.fillMaxSize()) {
         when (val l = details) {
             // The remote has a Back button of its own.
@@ -259,7 +260,7 @@ fun TitleScreen(
                 )
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bar.bottom))
     }
 }
 
@@ -277,7 +278,7 @@ private fun TitleFailed(message: String, provider: String, url: String, onRetry:
     val offline = message == UNREACHABLE
     var details by rememberSaveable { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 64.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 64.dp).padding(bottom = LocalBarSpace.current.bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
@@ -471,6 +472,8 @@ private fun TitleContent(
 
     @Composable
     fun Pane(parts: List<Part>, state: LazyListState, modifier: Modifier) {
+        // The picture may be under a wide window's navigation; an episode that is jumped to may not.
+        val clear = with(LocalDensity.current) { LocalBarSpace.current.top.roundToPx() }
         // Wait for the requested episode's season and page before scrolling.
         LaunchedEffect(jumpTo, scrollToEpisodes, parts) {
             val target = jumpTo
@@ -480,13 +483,13 @@ private fun TitleContent(
                 else -> return@LaunchedEffect
             }
             if (index >= 0) {
-                state.animateScrollToItem(index)
+                state.animateScrollToItem(index, scrollOffset = -clear)
                 if (tv) focusEpisode = target
                 jumpTo = null
                 scrollToEpisodes = false
             }
         }
-        LazyColumn(modifier, state = state, contentPadding = PaddingValues(bottom = 32.dp)) {
+        LazyColumn(modifier, state = state, contentPadding = PaddingValues(bottom = 32.dp + LocalBarSpace.current.bottom)) {
             items(parts, key = { it.key }) { Render(it) }
         }
     }

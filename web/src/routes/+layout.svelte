@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { api } from "#lib/api";
   import { cast } from "#lib/cast.svelte";
+  import { NavLabels } from "#lib/nav-labels.svelte";
   import DeviceRequestPrompt from "#lib/components/DeviceRequestPrompt.svelte";
   import CastButton from "#lib/components/CastButton.svelte";
   import BrowserChecks from "#lib/components/BrowserChecks.svelte";
@@ -105,6 +106,8 @@
     { href: "/settings", label: "Settings", icon: Settings2 },
   ];
 
+  const labels = new NavLabels();
+
   // Native-app feel: every screen keeps its scroll position, and a tab reopens on the screen you left.
   if (typeof history !== "undefined") history.scrollRestoration = "manual";
   beforeNavigate(({ from }) => {
@@ -114,11 +117,19 @@
     if (!to) return;
     const tab = nav.find((n) => isActive(n.href, to.url.pathname));
     if (tab) rememberTab(tab.href, to.url);
-    restoreScroll(to.url);
+    restoreScroll(to.url, () => labels.reset());
   });
   const isActive = (href: string, path = page.url.pathname) =>
     href === "/" ? path === "/" : path.startsWith(href);
 </script>
+
+<svelte:window
+  onscroll={() =>
+    labels.scrolled(
+      scrollY,
+      document.documentElement.scrollHeight - document.documentElement.clientHeight,
+    )}
+/>
 
 {#if authed === false}
   <Pairing notice={claimError} />
@@ -127,33 +138,23 @@
     <div inert={covered}>
       <a class="skip-link" href="#main-content">Skip to content</a>
       <div class={["shell", { "with-bar": player.active }]}>
-        <nav aria-label="Main">
-          <a class="brand" href="/" aria-label="Cloudstream Desktop, go to Home">
-            <span class="brand-icon"
-              ><Play size={20} fill="currentColor" strokeWidth={1.8} aria-hidden="true" /></span
-            >
-            <span class="brand-name">Cloudstream<span>Desktop</span></span>
-          </a>
+        <nav aria-label="Main" class={{ compact: labels.hidden }}>
           {#each nav as n (n.href)}
             <a
-              class={[
-                "nav-link",
-                { active: isActive(n.href), "nav-settings": n.href === "/settings" },
-              ]}
+              class={["nav-link", { active: isActive(n.href) }]}
               href={isActive(n.href) ? n.href : tabUrl(n.href)}
               aria-current={isActive(n.href) ? "page" : undefined}
             >
               <span class="nav-icon"
-                ><n.icon size={22} strokeWidth={1.8} aria-hidden="true" />
+                ><n.icon size={24} strokeWidth={1.8} aria-hidden="true" />
                 {#if n.href === "/downloads" && activeDownloads > 0}
                   <span class="nav-badge" aria-hidden="true">{activeDownloads}</span>
                 {/if}
               </span>
-              <span>{n.label}</span>
+              <span class="nav-label">{n.label}</span>
               {#if n.href === "/downloads" && activeDownloads > 0}
                 <span class="sr-only">, {activeDownloads} active</span>
               {/if}
-              <span class="nav-indicator" aria-hidden="true"></span>
             </a>
           {/each}
         </nav>
@@ -163,7 +164,7 @@
           {@render children()}
         </main>
       </div>
-      <NowPlaying />
+      <NowPlaying low={labels.hidden} />
     </div>
     <WebPlayer />
     {#if cast.needsTap && webPlayer.open}
@@ -287,55 +288,96 @@
   .shell.with-bar {
     padding-bottom: calc(var(--nav-h) + var(--bar-h) + var(--safe-b) + 24px);
   }
+  /* A pill of frosted glass over the page. It lets the pointer through beside it, and --nav-h is the room it takes. */
   nav {
     position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: calc(var(--nav-h) + var(--safe-b));
-    padding-bottom: var(--safe-b);
-    display: flex;
-    background: color-mix(in srgb, var(--bg) 94%, transparent);
-    backdrop-filter: blur(14px);
-    border-top: 1px solid var(--line);
+    left: 50%;
+    bottom: calc(var(--nav-gap) + var(--safe-b));
     z-index: 40;
+    display: flex;
+    width: min(100% - 32px, 400px);
+    height: var(--nav-pill);
+    padding: 4px;
+    border-radius: var(--radius-full);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(24px) saturate(1.4);
+    backdrop-filter: blur(24px) saturate(1.4);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+    transform: translateX(-50%);
+    transition:
+      width var(--nav-motion),
+      height var(--nav-motion);
+  }
+  /* The edge catches light from above. */
+  nav::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(rgb(255 255 255 / 0.27), rgb(255 255 255 / 0.04));
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    pointer-events: none;
+  }
+  nav.compact {
+    width: min(100% - 100px, 320px);
+    height: 48px;
+  }
+  /* The names just fit the narrowest phones. */
+  @media (max-width: 359px) {
+    nav:not(.compact) {
+      width: calc(100% - 16px);
+    }
   }
   .nav-link {
-    flex: 1;
+    position: relative;
     display: flex;
+    flex: 1;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    position: relative;
     min-width: 0;
+    border-radius: var(--radius-full);
+    color: var(--on-glass);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    line-height: 16px;
     transition:
       color 150ms,
       background-color 150ms;
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    color: var(--muted);
   }
   .nav-link.active {
-    color: var(--accent);
-  }
-  .nav-icon {
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 28px;
-    border-radius: var(--radius-control);
-  }
-  .nav-link.active .nav-icon {
     background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 700;
   }
   .nav-icon {
     position: relative;
+    display: grid;
+    place-items: center;
+  }
+  .nav-label {
+    height: 16px;
+    margin-top: 2px;
+    overflow: hidden;
+    white-space: nowrap;
+    transition:
+      height var(--nav-motion),
+      margin var(--nav-motion),
+      opacity var(--nav-motion);
+  }
+  /* Still there for a screen reader. */
+  .compact .nav-label {
+    height: 0;
+    margin-top: 0;
+    opacity: 0;
   }
   .nav-badge {
     position: absolute;
-    top: -3px;
-    right: -2px;
+    top: -5px;
+    left: 14px;
     min-width: 16px;
     height: 16px;
     padding: 0 4px;
@@ -350,26 +392,18 @@
   }
   .nav-link:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: -4px;
+    outline-offset: -2px;
   }
   .nav-link:active {
-    background: var(--surface-2);
-  }
-  .nav-indicator {
-    display: none;
+    background: var(--accent-soft);
   }
   @media (hover: hover) {
     .nav-link:hover {
       color: var(--text);
-      background: var(--surface-2);
     }
-    .nav-link.active:hover {
-      color: var(--accent);
-      background: var(--accent-soft);
+    .nav-link:not(.active):hover {
+      background: rgb(255 255 255 / 0.07);
     }
-  }
-  .brand {
-    display: none;
   }
   .cast-tap {
     position: fixed;
@@ -557,111 +591,54 @@
     .toast-timer {
       display: none;
     }
-    .nav-link {
+    nav,
+    .nav-link,
+    .nav-label {
       transition: none;
     }
   }
   @media (min-width: 900px) {
-    .shell,
+    .shell {
+      padding-bottom: 32px;
+    }
     .shell.with-bar {
-      padding: 0 0 calc(var(--bar-h) + 32px) var(--rail-w);
+      padding-bottom: calc(var(--bar-h) + 32px);
     }
-    nav {
-      top: 0;
-      right: auto;
-      width: var(--rail-w);
-      height: auto;
-      flex-direction: column;
-      justify-content: flex-start;
-      gap: 8px;
-      padding: 24px 12px 16px;
-      overflow-y: auto;
-      background: var(--surface);
-      backdrop-filter: none;
-      border-top: 0;
-      border-right: 1px solid var(--line);
+    /* At the top there is always room beside it for icons alone; a name shows when one is pointed at. */
+    nav,
+    nav.compact {
+      top: calc(10px + env(safe-area-inset-top, 0px));
+      bottom: auto;
+      width: 320px;
+      height: 48px;
     }
-    .nav-link {
-      flex: 0 0 52px;
-      flex-direction: row;
-      justify-content: flex-start;
-      gap: 12px;
-      padding: 0 14px;
-      margin: 0;
-      border-radius: var(--radius-control);
-      font-size: var(--fs-body);
-    }
-    .nav-link.active {
-      background: var(--accent-soft);
-    }
-    .nav-icon {
-      width: 24px;
-      height: 24px;
-      flex: none;
-    }
-    .nav-link.active .nav-icon {
-      background: transparent;
-    }
-    .nav-indicator {
-      display: block;
-      width: 5px;
-      height: 5px;
-      margin-left: auto;
-      border-radius: 50%;
-      background: currentColor;
-      visibility: hidden;
-    }
-    .nav-link.active .nav-indicator {
-      visibility: visible;
-    }
-    .nav-settings {
-      margin-top: auto;
-    }
-    .nav-settings::before {
-      content: "";
+    .nav-label,
+    .compact .nav-label {
       position: absolute;
-      top: -12px;
-      left: 14px;
-      right: 14px;
-      height: 1px;
-      background: var(--line);
-    }
-    .nav-link:nth-last-child(2) {
-      margin-bottom: 32px;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 11px;
-      padding: 4px 12px 28px;
-      flex-shrink: 0;
-      color: inherit;
-      text-decoration: none;
+      top: calc(100% + 12px);
+      left: 50%;
+      height: auto;
+      margin: 0;
+      padding: 5px 10px;
+      border: 1px solid var(--line);
       border-radius: var(--radius-sm);
-    }
-    .brand:focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-    }
-    .brand-icon {
-      display: grid;
-      place-items: center;
-      width: 36px;
-      height: 40px;
-      color: var(--brand);
-    }
-    .brand-name {
-      font-size: var(--fs-body-lg);
-      font-weight: 700;
-      letter-spacing: -0.025em;
-      line-height: 1.4;
-    }
-    .brand-name > span {
-      display: block;
-      color: var(--muted);
-      font-size: var(--fs-xs);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: var(--fs-sm);
       font-weight: 500;
-      letter-spacing: 0.04em;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%);
+      transition: opacity 150ms;
+    }
+    .nav-link:focus-visible .nav-label {
+      opacity: 1;
+    }
+    /* A tap would leave it there. */
+    @media (hover: hover) {
+      .nav-link:hover .nav-label {
+        opacity: 1;
+      }
     }
     .toasts {
       bottom: 24px;

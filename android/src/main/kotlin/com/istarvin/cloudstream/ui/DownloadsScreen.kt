@@ -456,10 +456,11 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     val firstPickable = queue.firstOrNull()?.id ?: finished.firstOrNull()?.firstOrNull()?.id
     fun entry(d: DownloadDto) = if (d.id == firstPickable) Modifier.focusRequester(firstRow) else Modifier
 
+    val bar = LocalBarSpace.current
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         // The bar sits below the list, not over it, so every row can be reached and a remote can move between the two.
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
+            LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter), state = listState, contentPadding = PaddingValues(top = bar.top, bottom = 32.dp + if (selecting) 0.dp else bar.bottom)) {
                 item { ScreenHeading("Downloads", subtitle = "Episodes and movies saved on the server. They keep downloading when you close the app.") { CastButton() } }
                 if (loaded && !connected) item { Notice("Lost the connection to the server. Reconnecting…") }
                 if (serverTools != null && !downloads.available) item { Notice(downloads.unavailableReason()) }
@@ -501,7 +502,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                     )
                 }
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (selecting) 0.dp else bar.bottom))
         }
         if (selecting) SelectionBar(
             count = selected.size, total = list.size, focus = barFocus,
@@ -635,7 +636,7 @@ private fun SelectionBar(
             BarLabel(text, color)
         }
     }
-    Column(Modifier.fillMaxWidth().background(Palette.surface).semantics { contentDescription = "Selected downloads" }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().background(Palette.surface).padding(bottom = LocalBarSpace.current.bottom).semantics { contentDescription = "Selected downloads" }, horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalDivider(color = Palette.line)
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

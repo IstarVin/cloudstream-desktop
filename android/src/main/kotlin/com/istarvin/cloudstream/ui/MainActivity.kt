@@ -17,7 +17,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,11 +28,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -43,10 +49,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -71,6 +75,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -229,7 +235,7 @@ private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
     if (adding) AddServerDialog(onAdded = ::use, onDismiss = { adding = false })
 }
 
-private data class Tab(val label: String, val icon: ImageVector, val route: Any) {
+internal data class Tab(val label: String, val icon: ImageVector, val route: Any) {
     /** Whether [entry] is this tab's first screen, not one opened from it. */
     fun isRoot(entry: NavBackStackEntry) = entry.destination.hasRoute(route::class) && !entry.isDetail()
 }
@@ -249,7 +255,7 @@ private val Tabs = listOf(
 
 /** The Downloads tab's icon, with the number of downloads still going on a badge (none at 0). */
 @Composable
-private fun TabIcon(tab: Tab, active: Int, tint: ComposeColor, size: androidx.compose.ui.unit.Dp) {
+internal fun TabIcon(tab: Tab, active: Int, tint: ComposeColor, size: androidx.compose.ui.unit.Dp) {
     if (tab.route != DownloadsRoute || active <= 0) {
         Icon(tab.icon, null, Modifier.size(size), tint = tint)
         return
@@ -260,9 +266,10 @@ private fun TabIcon(tab: Tab, active: Int, tint: ComposeColor, size: androidx.co
 }
 
 /** What a screen reader says for a tab with a count; null where the label alone says it. */
-private fun tabDescription(tab: Tab, active: Int): String? =
+internal fun tabDescription(tab: Tab, active: Int): String? =
     if (tab.route == DownloadsRoute && active > 0) "${tab.label}, $active active" else null
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MainScaffold(
     sharedLink: String?,
@@ -343,87 +350,72 @@ private fun MainScaffold(
         railFocus.requestFocus()
     }
     val windowSize = with(LocalDensity.current) { window.containerSize.toSize().toDpSize() }
-    val wide = tv || windowSize.width >= 600.dp
-    // A phone on its side: no room for a full rail and large headings.
+    val wide = !tv && windowSize.width >= 600.dp
+    // A phone on its side: no room for large headings.
     val short = !tv && windowSize.height < 480.dp
-    val narrowRail = tv || short
     val slideDistance = with(LocalDensity.current) { 32.dp.roundToPx() }
     val forwardOffset = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -slideDistance else slideDistance
     val edgeMargin = with(LocalDensity.current) { 8.dp.roundToPx() }
     val motion = remember(forwardOffset, edgeMargin) { NavigationMotion(forwardOffset, edgeMargin) }
 
-    Scaffold(
-        bottomBar = {
-            if (!wide) Column {
-                HorizontalDivider(color = Palette.line)
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().selectableGroup().padding(vertical = 6.dp)) {
-                    Tabs.forEachIndexed { index, item ->
-                        val selected = index == tab
-                        val description = tabDescription(item, activeDownloads)
-                        Column(
-                            Modifier.weight(1f).clip(MaterialTheme.shapes.control)
-                                .selectable(selected, role = Role.Tab, onClick = { choose(item) })
-                                .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
-                                .padding(vertical = 6.dp).heightIn(min = 48.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Box(Modifier.size(40.dp, 28.dp).background(if (selected) Palette.accentSoft else ComposeColor.Transparent, MaterialTheme.shapes.control), contentAlignment = Alignment.Center) {
-                                TabIcon(item, activeDownloads, if (selected) Palette.accent else Palette.muted, 22.dp)
-                            }
-                            BarLabel(item.label, if (selected) Palette.accent else Palette.muted, if (description != null) Modifier.clearAndSetSemantics { } else Modifier)
-                        }
-                    }
-                }
-            }
-        },
-    ) { padding ->
-        Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().onFocusChanged { anyFocus = it.hasFocus }) {
-            if (wide) Column(
-                Modifier.width(if (tv) 96.dp else if (short) 88.dp else 200.dp).fillMaxHeight()
+    val labels = rememberBarLabels()
+    LaunchedEffect(entry) { labels.reset() }
+    val backdrop = rememberBackdrop()
+    val density = LocalDensity.current
+    val barsInset = with(density) { WindowInsets.systemBars.getBottom(this).toDp() }
+    var nowPlaying by remember { mutableStateOf(0.dp) }
+    var checks by remember { mutableStateOf(false) }
+    // The keyboard covers the bar at the bottom, and the screen then ends above the keyboard.
+    val space = when {
+        tv -> BarSpace()
+        WindowInsets.isImeVisible -> BarSpace(top = if (wide) BarGapTop + CompactBarHeight else 0.dp)
+        wide -> BarSpace(top = BarGapTop + CompactBarHeight, bottom = barsInset + nowPlaying)
+        else -> BarSpace(bottom = barsInset + BarGap + BarHeight + nowPlaying)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxSize()
+                .then(if (tv) Modifier else Modifier.nestedScroll(labels).backdropSource(backdrop))
+                .windowInsetsPadding(if (tv) WindowInsets.systemBars else WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                // The keyboard's height includes the bar at the bottom, so it comes before that is taken out: the bar is
+                // in the space the screens are told to keep.
+                .imePadding().consumeWindowInsets(WindowInsets.systemBars)
+                .onFocusChanged { anyFocus = it.hasFocus },
+        ) {
+            if (tv) Column(
+                Modifier.width(96.dp).fillMaxHeight()
                     .background(Palette.surface).onFocusChanged { onRail = it.hasFocus }
                     // Coming from the content lands on the open tab, whatever is level with it.
-                    .then(if (tv) Modifier.focusProperties { onEnter = { railFocus.requestFocus() } }.focusGroup() else Modifier)
+                    .focusProperties { onEnter = { railFocus.requestFocus() } }.focusGroup()
                     .verticalScroll(rememberScrollState())
-                    .selectableGroup().padding(horizontal = if (narrowRail) 8.dp else 12.dp, vertical = if (short) 8.dp else 24.dp),
-                verticalArrangement = Arrangement.spacedBy(if (short) 2.dp else 8.dp),
+                    .selectableGroup().padding(horizontal = 8.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!short) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = if (tv) Arrangement.Center else Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = Palette.brand, modifier = Modifier.size(24.dp))
-                        if (!tv) Text("Cloudstream", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Spacer(Modifier.height(12.dp))
+                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = Palette.brand, modifier = Modifier.size(24.dp))
                 }
+                Spacer(Modifier.height(12.dp))
                 Tabs.forEachIndexed { index, item ->
                     val selected = index == tab
                     val description = tabDescription(item, activeDownloads)
-                    val itemModifier =
+                    val color = if (selected) Palette.accent else Palette.muted
+                    Column(
                         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.control)
                             .background(if (selected) Palette.accentSoft else ComposeColor.Transparent)
                             .then(if (selected) Modifier.focusRequester(railFocus) else Modifier)
                             .tvFocusIndicator(shape = MaterialTheme.shapes.control)
                             .selectable(selected, role = Role.Tab, onClick = { choose(item) })
                             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
-                            .heightIn(min = 52.dp).padding(horizontal = if (narrowRail) 2.dp else 14.dp, vertical = if (short) 6.dp else 12.dp)
-                    val itemContent: @Composable () -> Unit = {
-                        val color = if (selected) Palette.accent else Palette.muted
-                        val label = if (description != null) Modifier.clearAndSetSemantics { } else Modifier
-                        TabIcon(item, activeDownloads, color, if (tv) 24.dp else 22.dp)
-                        if (narrowRail) BarLabel(item.label, color, label)
-                        else Text(item.label, label, color, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                    }
-                    if (narrowRail) {
-                        Column(itemModifier, horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) { itemContent() }
-                    } else {
-                        Row(itemModifier, verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) { itemContent() }
+                            .heightIn(min = 52.dp).padding(horizontal = 2.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TabIcon(item, activeDownloads, color, 24.dp)
+                        BarLabel(item.label, color, if (description != null) Modifier.clearAndSetSemantics { } else Modifier)
                     }
                 }
             }
-            if (wide) VerticalDivider(color = Palette.line)
+            if (tv) VerticalDivider(color = Palette.line)
             // Peer tabs crossfade; details move along a shared axis, reversed for Back. A back gesture previews the
             // pop with Android's predictive-back motion (the detail shrinks away) and the same motion commits it.
             BoxWithConstraints(
@@ -431,9 +423,13 @@ private fun MainScaffold(
                     .then(if (tv) Modifier.padding(horizontal = 24.dp, vertical = 12.dp) else Modifier),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                CompositionLocalProvider(LocalCatalogLayout provides CatalogLayout(expanded = maxWidth >= 720.dp, television = tv, short = short)) {
+                CompositionLocalProvider(
+                    LocalCatalogLayout provides CatalogLayout(expanded = maxWidth >= 720.dp, television = tv, short = short),
+                    // The browser checks stand under the bar, and the screen under them.
+                    LocalBarSpace provides if (checks) space.copy(top = 0.dp) else space,
+                ) {
                     Column(Modifier.widthIn(max = 1400.dp).fillMaxSize().padding(horizontal = if (maxWidth >= 900.dp) 20.dp else 0.dp)) {
-                        BrowserChecks()
+                        BrowserChecks(top = space.top, onShown = { checks = it })
                         NavHost(
                             nav, startDestination = HomeRoute, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().focusRequester(contentFocus).focusGroup(),
                             enterTransition = { motion.enter(detail = targetState.isDetail()) },
@@ -498,11 +494,23 @@ private fun MainScaffold(
                             }
                         }
                         // The remote for the device this one plays on, like the web UI's now-playing bar.
-                        NowPlayingBar(onTitle = toTitle)
+                        if (tv) NowPlayingBar(onTitle = toTitle)
                     }
                 }
             }
         }
+        if (!tv) Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.widthIn(max = 760.dp).onSizeChanged { nowPlaying = with(density) { it.height.toDp() } }) { NowPlayingBar(onTitle = toTitle) }
+            if (!wide) FloatingBar(Tabs, tab, activeDownloads, labels, backdrop, ::choose, Modifier.padding(bottom = BarGap))
+        }
+        if (wide) FloatingBar(
+            Tabs, tab, activeDownloads, labels = null, backdrop, ::choose,
+            Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(top = BarGapTop),
+        )
     }
 }
 

@@ -7,7 +7,7 @@ The web implementation is the visual reference for both clients. Catalog browsin
 | Role | Value | Use |
 | --- | --- | --- |
 | Background | `#0D0D0D` | Page canvas |
-| Surface | `#1A1A1A` | Sidebar, rows, text fields |
+| Surface | `#1A1A1A` | TV rail, rows, text fields |
 | Surface 2 | `#222222` | Fields, artwork placeholders, secondary controls |
 | Surface 3 | `#303030` | Raised/interactive surfaces |
 | Text | `#F5F7F8` | Titles and body copy |
@@ -16,6 +16,7 @@ The web implementation is the visual reference for both clients. Catalog browsin
 | Accent, hovered | `#E0E0E0` | Filled controls under a pointer (web) |
 | Accent ink | `#111111` | Text on filled accent controls |
 | Accent soft | Accent at 15% | Selected navigation and filters |
+| Glass | `#1C1C1E` at 70% over a 24-unit blur; unselected items `#C3C8CD` | The floating navigation |
 | Divider | White at 10% | Subtle separation and artwork borders |
 | Success / warning / error | `#66BB6A` / `#FFC857` / `#E36A8A` | Status feedback |
 | Brand | `#FF8A4C` | The logo, and nothing else |
@@ -26,15 +27,15 @@ Source tokens live in `web/src/app.css`; Android maps them to Material roles in 
 
 Use Inter (SIL Open Font License, bundled in both clients; scripts it lacks fall back to the system's fonts), with large tight page headings, semibold section headings and poster labels, and quieter metadata. The sizes are 38 for page headings (32 to 38 on the web, by viewport width), 26 for headlines, 22 for large titles, 18 for section headings, 16, 15, 14 and 13 for body text and labels, and 12 for the smallest metadata. The web has them as `--fs-*`; use those rather than raw pixels. Android uses scalable `sp`: 38/42 for page headings, 18/24 for section headings, 14/20 for poster labels, and 13/18 for supporting text, and always follows the system font size. TV retains its own larger scale. Page headings use tight negative tracking; body text has none.
 
-Use 8-unit spacing steps with 4-unit refinements. Artwork, cards and source selectors have 12-unit corners (`--radius`, `shapes.medium`); buttons, text fields and navigation selections have 16 (`--radius-control`, `shapes.control`); thumbnails and small nested items have 8. Bottom sheets retain native shapes. Avoid adding containers around every shelf: the artwork supplies the structure.
+Use 8-unit spacing steps with 4-unit refinements. Artwork, cards and source selectors have 12-unit corners (`--radius`, `shapes.medium`); buttons, text fields and selections in the TV rail and the settings list have 16 (`--radius-control`, `shapes.control`); the floating navigation and its selection are pills; thumbnails and small nested items have 8. Bottom sheets retain native shapes. Avoid adding containers around every shelf: the artwork supplies the structure.
 
 ## Layout and platform translation
 
 | Web pattern | Android adaptation |
 | --- | --- |
 | Page heading and short introduction | Shared `ScreenHeading`, wrapping supporting text and 48dp native action targets |
-| Bottom navigation below 900px; sidebar above | Compact bottom navigation below 600dp window width; labeled 200dp sidebar above, 96dp rail with labels below icons on TV |
-| White active link, muted inactive links | Rounded Material icons in both states; white selected icon/label with a soft white rectangle (40 × 28dp behind bottom-navigation icons) |
+| Floating navigation at the bottom below 900px, at the top centre above | The same at the bottom below 600dp window width and at the top centre above; 96dp rail with labels below icons on TV |
+| White active link on a soft white pill, light grey inactive links | Rounded Material icons in both states; the same colours and pill |
 | Centered content with a 1400px maximum | Catalog area capped at 1400dp; extra side spacing above 900dp of available pane width |
 | Home heading with search, then the source selector. Below 600px only the heading and the selector: search is a tab, and plugins are managed from the end of the source picker | Expanded panes keep search beside the heading and plugin management beside the selector; compact panes follow the narrow web layout. Where the field is missing (compact panes and TV), a search button beside the selector searches the current source |
 | Horizontal poster shelves with desktop arrows | Swipeable lazy rows; D-pad focus and scrolling on TV |
@@ -66,7 +67,12 @@ Android layout decisions use available window/pane width, not device model. Titl
 - Primary actions use filled white with 16-unit corners; outlined actions share the same corners. Secondary actions, unselected tabs and supporting text stay quiet.
 - Text fields use a filled surface, subtle border and 16-unit corners; focus changes the border to white. Retain native keyboard actions and remote text entry.
 - Android uses the Material Rounded icon family throughout, including auto-mirrored rounded icons for directional controls. Use rounded outline glyphs where state needs a hollow counterpart (for example, `CheckCircleOutline` for unwatched episodes).
-- Bottom navigation preserves labels, selection semantics and minimum touch targets. Sidebar destinations place rounded icons beside labels; the compact TV rail stacks labels below icons and uses the play mark alone for identity. Both retain a full-item soft white selected background and visible TV focus.
+- The navigation is a pill of frosted glass floating over the page, 14 units above the bottom edge (or the system's bar there): 64 high and at most 400 wide with names under the icons. Scrolling 60 units down hides the names, and it shrinks to 48 high; 12 units back up, or another page, brings them back, over 300ms. With reduced motion on the web it changes at once.
+- In a wide window it is at the top centre, 10 units from the edge, with icons alone; on the web a name shows under the pointer or the keyboard's focus. There is no sidebar, and so no logo beside the pages.
+- The tint keeps names readable over a white poster, so do not lighten it. Where nothing can blur what is behind (Android before 12, older browsers) it is 92% instead.
+- What scrolls passes under the pill and ends above it; what stands still (sticky headings, the save and selection bars, the now-playing bar, messages) keeps clear of it. The room it takes is `--nav-h` and `--nav-top` on the web and `LocalBarSpace` on Android. Neither changes when the pill shrinks, so that a page never moves by itself; only the now-playing bar follows it down.
+- Hidden names stay available to screen readers, and every item keeps its selection semantics and a touch target of at least 48 units across.
+- The TV rail stacks labels below icons and uses the play mark alone for identity, with a full-item soft white selected background and visible focus.
 - Settings live on pages, never behind tabs. The list groups them by where they apply (this device, the server, the account), and each row says what its page is set to; something that needs attention is worded there in the warning or error color.
 - A settings group is a muted label, rows of one surface colour with a 2-unit gap (12-unit outer corners, 4-unit inner ones) and an optional note below. A row has a title, optional help and one control at its end: a switch, a value that opens a chooser, a stepper, a button or a chevron. Do not put cards inside groups. Changes save at once and say when they failed; only what is edited as a whole has a Save button (source profiles, a plugin's own settings on the web, the password).
 - Failures say in plain words what didn't load and offer Try again. On Android the failure stays, with "Trying again…" on its button, until a try works; on the web the loading state stands in meanwhile. In settings one press asks again for everything that failed, not only for the part it is on. The raw message stays behind Details.
@@ -74,7 +80,7 @@ Android layout decisions use available window/pane width, not device model. Titl
 - Player panels are solid surfaces over a dimmed picture, so that their text stays readable whatever is playing.
 - Snackbars and toasts use a raised dark surface. Android snackbars offer Undo for removals; on TV, where a remote can't reach them, a dialog asks first and opens on the safe button.
 - TV focus is a 3dp white ring with a dark line inside, drawn within the control's bounds; on filled white controls the dark line is thicker, because it is what shows there. An action never sits inside something clickable: a remote can't reach it, so a row's main part and its actions are separate targets next to each other. Nothing that can take the focus surrounds a control, the video behind the player's prompts included: before Android 16 the first Back would only move the focus out to it. Entering a row of chips or tabs lands on the selected one. A screen that opens focuses its main action, and one that is returned to focuses the item that was opened. When what has the focus goes away, the focus stays in that part of the screen instead of jumping to the rail. A control that is busy keeps the focus and ignores presses, because disabling it would drop the focus.
-- Headings wrap with system font scaling. Names under icons in a bar of equal parts (tabs, selection actions) grow to 1.15× at most, because a larger one would be cut off. Controls retain Android's minimum touch targets and built-in accessibility semantics.
+- Headings wrap with system font scaling. Names under icons in a bar of equal parts grow to 1.15× at most (selection actions, TV rail) or 1.1× (the floating navigation), because a larger one would be cut off. Controls retain Android's minimum touch targets and built-in accessibility semantics.
 - Preserve factual copy and real catalog imagery. Do not introduce decorative heroes or fabricated featured titles.
 
 ## Verification

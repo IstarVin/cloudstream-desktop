@@ -3,6 +3,7 @@ package com.istarvin.cloudstream.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -115,7 +116,9 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 6 } }
     LaunchedEffect(nearEnd, pages.size) { if (nearEnd && error == null) more() }
 
+    val bar = LocalBarSpace.current
     Scaffold(
+        modifier = Modifier.padding(top = bar.top),
         topBar = {
             TopAppBar(
                 title = { Text(row.ifBlank { name }) },
@@ -129,7 +132,7 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
             GridCells.Adaptive(LocalCatalogLayout.current.gridMinWidth),
             state = grid,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Gutter - CardInset, end = Gutter - CardInset, top = padding.calculateTopPadding(), bottom = 24.dp),
+            contentPadding = PaddingValues(start = Gutter - CardInset, end = Gutter - CardInset, top = padding.calculateTopPadding(), bottom = 24.dp + bar.bottom),
             horizontalArrangement = Arrangement.spacedBy(LocalCatalogLayout.current.cardSpacing),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

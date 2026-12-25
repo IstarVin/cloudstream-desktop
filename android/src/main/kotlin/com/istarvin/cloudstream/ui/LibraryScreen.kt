@@ -199,12 +199,13 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         }
     }
 
+    val bar = LocalBarSpace.current
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             if (tab == 0) GridCells.Adaptive(340.dp) else GridCells.Adaptive(layout.gridMinWidth),
             state = grid,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Gutter - CardInset, end = Gutter - CardInset, bottom = 24.dp),
+            contentPadding = PaddingValues(start = Gutter - CardInset, end = Gutter - CardInset, top = bar.top, bottom = 24.dp + bar.bottom),
             horizontalArrangement = Arrangement.spacedBy(if (tab == 0) 16.dp else layout.cardSpacing),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -269,7 +270,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 }
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bar.bottom))
     }
 
     removing?.let { e ->

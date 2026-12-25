@@ -64,7 +64,7 @@
   .checks {
     max-width: 1400px;
     margin: 0 auto;
-    padding: 12px 16px 0;
+    padding: calc(var(--nav-top) + 12px) 16px 0;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -72,6 +72,10 @@
   /* The cast button floats over the top right corner. */
   :global(.cast-top) ~ .checks {
     padding-right: 64px;
+  }
+  /* They stand under the navigation, so the page after them doesn't have to. A settings page's heading still does, once stuck. */
+  .checks ~ :global(.page:not(.opened)) {
+    --nav-top: 0px;
   }
   .check {
     display: flex;

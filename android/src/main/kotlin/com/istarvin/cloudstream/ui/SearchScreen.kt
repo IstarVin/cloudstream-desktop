@@ -282,7 +282,12 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+    val space = LocalBarSpace.current
+    // The field that stays at hand stays below the bar of a wide window, so everything here does.
+    LazyColumn(
+        Modifier.fillMaxSize().padding(top = if (pinned) space.top else 0.dp), state = list,
+        contentPadding = PaddingValues(top = if (pinned) 0.dp else space.top, bottom = 24.dp + space.bottom),
+    ) {
         item(key = "heading") {
             ScreenHeading("Search", subtitle = (source?.let { "Find a title on $it." } ?: "Find a title across your providers.").takeUnless { searched }, bottom = 8.dp) { CastButton() }
         }

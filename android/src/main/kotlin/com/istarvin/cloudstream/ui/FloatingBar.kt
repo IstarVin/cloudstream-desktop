@@ -1,0 +1,198 @@
+package com.istarvin.cloudstream.ui
+
+import android.os.Build
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * The room the floating navigation takes over a screen: at its bottom on a phone, at its top in a wide window. What
+ * scrolls adds it to its content padding and passes under; what stands still (a heading, a message) keeps clear of it.
+ */
+data class BarSpace(val top: Dp = 0.dp, val bottom: Dp = 0.dp)
+
+val LocalBarSpace = staticCompositionLocalOf { BarSpace() }
+
+/** Between the bar and the edge of the window, or the system's own bar there. */
+internal val BarGap = 14.dp
+internal val BarGapTop = 10.dp
+internal val BarHeight = 64.dp
+/** With icons alone. */
+internal val CompactBarHeight = 48.dp
+
+internal val BarEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/** Hides the tab names once the viewer reads on, and brings them back on the way up. */
+@Stable
+internal class BarLabels(private val hideAfter: Float, private val showAfter: Float) : NestedScrollConnection {
+    var hidden by mutableStateOf(false)
+        private set
+    /** How far the screen went in one direction: positive is down the page. */
+    private var run = 0f
+
+    /** Another screen: its names show. */
+    fun reset() {
+        hidden = false
+        run = 0f
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        val moved = -consumed.y
+        if (moved != 0f) {
+            run = if (moved > 0 == run > 0) run + moved else moved
+            if (run >= hideAfter) hidden = true else if (run <= -showAfter) hidden = false
+        }
+        return Offset.Zero
+    }
+}
+
+@Composable
+internal fun rememberBarLabels(): BarLabels {
+    val density = LocalDensity.current
+    return remember(density) { with(density) { BarLabels(60.dp.toPx(), 12.dp.toPx()) } }
+}
+
+/** What is behind the bar, kept as it is drawn so that the bar can show it blurred. Before Android 12 nothing can blur it. */
+@Stable
+internal class Backdrop(val layer: GraphicsLayer) {
+    var origin by mutableStateOf(Offset.Zero)
+}
+
+@Composable
+internal fun rememberBackdrop(): Backdrop? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    val layer = rememberGraphicsLayer()
+    return remember(layer) { Backdrop(layer) }
+}
+
+internal fun Modifier.backdropSource(backdrop: Backdrop?): Modifier = if (backdrop == null) this else
+    onPlaced { backdrop.origin = it.positionInRoot() }.drawWithContent {
+        backdrop.layer.record { this@drawWithContent.drawContent() }
+        drawLayer(backdrop.layer)
+    }
+
+/** Frosted glass: the [backdrop] blurred under a dark tint, with an edge that catches light from above. */
+@Composable
+private fun Modifier.glass(backdrop: Backdrop?): Modifier {
+    val edge = Modifier.border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.27f), Color.White.copy(alpha = 0.02f))), CircleShape)
+    val base = shadow(12.dp, CircleShape, clip = false).clip(CircleShape)
+    // Without the blur what is behind would make the icons hard to read.
+    if (backdrop == null) return base.background(Palette.glass.copy(alpha = 0.92f)).then(edge)
+    val blurred = rememberGraphicsLayer()
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    return base.onPlaced { origin = it.positionInRoot() }.drawBehind {
+        val radius = 24.dp.toPx()
+        blurred.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+        blurred.record {
+            drawRect(Palette.bg)
+            val by = backdrop.origin - origin
+            translate(by.x, by.y) { drawLayer(backdrop.layer) }
+        }
+        drawLayer(blurred)
+        // Dark enough that the names stay readable over a white poster.
+        drawRect(Palette.glass.copy(alpha = 0.7f))
+    }.then(edge)
+}
+
+/**
+ * The tabs of a phone or tablet, as a pill floating over the screen. It gets smaller while its names are hidden; a wide
+ * window shows it at the top, where it only ever has icons ([labels] is null).
+ */
+@Composable
+internal fun FloatingBar(tabs: List<Tab>, selected: Int, active: Int, labels: BarLabels?, backdrop: Backdrop?, onChoose: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    val named = labels != null && !labels.hidden
+    val spec = tween<Dp>(300, easing = BarEasing)
+    val height by animateDpAsState(if (named) BarHeight else CompactBarHeight, spec, label = "bar height")
+    val width by animateDpAsState(if (named) 400.dp else 304.dp, spec, label = "bar width")
+    val shown by animateFloatAsState(if (named) 1f else 0f, tween(300, easing = BarEasing), label = "bar names")
+    Row(
+        modifier.padding(horizontal = 16.dp).widthIn(max = width).fillMaxWidth().height(height).glass(backdrop)
+            // Between the tabs a tap must not go through to what is behind.
+            .pointerInput(Unit) {}
+            .semantics { isTraversalGroup = true }.padding(4.dp).selectableGroup(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEachIndexed { index, tab ->
+            val open = index == selected
+            val color = if (open) Palette.accent else Palette.onGlass
+            Column(
+                Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
+                    .background(if (open) Palette.accentSoft else Color.Transparent)
+                    .selectable(open, role = Role.Tab, onClick = { onChoose(tab) })
+                    .semantics { contentDescription = tabDescription(tab, active) ?: tab.label },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                TabIcon(tab, active, color, 24.dp)
+                if (shown > 0f) Box(Modifier.height(18.dp * shown).graphicsLayer { alpha = shown }.clearAndSetSemantics { }, contentAlignment = Alignment.BottomCenter) {
+                    TabName(tab.label, color, open)
+                }
+            }
+        }
+    }
+}
+
+/** It doesn't grow with the font size: the five of them just fit a phone. A screen reader says the name in full. */
+@Composable
+private fun TabName(text: String, color: Color, open: Boolean) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.1f))) {
+        Text(text, color = color, fontSize = 11.sp, lineHeight = 16.sp, fontWeight = if (open) FontWeight.Bold else FontWeight.Medium, maxLines = 1, softWrap = false)
+    }
+}

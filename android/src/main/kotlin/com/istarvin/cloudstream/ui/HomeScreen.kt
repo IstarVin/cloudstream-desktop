@@ -43,6 +43,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -273,9 +275,10 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     // Nothing from any plugin has a home page: there is no source to choose, only the reason to give.
     val nothing = providers is Load.Ok && provider == null
 
+    val bar = LocalBarSpace.current
     Box(Modifier.fillMaxSize()) {
         HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = bar.top, bottom = 24.dp + bar.bottom)) {
                 item(key = "heading") {
                     ScreenHeading("Home", subtitle = "Your next watch starts here.".takeUnless { compact }, bottom = 12.dp.takeIf { compact }) {
                         if (tv) {
@@ -378,7 +381,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 }
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bar.bottom))
     }
 
     if (picking) {
@@ -444,7 +447,13 @@ internal fun HomeRefreshContainer(isRefreshing: Boolean, onRefresh: () -> Unit, 
     if (LocalTv.current) {
         Box(Modifier.fillMaxSize()) { content() }
     } else {
-        PullToRefreshBox(isRefreshing = isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+        val state = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isRefreshing, onRefresh = onRefresh, state = state, modifier = Modifier.fillMaxSize(),
+            indicator = {
+                PullToRefreshDefaults.Indicator(state, isRefreshing, Modifier.align(Alignment.TopCenter).padding(top = LocalBarSpace.current.top))
+            },
+        ) {
             content()
         }
     }

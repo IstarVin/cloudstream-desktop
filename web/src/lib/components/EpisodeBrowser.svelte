@@ -446,7 +446,13 @@
   .episode-browser {
     margin-top: 40px;
     /* Scrolled to from a page button, the heading stops below the floating cast button. */
-    scroll-margin-top: 64px;
+    scroll-margin-top: 56px;
+  }
+  @media (min-width: 900px) {
+    .episode-browser {
+      /* The page's own scroll padding is enough here: it clears the navigation, which reaches lower. */
+      scroll-margin-top: 0;
+    }
   }
   .episode-browser:focus {
     outline: none;

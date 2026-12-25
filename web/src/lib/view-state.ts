@@ -9,12 +9,16 @@ export function saveScroll(url: URL) {
   scrolls.set(urlKey(url), window.scrollY);
 }
 
-/** Restores the saved scroll of `url` (or the top), waiting briefly for cached content to lay out. */
-export function restoreScroll(url: URL) {
+/**
+ * Restores the saved scroll of `url` (or the top), waiting briefly for cached content to lay out. `onJump` hears of every
+ * step, which is not the viewer scrolling.
+ */
+export function restoreScroll(url: URL, onJump: () => void) {
   const y = scrolls.get(urlKey(url)) ?? 0;
   const start = performance.now();
   const attempt = () => {
     window.scrollTo(0, y);
+    onJump();
     const reached = Math.abs(window.scrollY - y) < 2;
     if (!reached && performance.now() - start < 1200) requestAnimationFrame(attempt);
   };
