@@ -2,6 +2,7 @@ package desktop.cdp
 
 import com.lagradost.cloudstream3.USER_AGENT
 import com.lagradost.cloudstream3.network.WebViewResolver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -602,11 +603,30 @@ object Chromium {
         val deadline = System.currentTimeMillis() + timeoutMs
         coroutineScope {
             val assist = if (options.autoClick) launch { ChallengeAssist.assist(tab, timeoutMs) { done } } else null
+            // The app runs the script on every request the page makes, so plugins write scripts that find nothing until
+            // the player is ready. Requests made during a run share the next one. It runs beside this loop, which must
+            // keep watching requests while a script is slow to answer.
+            val scriptRuns = Channel<Unit>(Channel.CONFLATED)
+            val scriptRunner = script?.let {
+                launch {
+                    for (run in scriptRuns) {
+                        val value = try {
+                            tab.evaluate(it)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        runCatching { scriptCallback?.invoke(value?.toString() ?: "null") }
+                    }
+                }
+            }
             while (!done) {
                 val e = tab.next(deadline - System.currentTimeMillis()) ?: break
                 when (e.method) {
                     Tab.CLOSED.method -> break
                     "Network.requestWillBeSent" -> {
+                        scriptRuns.trySend(Unit)
                         val r = e.params["request"]?.jsonObject?.let(::toRequest) ?: continue
                         val url = r.url.toString()
                         if (interceptUrl.containsMatchIn(url)) {
@@ -619,14 +639,15 @@ object Chromium {
                             if (runCatching { callback(r) }.getOrDefault(false)) done = true
                         }
                     }
-                    "Page.loadEventFired" -> if (script != null) {
-                        val value = runCatching { tab.evaluate(script) }.getOrNull()
-                        runCatching { scriptCallback?.invoke(value?.toString() ?: "null") }
-                    }
+                    "Page.loadEventFired" -> scriptRuns.trySend(Unit)
                 }
                 if (System.currentTimeMillis() >= deadline) break
             }
             assist?.cancel()
+            // The request that ends the resolve may come from the script itself, before its result has arrived.
+            scriptRuns.close()
+            if (done) withTimeoutOrNull(SCRIPT_RESULT_MS) { scriptRunner?.join() }
+            scriptRunner?.cancel()
         }
         if (!done && options.mode != Mode.HEADED) addChallenge("page", request.url.toString())
         fixed to seen
@@ -641,6 +662,9 @@ object Chromium {
         runCatching { tab.sendTo(child, "Target.setAutoAttach", AUTO_ATTACH) }
         runCatching { tab.sendTo(child, "Runtime.runIfWaitingForDebugger") }
     }
+
+    /** How long a finished resolve waits for the result of a script that is still running. */
+    private const val SCRIPT_RESULT_MS = 1_000L
 
     private val AUTO_ATTACH = buildJsonObject {
         put("autoAttach", true)
