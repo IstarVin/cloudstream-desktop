@@ -807,6 +807,7 @@ object Chromium {
         val deadline = System.currentTimeMillis() + timeoutMs
         var nextLook = 0L
         var letIn = 0L
+        var cached = false
         while (true) {
             if (System.currentTimeMillis() >= nextLook) {
                 earnedClearance(url, spent)?.let { return CheckResult.Cleared(it) }
@@ -824,13 +825,31 @@ object Chromium {
                 e.method == "Network.responseReceived" && e.params.text("type") == "Document" && e.params.text("frameId") == tab.targetId ->
                     // A copy from an earlier visit says nothing about what the site answers now.
                     if (e.params["response"]?.jsonObject?.get("fromDiskCache")?.jsonPrimitive?.booleanOrNull == true) {
-                        tab.send("Page.reload", buildJsonObject { put("ignoreCache", true) })
+                        cached = true
                     } else when (judge(tab, e.params)) {
                         CheckResult.BrowserOnly -> letIn = System.currentTimeMillis()
                         CheckResult.Refused -> if (!stayWhenRefused) return CheckResult.Refused
                         else -> letIn = 0
                     }
+                // Not when it answers: until the page is there, Chromium has none to reload.
+                cached && e.method == "Page.frameNavigated" && e.params["frame"]?.jsonObject?.text("id") == tab.targetId -> {
+                    cached = false
+                    reload(tab, deadline)
+                }
             }
+        }
+    }
+
+    /** Loads [tab]'s page again past the cache. Chromium may say that the page is there a moment before it lets go of the last one. */
+    private suspend fun reload(tab: Tab, deadline: Long) {
+        while (true) {
+            try {
+                tab.send("Page.reload", buildJsonObject { put("ignoreCache", true) })
+                return
+            } catch (e: CdpException) {
+                if ("Not attached to an active page" !in e.message.orEmpty() || System.currentTimeMillis() >= deadline) throw e
+            }
+            delay(50)
         }
     }
 
