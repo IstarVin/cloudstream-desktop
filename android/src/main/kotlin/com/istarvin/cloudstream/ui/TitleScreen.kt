@@ -60,7 +60,6 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -133,6 +132,22 @@ import com.istarvin.cloudstream.data.needsDownload
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import kotlin.math.roundToInt
 
 /** "S1E3 · Name", as the web UI labels episodes. */
 fun episodeTitle(e: Episode, index: Int): String {
@@ -147,6 +162,9 @@ private val PageWidth = 760.dp
 
 /** A text button's own padding, which keeps the focus ring off its words; the button is moved out by as much. */
 private val TextInset = 12.dp
+
+private val PlotEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val ChevronEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 @Composable
 fun TitleScreen(
@@ -478,26 +496,57 @@ private fun TitleContent(
     }
 }
 
+/** The plot as the web title page shows it: a few lines fading out, opened by the text itself or the toggle under it. */
 @Composable
 private fun Overview(plot: String, identity: String) {
     var expanded by rememberSaveable(identity) { mutableStateOf(false) }
-    var overflowing by remember(plot) { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = Gutter).padding(top = 20.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle("Overview")
+    var text by remember(plot) { mutableStateOf<TextLayoutResult?>(null) }
+    val narrow = LocalWindowInfo.current.containerSize.width < with(LocalDensity.current) { 600.dp.roundToPx() }
+    val previewLines = if (narrow) 2 else 3
+    val overflowing = (text?.lineCount ?: 0) > previewLines
+    val open by animateFloatAsState(if (expanded) 1f else 0f, tween(360, easing = PlotEasing), label = "plot")
+    val turn by animateFloatAsState(if (expanded) 180f else 0f, tween(220, easing = ChevronEasing), label = "chevron")
+    val body = MaterialTheme.typography.bodyMedium
+    Column(Modifier.padding(horizontal = Gutter).padding(top = if (narrow) 20.dp else 28.dp, bottom = 8.dp).widthIn(max = 640.dp)) {
         Text(
-            plot, style = MaterialTheme.typography.bodyMedium,
-            maxLines = if (expanded) Int.MAX_VALUE else 3,
-            overflow = TextOverflow.Ellipsis, color = Palette.muted,
-            onTextLayout = { if (!expanded) overflowing = it.hasVisualOverflow },
+            plot,
+            style = if (narrow) body.copy(fontSize = 15.sp, lineHeight = 1.65.em) else body.copy(lineHeight = 1.75.em),
+            color = Palette.muted,
+            onTextLayout = { text = it },
+            modifier = Modifier
+                // The toggle below is what the remote and the screen reader use.
+                .then(if (overflowing) Modifier.pointerInput(identity) { detectTapGestures { expanded = !expanded } } else Modifier)
+                // Its own layer, so the fade takes away the text and not the page behind it.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val result = text
+                    if (result != null && result.lineCount > previewLines && open < 1f) {
+                        val line = result.getLineBottom(0) - result.getLineTop(0)
+                        val top = size.height - line * (1f - open)
+                        drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), top, top + line), blendMode = BlendMode.DstIn)
+                    }
+                }
+                .clipToBounds()
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val result = text
+                    val height = if (result != null && result.lineCount > previewLines) {
+                        lerp(result.getLineBottom(previewLines - 1).roundToInt(), placeable.height, open)
+                    } else placeable.height
+                    layout(placeable.width, height) { placeable.place(0, 0) }
+                },
         )
-        if (overflowing || expanded) TextButton(
+        if (overflowing) TextButton(
             onClick = { expanded = !expanded },
+            shape = MaterialTheme.shapes.small,
+            colors = ButtonDefaults.textButtonColors(contentColor = Palette.text),
             contentPadding = PaddingValues(horizontal = TextInset),
-            modifier = Modifier.offset(x = -TextInset).heightIn(min = 48.dp)
+            modifier = Modifier.padding(top = 2.dp).offset(x = -TextInset).heightIn(min = 48.dp)
                 .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }.tvFocusIndicator(),
         ) {
-            Text(if (expanded) "Show less" else "Show more")
-            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.padding(start = 4.dp).size(18.dp))
+            Text(if (expanded) "Show less" else "Show more", fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Rounded.ExpandMore, null, Modifier.padding(start = 6.dp).size(18.dp).graphicsLayer { rotationZ = turn })
         }
     }
 }
@@ -839,6 +888,10 @@ private fun EpisodeRow(
     val fontScale = LocalDensity.current.fontScale
     val download = downloadUi?.let { rememberDownloadControl(d.provider, d.url, e.data, it) }
     val watchedAction = if (watched) "Mark as unwatched" else "Mark as watched"
+    val cover = e.poster?.takeIf { it.isNotBlank() }
+    // Where the download button takes the only place beside the row, the row itself says it was watched.
+    val tick = watched && !tv && download != null
+    val played = p?.takeIf { !it.watched && it.duration > 0 }?.let { (it.position / it.duration).toFloat().coerceIn(0f, 1f) }
     var options by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     if (takeFocus) LaunchedEffect(Unit) {
@@ -877,23 +930,22 @@ private fun EpisodeRow(
                     .padding(start = CardInset, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                Box(Modifier.width(thumbnailWidth).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small).background(Palette.surface)) {
-                    AsyncImage(imageRequest(e.poster ?: d.background ?: d.poster, d.posterHeaders), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                // Only the episode's own cover: the show's picture on every row tells none of them apart.
+                if (cover != null) Box(Modifier.width(thumbnailWidth).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small).background(Palette.surface)) {
+                    AsyncImage(imageRequest(cover, d.posterHeaders), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     Box(Modifier.align(Alignment.Center).size(28.dp).background(Palette.scrim, CircleShape), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.PlayArrow, null, tint = Palette.onImage, modifier = Modifier.size(20.dp))
                     }
-                    // Where the download button takes the only place beside the row, the picture says it was watched.
-                    if (watched && !tv && download != null) {
+                    if (tick) {
                         Icon(Icons.Rounded.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(4.dp).background(Palette.scrim, CircleShape).size(18.dp), tint = Palette.good)
                     }
-                    if (p != null && p.duration > 0 && !p.watched) {
-                        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
-                            Box(Modifier.fillMaxWidth((p.position / p.duration).toFloat().coerceIn(0f, 1f)).height(3.dp).background(Palette.accent))
-                        }
-                    }
+                    if (played != null) ProgressLine(played, Color.Black.copy(alpha = 0.5f), Modifier.align(Alignment.BottomStart))
                 }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (watched) Palette.muted else Palette.text)
+                Column(Modifier.weight(1f).padding(start = if (cover != null) 12.dp else 0.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (watched) Palette.muted else Palette.text)
+                        if (tick && cover == null) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(16.dp), tint = Palette.good)
+                    }
                     // One line with the rest, so the row keeps its height when "Up next" moves on.
                     if (next != null || meta.isNotEmpty()) Text(
                         buildAnnotatedString {
@@ -906,6 +958,7 @@ private fun EpisodeRow(
                     e.description?.takeIf { it.isNotBlank() }?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
+                    if (cover == null && played != null) ProgressLine(played, Palette.surface, Modifier.padding(top = 4.dp))
                 }
             }
             // A phone has room for one button; the rest is behind a long press.
@@ -926,6 +979,14 @@ private fun EpisodeRow(
                 }
             }
         }
+    }
+}
+
+/** How far into an episode the person got. */
+@Composable
+private fun ProgressLine(played: Float, track: Color, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(3.dp).background(track)) {
+        Box(Modifier.fillMaxWidth(played).height(3.dp).background(Palette.accent))
     }
 }
 
