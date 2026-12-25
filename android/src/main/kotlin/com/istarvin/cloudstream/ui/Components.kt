@@ -232,7 +232,7 @@ private fun MissingTitle(title: String) {
 }
 
 @Composable
-private fun SavedBadge(completed: Boolean, modifier: Modifier) {
+internal fun SavedBadge(completed: Boolean, modifier: Modifier) {
     Box(modifier.size(20.dp).background(Palette.onImage, CircleShape), contentAlignment = Alignment.Center) {
         Icon(
             if (completed) Icons.Rounded.Check else Icons.Rounded.Bookmark,
@@ -474,7 +474,7 @@ fun Throwable.userMessage(): String = when (this) {
     else -> message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
 }
 
-/** A title page while it loads: the hero and the shape of what follows, not a lone spinner. */
+/** A TV's title page while it loads: the hero and the shape of what follows, not a lone spinner. Touch screens have [TitlePlaceholder]. */
 @Composable
 fun TitleLoading(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading title" }) {

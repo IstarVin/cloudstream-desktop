@@ -10,8 +10,8 @@ Work happens on the branch `design/nuvio-foundations`.
 |---|---|---|---|---|
 | 1 | Foundations | Colors, Inter, type sizes and corners as shared values | `Theme.kt`, `app.css` | Done, `531039d` |
 | 2 | Navigation | Floating frosted pill on phones, names hide on scroll; top-center pill on wide screens | `FloatingBar.kt`, `MainActivity.kt`, `+layout.svelte` | Done, `a31f773` |
-| 3 | Shelves and cards | Nuvio's poster sizes and spacing; Continue watching text over the image | `Components.kt`, `HomeScreen.kt`, `Poster.svelte`, `HomeShelf.svelte` | Done |
-| 4 | Title page | Tall backdrop, centered logo, white Play pill, "…" button that fans out, episode cards | `TitleScreen.kt`, `title/+page.svelte`, `EpisodeBrowser.svelte` | |
+| 3 | Shelves and cards | Nuvio's poster sizes and spacing; Continue watching text over the image | `Components.kt`, `HomeScreen.kt`, `Poster.svelte`, `HomeShelf.svelte` | Done, `b784b9d` |
+| 4 | Title page | Tall backdrop, centered logo, white Play pill, "…" button that fans out, episode cards | `TitleScreen.kt`, `title/+page.svelte`, `EpisodeBrowser.svelte` | Done |
 | 5 | Settings, sheets, dialogs | 24-unit cards, icon tiles, floating sheets | `SettingsRows.kt`, `settings/ui/*` | |
 | 6 | Player | Bare icons, timeline without a thumb | `PlayerScreen.kt`, `WebPlayer.svelte`, `SeekBar.svelte` | |
 | 7 | Home hero | Up to 5 rotating titles from the first shelf | Home on both clients | |
@@ -34,37 +34,14 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and s
 - **Wide windows:** no sidebar, and so no logo beside the pages.
 - **Continue watching:** Nuvio's card look, with our two targets: the button plays, the rest opens the title. No "Up next" entries, because the server only lists what was started.
 - **Pictures for wide cards:** the server saves the backdrop and the episode's picture when something is played. Titles played before that keep the poster until they are opened and played again.
+- **Title page in a wide window:** the picture still spans the window, with the text on its left. Nuvio's measurements only cover phones, so this layout is ours.
+- **Behind "…":** the library lists, the download of a film and the source's page. On a phone the circles open to the left and Play makes room; in a wide window they open to the right, so that nothing moves.
+- **Episode cards:** for a season of up to 20 episodes where at least one has a picture of its own. Everything else keeps the list, because cards without pictures tell nothing apart.
 - **Now-playing bar on Android:** stays behind the keyboard while typing, which leaves more room for search results. It used to stay above it, and can again if that is missed.
 
 ## Remaining steps
 
 Sizes are Nuvio's, in dp (px on the web), and type is size/line height. They were read from its source and not measured on a screen, so judge the result by eye.
-
-### 4. Title page
-
-**Backdrop on a phone**
-- 1.33 × the width, between 420 and 760 high, moving at half the scroll speed.
-- It melts into the background over its last 320: 0% at the top, 4% at .16, 14% at .32, 34% at .50, 62% at .68, 84% at .84, 100% at the end.
-- Centered at the bottom: the logo (60% of the width, 80 high) or the title at 38/42, then up to three genres separated by dots.
-- Scrolled past it, a solid 56 header with the logo slides in (150ms in, 100ms out).
-
-**Actions**
-- Play is a white pill, 52 high. Beside it, 12 away, a 52 circle with "…" that turns and opens further circles to its left over 240ms.
-
-**Details**
-- Year and runtime in 16 bold, an outlined age badge, the rating; then the plot at 14/22 in three lines with "Show more".
-- Cast: 80 circles, 16 apart, with name 14 and role 12.
-
-**Episodes**
-- Side-scrolling cards, 296 × 184 on a phone up to 420 × 256, 12 corners, a 1-unit white line at 12%.
-- Text over a black scrim: code badge, title in bold, two lines of plot, then runtime and date. Progress is 4 high inside the padding.
-- Use these for short seasons only. Long ones keep the list, with Find and "Jump to next".
-
-**What to watch for**
-- Not every plugin supplies a backdrop or a logo, and offline there is neither: each needs a fallback.
-- The top pill floats over the backdrop on wide windows, and scrolling to an episode must stop below it.
-- On TV, focus on the actions scrolls to the top of the page. Tests nearby: `TitleVersionTest`, `TvAppTest`.
-- Trailers are already in the data (`trailers`), but neither client shows them. They are not part of this step.
 
 ### 5. Settings, sheets and dialogs
 

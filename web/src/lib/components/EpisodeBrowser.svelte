@@ -7,17 +7,20 @@
     CircleCheck,
     Clock3,
     Download,
-    ListVideo,
     Play,
     Search,
     Volume1,
   } from "@lucide/svelte";
-  import { tick, type Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import { formatTime } from "../api";
   import { downloads } from "../downloads.svelte";
+  import { ScrollRow } from "../scroll-row.svelte";
+  import { offersFind, offersJump, showsCards } from "../title-rules";
   import type { Details, Episode } from "../types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import DownloadButton from "./DownloadButton.svelte";
+  import EpisodeCard from "./EpisodeCard.svelte";
+  import ScrollArrows from "./ScrollArrows.svelte";
 
   let {
     episodes,
@@ -28,6 +31,9 @@
     isPlaying,
     audio,
     downloadFrom,
+    background,
+    version,
+    fresh,
   }: {
     episodes: Episode[];
     seasons: Details["seasons"];
@@ -38,6 +44,12 @@
     audio?: Snippet<[resetFilters: () => void]>;
     /** The title to download episodes from, when the server can download; no download buttons without it. */
     downloadFrom?: { provider: string; url: string };
+    /** The title's picture, for cards of episodes without one. */
+    background: string | null;
+    /** The audio version on screen. */
+    version: string | null;
+    /** The episodes are this visit's own answer rather than a cached one. */
+    fresh: boolean;
   } = $props();
 
   const PAGE_SIZE = 20;
@@ -72,7 +84,10 @@
       .filter(({ episode }) => (episode.season ?? 0) === activeSeason),
   );
   const hasArtwork = $derived(inSeason.some(({ episode }) => !!episode.poster));
-  const query = $derived(search.trim().toLocaleLowerCase());
+  const cards = $derived(showsCards(inSeason.map(({ episode }) => episode)));
+  const canFind = $derived(offersFind(episodes.length));
+  const canJump = $derived(!!nextEpisode && offersJump(episodes.length));
+  const query = $derived(canFind ? search.trim().toLocaleLowerCase() : "");
   const filtered = $derived(
     inSeason.filter(
       ({ episode, index }) =>
@@ -163,6 +178,61 @@
     return season?.name ?? (n === 0 ? "Episodes" : `Season ${season?.displaySeason ?? n}`);
   }
 
+  let track = $state<HTMLElement | null>(null);
+  const row = new ScrollRow();
+  /** The card the row was last opened at, and where that left it, which tells whether the viewer has scrolled it. */
+  let opened = { index: 0, left: 0 };
+
+  /** A search starts at its first match; otherwise the next episode, or the start when it isn't in this season. */
+  const openingIndex = () =>
+    query
+      ? 0
+      : Math.max(
+          0,
+          filtered.findIndex(({ episode }) => episode.data === nextEpisode?.data),
+        );
+
+  function openRow(element: HTMLElement, index: number) {
+    const first = element.children[0] as HTMLElement | undefined;
+    const card = element.children[index] as HTMLElement | undefined;
+    element.scrollTo({
+      left: first && card ? card.offsetLeft - first.offsetLeft : 0,
+      behavior: "instant",
+    });
+    opened = { index, left: element.scrollLeft };
+  }
+
+  // The row of cards opens at the next episode, and again for another season, audio version or search. Marking and
+  // playing move the next episode too, which must not move the row.
+  const opening = $derived(JSON.stringify([activeSeason, version, query]));
+  $effect(() => {
+    void opening;
+    if (track) untrack(() => openRow(track!, openingIndex()));
+  });
+
+  /** The visit's own answer has come, or the viewer has marked an episode: nothing moves the row by itself any more. */
+  let settled = false;
+
+  function mark(episode: Episode) {
+    settled = true;
+    onwatched(episode);
+  }
+
+  // The visit's own answer can name another next episode than the cached one did; it moves only a row left alone.
+  $effect(() => {
+    if (!fresh || settled) return;
+    settled = true;
+    untrack(() => {
+      if (!track || Math.abs(track.scrollLeft - opened.left) > 2) return;
+      const index = openingIndex();
+      if (index !== opened.index) openRow(track, index);
+    });
+  });
+
+  // Over cards there is often nothing to say, and then only arrows, where the row scrolls, keep the line.
+  const quiet = $derived(cards && !query && !canJump);
+  const scrolls = $derived(row.canBack || row.canForward);
+
   async function goToPage(value: number, fromBottom = false) {
     navigation = { scope, page: Math.max(1, Math.min(pageCount, value)) };
     if (fromBottom) {
@@ -185,7 +255,7 @@
     };
     await tick();
     const target = section.querySelector<HTMLButtonElement>("[data-next-episode]");
-    target?.scrollIntoView({ block: "center" });
+    target?.scrollIntoView({ block: "center", inline: cards ? "start" : "nearest" });
     target?.focus({ preventScroll: true });
   }
 
@@ -233,10 +303,7 @@
 <section class="episode-browser" aria-labelledby="{uid}-heading" bind:this={section} tabindex="-1">
   <div class="episode-heading">
     <div>
-      <h2 id="{uid}-heading">
-        <ListVideo size={22} strokeWidth={1.8} aria-hidden="true" /> Episodes
-        <span class="count">{episodes.length}</span>
-      </h2>
+      <h2 class="shelf-title" id="{uid}-heading">Episodes</h2>
       <p>
         {#if queuing}
           Queuing {queuing.done}/{queuing.total}…
@@ -246,7 +313,10 @@
             aria-label="Cancel queuing">Cancel</button
           >
         {:else}
-          {watched} of {inSeason.length} watched{seasonNumbers.length > 1
+          {inSeason.length}
+          {inSeason.length === 1 ? "episode" : "episodes"}{watched
+            ? ` · ${watched} watched`
+            : ""}{seasonNumbers.length > 1 && seasonName(activeSeason) !== "Episodes"
             ? ` in ${seasonName(activeSeason)}`
             : ""}
         {/if}
@@ -277,58 +347,88 @@
     </div>
   </div>
 
-  <div class="toolbar">
-    {#if seasonNumbers.length > 1}
-      <label class="season-picker">
-        <span class="sr-only">Season</span>
-        <select
-          aria-label="Season"
-          value={activeSeason}
-          onchange={(e) => {
-            selectedSeason = Number(e.currentTarget.value);
-            navigation = {
-              scope: JSON.stringify([selectedSeason, query]),
-              page: 1,
-            };
-          }}
-        >
-          {#each seasonNumbers as n (n)}<option value={n}>{seasonName(n)}</option>{/each}
-        </select>
-      </label>
-    {/if}
-    <div class="episode-search">
-      <Search size={17} strokeWidth={1.8} aria-hidden="true" />
-      <input
-        type="search"
-        aria-label={seasonNumbers.length > 1
-          ? `Find an episode in ${seasonName(activeSeason)}`
-          : "Find an episode"}
-        placeholder={seasonNumbers.length > 1 ? "Search this season" : "Find by name or number"}
-        enterkeyhint="search"
-        bind:value={search}
-      />
+  {#if seasonNumbers.length > 1 || canFind}
+    <div class="toolbar">
+      {#if seasonNumbers.length > 1}
+        <label class="season-picker">
+          <span class="sr-only">Season</span>
+          <select
+            aria-label="Season"
+            value={activeSeason}
+            onchange={(e) => {
+              selectedSeason = Number(e.currentTarget.value);
+              navigation = {
+                scope: JSON.stringify([selectedSeason, query]),
+                page: 1,
+              };
+            }}
+          >
+            {#each seasonNumbers as n (n)}<option value={n}>{seasonName(n)}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if canFind}
+        <div class="episode-search">
+          <Search size={17} strokeWidth={1.8} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label={seasonNumbers.length > 1
+              ? `Find an episode in ${seasonName(activeSeason)}`
+              : "Find an episode"}
+            placeholder={seasonNumbers.length > 1 ? "Search this season" : "Find by name or number"}
+            enterkeyhint="search"
+            bind:value={search}
+          />
+        </div>
+      {/if}
     </div>
-  </div>
+  {/if}
 
-  <div class="list-heading">
-    <!-- The season picker already names a season, and the heading already says "Episodes". -->
+  <div class={["list-heading", { cards, quiet, bare: quiet && !scrolls }]}>
+    <!-- The season picker already names a season, the heading says "Episodes", and each card has its season's number. -->
     <span class="list-label" aria-live="polite"
       >{query
         ? `${filtered.length} matching episode${filtered.length === 1 ? "" : "s"}`
-        : seasonNumbers.length > 1 || activeSeason === 0
+        : cards || seasonNumbers.length > 1 || activeSeason === 0
           ? ""
           : seasonName(activeSeason)}</span
     >
     {#if filtered.length > PAGE_SIZE}{@render pagination()}{/if}
-    {#if nextEpisode}
+    {#if canJump}
       <button class="find-next" onclick={findNext} aria-label="Jump to next episode"
         ><ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
         <span>Jump to next <span class="long">episode</span></span></button
       >
     {/if}
+    {#if cards && visible.length && scrolls}
+      <div class="row-arrows">
+        <ScrollArrows {row} name="episodes" controls="{uid}-cards" />
+      </div>
+    {/if}
   </div>
 
-  {#if visible.length}
+  {#if visible.length && cards}
+    <ol
+      class="scroll-x episode-row"
+      id="{uid}-cards"
+      bind:this={track}
+      onscroll={row.measure}
+      {@attach row.observe}
+    >
+      {#each visible as { episode: e, index } (`${index}:${e.data}`)}
+        <EpisodeCard
+          episode={e}
+          {index}
+          next={e.data === nextEpisode?.data}
+          playing={isPlaying(e.data)}
+          {background}
+          {downloadFrom}
+          onplay={() => onplay(e, index)}
+          onwatched={() => mark(e)}
+        />
+      {/each}
+    </ol>
+  {:else if visible.length}
     <ol class="episodes" start={offset + 1}>
       {#each visible as { episode: e, index } (`${index}:${e.data}`)}
         {@const p = e.progress}
@@ -395,7 +495,7 @@
           {/if}
           <button
             class="mark"
-            onclick={() => onwatched(e)}
+            onclick={() => mark(e)}
             aria-label="{p?.watched ? 'Mark unwatched' : 'Mark watched'}: {e.name ??
               `Episode ${e.episode ?? index + 1}`}"
             title={p?.watched ? "Mark unwatched" : "Mark watched"}
@@ -444,15 +544,7 @@
 
 <style>
   .episode-browser {
-    margin-top: 40px;
-    /* Scrolled to from a page button, the heading stops below the floating cast button. */
-    scroll-margin-top: 56px;
-  }
-  @media (min-width: 900px) {
-    .episode-browser {
-      /* The page's own scroll padding is enough here: it clears the navigation, which reaches lower. */
-      scroll-margin-top: 0;
-    }
+    margin-top: 24px;
   }
   .episode-browser:focus {
     outline: none;
@@ -470,26 +562,11 @@
     gap: 16px;
     flex-wrap: wrap;
   }
-  h2 {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: var(--fs-title-lg);
-  }
-  h2 :global(svg) {
-    color: var(--muted);
-  }
-  .count {
-    font-size: var(--fs-body-sm);
-    font-weight: 500;
-    color: var(--muted);
-    background: var(--surface-2);
-    padding: 4px 8px;
-    border-radius: var(--radius-sm);
-    font-variant-numeric: tabular-nums;
+  h2.shelf-title {
+    margin: 0;
   }
   .episode-heading p {
-    margin: 7px 0 0;
+    margin: 4px 0 0;
     color: var(--muted);
     font-size: var(--fs-body-sm);
   }
@@ -566,6 +643,26 @@
     padding-block: 8px;
     color: var(--muted);
     font-size: var(--fs-body-sm);
+  }
+  /* Over cards it is only as tall as what it holds, and often holds nothing. */
+  .list-heading.cards {
+    /* Its arrows' targets reach over the padding around the row. */
+    position: relative;
+    z-index: 1;
+    min-height: 0;
+    padding-block: 12px;
+  }
+  /* With nothing in it the line has no height, and the cards sit 10 below the heading. */
+  .list-heading.bare {
+    padding-block: 0;
+    margin-bottom: 10px;
+  }
+  .row-arrows {
+    display: flex;
+    margin-left: auto;
+  }
+  .find-next + .row-arrows {
+    margin-left: 0;
   }
   .list-label {
     margin-right: auto;
@@ -812,13 +909,14 @@
     margin: 0 auto;
   }
   @media (max-width: 599px) {
-    .episode-browser {
-      margin-top: 20px;
+    /* The arrows are gone here; their box would still take a gap, and the line its height. */
+    .list-heading.quiet {
+      padding-block: 0;
+      margin-bottom: 10px;
     }
-    h2 {
-      font-size: var(--fs-title);
+    .row-arrows {
+      display: none;
     }
-    h2 :global(svg),
     .download-all span {
       display: none;
     }

@@ -363,6 +363,8 @@ private fun MainScaffold(
     val backdrop = rememberBackdrop()
     val density = LocalDensity.current
     val barsInset = with(density) { WindowInsets.systemBars.getBottom(this).toDp() }
+    // A TV keeps the whole window clear of the system's bars.
+    val statusBar = if (tv) 0.dp else with(density) { WindowInsets.systemBars.getTop(this).toDp() }
     var nowPlaying by remember { mutableStateOf(0.dp) }
     var checks by remember { mutableStateOf(false) }
     // The keyboard covers the bar at the bottom, and the screen then ends above the keyboard.
@@ -377,7 +379,8 @@ private fun MainScaffold(
         Row(
             Modifier.fillMaxSize()
                 .then(if (tv) Modifier else Modifier.nestedScroll(labels).backdropSource(backdrop))
-                .windowInsetsPadding(if (tv) WindowInsets.systemBars else WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                // The top is each screen's to keep clear of ([Screen]): a title's page draws under the status bar.
+                .windowInsetsPadding(if (tv) WindowInsets.systemBars else WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
                 // The keyboard's height includes the bar at the bottom, so it comes before that is taken out: the bar is
                 // in the space the screens are told to keep.
                 .imePadding().consumeWindowInsets(WindowInsets.systemBars)
@@ -431,9 +434,10 @@ private fun MainScaffold(
                     LocalSavedTitles provides rememberSavedTitles(context.app.api),
                     // The browser checks stand under the bar, and the screen under them.
                     LocalBarSpace provides if (checks) space.copy(top = 0.dp) else space,
+                    LocalStatusBar provides if (checks) 0.dp else statusBar,
                 ) {
                     Column(Modifier.widthIn(max = 1400.dp).fillMaxSize().padding(horizontal = if (tv) side else 0.dp)) {
-                        BrowserChecks(top = space.top, onShown = { checks = it })
+                        BrowserChecks(top = statusBar + space.top, onShown = { checks = it })
                         NavHost(
                             nav, startDestination = HomeRoute, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().focusRequester(contentFocus).focusGroup(),
                             enterTransition = { motion.enter(detail = targetState.isDetail()) },
@@ -487,7 +491,7 @@ private fun MainScaffold(
                             }
                             composable<TitleRoute> {
                                 val r = it.toRoute<TitleRoute>()
-                                Screen(null, { onRail }) {
+                                Screen(null, { onRail }, underStatusBar = true) {
                                     // Downloads and Search open over the title, so Back returns to it.
                                     TitleScreen(
                                         r.provider, r.url,
@@ -522,13 +526,15 @@ private fun MainScaffold(
 
 /**
  * One destination. It remembers what a remote was on, so coming back lands there again. On a tab ([rail] given) Back
- * first goes to the rail, which then leads out of the app.
+ * first goes to the rail, which then leads out of the app. It starts below the status bar, unless it draws [underStatusBar].
  */
 @Composable
-private fun Screen(rail: FocusRequester?, onRail: () -> Boolean, content: @Composable () -> Unit) {
+private fun Screen(rail: FocusRequester?, onRail: () -> Boolean, underStatusBar: Boolean = false, content: @Composable () -> Unit) {
     val memory = rememberSaveable(saver = FocusMemory.Saver) { FocusMemory() }
     // Opened from the rail, which keeps the focus so the remote can go on to the next tab.
     remember(memory) { memory.also { it.placed = onRail() } }
     if (rail != null) BackHandler(enabled = LocalTv.current && !onRail()) { rail.requestFocus() }
-    CompositionLocalProvider(LocalFocusMemory provides memory, content = content)
+    CompositionLocalProvider(LocalFocusMemory provides memory) {
+        Box(Modifier.fillMaxSize().padding(top = if (underStatusBar) 0.dp else LocalStatusBar.current), propagateMinConstraints = true) { content() }
+    }
 }

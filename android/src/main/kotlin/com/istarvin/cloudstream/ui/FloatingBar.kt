@@ -69,6 +69,9 @@ data class BarSpace(val top: Dp = 0.dp, val bottom: Dp = 0.dp)
 
 val LocalBarSpace = staticCompositionLocalOf { BarSpace() }
 
+/** The room the system's status bar takes at the top of a touch screen. Screens start below it; a title's page draws under it. */
+val LocalStatusBar = staticCompositionLocalOf { 0.dp }
+
 /** Between the bar and the edge of the window, or the system's own bar there. */
 internal val BarGap = 14.dp
 internal val BarGapTop = 10.dp

@@ -92,7 +92,7 @@ internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPl
         ) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(Palette.surface2)) {
                 FirstPicture(entry.wideImages) { }
-                Box(Modifier.matchParentSize().drawBehind { drawScrim(Palette.bg) })
+                Box(Modifier.matchParentSize().drawBehind { drawScrim(Palette.bg, ScrimSteps) })
                 Column(
                     Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 10.dp, bottom = TextBottom).clearAndSetSemantics { },
                     verticalArrangement = Arrangement.spacedBy(LineGap),
@@ -140,13 +140,14 @@ internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPl
 private val ScrimSteps = listOf(0.28f to 0f, 0.38f to 0.12f, 0.49f to 0.38f, 0.61f to 0.68f, 0.78f to 0.88f, 1f to 0.95f)
 
 /**
- * One gradient for each step, because a single one with uneven steps crashes the emulator's software renderer. A pixel over
- * the edges, where rounding would leave a bright hairline of the picture.
+ * Covers what is drawn with [color], as strongly as [steps] say: pairs of how far down and how much of it. One gradient
+ * for each step, because a single one with uneven steps crashes the emulator's software renderer. A pixel over the edges,
+ * where rounding would leave a bright hairline of the picture.
  */
-private fun DrawScope.drawScrim(color: Color) {
-    for ((from, to) in ScrimSteps.zipWithNext()) {
+internal fun DrawScope.drawScrim(color: Color, steps: List<Pair<Float, Float>>) {
+    for ((from, to) in steps.zipWithNext()) {
         val top = round(from.first * size.height)
-        val bottom = if (to == ScrimSteps.last()) size.height + 1f else round(to.first * size.height)
+        val bottom = if (to == steps.last()) size.height + 1f else round(to.first * size.height)
         drawRect(
             Brush.verticalGradient(listOf(color.copy(alpha = from.second), color.copy(alpha = to.second)), startY = top, endY = bottom),
             topLeft = Offset(-1f, top), size = Size(size.width + 2f, bottom - top),

@@ -1,9 +1,12 @@
 package com.istarvin.cloudstream.ui
 
+import android.content.Intent
 import android.widget.Toast
+import androidx.core.net.toUri
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
@@ -46,6 +49,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -86,7 +90,9 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -113,6 +119,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import androidx.lifecycle.Lifecycle
@@ -124,6 +131,7 @@ import coil3.compose.SubcomposeAsyncImageContent
 import desktop.api.BookmarkRequest
 import desktop.api.Details
 import desktop.api.Episode
+import desktop.api.Progress
 import desktop.api.ProgressRequest
 import desktop.player.NextUp
 import com.istarvin.cloudstream.app
@@ -154,6 +162,48 @@ fun episodeTitle(e: Episode, index: Int): String {
     val num = listOfNotNull(e.season?.let { "S$it" }, e.episode?.let { "E$it" }).joinToString("")
     return listOf(num, e.name.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Episode ${index + 1}" }
 }
+
+/** The page's main action in words, and what it plays. */
+internal class MainPlay(val label: String, val data: String)
+
+/** Null where there is nothing to play. */
+internal fun mainPlay(d: Details, episodes: List<Episode>, next: Episode?): MainPlay? {
+    val movie = d.movieData
+    return when {
+        d.kind == "torrent" -> null
+        movie != null && episodes.isEmpty() -> {
+            val p = d.movieProgress
+            MainPlay(if (resumes(p)) "Resume" else if (d.kind == "live") "Watch live" else if (p?.watched == true) "Play again" else "Play", movie)
+        }
+        next != null -> {
+            val p = next.progress
+            val label = episodeTitle(next.copy(name = null), episodes.indexOf(next))
+            MainPlay(if (resumes(p)) "Resume $label" else if (p?.watched == true) "Replay $label" else "Play $label", next.data)
+        }
+        else -> null
+    }
+}
+
+/** Far enough in to carry on from, and not finished. */
+internal fun resumes(p: Progress?): Boolean = p != null && !p.watched && p.position > 30
+
+/** What a screen reader says of how far an episode was watched. */
+internal fun watchState(p: Progress?): String = if (p?.watched == true) "Watched" else if (p != null && p.position > 30) "In progress" else "Not watched"
+
+internal fun watchedAction(watched: Boolean): String = if (watched) "Mark as unwatched" else "Mark as watched"
+
+/** What the episode that is next up says of itself; null for the others. */
+internal fun nextLabel(isNext: Boolean, p: Progress?): String? =
+    if (!isNext) null else if (p?.watched == true) "Watch again" else if (p != null && p.position > 30) "Continue watching" else "Up next"
+
+/** How much of a started episode is left. */
+internal fun episodeLeft(e: Episode): String? = e.progress?.takeIf { !it.watched && it.position > 30 }?.let { remainingLabel(it.position, it.duration) }
+
+/** How long an episode is and when it was out. */
+internal fun episodeFacts(e: Episode): List<String> = listOfNotNull(
+    e.runtime?.takeIf { it > 0 }?.let { "$it min" },
+    e.date?.takeIf { it > 0 }?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) },
+)
 
 private const val EpisodesPerPage = 20
 
@@ -229,13 +279,18 @@ fun TitleScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (details is Load.Ok) load(quiet = true) }
 
     val bar = LocalBarSpace.current
+    val statusBar = LocalStatusBar.current
     Box(Modifier.fillMaxSize()) {
         when (val l = details) {
             // The remote has a Back button of its own.
-            Load.Loading -> Box(Modifier.fillMaxSize().statusBarsPadding()) { TitleLoading(); if (!tv) BackButton(onBack) }
-            is Load.Failed -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
+            Load.Loading -> if (tv) Box(Modifier.fillMaxSize().statusBarsPadding()) { TitleLoading() }
+            else Box(Modifier.fillMaxSize()) {
+                TitlePlaceholder()
+                BackButton(onBack, Modifier.cornerButton(statusBar))
+            }
+            is Load.Failed -> Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = statusBar)) {
                 TitleFailed(l.message, provider, url, onRetry = { load() }, onSearch = onSearch?.let { search -> { search("") } })
-                if (!tv) BackButton(onBack)
+                if (!tv) BackButton(onBack, Modifier.cornerButton(0.dp))
             }
             is Load.Ok -> {
                 val d = l.value
@@ -251,6 +306,12 @@ fun TitleScreen(
                     downloadUi = downloadUi?.takeIf { d.kind != "live" },
                     onTitle = onTitle,
                     onSearch = onSearch?.let { search -> { search(d.name) } },
+                    onOpenPage = d.url.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }?.let { page ->
+                        {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, page.toUri())) }
+                                .onFailure { scope.launch { snackbar.showSnackbar("Nothing on this device can open that page") } }
+                        }
+                    },
                     onBookmark = { list ->
                         change("update your library") { api.setBookmark(BookmarkRequest(d.provider, d.url, d.name, d.poster, d.type, list)) }
                     },
@@ -269,9 +330,12 @@ private fun BackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
     FilledTonalIconButton(
         onClick = onBack,
         modifier = modifier.padding(8.dp),
-        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Palette.scrim, contentColor = Palette.onImage),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Palette.bg.copy(alpha = 0.8f), contentColor = Palette.onImage),
     ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
 }
+
+/** Where a touch screen's Back and cast buttons stay, below a status bar so tall: level with the middle of the header. */
+private fun Modifier.cornerButton(statusBar: Dp): Modifier = offset(y = statusBar - 4.dp)
 
 @Composable
 private fun TitleFailed(message: String, provider: String, url: String, onRetry: () -> Unit, onSearch: (() -> Unit)?) {
@@ -317,15 +381,19 @@ private sealed interface Part {
     data object Hero : Part { override val key = "hero" }
     data object Actions : Part { override val key = "actions" }
     data object Tags : Part { override val key = "tags" }
+    data object Facts : Part { override val key = "facts" }
     data object Plot : Part { override val key = "plot" }
     data object EpisodesHeader : Part { override val key = "episodes-header" }
     data object EpisodesPagination : Part { override val key = "episodes-pagination" }
     data object EpisodesEmpty : Part { override val key = "episodes-empty" }
+    data object Cards : Part { override val key = "episode-cards" }
     data class Ep(val index: Int, val episode: Episode) : Part { override val key get() = "ep-$index-${episode.data}" }
     data object Cast : Part { override val key = "cast" }
     data object Related : Part { override val key = "related" }
 }
 
+// For where focus may stop on a touch screen: LocalBringIntoViewSpec.
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TitleContent(
     d: Details,
@@ -337,6 +405,7 @@ private fun TitleContent(
     downloadUi: DownloadUi?,
     onTitle: (String, String) -> Unit,
     onSearch: (() -> Unit)?,
+    onOpenPage: (() -> Unit)?,
     onBookmark: (String?) -> Unit,
     onWatched: (Episode) -> Unit,
 ) {
@@ -377,16 +446,48 @@ private fun TitleContent(
         scrollToEpisodes = true
     }
     val hasEpisodes = !nothingToPlay && (episodes.isNotEmpty() || dubs.size > 1 || d.kind in listOf("series", "anime"))
+    // By the whole season, so that a search never turns cards into the list.
+    val inSeason = if (seasons.size <= 1) episodes else episodes.filter { it.season == season }
+    val cards = !tv && showsCards(inSeason)
+    // Opens with the next episode at its start, and then stays where it is put: marking or playing must not move it.
+    val nextCard = inSeason.indexOfFirst { it.data == next?.data }.coerceAtLeast(0)
+    val cardRow = rememberSaveable(d.provider, d.url, dub, season, saver = LazyListState.Saver) {
+        LazyListState(if (filter.isBlank()) nextCard else 0)
+    }
+    /** A search shows its matches from the first, and clearing it goes back to the next episode. */
+    fun find(value: String) {
+        if (value == filter) return
+        if (value.isNotBlank() || filter.isNotBlank()) cardRow.requestScrollToItem(if (value.isBlank()) nextCard else 0)
+        filter = value
+    }
+
+    // A touch screen's own: the backdrop, the header over it, and what "…" opens.
+    val art = remember(d.background, d.poster, d.logo) { TitleArt() }
+    var actionsOpen by rememberSaveable(d.provider, d.url) { mutableStateOf(false) }
+    val actionsPress = remember { PressInside() }
+    val statusBar = LocalStatusBar.current
+    val density = LocalDensity.current
+    // Where the navigation is at the bottom, a header takes its place at the top.
+    val narrow = !tv && LocalWindowInfo.current.containerSize.width < with(density) { 600.dp.roundToPx() }
+    val headerHeight = statusBar + if (narrow) 56.dp else 0.dp
+    val headerPx = with(density) { headerHeight.roundToPx() }
+    val scrolledPast by remember(art, headerPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > art.titleBottom - headerPx }
+    }
+
     val summary = buildList {
         add(Part.Hero)
         add(Part.Actions)
-        if (d.tags.isNotEmpty()) add(Part.Tags)
+        if (!tv) add(Part.Facts)
+        // A touch screen has the genres on the backdrop.
+        else if (d.tags.isNotEmpty()) add(Part.Tags)
         if (plot.isNotBlank()) add(Part.Plot)
     }
     val episodeParts = buildList {
         if (hasEpisodes) {
             add(Part.EpisodesHeader)
-            pageEpisodes.forEach { (i, e) -> add(Part.Ep(i, e)) }
+            if (!cards) pageEpisodes.forEach { (i, e) -> add(Part.Ep(i, e)) }
+            else if (shown.isNotEmpty()) add(Part.Cards)
             if (shown.isEmpty()) add(Part.EpisodesEmpty)
             if (pageCount > 1) add(Part.EpisodesPagination)
         }
@@ -397,12 +498,18 @@ private fun TitleContent(
     @Composable
     fun Render(part: Part) {
         when (part) {
-            Part.Hero -> Hero(d, onBack)
-            Part.Actions -> Actions(
+            Part.Hero -> if (tv) Hero(d) else TitleHero(d, art) {
+                if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0
+            }
+            Part.Actions -> if (tv) Actions(
                 d, episodes, next, onPlay, onBookmark, downloadUi, onSearch,
                 // Nothing above takes the remote's focus, so coming up here shows the top of the page again.
                 Modifier.onFocusChanged { if (tv && it.hasFocus) coroutines.launch { listState.animateScrollToItem(0) } },
+            ) else TitleActions(
+                d, episodes, next, actionsOpen, { actionsOpen = it }, actionsPress, onPlay, onBookmark, downloadUi, onSearch, onOpenPage,
             )
+            Part.Facts -> TitleFacts(d)
+            Part.Cards -> EpisodeCards(shown, cardRow, d, next?.data, downloadUi, onPlay, onWatched)
             Part.Tags -> LazyRow(contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(d.tags) { t ->
                     Text(
@@ -418,7 +525,7 @@ private fun TitleContent(
                     canJump = next != null && episodes.size > 12,
                     onDub = onDub,
                     onSeason = { season = it },
-                    onFilter = { filter = it },
+                    onFilter = ::find,
                     onJump = {
                         next?.let { n ->
                             filter = ""
@@ -435,14 +542,14 @@ private fun TitleContent(
                 if (filter.isNotBlank()) "No matching episodes" else "No episodes available",
                 if (filter.isNotBlank()) "Try another episode number or name." else "This source hasn't listed any episodes for this selection yet.",
                 actionLabel = if (filter.isNotBlank()) "Clear search" else null,
-                onAction = if (filter.isNotBlank()) ({ filter = "" }) else null,
+                onAction = if (filter.isNotBlank()) ({ find("") }) else null,
             )
             is Part.Ep -> EpisodeRow(
                 part.episode, part.index, d, isNext = part.episode.data == next?.data, downloadUi = downloadUi,
                 takeFocus = part.episode.data == focusEpisode, onFocusTaken = { focusEpisode = null },
                 onPlay = { onPlay(part.episode.data) }, onWatched = { onWatched(part.episode) },
             )
-            Part.Cast -> Column {
+            Part.Cast -> if (!tv) TitleCast(d.actors) else Column {
                 SectionTitle("Cast", Modifier.padding(start = Gutter, top = 20.dp, bottom = 8.dp))
                 // The pictures, not the wider names under them, start at the gutter.
                 LazyRow(contentPadding = PaddingValues(horizontal = Gutter - 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -459,12 +566,18 @@ private fun TitleContent(
                     }
                 }
             }
-            Part.Related -> Column {
-                SectionTitle("More like this", Modifier.padding(start = Gutter, top = 20.dp, bottom = 4.dp))
-                Shelf {
+            Part.Related -> {
+                val recommended: LazyListScope.() -> Unit = {
                     items(d.recommendations.distinctBy { it.provider to it.url }, key = { it.provider + it.url }) { r ->
                         Poster(r.name, r.poster, Modifier.tvRemembersFocus("rec-${r.provider} ${r.url}"), headers = r.posterHeaders, savedIn = savedList(r.provider, r.url), onClick = { onTitle(r.provider, r.url) })
                     }
+                }
+                if (tv) Column {
+                    SectionTitle("More like this", Modifier.padding(start = Gutter, top = 20.dp, bottom = 4.dp))
+                    Shelf(content = recommended)
+                } else Column(Modifier.padding(top = 9.dp)) {
+                    ShelfHeading { SectionTitle("More like this") }
+                    Shelf(content = recommended)
                 }
             }
         }
@@ -473,29 +586,48 @@ private fun TitleContent(
     @Composable
     fun Pane(parts: List<Part>, state: LazyListState, modifier: Modifier) {
         // The picture may be under a wide window's navigation; an episode that is jumped to may not.
-        val clear = with(LocalDensity.current) { LocalBarSpace.current.top.roundToPx() }
+        val clear = with(LocalDensity.current) { maxOf(headerHeight, statusBar + LocalBarSpace.current.top).roundToPx() }
         // Wait for the requested episode's season and page before scrolling.
         LaunchedEffect(jumpTo, scrollToEpisodes, parts) {
             val target = jumpTo
             val index = when {
+                // A card is found by scrolling its row, which the header stands above.
+                target != null && cards -> parts.indexOf(Part.EpisodesHeader)
                 target != null -> parts.indexOfFirst { it is Part.Ep && it.episode.data == target }
                 scrollToEpisodes -> parts.indexOf(Part.EpisodesHeader)
                 else -> return@LaunchedEffect
             }
             if (index >= 0) {
                 state.animateScrollToItem(index, scrollOffset = -clear)
+                val card = if (cards) shown.indexOfFirst { it.value.data == target } else -1
+                if (card >= 0) cardRow.animateScrollToItem(card)
                 if (tv) focusEpisode = target
                 jumpTo = null
                 scrollToEpisodes = false
             }
         }
-        LazyColumn(modifier, state = state, contentPadding = PaddingValues(bottom = 32.dp + LocalBarSpace.current.bottom)) {
-            items(parts, key = { it.key }) { Render(it) }
+        // Nor may what a keyboard moves to on a touch screen. Only the page's own list: the rows in it scroll as they did.
+        val bringIntoView = LocalBringIntoViewSpec.current
+        val pageBringIntoView = remember(bringIntoView, clear, tv) { if (tv) bringIntoView else belowTop(bringIntoView, clear.toFloat()) }
+        val bottom = 32.dp + LocalBarSpace.current.bottom
+        CompositionLocalProvider(LocalBringIntoViewSpec provides pageBringIntoView) {
+            LazyColumn(modifier, state = state, contentPadding = PaddingValues(bottom = bottom)) {
+                items(parts, key = { it.key }) { part ->
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoView) { Render(part) }
+                }
+            }
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Pane(summary + episodeParts + cast + related, listState, Modifier.widthIn(max = PageWidth).fillMaxSize().align(Alignment.TopCenter))
+    Box(Modifier.fillMaxSize().then(if (tv) Modifier else Modifier.onPressElsewhere(actionsPress) { actionsOpen = false })) {
+        val width = if (tv) Modifier.widthIn(max = PageWidth) else Modifier
+        Pane(summary + episodeParts + cast + related, listState, width.fillMaxSize().align(Alignment.TopCenter))
+        if (!tv) {
+            TitleHeader(d, art, scrolledPast, bar = narrow, Modifier.align(Alignment.TopCenter))
+            // They stay put over the page and its header.
+            BackButton(onBack, Modifier.align(Alignment.TopStart).cornerButton(statusBar))
+            CastButton(Modifier.align(Alignment.TopEnd).cornerButton(statusBar), overImage = true)
+        }
     }
 }
 
@@ -505,15 +637,17 @@ private fun Overview(plot: String, identity: String) {
     var expanded by rememberSaveable(identity) { mutableStateOf(false) }
     var text by remember(plot) { mutableStateOf<TextLayoutResult?>(null) }
     val narrow = LocalWindowInfo.current.containerSize.width < with(LocalDensity.current) { 600.dp.roundToPx() }
-    val previewLines = if (narrow) 2 else 3
+    val tv = LocalTv.current
+    val previewLines = if (tv && narrow) 2 else 3
     val overflowing = (text?.lineCount ?: 0) > previewLines
     val open by animateFloatAsState(if (expanded) 1f else 0f, tween(360, easing = PlotEasing), label = "plot")
     val turn by animateFloatAsState(if (expanded) 180f else 0f, tween(220, easing = ChevronEasing), label = "chevron")
     val body = MaterialTheme.typography.bodyMedium
-    Column(Modifier.padding(horizontal = Gutter).padding(top = if (narrow) 20.dp else 28.dp, bottom = 8.dp).widthIn(max = 640.dp)) {
+    val top = if (!tv) 12.dp else if (narrow) 20.dp else 28.dp
+    Column(Modifier.padding(horizontal = Gutter).padding(top = top, bottom = 8.dp).widthIn(max = 640.dp)) {
         Text(
             plot,
-            style = if (narrow) body.copy(fontSize = 15.sp, lineHeight = 1.65.em) else body.copy(lineHeight = 1.75.em),
+            style = if (!tv) body.copy(lineHeight = 22.sp) else if (narrow) body.copy(fontSize = 15.sp, lineHeight = 1.65.em) else body.copy(lineHeight = 1.75.em),
             color = Palette.muted,
             onTextLayout = { text = it },
             modifier = Modifier
@@ -554,8 +688,9 @@ private fun Overview(plot: String, identity: String) {
     }
 }
 
+/** A TV's; touch screens have [TitleHero]. */
 @Composable
-private fun Hero(d: Details, onBack: () -> Unit) {
+private fun Hero(d: Details) {
     val shortWindow = LocalWindowInfo.current.containerSize.height < with(LocalDensity.current) { 480.dp.roundToPx() }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val artworkHeight = if (shortWindow) (maxWidth * 0.3f).coerceIn(112.dp, 144.dp) else (maxWidth * 0.5f).coerceIn(168.dp, 240.dp)
@@ -605,11 +740,10 @@ private fun Hero(d: Details, onBack: () -> Unit) {
                 }
             }
         }
-        if (!LocalTv.current) BackButton(onBack)
-        CastButton(Modifier.align(Alignment.TopEnd), overImage = true)
     }
 }
 
+/** A TV's; touch screens have [TitleActions]. */
 @Composable
 private fun Actions(
     d: Details,
@@ -622,7 +756,6 @@ private fun Actions(
     modifier: Modifier = Modifier,
 ) {
     val progress = if (episodes.isEmpty()) d.movieProgress else next?.progress
-    val resuming = progress != null && !progress.watched && progress.position > 30
     val torrent = d.kind == "torrent"
     val nothing = !torrent && d.movieData == null && d.episodes.isEmpty()
     Column(modifier.padding(horizontal = Gutter, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -638,23 +771,14 @@ private fun Actions(
             val main = Modifier.weight(1f).heightIn(min = 52.dp).tvRemembersFocus("play").tvInitialFocus()
                 .tvFocusIndicator(MaterialTheme.shapes.control, onAccent = true)
             var hasMain = false
+            val play = mainPlay(d, episodes, next)
             when {
                 torrent -> Text("Torrents aren't supported.", color = Palette.muted, modifier = Modifier.weight(1f))
-                d.movieData != null && episodes.isEmpty() -> {
+                play != null -> {
                     hasMain = true
-                    Button(shape = MaterialTheme.shapes.control, onClick = { onPlay(d.movieData!!) }, modifier = main) {
+                    Button(shape = MaterialTheme.shapes.control, onClick = { onPlay(play.data) }, modifier = main) {
                         Icon(Icons.Rounded.PlayArrow, null)
-                        val p = d.movieProgress
-                        Text(if (resuming) "Resume" else if (d.kind == "live") "Watch live" else if (p?.watched == true) "Play again" else "Play", Modifier.padding(start = 8.dp))
-                    }
-                }
-                next != null -> {
-                    hasMain = true
-                    Button(shape = MaterialTheme.shapes.control, onClick = { onPlay(next.data) }, modifier = main) {
-                        Icon(Icons.Rounded.PlayArrow, null)
-                        val p = next.progress
-                        val label = episodeTitle(next.copy(name = null), episodes.indexOf(next))
-                        Text(if (resuming) "Resume $label" else if (p?.watched == true) "Replay $label" else "Play $label", Modifier.padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(play.label, Modifier.padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 nothing -> if (onSearch != null) {
@@ -672,17 +796,21 @@ private fun Actions(
             }
             BookmarkMenu(d.bookmarked, onBookmark, if (hasMain) Modifier else Modifier.tvInitialFocus())
         }
-        if (resuming) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (progress.duration > 0) LinearProgressIndicator(
-                    progress = { (progress.position / progress.duration).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.weight(1f).height(4.dp),
-                    trackColor = Palette.surface3,
-                    drawStopIndicator = {},
-                )
-                Text(remainingLabel(progress.position, progress.duration) ?: "At ${formatTime(progress.position)}", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-            }
-        }
+        if (progress != null && resumes(progress)) ResumeLine(progress)
+    }
+}
+
+/** How far into what Play would carry on, and how much is left of it. */
+@Composable
+internal fun ResumeLine(progress: Progress, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (progress.duration > 0) LinearProgressIndicator(
+            progress = { (progress.position / progress.duration).toFloat().coerceIn(0f, 1f) },
+            modifier = Modifier.weight(1f).height(4.dp),
+            trackColor = Palette.surface3,
+            drawStopIndicator = {},
+        )
+        Text(remainingLabel(progress.position, progress.duration) ?: "At ${formatTime(progress.position)}", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
     }
 }
 
@@ -721,7 +849,8 @@ private fun EpisodesHeader(
     }
     val chips = dubs.size > 1 || seasons.size > 1
     Column(Modifier.padding(horizontal = Gutter).padding(top = 24.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        HorizontalDivider(Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        // A touch screen's heading stands like a shelf's.
+        if (tv) HorizontalDivider(Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         val tools: @Composable () -> Unit = {
             if (total > 20) HeaderButton(Icons.Rounded.Search, "Find", "Find an episode", tint = if (searching) Palette.accent else Palette.muted) {
                 if (searching) {
@@ -882,15 +1011,10 @@ private fun EpisodeRow(
     val p = e.progress
     val watched = p?.watched == true
     val title = episodeTitle(e, index)
-    val meta = listOfNotNull(
-        e.runtime?.takeIf { it > 0 }?.let { "$it min" },
-        e.date?.takeIf { it > 0 }?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) },
-        p?.takeIf { !it.watched && it.position > 30 }?.let { remainingLabel(it.position, it.duration) },
-    ).joinToString(" · ")
-    val next = if (!isNext) null else if (watched) "Watch again" else if (p != null && p.position > 30) "Continue watching" else "Up next"
+    val meta = (episodeFacts(e) + listOfNotNull(episodeLeft(e))).joinToString(" · ")
+    val next = nextLabel(isNext, p)
     val fontScale = LocalDensity.current.fontScale
     val download = downloadUi?.let { rememberDownloadControl(d.provider, d.url, e.data, it) }
-    val watchedAction = if (watched) "Mark as unwatched" else "Mark as watched"
     val cover = e.poster?.takeIf { it.isNotBlank() }
     // Where the download button takes the only place beside the row, the row itself says it was watched.
     val tick = watched && !tv && download != null
@@ -923,10 +1047,10 @@ private fun EpisodeRow(
                         onLongClickLabel = if (tv) null else "More options", onLongClick = if (tv) null else ({ options = true }),
                     )
                     .semantics {
-                        stateDescription = if (watched) "Watched" else if (p != null && p.position > 30) "In progress" else "Not watched"
+                        stateDescription = watchState(p)
                         if (!tv) customActions = listOfNotNull(
                             CustomAccessibilityAction("Play") { onPlay(); true },
-                            CustomAccessibilityAction(watchedAction) { onWatched(); true },
+                            CustomAccessibilityAction(watchedAction(watched)) { onWatched(); true },
                             download?.takeIf { it.enabled }?.let { c -> CustomAccessibilityAction(c.action) { c.click(); true } },
                         )
                     }
@@ -969,16 +1093,22 @@ private fun EpisodeRow(
             if (tv || download == null) watchedButton()
         }
     }
-    if (options) AdaptiveSheet(onDismissRequest = { options = false }) {
+    if (options) EpisodeOptions(title, watched, download, onPlay, onWatched) { options = false }
+}
+
+/** What a long press on an episode offers. */
+@Composable
+internal fun EpisodeOptions(title: String, watched: Boolean, download: DownloadControl?, onPlay: () -> Unit, onWatched: () -> Unit, onDismiss: () -> Unit) {
+    AdaptiveSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
             SettingsGroup {
-                row { ActionRow("Play", icon = Icons.Rounded.PlayArrow) { options = false; onPlay() } }
-                row { ActionRow(watchedAction, icon = if (watched) Icons.Rounded.CheckCircleOutline else Icons.Rounded.CheckCircle) { options = false; onWatched() } }
+                row { ActionRow("Play", icon = Icons.Rounded.PlayArrow) { onDismiss(); onPlay() } }
+                row { ActionRow(watchedAction(watched), icon = if (watched) Icons.Rounded.CheckCircleOutline else Icons.Rounded.CheckCircle) { onDismiss(); onWatched() } }
                 if (download != null) row {
                     ActionRow(
                         download.action, icon = Icons.Rounded.Download, help = if (download.enabled) null else download.description, enabled = download.enabled,
-                    ) { options = false; download.click() }
+                    ) { onDismiss(); download.click() }
                 }
             }
         }
@@ -1082,16 +1212,20 @@ private fun BookmarkMenu(current: String?, onPick: (String?) -> Unit, modifier: 
             if (current != null) Icon(Icons.Rounded.Bookmark, null, tint = Palette.accent) else Icon(Icons.Rounded.BookmarkBorder, null)
             Text(if (current != null) "Saved" else "Save", Modifier.padding(start = 8.dp), maxLines = 1)
         }
-        DropdownMenu(open, { open = false }) {
-            BOOKMARK_LISTS.forEach { (id, text) ->
-                DropdownMenuItem(
-                    text = { Text(text) },
-                    onClick = { open = false; onPick(id) },
-                    trailingIcon = { if (id == current) Icon(Icons.Rounded.CheckCircle, "Current list", tint = Palette.accent) },
-                    modifier = Modifier.tvFocusIndicator(),
-                )
-            }
-            if (current != null) DropdownMenuItem(text = { Text("Remove from library") }, onClick = { open = false; onPick(null) }, modifier = Modifier.tvFocusIndicator())
-        }
+        DropdownMenu(open, { open = false }) { BookmarkItems(current) { open = false; onPick(it) } }
     }
+}
+
+/** The library's lists and, for a saved title, the way out of it. */
+@Composable
+internal fun BookmarkItems(current: String?, onPick: (String?) -> Unit) {
+    BOOKMARK_LISTS.forEach { (id, text) ->
+        DropdownMenuItem(
+            text = { Text(text) },
+            onClick = { onPick(id) },
+            trailingIcon = { if (id == current) Icon(Icons.Rounded.CheckCircle, "Current list", tint = Palette.accent) },
+            modifier = Modifier.tvFocusIndicator(),
+        )
+    }
+    if (current != null) DropdownMenuItem(text = { Text("Remove from library") }, onClick = { onPick(null) }, modifier = Modifier.tvFocusIndicator())
 }

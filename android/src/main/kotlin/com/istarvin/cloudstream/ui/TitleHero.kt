@@ -1,0 +1,357 @@
+package com.istarvin.cloudstream.ui
+
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import desktop.api.Details
+import kotlin.coroutines.coroutineContext
+
+/*
+ * The top of a title's page on a touch screen: the backdrop with the name on it, the facts under the actions, the header
+ * that takes over once the name has scrolled away, and what stands there while the page loads. A TV's is in TitleScreen.
+ */
+
+/** What of a title's pictures has loaded or failed, kept while its page is open: the backdrop is taken down when scrolled away. */
+@Stable
+internal class TitleArt {
+    /** How many of the backdrop's pictures didn't load. */
+    var failed by mutableIntStateOf(0)
+    var logoLoaded by mutableStateOf(false)
+    var logoFailed by mutableStateOf(false)
+    /** Where the logo or the title ends, in pixels from the top of the page. */
+    var titleBottom by mutableIntStateOf(Int.MAX_VALUE)
+}
+
+/** The page's colour over the foot of the backdrop: in small steps, so that neither its start nor its end shows. */
+private val Melt = listOf(0f to 0f, 0.16f to 0.04f, 0.32f to 0.14f, 0.5f to 0.34f, 0.68f to 0.62f, 0.84f to 0.84f, 1f to 1f)
+
+private fun meltHeight(backdrop: Dp) = min(320.dp, backdrop * 0.75f)
+
+/** True while the system's animations are off. */
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    var reduced by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val motion = coroutineContext[MotionDurationScale]
+        snapshotFlow { motion?.scaleFactor == 0f }.collect { reduced = it }
+    }
+    return reduced
+}
+
+@Composable
+private fun windowHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+
+/** The title's logo, or its [name] while there is none, it loads, or it failed; never both. */
+@Composable
+private fun LogoOrName(d: Details, art: TitleArt, modifier: Modifier, alignment: Alignment, name: @Composable () -> Unit) {
+    val request = imageRequest(d.logo)
+    if (request != null && !art.logoFailed) AsyncImage(
+        request, null, modifier.alpha(if (art.logoLoaded) 1f else 0f), contentScale = ContentScale.Fit, alignment = alignment,
+        onSuccess = { art.logoLoaded = true }, onError = { art.logoFailed = true },
+    )
+    if (request == null || art.logoFailed || !art.logoLoaded) name()
+}
+
+/** The backdrop with the title and its genres at its foot. [scrolled] is how far the page has moved under the window. */
+@Composable
+internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
+    val layout = LocalCatalogLayout.current
+    val wide = layout.expanded
+    val window = windowHeight()
+    val reduced = rememberReducedMotion()
+    val statusBar = LocalStatusBar.current
+    val background = imageRequest(d.background, d.posterHeaders)
+    val poster = imageRequest(d.poster, d.posterHeaders)
+    val at = art.failed
+    val picture = listOfNotNull(background, poster).getOrNull(at)
+    // A wide window is too wide for a poster: it fills the box out of focus, and stands beside the name in full.
+    val posterStandsIn = wide && picture != null && (background == null || at > 0)
+    val placed = remember { object { var hero: LayoutCoordinates? = null } }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = maxWidth
+        val height = if (picture == null) BareBackdrop else backdropHeight(width, window, wide)
+        // At least that tall: very large text makes it taller rather than being cut off.
+        Box(Modifier.fillMaxWidth().heightIn(min = height).clipToBounds().onPlaced { placed.hero = it }) {
+            if (picture == null) {
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Palette.surface2, Palette.bg))))
+            } else {
+                // Half as fast as the page.
+                Box(Modifier.matchParentSize().graphicsLayer { if (!reduced) translationY = scrolled() * 0.5f }) {
+                    val soft = when {
+                        !posterStandsIn -> Modifier
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> Modifier.alpha(0.5f).blur(40.dp)
+                        else -> Modifier.alpha(0.25f)
+                    }
+                    key(at) {
+                        AsyncImage(
+                            picture, null, Modifier.fillMaxSize().then(soft), contentScale = ContentScale.Crop,
+                            alignment = BiasAlignment(0f, -0.6f), onError = { art.failed = at + 1 },
+                        )
+                    }
+                }
+                // Under the words on a real backdrop; the poster out of focus is dim enough.
+                if (wide && !posterStandsIn) Box(
+                    Modifier.matchParentSize().drawBehind {
+                        val rtl = layoutDirection == LayoutDirection.Rtl
+                        val from = if (rtl) size.width else 0f
+                        val to = if (rtl) size.width * 0.4f else size.width * 0.6f
+                        drawRect(Brush.horizontalGradient(listOf(Palette.bg.copy(alpha = 0.75f), Palette.bg.copy(alpha = 0f)), startX = from, endX = to))
+                    },
+                )
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
+                // For the status bar and the buttons.
+                Box(
+                    Modifier.matchParentSize().drawBehind {
+                        val depth = 96.dp.toPx()
+                        drawRect(
+                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0f)), endY = depth),
+                            size = Size(size.width, depth),
+                        )
+                    },
+                )
+            }
+            Row(
+                // Clear of the Back button.
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Gutter).padding(top = statusBar + 56.dp, bottom = 16.dp),
+                verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                // Not in a short window, where it would push Play off the screen.
+                if (posterStandsIn && !layout.short) AsyncImage(
+                    poster, null, Modifier.width(160.dp).aspectRatio(0.675f).clip(MaterialTheme.shapes.medium).background(Palette.surface2),
+                    contentScale = ContentScale.Crop,
+                )
+                Column(
+                    Modifier.weight(1f),
+                    horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val logoShown = d.logo?.isNotBlank() == true && art.logoLoaded && !art.logoFailed
+                    val align = if (wide) Alignment.BottomStart else Alignment.BottomCenter
+                    Box(
+                        Modifier
+                            .onGloballyPositioned { title ->
+                                placed.hero?.let { art.titleBottom = it.localPositionOf(title, Offset.Zero).y.toInt() + title.size.height }
+                            }
+                            // The page's one heading has the title's name, whether the logo or the words show it.
+                            .clearAndSetSemantics {
+                                heading()
+                                if (logoShown) contentDescription = d.name else text = AnnotatedString(d.name)
+                            },
+                        contentAlignment = align,
+                    ) {
+                        val logoWidth = if (wide) min(width * 0.6f, 400.dp) else width * 0.6f
+                        val logoHeight = if (layout.short) 56.dp else if (wide) 120.dp else 80.dp
+                        LogoOrName(d, art, Modifier.size(logoWidth, logoHeight), align) {
+                            val large = MaterialTheme.typography.headlineLarge
+                            Text(
+                                d.name,
+                                style = (if (layout.short || d.name.length > 30) large.copy(fontSize = 28.sp, lineHeight = 32.sp) else large)
+                                    .copy(lineBreak = LineBreak.Heading),
+                                color = Palette.onImage, textAlign = if (wide) TextAlign.Start else TextAlign.Center,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    val genres = d.tags.filter { it.isNotBlank() }.take(3).joinToString(" · ") { typeLabel(it) }
+                    if (genres.isNotEmpty()) Text(
+                        genres, style = MaterialTheme.typography.bodyMedium, color = Palette.onImage.copy(alpha = 0.8f),
+                        textAlign = if (wide) TextAlign.Start else TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What covers the top of the page once the name has scrolled under it. With the navigation at the bottom that is a [bar]
+ * with the name in it; in a wider window only the system's status bar needs covering.
+ */
+@Composable
+internal fun TitleHeader(d: Details, art: TitleArt, shown: Boolean, bar: Boolean, modifier: Modifier = Modifier) {
+    val statusBar = LocalStatusBar.current
+    AnimatedVisibility(
+        shown, modifier,
+        enter = slideInVertically(tween(150)) { -it } + fadeIn(tween(150)),
+        exit = slideOutVertically(tween(100)) { -it } + fadeOut(tween(100)),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().background(Palette.bg)
+                // Nothing under it can be pressed through it.
+                .pointerInput(Unit) { detectTapGestures { } }
+                // It only repeats the page's heading.
+                .clearAndSetSemantics { }
+                .padding(top = statusBar).height(if (bar) 56.dp else 0.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bar) LogoOrName(d, art, Modifier.fillMaxWidth(0.5f).height(28.dp), Alignment.Center) {
+                Text(
+                    d.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 64.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Year, length, rating, score, state and source, on one wrapping line. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TitleFacts(d: Details) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        listOfNotNull(d.year?.toString(), d.duration?.takeIf { it > 0 }?.let(::runtimeText)).forEach {
+            Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        d.contentRating?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                it, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+        }
+        d.score?.let { score ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Rounded.Star, "Rating", tint = Palette.warning, modifier = Modifier.size(16.dp))
+                Text("%.1f".format(score), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        listOfNotNull(d.showStatus?.takeIf { it.isNotBlank() }, d.provider).forEach {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
+        }
+    }
+}
+
+/** A title's page while it loads, in the shape and measures of the loaded one. */
+@Composable
+internal fun TitlePlaceholder() {
+    val layout = LocalCatalogLayout.current
+    val wide = layout.expanded
+    val window = windowHeight()
+    val type = MaterialTheme.typography
+    val corner = if (wide) Alignment.Start else Alignment.CenterHorizontally
+    // Scrolls only so that what doesn't fit is measured in full.
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = false)
+            .clearAndSetSemantics { contentDescription = "Loading title" },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = maxWidth
+            val height = backdropHeight(width, window, wide)
+            Box(Modifier.fillMaxWidth().height(height)) {
+                Box(Modifier.matchParentSize().loadingFill(RectangleShape))
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp),
+                    horizontalAlignment = corner, verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val logoWidth = if (wide) min(width * 0.6f, 400.dp) else width * 0.6f
+                    val logoHeight = if (layout.short) 56.dp else if (wide) 120.dp else 80.dp
+                    Box(Modifier.size(logoWidth, logoHeight).loadingFill(MaterialTheme.shapes.medium))
+                    LinePlaceholder(type.bodyMedium.lineHeight, Modifier.width(180.dp))
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = Gutter)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box((if (wide) Modifier.width(200.dp) else Modifier.weight(1f)).height(52.dp).loadingFill(CircleShape))
+                Box(Modifier.size(52.dp).loadingFill(CircleShape))
+            }
+            Box(Modifier.padding(top = 20.dp)) { LinePlaceholder(type.titleMedium.lineHeight, Modifier.width(220.dp)) }
+            Column(Modifier.padding(top = 12.dp).widthIn(max = 640.dp)) {
+                repeat(3) { LinePlaceholder(22.sp, Modifier.fillMaxWidth(if (it == 2) 0.6f else 1f)) }
+            }
+            Box(Modifier.padding(top = 24.dp, bottom = 12.dp)) { LinePlaceholder(type.titleLarge.lineHeight, Modifier.width(140.dp)) }
+        }
+        val card = episodeCardSize()
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = false,
+        ) {
+            items(4) { Box(Modifier.size(card).loadingFill(MaterialTheme.shapes.medium)) }
+        }
+    }
+}

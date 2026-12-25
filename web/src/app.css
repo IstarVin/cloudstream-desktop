@@ -593,6 +593,34 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+/* The round buttons beside a row's heading: the scroll arrows and a shelf's "View all". */
+.shelf-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  transition: background 160ms;
+}
+
+/* A 44 touch target. */
+.shelf-button::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.shelf-button:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.shelf-button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
 /* A title's card: artwork with two lines of text under it. `Poster`, `ContinueCard` and `TileSkeleton` are built of these. */
 .tile {
   position: relative;
@@ -746,6 +774,67 @@ h3 {
   .bone {
     background-image: none;
     animation: none;
+  }
+}
+
+/* The title page's measures, shared with its placeholder so that nothing moves when the title arrives. */
+.title-hero {
+  /* 72% of the window at the most, which also wins over the 420. */
+  --hero-h: max(240px, min(72svh, clamp(420px, 133vw, 760px)));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: var(--hero-h);
+  /* What doesn't fit a low window grows the box rather than run under the Back button. */
+  padding-top: calc(60px + env(safe-area-inset-top, 0px));
+}
+
+@media (min-width: 768px) {
+  .title-hero {
+    /* Lower here, so that what follows the backdrop is on the first screen. */
+    --hero-h: max(240px, min(60svh, clamp(420px, 45vw, 720px)));
+    padding-top: calc(76px + env(safe-area-inset-top, 0px));
+  }
+}
+
+/* The page's column, for what stands on the backdrop. */
+.title-column {
+  position: relative;
+  width: 100%;
+  max-width: 1400px;
+  margin-inline: auto;
+  padding: 0 var(--gutter) 16px;
+}
+
+/* A short season's episodes, leaving the screen at its edges like a shelf. The padding is room for the focus ring. */
+.scroll-x.episode-row {
+  gap: 12px;
+  list-style: none;
+  margin: -8px calc(-1 * var(--gutter));
+  padding: 8px var(--gutter);
+  scroll-padding-inline: var(--gutter);
+}
+
+.episode-card {
+  flex-shrink: 0;
+  width: 296px;
+  min-height: 184px;
+  border-radius: var(--radius);
+  scroll-snap-align: start;
+}
+
+@media (min-width: 600px) {
+  .episode-card {
+    width: 360px;
+    min-height: 220px;
+  }
+}
+
+@media (min-width: 1200px) {
+  .episode-card {
+    width: 420px;
+    min-height: 256px;
   }
 }
 

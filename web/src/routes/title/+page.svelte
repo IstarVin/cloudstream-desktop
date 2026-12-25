@@ -1,28 +1,29 @@
 <script lang="ts">
   import { api, episodeLabel, formatTime } from "#lib/api";
-  import DownloadButton from "#lib/components/DownloadButton.svelte";
   import EpisodeBrowser from "#lib/components/EpisodeBrowser.svelte";
-  import { downloads } from "#lib/downloads.svelte";
+  import HomeShelf from "#lib/components/HomeShelf.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import Poster from "#lib/components/Poster.svelte";
+  import TitleActions from "#lib/components/TitleActions.svelte";
+  import TitleHeader from "#lib/components/TitleHeader.svelte";
+  import TitleHero from "#lib/components/TitleHero.svelte";
+  import { downloads } from "#lib/downloads.svelte";
   import { defaultDub, nextUp } from "#lib/next-up";
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
   import { toasts } from "#lib/toast.svelte";
-  import { typeLabel } from "#lib/type-label";
+  import { runtimeText } from "#lib/title-rules";
   import { BOOKMARK_LISTS, type Details, type Episode } from "#lib/types";
   import { page } from "$app/state";
   import {
     ArrowLeft,
-    Bookmark,
     Captions,
     ChevronDown,
     ExternalLink,
-    Film,
-    Play,
     RefreshCw,
     Search,
     Star,
+    User,
     Volume2,
   } from "@lucide/svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -81,6 +82,34 @@
     });
   }
 
+  /** What the Play button does and says; nothing for a title without anything to play. */
+  const primary = $derived.by(() => {
+    const det = d;
+    if (!det) return undefined;
+    if (det.movieData) {
+      const data = det.movieData;
+      const p = det.movieProgress;
+      return {
+        label:
+          p && !p.watched && p.position > 30
+            ? `Resume ${formatTime(p.position)}`
+            : det.kind === "live"
+              ? "Watch live"
+              : "Play",
+        start: () => play(det, data, null),
+      };
+    }
+    if (!resumeEp) return undefined;
+    const episode = resumeEp;
+    const i = byDub.indexOf(episode);
+    const p = episode.progress;
+    const verb = p && !p.watched && p.position > 30 ? "Resume" : "Play";
+    return {
+      label: `${verb} ${episodeLabel({ ...episode, name: null }, i)}`,
+      start: () => play(det, episode.data, episodeLabel(episode, i)),
+    };
+  });
+
   async function bookmark(list: string | null) {
     if (!d) return;
     try {
@@ -113,6 +142,9 @@
       .parseFromString(html.replace(/<br\s*\/?>/gi, "\n"), "text/html")
       .body.textContent?.trim() ?? "";
 
+  /** The logo or name on the backdrop, which the header watches. */
+  let brand = $state<HTMLElement>();
+
   let expandedPlotTitle = $state<string | null>(null);
   let plotHeight = $state<number>();
   let plotPreviewHeight = $state(0);
@@ -127,13 +159,14 @@
     player.state.data === data;
 </script>
 
+<button class="title-back" onclick={() => history.back()} aria-label="Go back"
+  ><ArrowLeft size={20} strokeWidth={1.8} aria-hidden="true" /></button
+>
+
 {#if details.isPending}
   <LoadingSkeleton variant="title" />
 {:else if details.isError && !d}
-  <div class="page detail">
-    <button class="back" onclick={() => history.back()} aria-label="Go back"
-      ><ArrowLeft size={18} strokeWidth={1.8} aria-hidden="true" /></button
-    >
+  <div class="page failed">
     <div class="empty load-error">
       <h1>Couldn't load this title</h1>
       <p>The source didn't answer, or the page is no longer there.</p>
@@ -158,125 +191,33 @@
     </div>
   </div>
 {:else if d}
-  <div
-    class="hero"
-    style:--hero={d.background || d.poster ? `url("${d.background || d.poster}")` : "none"}
-  ></div>
-  <div class="page detail">
-    <button class="back" onclick={() => history.back()} aria-label="Go back"
-      ><ArrowLeft size={18} strokeWidth={1.8} aria-hidden="true" /></button
-    >
-    <div class="head">
-      <div class="poster">
-        {#if d.poster}<img src={d.poster} alt="" referrerpolicy="no-referrer" />{:else}<Film
-            size={36}
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />{/if}
-      </div>
-      <div class="info">
-        <h1 class:sr-only={!!d.logo}>{d.name}</h1>
-        {#if d.logo}
-          <img class="logo" src={d.logo} alt="" referrerpolicy="no-referrer" />
-        {/if}
-        <div class="facts">
-          {#if d.year}<span>{d.year}</span>{/if}
-          {#if d.score}<span class="score"
-              ><Star size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
-              {d.score.toFixed(1)}</span
-            >{/if}
-          {#if d.contentRating}<span class="badge">{d.contentRating}</span>{/if}
-          {#if d.duration}<span>{d.duration} min</span>{/if}
-          {#if d.showStatus}<span>{d.showStatus}</span>{/if}
-          {#if /^https?:\/\//.test(d.url)}
-            <a class="muted source-link" href={d.url} target="_blank" rel="noreferrer" title={d.url}
-              ><ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" /> {d.provider}</a
-            >
-          {:else}
-            <span class="muted">{d.provider}</span>
-          {/if}
-        </div>
-        {#if d.tags.length}<div class="tags">
-            {d.tags.slice(0, 6).map(typeLabel).join(" · ")}
-          </div>{/if}
+  {#key titleKey}
+    <TitleHero details={d} bind:brand />
+    <TitleHeader name={d.name} logo={d.logo} watch={brand} />
+  {/key}
+  <div class="page below">
+    {#key titleKey}
+      <TitleActions
+        details={d}
+        {nothingToPlay}
+        play={primary}
+        download={d.kind !== "live" && downloads.tools?.enabled
+          ? (d.movieData ?? undefined)
+          : undefined}
+        onbookmark={bookmark}
+      />
+    {/key}
 
-        <div class="actions">
-          {#if nothingToPlay}
-            <p class="nothing">
-              <strong>Nothing to play here yet</strong>
-              <span
-                >{d.kind === "movie" || d.kind === "live"
-                  ? "This source has no video for it."
-                  : "This source lists no episodes for it."}</span
-              >
-            </p>
-            <a class="btn primary" href="/search?q={encodeURIComponent(d.name)}"
-              ><Search size={18} strokeWidth={1.8} aria-hidden="true" /> Search other sources</a
-            >
-          {:else}
-            <div class="play-row">
-              {#if d.movieData}
-                {@const p = d.movieProgress}
-                <button class="btn primary" onclick={() => play(d, d.movieData!, null)}>
-                  <Play size={18} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
-                  {p && !p.watched && p.position > 30
-                    ? `Resume ${formatTime(p.position)}`
-                    : d.kind === "live"
-                      ? "Watch live"
-                      : "Play"}
-                </button>
-                {#if d.kind !== "live" && downloads.tools?.enabled}
-                  <DownloadButton
-                    provider={d.provider}
-                    url={d.url}
-                    data={d.movieData}
-                    label={d.name}
-                  />
-                {/if}
-              {:else if resumeEp}
-                {@const i = byDub.indexOf(resumeEp)}
-                <button
-                  class="btn primary"
-                  onclick={() => play(d, resumeEp.data, episodeLabel(resumeEp, i))}
-                >
-                  <Play size={18} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
-                  {resumeEp.progress &&
-                  !resumeEp.progress.watched &&
-                  resumeEp.progress.position > 30
-                    ? "Resume"
-                    : "Play"}
-                  {episodeLabel({ ...resumeEp, name: null }, i)}
-                </button>
-              {:else if d.kind === "torrent"}
-                <span class="muted">Torrents aren't supported.</span>
-              {/if}
-            </div>
-          {/if}
-          <label class={["bm", { saved: !!d.bookmarked }]}>
-            <span class="bm-icon"
-              ><Bookmark
-                size={18}
-                fill={d.bookmarked ? "currentColor" : "none"}
-                strokeWidth={1.8}
-                aria-hidden="true"
-              /></span
-            >
-            <select
-              value={d.bookmarked ?? ""}
-              onchange={(e) => bookmark(e.currentTarget.value || null)}
-              aria-label="Library list"
-            >
-              <option value="">{d.bookmarked ? "Remove from library" : "Add to library"}</option>
-              {#each BOOKMARK_LISTS as l (l)}<option value={l}
-                  >{l[0].toUpperCase() + l.slice(1)}</option
-                >{/each}
-            </select>
-            <span class="bm-chevron"
-              ><ChevronDown size={16} strokeWidth={1.8} aria-hidden="true" /></span
-            >
-          </label>
-        </div>
-      </div>
+    <div class="facts">
+      {#if d.year}<span class="main">{d.year}</span>{/if}
+      {#if d.duration}<span class="main">{runtimeText(d.duration)}</span>{/if}
+      {#if d.contentRating}<span class="rating">{d.contentRating}</span>{/if}
+      {#if d.score}<span class="score"
+          ><Star size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
+          {d.score.toFixed(1)}</span
+        >{/if}
+      {#if d.showStatus}<span class="muted">{d.showStatus}</span>{/if}
+      <span class="muted">{d.provider}</span>
     </div>
 
     {#if plot}
@@ -331,6 +272,9 @@
           onwatched={toggleWatched}
           isPlaying={playing}
           downloadFrom={downloads.tools?.enabled ? { provider: d.provider, url: d.url } : undefined}
+          background={d.background}
+          version={activeDub}
+          fresh={details.isFetchedAfterMount}
         >
           {#snippet audio(resetFilters: () => void)}
             {#if dubs.length > 1}
@@ -357,113 +301,92 @@
       {/key}
     {/if}
 
-    {#if d.actors.length}
-      <h2 class="section-title">Cast</h2>
-      <div class="scroll-x cast">
-        {#each d.actors.slice(0, 20) as a, i (`${i}:${a.name}${a.role ?? ""}`)}
-          <div class="actor">
-            <div class="face">
-              {#if a.image}<img
-                  src={a.image}
-                  alt=""
-                  loading="lazy"
-                  referrerpolicy="no-referrer"
-                />{/if}
-            </div>
-            <div class="a-name">{a.name}</div>
-            {#if a.role}<div class="a-role">{a.role}</div>{/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
+    {#key titleKey}
+      {#if d.actors.length}
+        <div class="cast">
+          <HomeShelf title="Cast">
+            {#each d.actors.slice(0, 20) as a, i (`${i}:${a.name}${a.role ?? ""}`)}
+              <div class="actor">
+                <div class="face">
+                  <User size={32} strokeWidth={1.8} aria-hidden="true" />
+                  {#if a.image}<img
+                      src={a.image}
+                      alt=""
+                      loading="lazy"
+                      referrerpolicy="no-referrer"
+                      onerror={(event) => event.currentTarget.setAttribute("hidden", "")}
+                    />{/if}
+                </div>
+                <div class="a-name">{a.name}</div>
+                {#if a.role}<div class="a-role">{a.role}</div>{/if}
+              </div>
+            {/each}
+          </HomeShelf>
+        </div>
+      {/if}
 
-    {#if d.recommendations.length}
-      <h2 class="section-title">More like this</h2>
-      <div class="scroll-x">
-        {#each d.recommendations as r, i (`${i}:${r.url}`)}
-          <Poster
-            provider={r.provider}
-            url={r.url}
-            name={r.name}
-            poster={r.poster}
-            meta={r.year ? String(r.year) : ""}
-          />
-        {/each}
-      </div>
-    {/if}
+      {#if d.recommendations.length}
+        <HomeShelf title="More like this">
+          {#each d.recommendations as r, i (`${i}:${r.url}`)}
+            <Poster
+              provider={r.provider}
+              url={r.url}
+              name={r.name}
+              poster={r.poster}
+              meta={r.year ? String(r.year) : ""}
+            />
+          {/each}
+        </HomeShelf>
+      {/if}
+    {/key}
   </div>
 {/if}
 
 <style>
-  .hero {
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 480px;
-    background-image:
-      linear-gradient(180deg, color-mix(in srgb, var(--bg) 20%, transparent), var(--bg)),
-      var(--hero);
-    background-size: cover;
-    background-position: center 20%;
-    z-index: 0;
-    pointer-events: none;
-    opacity: 0.4;
-    mask-image: linear-gradient(180deg, #000 40%, transparent);
-  }
-  .detail {
-    position: relative;
-  }
-  .back {
+  /* Stays in its corner as the page scrolls, level with the cast button in the other one. */
+  .title-back {
+    position: fixed;
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    z-index: 30;
+    display: grid;
+    place-items: center;
     width: 44px;
     height: 44px;
-    display: grid;
-    place-items: center;
+    border: 1px solid var(--line);
     border-radius: 50%;
-    background: rgb(0 0 0 / 0.35);
-    margin-bottom: 24px;
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
+    backdrop-filter: blur(10px);
   }
-  .head {
-    display: flex;
-    gap: 28px;
-    align-items: center;
+  /* A notice about a browser check stands at the top of the page, beside the button. */
+  @media (max-width: 899px) {
+    :global(main:has(.title-back) .checks) {
+      padding-left: 64px;
+    }
   }
-  .poster {
-    display: grid;
-    place-items: center;
-    color: var(--muted);
-    width: 112px;
-    aspect-ratio: 2 / 3;
-    flex-shrink: 0;
-    border-radius: var(--radius);
-    overflow: hidden;
-    background: var(--surface);
-    box-shadow: 0 12px 40px rgb(0 0 0 / 0.5);
-  }
-  .poster img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .info {
-    min-width: 0;
-    flex: 1;
-  }
-  h1 {
-    font-size: clamp(24px, 3.5vw, 42px);
-    text-wrap: balance;
-    font-weight: 700;
-  }
-  .logo {
-    max-width: 100%;
-    max-height: 72px;
-    object-fit: contain;
-    object-position: left;
+  /* The backdrop above has already cleared the navigation. */
+  .below {
+    padding-top: 0;
   }
   .facts {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 12px;
-    margin-top: 8px;
+    align-items: center;
+    gap: 12px;
+    margin-top: 20px;
     font-size: var(--fs-body);
+    line-height: 24px;
+  }
+  .main {
+    font-size: var(--fs-body-lg);
+    font-weight: 700;
+  }
+  .rating {
+    border: 1px solid rgb(255 255 255 / 0.4);
+    border-radius: var(--radius-xs);
+    padding: 0 6px;
+    font-size: var(--fs-body-sm);
+    line-height: 20px;
   }
   .score {
     display: inline-flex;
@@ -471,108 +394,13 @@
     gap: 4px;
     color: var(--warning);
   }
-  .badge {
-    border: 1px solid var(--line);
-    border-radius: var(--radius-xs);
-    padding: 0 5px;
-    font-size: var(--fs-sm);
-  }
-  .tags {
-    margin-top: 4px;
-    font-size: var(--fs-body-sm);
-    color: var(--muted);
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    margin-top: 18px;
-  }
-  .actions .btn {
-    min-height: 48px;
-    padding-inline: 20px;
-    line-height: 1.3;
-  }
-  .play-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-  /* Beside Play, the download control is a button of its own rather than a loose icon. */
-  .play-row :global(.download) {
-    width: 48px;
-    height: 48px;
-    border: 1px solid var(--line);
-    background: var(--surface-2);
-  }
-  .nothing {
-    display: grid;
-    flex-basis: 100%;
-    gap: 2px;
-    margin: 0;
-  }
-  .nothing span {
-    color: var(--muted);
-    font-size: var(--fs-body);
-  }
-  .bm {
-    position: relative;
-    display: inline-flex;
-    min-width: 0;
-    max-width: 100%;
-    color: var(--muted);
-  }
-  .bm-icon,
-  .bm-chevron {
-    position: absolute;
-    top: 50%;
-    display: flex;
-    transform: translateY(-50%);
-    pointer-events: none;
-  }
-  .bm-icon {
-    left: 14px;
-  }
-  .bm-chevron {
-    right: 14px;
-  }
-  .bm select {
-    appearance: none;
-    display: inline-flex;
-    align-items: center;
-    width: 100%;
-    max-width: 100%;
-    min-height: 48px;
-    padding: 12px 42px;
-    border-radius: var(--radius-control);
-    font-weight: 600;
-    line-height: 1.3;
-    cursor: pointer;
-    transition:
-      background-color 150ms,
-      border-color 150ms;
-  }
-  .bm select:hover {
-    background: var(--surface-3);
-  }
-  .bm.saved {
-    color: var(--accent);
-  }
-  .bm.saved select {
-    background-color: var(--accent-soft);
-    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-  }
-  .bm.saved select:hover {
-    background-color: color-mix(in srgb, var(--accent) 20%, var(--surface-2));
-  }
   .plot {
     position: relative;
-    margin: 28px 0 0;
+    margin: 12px 0 0;
     color: var(--muted);
-    max-width: 75ch;
-    line-height: 1.75;
+    max-width: 640px;
+    font-size: var(--fs-body);
+    line-height: 22px;
   }
   .plot-measure {
     position: absolute;
@@ -661,181 +489,70 @@
     background: var(--surface-3);
     color: var(--text);
   }
-  .cast {
-    gap: 14px;
+  /* The row starts 8 early, so that the first circle, centred in its 96, stands at the gutter. */
+  .cast :global(.scroll-x) {
+    gap: 0;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: calc(var(--gutter) - 8px);
+    scroll-padding-inline: calc(var(--gutter) - 8px);
   }
   .actor {
-    width: 84px;
+    width: 96px;
     flex-shrink: 0;
     text-align: center;
+    scroll-snap-align: start;
   }
   .face {
-    width: 72px;
-    height: 72px;
-    margin: 0 auto 6px;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 80px;
+    height: 80px;
+    margin: 0 auto 8px;
     border-radius: 50%;
     overflow: hidden;
     background: var(--surface-2);
+    color: var(--muted);
   }
   .face img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
+    background: var(--surface-2);
   }
   .a-name {
-    font-size: var(--fs-body-sm);
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: var(--fs-body);
     font-weight: 600;
+    line-height: 18px;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
   .a-role {
-    font-size: var(--fs-sm);
+    overflow: hidden;
     color: var(--muted);
+    font-size: var(--fs-sm);
+    line-height: 16px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   @media (max-width: 599px) {
-    .hero {
-      height: 360px;
-      background-position: center top;
-    }
-    .detail {
-      padding-top: 12px;
-    }
-    .back {
-      width: 44px;
-      height: 44px;
-      margin-bottom: 8px;
-    }
-    .head {
-      display: grid;
-      grid-template-columns: 96px minmax(0, 1fr);
-      grid-template-rows: auto auto 1fr auto;
-      align-items: start;
-      gap: 0 16px;
-    }
-    .poster {
-      width: 100%;
-      grid-row: 1 / 4;
-    }
-    .info {
-      display: contents;
-    }
-    h1,
-    .logo {
-      grid-column: 2;
-      grid-row: 1;
-    }
-    h1 {
-      font-size: clamp(25px, 7vw, 32px);
-      overflow-wrap: anywhere;
-    }
-    .facts {
-      grid-column: 2;
-      grid-row: 2;
-      gap: 5px 10px;
-      font-size: var(--fs-sm);
-    }
-    .tags {
-      grid-column: 2;
-      grid-row: 3;
-    }
-    .actions {
-      grid-column: 1 / -1;
-      grid-row: 4;
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 10px;
-      margin-top: 20px;
-    }
-    .actions .btn {
-      min-width: 0;
-      min-height: 48px;
-      white-space: normal;
-      text-align: center;
-      padding: 10px;
-    }
-    .play-row .btn {
-      flex: 1;
-    }
-    .bm {
-      display: flex;
-      min-width: 0;
-    }
-    .bm select {
-      width: 100%;
-      min-height: 48px;
-      border-radius: var(--radius-control);
-      padding-inline: 38px 30px;
-      text-overflow: ellipsis;
-    }
-    .bm-icon {
-      left: 12px;
-    }
-    .bm-chevron {
-      right: 10px;
-    }
-    .plot {
-      margin-top: 20px;
-      font-size: var(--fs-body-app);
-      line-height: 1.65;
-    }
-    .plot-measure {
-      height: 2lh;
-    }
-    .detail .section-title {
-      margin-top: 30px;
-      margin-bottom: 14px;
-    }
-    .detail .scroll-x {
-      margin-right: calc(-1 * var(--gutter));
-      padding-right: var(--gutter);
-      overscroll-behavior-inline: contain;
-    }
-    .actor {
-      width: 90px;
-    }
-    .face {
-      width: 76px;
-      height: 76px;
-      margin-bottom: 8px;
-    }
-    .a-name {
-      font-size: var(--fs-body-sm);
-      line-height: 1.35;
-    }
-    .a-role {
-      margin-top: 3px;
-      font-size: var(--fs-sm);
-      line-height: 1.35;
-    }
     .seg button {
       padding-inline: 10px;
       gap: 5px;
       font-size: var(--fs-body-sm);
     }
   }
-  @media (max-width: 359px) {
-    .head {
-      grid-template-columns: 82px minmax(0, 1fr);
-      gap: 0 14px;
+  /* Below the Back button. */
+  @media (max-width: 899px) {
+    .failed {
+      padding-top: calc(60px + env(safe-area-inset-top, 0px));
     }
-  }
-  @media (min-width: 900px) {
-    .poster {
-      width: 208px;
-    }
-    h1 {
-      font-size: clamp(32px, 3.5vw, 46px);
-    }
-    .hero {
-      height: 520px;
-    }
-  }
-  .source-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    text-decoration: none;
-  }
-  .source-link:hover {
-    text-decoration: underline;
   }
   .load-error {
     max-width: 520px;

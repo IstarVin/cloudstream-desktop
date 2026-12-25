@@ -26,27 +26,42 @@
 {/snippet}
 
 {#if variant === "title"}
-  <div class="page detail-loading" role="status" aria-label="Loading title">
+  <div class="detail-loading" role="status" aria-label="Loading title">
     <div aria-hidden="true">
-      <div class="bone back"></div>
-      <div class="detail-head">
-        <div class="bone detail-poster"></div>
-        <div class="detail-info">
-          <div class="bone title"></div>
-          <div class="bone facts"></div>
-          <div class="bone tags"></div>
-          <div class="buttons">
-            <div class="bone button"></div>
-            <div class="bone button secondary"></div>
+      <div class="title-hero">
+        <div class="title-column">
+          <div class="bone logo"></div>
+          <div class="bone genres"></div>
+        </div>
+      </div>
+      <div class="page below">
+        <div class="buttons">
+          <div class="bone play"></div>
+          <div class="bone circle"></div>
+        </div>
+        <div class="facts"><div class="bone"></div></div>
+        <div class="description">
+          <div class="bone line"></div>
+          <div class="bone line"></div>
+          <div class="bone line short"></div>
+          <div class="bone more"></div>
+        </div>
+        <div class="season">
+          <div class="heading">
+            <div class="bone shelf-name"></div>
+            <div class="bone count"></div>
+          </div>
+          <div class="arrows">
+            <div class="bone arrow"></div>
+            <div class="bone arrow"></div>
+          </div>
+          <div class="scroll-x episode-row still" tabindex="-1">
+            {#each Array(5) as _, i (i)}
+              <div class="bone episode-card"></div>
+            {/each}
           </div>
         </div>
       </div>
-      <div class="description">
-        <div class="bone line"></div>
-        <div class="bone line short"></div>
-      </div>
-      <div class="bone heading"></div>
-      {@render cards()}
     </div>
     <span class="sr-only">Loading title…</span>
   </div>
@@ -91,10 +106,6 @@
     pointer-events: none;
     scrollbar-color: transparent transparent;
   }
-  .buttons {
-    display: flex;
-    gap: 8px;
-  }
   /* As tall as the source picker's button. */
   .source {
     width: min(100%, 360px);
@@ -106,95 +117,123 @@
     height: 18px;
     margin: 3px 0;
   }
-  .heading {
-    width: 156px;
-    height: 20px;
-    margin: 32px 0 16px;
+  /* The title page: where the logo, genres, buttons, facts, plot and cards come to stand, with the loaded page's
+     heights for a long plot and one season of cards. The columns keep the margins from collapsing into each other. */
+  .logo {
+    width: 60%;
+    height: 80px;
+    margin: 0 auto;
   }
-  .back {
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    margin-bottom: 24px;
+  .genres {
+    width: 180px;
+    height: 14px;
+    margin: 11px auto 3px;
   }
-  .detail-head {
-    display: flex;
-    gap: 28px;
-    align-items: center;
-  }
-  .detail-poster {
-    width: 112px;
-    aspect-ratio: 2 / 3;
-    border-radius: var(--radius);
-    flex-shrink: 0;
-  }
-  .detail-info {
-    flex: 1;
-    min-width: 0;
-  }
-  .title {
-    width: min(75%, 360px);
-    height: 38px;
-  }
-  .facts {
-    width: min(55%, 230px);
-    height: 13px;
-    margin-top: 14px;
-  }
-  .tags {
-    width: min(65%, 280px);
-    height: 13px;
-    margin-top: 10px;
+  .below {
+    padding-top: 0;
   }
   .buttons {
-    margin-top: 18px;
+    display: flex;
+    gap: 12px;
   }
-  .button {
-    width: 120px;
-    height: 44px;
-    border-radius: var(--radius-control);
+  .play {
+    flex: 1;
+    height: 52px;
+    border-radius: var(--radius-full);
   }
-  .button.secondary {
-    width: 150px;
+  .circle {
+    width: 52px;
+    height: 52px;
+    flex-shrink: 0;
+    border-radius: 50%;
+  }
+  .facts {
+    display: flex;
+    align-items: center;
+    height: 24px;
+    margin-top: 20px;
+  }
+  .facts .bone {
+    width: 230px;
+    max-width: 100%;
+    height: 16px;
   }
   .description {
-    max-width: 75ch;
-    margin-top: 28px;
+    display: flex;
+    flex-direction: column;
+    max-width: 640px;
+    margin-top: 12px;
   }
+  /* A line of text is 22 high. */
   .line {
-    width: 100%;
-    height: 13px;
-    margin-top: 10px;
+    height: 12px;
+    margin-block: 5px;
   }
   .line.short {
     width: 72%;
+  }
+  /* "Show more", 44 high and 2 below the plot. */
+  .more {
+    width: 84px;
+    height: 14px;
+    margin: 17px 0 15px;
+  }
+  .season {
+    margin-top: 24px;
+  }
+  .heading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  /* The count's line of 19.5, 4 below the heading. */
+  .count {
+    width: 180px;
+    height: 13.5px;
+    margin: 7px 0 3px;
+  }
+  /* The line of the cards' arrows; phones have none, and the cards 10 below the heading. */
+  .arrows {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    padding-block: 12px;
+  }
+  .arrow {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-lg);
   }
   @media (max-width: 599px) {
     .source {
       width: 100%;
       height: 56px;
     }
-    .detail-head {
-      align-items: flex-start;
-      gap: 16px;
+    .arrows {
+      padding: 0;
+      margin-bottom: 10px;
     }
-    .detail-poster {
-      width: 86px;
-    }
-    .title {
-      height: 28px;
-      width: 85%;
-    }
-    .button {
-      width: 90px;
-    }
-    .button.secondary {
-      width: 110px;
+    .arrow {
+      display: none;
     }
   }
-  @media (min-width: 900px) {
-    .detail-poster {
-      width: 208px;
+  @media (min-width: 768px) {
+    .logo {
+      width: min(400px, 100%);
+      height: 120px;
+      margin: 0;
+    }
+    .genres {
+      margin-inline: 0;
+    }
+    .play {
+      flex: none;
+      width: 200px;
+    }
+  }
+  @media (max-height: 479px) {
+    .logo {
+      height: 56px;
     }
   }
 </style>

@@ -128,28 +128,35 @@ fun DownloadButton(provider: String, url: String, data: String, label: String, u
 fun DownloadButton(control: DownloadControl, label: String, modifier: Modifier = Modifier, tonal: Boolean = false) {
     // A remote loses its place on a control that turns disabled, so the TV keeps it and the press says why.
     val enabled = LocalTv.current || control.enabled
-    val icon: @Composable () -> Unit = {
-        val status = control.status
-        val fraction = control.fraction
-        when {
-            status == null -> Icon(Icons.Rounded.Download, null)
-            status == "done" -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.accent)
-            status == "failed" -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.danger)
-            status == "paused" -> Icon(Icons.Rounded.Pause, null)
-            status == "downloading" && fraction != null ->
-                CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
-            else -> CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
-        }
-    }
-    val semantics = Modifier.semantics { contentDescription = "Download $label"; stateDescription = control.description }
+    val semantics = Modifier.downloadSemantics(control, label)
     if (tonal) FilledTonalIconButton(
         onClick = control.click, enabled = enabled,
         modifier = modifier.size(52.dp).then(semantics).tvFocusIndicator(MaterialTheme.shapes.control),
         shape = MaterialTheme.shapes.control,
-    ) { Box(contentAlignment = Alignment.Center) { icon() } }
+    ) { Box(contentAlignment = Alignment.Center) { DownloadIcon(control) } }
     else IconButton(
         onClick = control.click, enabled = enabled,
         modifier = modifier.then(semantics).tvFocusIndicator(),
         colors = IconButtonDefaults.iconButtonColors(contentColor = Palette.muted),
-    ) { Box(contentAlignment = Alignment.Center) { icon() } }
+    ) { Box(contentAlignment = Alignment.Center) { DownloadIcon(control) } }
+}
+
+/** What a screen reader calls a download control for [label], and what it says of it. */
+internal fun Modifier.downloadSemantics(control: DownloadControl, label: String): Modifier =
+    semantics { contentDescription = "Download $label"; stateDescription = control.description }
+
+/** How a download is going: the arrow to start it, a ring while it runs, then what became of it. */
+@Composable
+internal fun DownloadIcon(control: DownloadControl) {
+    val status = control.status
+    val fraction = control.fraction
+    when {
+        status == null -> Icon(Icons.Rounded.Download, null)
+        status == "done" -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.accent)
+        status == "failed" -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.danger)
+        status == "paused" -> Icon(Icons.Rounded.Pause, null)
+        status == "downloading" && fraction != null ->
+            CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
+        else -> CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
+    }
 }
