@@ -110,10 +110,10 @@ import kotlinx.coroutines.sync.withPermit
  * The featured titles at the top of Home. Until it calls [HomeHero.open] nothing here asks for anything.
  */
 
-/** A page of the hero: the shelf's title, what its source says about it, and which of its pictures loaded. */
-internal data class HeroTitle(val item: SearchItem, val details: Details, val picture: String) {
-    /** The poster stands in for a backdrop. */
-    val posterOnly get() = picture != details.background
+/** A page of the hero: the shelf's title, what its source says about it, and which of its pictures loaded, of what [aspect]. */
+internal data class HeroTitle(val item: SearchItem, val details: Details, val picture: String, val aspect: Float) {
+    /** An upright poster stands in for a backdrop; a landscape one is as good as one. */
+    val posterOnly get() = picture != details.background && !isLandscape(aspect)
 }
 
 /** What the device remembers about the hero. */
@@ -134,8 +134,8 @@ internal class HomeHero(
     private val scope: CoroutineScope,
     private val memory: HeroMemory,
     private val details: suspend (SearchItem) -> Details,
-    /** Loads one of a title's pictures; false when it can't be shown. */
-    private val picture: suspend (Details, String) -> Boolean,
+    /** Loads one of a title's pictures and says its width by its height; null when it can't be shown. */
+    private val picture: suspend (Details, String) -> Float?,
     private val patience: Long = HeroPatience,
     private val lead: Long = HeroLead,
 ) {
@@ -254,7 +254,7 @@ internal class HomeHero(
         val from = url
         val next = heroStep(titles.map { it.item.url }, from, 1) ?: return
         val title = titles.firstOrNull { it.item.url == next } ?: return
-        if (picture(title.details, title.picture) && !byHand && url == from) url = next
+        if (picture(title.details, title.picture) != null && !byHand && url == from) url = next
     }
 
     private fun load(source: String, room: Boolean = false) {
@@ -303,7 +303,7 @@ internal class HomeHero(
                             val d = details(item)
                             val pictures = heroPictures(d)
                             if (pictures.isEmpty()) withoutPicture++ else note(source, bare = false)
-                            pictures.firstOrNull { picture(d, it) }?.let { HeroTitle(item, d, it) }
+                            pictures.firstNotNullOfOrNull { path -> picture(d, path)?.let { HeroTitle(item, d, path, it) } }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -371,9 +371,9 @@ internal class HomeHero(
     }
 }
 
-/** Loads a title's picture ahead of its page, at about the size the hero draws it. */
-internal suspend fun loadHeroPicture(context: Context, d: Details, path: String): Boolean {
-    val url = runCatching { context.app.api.resolve(path) }.getOrNull() ?: return false
+/** Loads a title's picture ahead of its page, at about the size the hero draws it. Returns its width by its height, or null. */
+internal suspend fun loadHeroPicture(context: Context, d: Details, path: String): Float? {
+    val url = runCatching { context.app.api.resolve(path) }.getOrNull() ?: return null
     val screen = context.resources.displayMetrics
     val request = ImageRequest.Builder(context).data(url)
         .size(screen.widthPixels, (screen.heightPixels * 0.82f).toInt()).scale(Scale.FILL).precision(Precision.INEXACT)
@@ -381,7 +381,7 @@ internal suspend fun loadHeroPicture(context: Context, d: Details, path: String)
             val headers = d.posterHeaders
             if (!headers.isNullOrEmpty()) httpHeaders(NetworkHeaders.Builder().apply { headers.forEach { (k, v) -> set(k, v) } }.build())
         }.build()
-    return SingletonImageLoader.get(context).execute(request) is SuccessResult
+    return (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.aspect
 }
 
 private val PlaceholderShape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)

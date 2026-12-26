@@ -32,6 +32,12 @@ internal fun heroCandidates(rows: List<HomeRow>): List<SearchItem> =
 /** What can stand on a title's page, the best first: its backdrop, then its poster. */
 internal fun heroPictures(d: Details): List<String> = listOfNotNull(d.background, d.poster).filter { it.isNotBlank() }.distinct()
 
+/**
+ * Whether a poster of this [aspect] (its width by its height) is wide enough to be a backdrop itself, as many sources'
+ * are. One nearer to a square would lose too much of its height to a wide pane.
+ */
+internal fun isLandscape(aspect: Float): Boolean = aspect >= 1.3f
+
 /** How wide the sharp poster beside the words is in a pane so [width]. From [PillOnHeroWidth] the source pill leaves them little room. */
 internal fun heroPosterWidth(width: Dp): Dp = if (width >= PillOnHeroWidth && width < 1100.dp) 96.dp else 160.dp
 

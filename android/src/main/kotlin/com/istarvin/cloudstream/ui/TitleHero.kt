@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import coil3.Image
 import coil3.compose.AsyncImage
 import desktop.api.Details
 import kotlin.coroutines.coroutineContext
@@ -99,11 +100,16 @@ internal class TitleArt {
     var failed by mutableIntStateOf(0)
     /** One of them did. */
     var loaded by mutableStateOf(false)
+    /** It is a landscape one, so that a poster can be the backdrop. */
+    var landscape by mutableStateOf(false)
     var logoLoaded by mutableStateOf(false)
     var logoFailed by mutableStateOf(false)
     /** Where the logo or the title ends, in pixels from the top of the page. */
     var titleBottom by mutableIntStateOf(Int.MAX_VALUE)
 }
+
+/** A picture's width by its height. */
+internal val Image.aspect get() = width.toFloat() / height
 
 /** How much of the backdrop is taken away towards its foot, where the page begins: in small steps, so that neither its start nor its end shows. */
 internal val Melt = listOf(0f to 0f, 0.16f to 0.04f, 0.32f to 0.14f, 0.5f to 0.34f, 0.68f to 0.62f, 0.84f to 0.84f, 1f to 1f)
@@ -190,8 +196,9 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
     val poster = imageRequest(d.poster, d.posterHeaders)
     val at = art.failed
     val picture = listOfNotNull(background, poster).getOrNull(at)
-    // A wide window is too wide for a poster: it fills the box out of focus, and stands beside the name in full.
-    val posterStandsIn = wide && picture != null && (background == null || at > 0)
+    // A wide window is too wide for an upright poster: it fills the box out of focus, and stands beside the name in full.
+    // A landscape one is as good as a backdrop, but its shape is only known once it has loaded.
+    val posterStandsIn = wide && picture != null && (background == null || at > 0) && !art.landscape
     val placed = remember { object { var hero: LayoutCoordinates? = null } }
     BoxWithConstraints(Modifier.underRail().fillMaxWidth()) {
         val width = maxWidth
@@ -208,7 +215,12 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
                         key(at) {
                             AsyncImage(
                                 picture, null, Modifier.fillMaxSize().then(soft), contentScale = ContentScale.Crop,
-                                alignment = BiasAlignment(0f, -0.6f), onSuccess = { art.loaded = true }, onError = { art.failed = at + 1 },
+                                alignment = BiasAlignment(0f, -0.6f),
+                                onSuccess = {
+                                    art.landscape = isLandscape(it.result.image.aspect)
+                                    art.loaded = true
+                                },
+                                onError = { art.failed = at + 1 },
                             )
                         }
                     }
@@ -224,8 +236,10 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
                 verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 // Not in a short window, where it would push Play off the screen.
+                // Its place is held, but it isn't shown before its shape is known.
                 if (posterStandsIn && !layout.short) AsyncImage(
-                    poster, null, Modifier.width(160.dp).aspectRatio(0.675f).clip(MaterialTheme.shapes.medium).background(Palette.surface2),
+                    poster, null,
+                    Modifier.alpha(if (art.loaded) 1f else 0f).width(160.dp).aspectRatio(0.675f).clip(MaterialTheme.shapes.medium).background(Palette.surface2),
                     contentScale = ContentScale.Crop,
                 )
                 Column(

@@ -47,7 +47,9 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import com.istarvin.cloudstream.ui.Palette
+import com.istarvin.cloudstream.ui.aspect
 import com.istarvin.cloudstream.ui.imageRequest
+import com.istarvin.cloudstream.ui.isLandscape
 import com.istarvin.cloudstream.ui.rememberReducedMotion
 import desktop.api.Details
 
@@ -137,20 +139,24 @@ private fun Line(text: String) {
     Text(text, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
 }
 
-/** The backdrop, else the poster out of focus, else nothing: the next takes over from one that doesn't load. */
+/** The backdrop, else the poster, out of focus unless it is a landscape one, else nothing: the next takes over from one that doesn't load. */
 @Composable
 private fun Backdrop(details: Details) {
     var failed by remember(details.url) { mutableIntStateOf(0) }
+    var landscape by remember(details.url) { mutableStateOf(false) }
     val pictures = listOfNotNull(details.background?.takeIf { it.isNotBlank() }, details.poster?.takeIf { it.isNotBlank() })
     val picture = pictures.getOrNull(failed) ?: return
     val request = imageRequest(picture, details.posterHeaders) ?: return
     val soft = when {
-        picture == details.background -> Modifier
+        picture == details.background || landscape -> Modifier
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> Modifier.blur(40.dp)
         // Nothing to blur with: fainter, so that its edges don't compete with the logo.
         else -> Modifier.alpha(0.5f)
     }
-    AsyncImage(request, null, Modifier.fillMaxSize().then(soft), contentScale = ContentScale.Crop, onError = { failed++ })
+    AsyncImage(
+        request, null, Modifier.fillMaxSize().then(soft), contentScale = ContentScale.Crop,
+        onSuccess = { landscape = isLandscape(it.result.image.aspect) }, onError = { failed++ },
+    )
 }
 
 /** The logo, or the title while there is none, it loads, or it failed. */

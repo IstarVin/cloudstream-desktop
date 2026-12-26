@@ -32,6 +32,8 @@ class HomeHeroStateTest {
     private val stopped = mutableListOf<String>()
     /** Pictures that don't load. */
     private val broken = mutableSetOf<String>()
+    /** Pictures that are wide; the others are upright. */
+    private val landscape = mutableSetOf<String>()
 
     @After fun stop() = scope.cancel()
 
@@ -46,7 +48,7 @@ class HomeHeroStateTest {
                 if (!answered) stopped += item.url
             }
         },
-        picture = { _, path -> path !in broken },
+        picture = { _, path -> if (path in broken) null else if (path in landscape) 16f / 9 else 2f / 3 },
         patience = patience,
         lead = lead,
     )
@@ -136,6 +138,16 @@ class HomeHeroStateTest {
         assertEquals(listOf("/a-poster.jpg", "/b-poster.jpg", "/c.jpg"), hero.titles.map { it.picture })
         assertEquals(listOf(true, true, false), hero.titles.map { it.posterOnly })
         assertEquals(emptySet<String>(), memory.without)
+    }
+
+    @Test fun aLandscapePosterIsAsGoodAsABackdrop() {
+        landscape += "/a-poster.jpg"
+        val hero = hero()
+        hero.open()
+        hero.show("A", "a", "b")
+        answer("a", background = null, poster = "/a-poster.jpg")
+        answer("b", background = null, poster = "/b-poster.jpg")
+        assertEquals(listOf(false, true), hero.titles.map { it.posterOnly })
     }
 
     @Test fun aTitleWhosePicturesAllFailIsLeftOut() {

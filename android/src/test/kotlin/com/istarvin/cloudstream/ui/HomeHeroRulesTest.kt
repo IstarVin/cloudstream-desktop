@@ -111,6 +111,10 @@ class HomeHeroRulesTest {
         assertEquals(emptyList<String>(), heroPictures(heroDetails("a", background = null, poster = "")))
     }
 
+    @Test fun onlyALandscapePosterIsABackdrop() {
+        assertEquals(listOf(true, true, false, false), listOf(16f / 9, 4f / 3, 1f, 2f / 3).map(::isLandscape))
+    }
+
     @Test fun thePosterIsSmallerWhereTheSourcePillLeavesLittleRoom() {
         assertEquals(listOf(160.dp, 96.dp, 96.dp, 160.dp), listOf(899.dp, 900.dp, 1099.dp, 1100.dp).map(::heroPosterWidth))
     }
