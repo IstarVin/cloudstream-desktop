@@ -338,7 +338,7 @@ private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, Pl
                 IconButton(onClick = { command("next", PlayerCommand()) }, enabled = s.hasNext, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.SkipForward, "Next episode") }
             }
 
-            Surface(color = Palette.surface2, shape = RoundedCornerShape(16.dp)) {
+            Surface(color = SheetFill, shape = RoundedCornerShape(16.dp)) {
                 Column {
                     TrackMenu("Audio", "Audio", Lucide.Volume2, s.audioTracks, offLabel = null) { command("track", PlayerCommand(type = "audio", id = it)) }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -548,7 +548,7 @@ private fun SourceRow(title: String, detail: String?, selected: Boolean, dim: Bo
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = if (dim) Palette.muted else Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (quality != null) Surface(
-                    color = if (selected) Palette.accent else Palette.surface2,
+                    color = if (selected) Palette.accent else SheetFill,
                     contentColor = if (selected) Palette.accentInk else Palette.muted,
                     shape = RoundedCornerShape(4.dp),
                 ) {

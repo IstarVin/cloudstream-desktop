@@ -25,6 +25,21 @@ class GlowTest {
         }
     }
 
+    @Test fun mutedTextIsReadableOnASheetOverAnyPage() {
+        val muted = luminance(0xFF969CA3.toInt())
+        val steps = listOf(0, 64, 128, 192, 255)
+        for (r in steps) for (g in steps) for (b in steps) {
+            val glass = frostPixels(IntArray(60 * 120) { 0xFF shl 24 or (r shl 16) or (g shl 8) or b }, 60, 120).first()
+            val contrast = (muted + 0.05) / (luminance(glass) + 0.05)
+            assertTrue("$r $g $b: $contrast", contrast >= 4.5)
+        }
+    }
+
+    @Test fun aSheetIsLighterOverALightPage() {
+        val (black, white) = listOf(0xFF000000, 0xFFFFFFFF).map { page -> channels(frostPixels(IntArray(60 * 120) { page.toInt() }, 60, 120).first())[0] }
+        assertTrue("$black $white", white - black >= 16)
+    }
+
     @Test fun itKeepsTheHue() {
         val (r, g, b) = channels(flat(0xFFD9742B.toInt()).first())
         assertTrue("$r $g $b", r > g && g > b)

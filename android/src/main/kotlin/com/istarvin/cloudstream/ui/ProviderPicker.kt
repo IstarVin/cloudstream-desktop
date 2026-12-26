@@ -68,7 +68,7 @@ import desktop.api.ProviderDto
 @Composable
 internal fun SourceIcon(provider: ProviderDto?, size: Dp = 40.dp, round: Boolean = false) {
     Box(
-        Modifier.size(size).clip(if (round) CircleShape else RoundedCornerShape(10.dp)).background(if (round) Palette.surface3 else Palette.surface2),
+        Modifier.size(size).clip(if (round) CircleShape else RoundedCornerShape(10.dp)).background(if (round) Palette.surface3 else SheetFill),
         contentAlignment = Alignment.Center,
     ) {
         val fallback: @Composable () -> Unit = {
@@ -151,13 +151,13 @@ fun ProviderPicker(
                     // A filled pill like the chips under it, with a line only while it has the focus.
                     shape = CircleShape,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Palette.surface2,
-                        unfocusedContainerColor = Palette.surface2,
+                        focusedContainerColor = SheetFill,
+                        unfocusedContainerColor = SheetFill,
                         unfocusedBorderColor = Color.Transparent,
                         focusedBorderColor = Palette.accent,
                     ),
                 )
-                if (!tv) IconButton(onClick = onDismiss, modifier = Modifier.size(56.dp).background(Palette.surface2, CircleShape)) {
+                if (!tv) IconButton(onClick = onDismiss, modifier = Modifier.size(56.dp).background(SheetFill, CircleShape)) {
                     Icon(Lucide.X, "Close source picker", modifier = Modifier.size(20.dp))
                 }
             }
@@ -295,7 +295,7 @@ private fun SourceCategoryChip(group: ContentTypes.Group, categories: Set<String
         leadingIcon = { Icon(contentTypeIcon(group.id), null, modifier = Modifier.size(16.dp)) },
         shape = MaterialTheme.shapes.large,
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = SheetFill,
             labelColor = MaterialTheme.colorScheme.onSurface,
             iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,

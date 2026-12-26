@@ -134,9 +134,9 @@ internal fun Modifier.rowDivider(start: Dp): Modifier {
     }
 }
 
-/** What a card of rows is filled with: in a sheet, which is surface itself, a step lighter. */
+/** What a card of rows is filled with: in a sheet, a step lighter than its ground. */
 @Composable
-internal fun cardColor() = if (LocalInSheet.current) Palette.surface2 else Palette.surface
+internal fun cardColor() = if (LocalInSheet.current) SheetFill else Palette.surface
 
 /**
  * The focus outline of a row: the remote's on TV. On a touch screen a finer one inside the card's corners, for a

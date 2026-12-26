@@ -66,7 +66,22 @@ internal const val GlowGrey = 0x1F
 private const val GlowStrength = 0.5f
 
 /** The colours of the glow for a picture so [width] and [height], from its opaque [pixels]. */
-internal fun glowPixels(pixels: IntArray, width: Int, height: Int): IntArray {
+internal fun glowPixels(pixels: IntArray, width: Int, height: Int): IntArray =
+    blurred(pixels, width, height) { red, green, blue -> tinted(red, green, blue, GlowGrey.toFloat(), GlowStrength) }
+
+/** How dark and how light a sheet's glass gets, over a black page and a white one. Muted text is readable on both. */
+private const val FrostDark = 0x16
+private const val FrostLight = 0x2A
+/** More of the page's colour than the glow has: here it is what makes it glass. */
+private const val FrostStrength = 0.7f
+
+/** The colours of a sheet's glass over a page so [width] and [height], from its opaque [pixels]. */
+internal fun frostPixels(pixels: IntArray, width: Int, height: Int): IntArray =
+    blurred(pixels, width, height) { red, green, blue ->
+        tinted(red, green, blue, FrostDark + (FrostLight - FrostDark) * lightness(red, green, blue) / 255f, FrostStrength)
+    }
+
+private fun blurred(pixels: IntArray, width: Int, height: Int, color: (Float, Float, Float) -> Int): IntArray {
     val channels = listOf(16, 8, 0).map { shift ->
         var values = FloatArray(pixels.size) { (pixels[it] shr shift and 0xFF).toFloat() }
         // Three plain averages in a row come close to a Gaussian blur.
@@ -76,7 +91,7 @@ internal fun glowPixels(pixels: IntArray, width: Int, height: Int): IntArray {
         }
         values
     }
-    return IntArray(pixels.size) { glowColor(channels[0][it], channels[1][it], channels[2][it]) }
+    return IntArray(pixels.size) { color(channels[0][it], channels[1][it], channels[2][it]) }
 }
 
 private const val GlowReach = 3
@@ -90,17 +105,18 @@ private fun averaged(values: FloatArray, width: Int, height: Int, dx: Int, dy: I
     sum / (GlowReach * 2 + 1)
 }
 
-/** The hue of a colour (0 to 255 each) at the lightness of [GlowGrey]: the browsers' `mix-blend-mode: color`, at [GlowStrength]. */
-private fun glowColor(red: Float, green: Float, blue: Float): Int {
-    val grey = GlowGrey.toFloat()
-    val by = grey - (0.3f * red + 0.59f * green + 0.11f * blue)
+private fun lightness(red: Float, green: Float, blue: Float) = 0.3f * red + 0.59f * green + 0.11f * blue
+
+/** The hue of a colour (0 to 255 each) at the lightness of [grey]: the browsers' `mix-blend-mode: color`, at [strength]. */
+private fun tinted(red: Float, green: Float, blue: Float, grey: Float, strength: Float): Int {
+    val by = grey - lightness(red, green, blue)
     val colour = floatArrayOf(red + by, green + by, blue + by)
     // Back into range towards the grey, which keeps the lightness.
     val low = colour.min()
     if (low < 0f) for (i in colour.indices) colour[i] = grey + (colour[i] - grey) * grey / (grey - low)
     val high = colour.max()
     if (high > 255f) for (i in colour.indices) colour[i] = grey + (colour[i] - grey) * (255f - grey) / (high - grey)
-    return colour.fold(0xFF) { all, value -> all shl 8 or (grey + (value - grey) * GlowStrength + 0.5f).toInt().coerceIn(0, 255) }
+    return colour.fold(0xFF) { all, value -> all shl 8 or (grey + (value - grey) * strength + 0.5f).toInt().coerceIn(0, 255) }
 }
 
 /** How much of Home's glow is left after [scrolled] pixels in a window so tall: the shelves further down aren't about its title. */

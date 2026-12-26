@@ -389,6 +389,7 @@ private fun MainScaffold(
                     // The browser checks stand under the bar, and the screen under them.
                     LocalBarSpace provides if (checks) space.copy(top = 0.dp) else space,
                     LocalStatusBar provides if (checks) 0.dp else statusBar,
+                    LocalPageBackdrop provides backdrop.takeUnless { tv },
                 ) {
                     Column(Modifier.widthIn(max = 1400.dp).fillMaxSize()) {
                         Box(if (tv) Modifier.padding(start = RailSpace) else Modifier) { BrowserChecks(top = statusBar + space.top, onShown = { checks = it }) }
@@ -472,7 +473,9 @@ private fun MainScaffold(
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(Modifier.widthIn(max = 760.dp).onSizeChanged { nowPlaying = with(density) { it.height.toDp() } }) { NowPlayingBar(onTitle = toTitle) }
+            Box(Modifier.widthIn(max = 760.dp).onSizeChanged { nowPlaying = with(density) { it.height.toDp() } }) {
+                CompositionLocalProvider(LocalPageBackdrop provides backdrop) { NowPlayingBar(onTitle = toTitle) }
+            }
             if (!wide) FloatingBar(Tabs, tab, activeDownloads, labels, backdrop, ::choose, Modifier.padding(bottom = BarGap))
         }
         if (wide) FloatingBar(

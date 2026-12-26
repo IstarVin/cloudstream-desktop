@@ -111,6 +111,8 @@ internal fun FloatingSheet(onDismissRequest: () -> Unit, gestures: Boolean, cont
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val dismissed by rememberUpdatedState(onDismissRequest)
+    val view = LocalView.current
+    val frost = rememberFrost(LocalPageBackdrop.current)
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) dismissed() } }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -130,7 +132,7 @@ internal fun FloatingSheet(onDismissRequest: () -> Unit, gestures: Boolean, cont
                 .padding(start = SheetMargin, end = SheetMargin, top = SheetHeadroom, bottom = SheetMargin),
         ) {
             Column(
-                Modifier.fillMaxWidth().clip(SheetShape).background(Palette.surface).edgeLine(SheetShape)
+                Modifier.fillMaxWidth().clip(SheetShape).sheetGlass(frost, view).edgeLine(SheetShape)
                     .pointerInput(Unit) { detectTapGestures { } },
             ) {
                 // No handle where a swipe doesn't close.
