@@ -21,6 +21,7 @@
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
+  import { fade } from "svelte/transition";
   import HeroScrims from "./HeroScrims.svelte";
   import LogoOrName from "./LogoOrName.svelte";
 
@@ -246,6 +247,10 @@
     }}
   >
     <div class="hero-art">
+      <!-- Under the picture that fades in over it, and the scrims, so that it melts into the page as the picture does. -->
+      {#if !open}
+        <div class="bone placeholder" out:fade={{ duration: 600 }}></div>
+      {/if}
       <div class="hero-picture">
         {#each pictured as p (`${p.key} ${p.picture}`)}
           <img
@@ -259,11 +264,7 @@
           />
         {/each}
       </div>
-      {#if open}
-        <HeroScrims />
-      {:else}
-        <div class="bone placeholder"></div>
-      {/if}
+      <HeroScrims />
     </div>
     {#if open}
       <a
@@ -356,7 +357,6 @@
   .placeholder {
     position: absolute;
     inset: 0;
-    border-radius: 0 0 28px 28px;
   }
   .link {
     position: absolute;
