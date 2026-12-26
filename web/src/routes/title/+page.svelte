@@ -12,14 +12,13 @@
   import { defaultDub, nextUp } from "#lib/next-up";
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
-  import { toasts } from "#lib/toast.svelte";
   import { runtimeText } from "#lib/title-rules";
-  import { BOOKMARK_LISTS, type Details, type Episode } from "#lib/types";
+  import { toasts } from "#lib/toast.svelte";
+  import { type Details, type Episode } from "#lib/types";
   import { page } from "$app/state";
   import {
     ArrowLeft,
     Captions,
-    ChevronDown,
     ExternalLink,
     RefreshCw,
     Search,
@@ -159,9 +158,9 @@
     player.state.data === data;
 </script>
 
-<button class="title-back" onclick={() => history.back()} aria-label="Go back"
-  ><ArrowLeft size={20} strokeWidth={1.8} aria-hidden="true" /></button
->
+<button class="title-back" onclick={() => history.back()} aria-label="Go back">
+  <ArrowLeft size={20} strokeWidth={1.8} aria-hidden="true" />
+</button>
 
 {#if details.isPending}
   <LoadingSkeleton variant="title" />
@@ -171,21 +170,21 @@
       <h1>Couldn't load this title</h1>
       <p>The source didn't answer, or the page is no longer there.</p>
       <div class="empty-actions">
-        <button class="btn primary" onclick={() => details.refetch()}
-          ><RefreshCw size={18} strokeWidth={1.8} aria-hidden="true" /> Try again</button
-        >
-        <a class="btn" href="/search"
-          ><Search size={18} strokeWidth={1.8} aria-hidden="true" /> Search other sources</a
-        >
+        <button class="btn primary" onclick={() => details.refetch()}>
+          <RefreshCw size={18} strokeWidth={1.8} aria-hidden="true" /> Try again
+        </button>
+        <a class="btn" href="/search">
+          <Search size={18} strokeWidth={1.8} aria-hidden="true" /> Search other sources
+        </a>
       </div>
       <details>
         <summary>Details</summary>
         <p>{details.error?.message}</p>
         <p>{provider} · {url}</p>
         {#if /^https?:\/\//.test(url)}
-          <a class="link-btn" href={url} target="_blank" rel="noreferrer"
-            ><ExternalLink size={16} strokeWidth={1.8} aria-hidden="true" /> Open original page</a
-          >
+          <a class="link-btn" href={url} target="_blank" rel="noreferrer">
+            <ExternalLink size={16} strokeWidth={1.8} aria-hidden="true" /> Open original page
+          </a>
         {/if}
       </details>
     </div>
@@ -212,10 +211,10 @@
       {#if d.year}<span class="main">{d.year}</span>{/if}
       {#if d.duration}<span class="main">{runtimeText(d.duration)}</span>{/if}
       {#if d.contentRating}<span class="rating">{d.contentRating}</span>{/if}
-      {#if d.score}<span class="score"
-          ><Star size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
-          {d.score.toFixed(1)}</span
-        >{/if}
+      {#if d.score}<span class="score">
+          <Star size={14} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
+          {d.score.toFixed(1)}
+        </span>{/if}
       {#if d.showStatus}<span class="muted">{d.showStatus}</span>{/if}
       <span class="muted">{d.provider}</span>
     </div>
@@ -224,7 +223,7 @@
       <div class="plot">
         <div class="plot-measure" bind:clientHeight={plotPreviewHeight} aria-hidden="true"></div>
         <button
-          class="plot-hitbox"
+          class={["plot-hitbox", { expanded: plotOverflows && plotExpanded }]}
           type="button"
           disabled={!plotOverflows}
           aria-expanded={plotOverflows ? plotExpanded : undefined}
@@ -244,21 +243,12 @@
           >
             <span id="title-plot" bind:clientHeight={plotHeight}>{plot}</span>
           </span>
+          {#if plotOverflows}
+            <svg class="plot-chevron" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          {/if}
         </button>
-        {#if plotOverflows}
-          <button
-            class="plot-toggle"
-            type="button"
-            aria-expanded={plotExpanded}
-            aria-controls="title-plot"
-            onclick={() => (expandedPlotTitle = plotExpanded ? null : titleKey)}
-          >
-            {plotExpanded ? "Show less" : "Show more"}
-            <span class={["plot-chevron", { expanded: plotExpanded }]}>
-              <ChevronDown size={16} strokeWidth={1.8} aria-hidden="true" />
-            </span>
-          </button>
-        {/if}
       </div>
     {/if}
 
@@ -409,10 +399,16 @@
     pointer-events: none;
   }
   .plot-hitbox {
+    position: relative;
     display: block;
     width: 100%;
     text-align: start;
     border-radius: var(--radius-sm);
+    transition: padding-bottom 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  /* Room for the chevron below the last line, which it would otherwise cover. */
+  .plot-hitbox.expanded {
+    padding-bottom: 28px;
   }
   .plot-hitbox:disabled {
     cursor: default;
@@ -421,7 +417,7 @@
   .plot-content {
     display: block;
     overflow: hidden;
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 1lh), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5lh), transparent);
     mask-size: 100% 100%;
     mask-repeat: no-repeat;
     transition:
@@ -429,39 +425,41 @@
       mask-size 360ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .plot-content.revealed {
-    mask-size: 100% calc(100% + 1lh);
+    mask-size: 100% calc(100% + 1.5lh);
   }
   #title-plot {
     display: block;
     white-space: pre-line;
     overflow-wrap: anywhere;
   }
-  .plot-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border-radius: var(--radius-control);
-    color: var(--text);
-    font-size: var(--fs-body);
-    font-weight: 600;
-    margin-top: 2px;
-    min-height: 44px;
-  }
-  .plot-toggle:hover {
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
+  /* Over the fade while collapsed; the bottom edge carries it down as the text opens. */
   .plot-chevron {
-    display: flex;
-    transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    width: 24px;
+    height: 24px;
+    margin-left: -12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
   }
-  .plot-chevron.expanded {
-    transform: rotate(180deg);
+  /* Flipping the path flattens the chevron into a line and bends it the other way, at an even stroke. */
+  .plot-chevron path {
+    vector-effect: non-scaling-stroke;
+    transform-origin: 12px 12px;
+    transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .expanded .plot-chevron path {
+    transform: scaleY(-1);
   }
   @media (prefers-reduced-motion: reduce) {
+    .plot-hitbox,
     .plot-content,
-    .plot-chevron {
+    .plot-chevron path {
       transition: none;
     }
   }

@@ -44,7 +44,6 @@
           <div class="bone line"></div>
           <div class="bone line"></div>
           <div class="bone line short"></div>
-          <div class="bone more"></div>
         </div>
         <div class="season">
           <div class="heading">
@@ -178,12 +177,6 @@
   }
   .line.short {
     width: 72%;
-  }
-  /* "Show more", 44 high and 2 below the plot. */
-  .more {
-    width: 84px;
-    height: 14px;
-    margin: 17px 0 15px;
   }
   .season {
     margin-top: 24px;
