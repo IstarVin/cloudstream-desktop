@@ -84,6 +84,7 @@ import desktop.api.PluginSourceDto
 import desktop.api.ProviderDto
 import desktop.api.StatusDto
 import com.istarvin.cloudstream.app
+import com.istarvin.cloudstream.data.SavedServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -261,7 +262,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 @Composable
-fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
+fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onPickServer: (SavedServer) -> Unit = {}, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
     val vm: HomeViewModel = viewModel()
     val providers by vm.providers.collectAsState()
     val provider by vm.provider.collectAsState()
@@ -280,6 +281,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     var query by rememberSaveable { mutableStateOf("") }
     var picking by rememberSaveable { mutableStateOf(false) }
     var resuming by remember { mutableStateOf<String?>(null) }
+    val returned = rememberReturnedServer()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshContinue() }
 
@@ -408,6 +410,12 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 if (!nothing && pillInRow) item(key = "source") {
                     Box(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp)) { Pill(Modifier.pillPlain()) }
                 }
+                if (returned != null) item(key = "switch-back") {
+                    SwitchBack(
+                        returned, { onPickServer(returned) }, { context.app.servers.stayAway() },
+                        Modifier.padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp),
+                    )
+                }
                 status?.takeIf { it.building && !nothing }?.let { s ->
                     item(key = "building") {
                         Column(Modifier.padding(horizontal = Gutter, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -523,7 +531,7 @@ private fun NothingToBrowse(vm: HomeViewModel, onManage: () -> Unit) {
             val progress = status?.takeIf { it.building }?.let { "${it.loaded} of ${it.plugins} ready. " }.orEmpty()
             Text(progress + why.text, style = MaterialTheme.typography.bodyMedium, color = Palette.muted, textAlign = TextAlign.Center)
         }
-    } else EmptyState(Lucide.Layers, why.title, why.text, actionLabel = "Open plugins", onAction = onManage)
+    } else EmptyState(Lucide.Layers, why.title, why.text, actionLabel = if (why == HomeEmpty.NoRepos) "Add a repository" else "Open plugins", onAction = onManage)
 }
 
 /** Focus-driven scrolling on TV must never enter the touch refresh gesture handler. */

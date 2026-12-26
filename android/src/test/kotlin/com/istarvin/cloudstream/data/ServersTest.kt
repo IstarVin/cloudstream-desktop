@@ -7,10 +7,13 @@ import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServersTest {
@@ -66,5 +69,54 @@ class ServersTest {
             runCatching { api.saveProgress(ProgressRequest("P", "u", "d", position = 1.0, duration = 2.0), old) }
             assertEquals(old, withTimeout(5_000) { refused.await() })
         }
+    }
+
+    private val device = ServerConfig(ServerConfig.THIS_DEVICE, "")
+
+    @Test fun thisDeviceIsAlwaysListedLastAndOnce() {
+        val all = listOf(home, SavedServer(ServerConfig.THIS_DEVICE, "", "Old name"), away).withThisDevice()
+        assertEquals(listOf(home.baseUrl, away.baseUrl, ServerConfig.THIS_DEVICE), all.map { it.baseUrl })
+        assertEquals("This device", all.last().label)
+        assertTrue(all.last().config.onDevice)
+        assertEquals(all, all.withThisDevice())
+    }
+
+    /** Its port and token change with every start; the app only ever sees the fixed address. */
+    @Test fun requestsForThisDeviceFollowItsServer() = serving(200) { first, firstSeen ->
+        serving(200) { second, secondSeen ->
+            var at = DeviceAddress(first, "one")
+            val api = Api(device) { at }
+            fun get(url: String) = api.http.newCall(okhttp3.Request.Builder().url(api.resolve(url)).build()).execute().use { it.code to it.request.url.toString() }
+            assertEquals(200 to "http://this-device.invalid/proxy/a/b?x=1", get("/proxy/a/b?x=1"))
+            at = DeviceAddress(second, "two")
+            get("/api/status")
+            assertEquals(listOf("/proxy/a/b Bearer one"), firstSeen.toList())
+            assertEquals(listOf("/api/status Bearer two"), secondSeen.toList())
+        }
+    }
+
+    @Test fun otherServersNeverGetThisDevicesToken() = serving(200) { url, seen ->
+        val api = Api(ServerConfig(url, "theirs")) { error("not asked for") }
+        api.http.newCall(okhttp3.Request.Builder().url(api.resolve("/api/status")).build()).execute().close()
+        assertEquals(listOf("/api/status Bearer theirs"), seen.toList())
+    }
+
+    @Test fun aRefusalByThisDeviceSignsNobodyOut() = serving(401) { url, _ ->
+        val api = Api(device) { DeviceAddress(url, "t") }
+        runBlocking {
+            val refused = async(start = CoroutineStart.UNDISPATCHED) { api.unauthorized.first() }
+            runCatching { api.status() }
+            delay(200)
+            assertFalse(refused.isCompleted)
+            refused.cancel()
+        }
+    }
+
+    /** There is no server to check the address of, so it must not read like a desktop that's away. */
+    @Test fun thisDeviceNotAnsweringIsSaidDifferently() {
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val api = Api(device) { DeviceAddress("http://127.0.0.1:$port", "t") }
+        val e = runCatching { runBlocking { api.status() } }.exceptionOrNull()
+        assertTrue("$e", e is ThisDeviceException)
     }
 }

@@ -587,6 +587,8 @@ internal fun Notice(title: String, text: String? = null, danger: Boolean = false
 internal fun RetryNotice(title: String, message: String?, busy: Boolean, onRetry: () -> Unit) {
     Notice(title, message, danger = true) {
         TextButton(onClick = { if (!busy) onRetry() }, modifier = Modifier.tvFocusIndicator()) { Text(if (busy) "Trying again…" else "Try again") }
+        val useThisDevice = LocalUseThisDevice.current
+        if (message == UNREACHABLE && useThisDevice != null) TextButton(onClick = useThisDevice, modifier = Modifier.tvFocusIndicator()) { Text("Use this ${deviceNoun()} instead") }
     }
 }
 

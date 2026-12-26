@@ -169,7 +169,7 @@ class Cast(
     }
 
     private fun connect() {
-        if (!running || api.server == null) return
+        if (!running || api.server == null || api.onDevice) return
         val ws = runCatching { api.castSocket(Listener()) }.getOrElse { dropped(); return }
         socket = ws
         // Queued until the socket opens; the server wants hello first.

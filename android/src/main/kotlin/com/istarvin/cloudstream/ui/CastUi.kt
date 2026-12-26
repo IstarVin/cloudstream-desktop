@@ -102,11 +102,11 @@ fun deviceIcon(kind: DeviceKind?, self: DeviceKind): ImageVector = when (kind ?:
 
 /**
  * Where Play plays, like the web UI's cast button: this device until another is picked, and it stays picked. Shown only
- * when another device takes casts; not on TV, which is a player rather than a remote.
+ * when another device takes casts; not on TV, which is a player rather than a remote, nor on the app's own server.
  */
 @Composable
 fun CastButton(modifier: Modifier = Modifier, overImage: Boolean = false) {
-    if (LocalTv.current) return
+    if (LocalTv.current || LocalOnDevice.current) return
     val cast = LocalContext.current.app.cast
     val devices by cast.devices.collectAsState()
     val saved by cast.saved.collectAsState()
@@ -174,7 +174,8 @@ fun PlayOnSheet(
 /** In the player: moves the episode, at its link, subtitles and position, to another device, then closes. */
 @Composable
 fun MoveToDeviceButton(vm: PlayerViewModel, onMoved: () -> Unit, onInteract: () -> Unit) {
-    if (LocalTv.current) return
+    // The player is an activity of its own, so the server is asked and not LocalOnDevice.
+    if (LocalTv.current || LocalContext.current.app.api.onDevice) return
     val context = LocalContext.current
     val cast = context.app.cast
     val devices by cast.devices.collectAsState()
@@ -208,6 +209,7 @@ private fun skipLabel(s: PlayerState): String? = s.skip?.let { "Skip " + when (i
 /** The bar above the tabs while this device controls another's player; tapping it opens the remote. */
 @Composable
 fun NowPlayingBar(modifier: Modifier = Modifier, onTitle: (String, String) -> Unit) {
+    if (LocalOnDevice.current) return
     val context = LocalContext.current
     val cast = context.app.cast
     val devices by cast.devices.collectAsState()

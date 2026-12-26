@@ -20,6 +20,7 @@ import com.istarvin.cloudstream.data.Cast
 import com.istarvin.cloudstream.data.Downloads
 import com.istarvin.cloudstream.data.Prefs
 import com.istarvin.cloudstream.data.Servers
+import com.istarvin.cloudstream.data.ThisDevice
 import com.istarvin.cloudstream.player.MediaHub
 import com.istarvin.cloudstream.player.PlayerActivity
 import kotlinx.coroutines.CoroutineScope
@@ -57,12 +58,14 @@ class App : Application(), SingletonImageLoader.Factory {
         prefs = Prefs(this)
         // One small DataStore read, so every screen starts with the paired server known.
         val (server, castPrefs, showNsfw) = runBlocking { Triple(prefs.server(), prefs.cast(), prefs.showNsfw()) }
-        api = Api(server).also { it.showNsfw = showNsfw }
+        val thisDevice = ThisDevice(this, scope)
+        api = Api(server, thisDevice::address).also { it.showNsfw = showNsfw }
+        if (api.onDevice) thisDevice.use(true)
         cast = Cast(api, prefs, scope, if (isTv()) DeviceKind.TV else DeviceKind.PHONE, castPrefs, deviceName())
         // Android won't open the player from the background, where the socket only stays up for a remote session.
         cast.onPlay = { req -> if (started > 0) PlayerActivity.startCast(this, req) }
         downloads = Downloads(api, scope)
-        servers = Servers(api, prefs, cast, downloads, scope, runBlocking { prefs.servers() })
+        servers = Servers(api, prefs, cast, downloads, scope, runBlocking { prefs.servers() }, thisDevice, runBlocking { prefs.awayFrom() })
         media = MediaHub(this)
         media.onRemoteReleased = { if (started == 0) cast.stop() }
         media.start()

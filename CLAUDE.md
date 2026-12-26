@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A local Ktor server that runs Cloudstream plugins on the desktop JVM, serves a SvelteKit web UI, and plays streams in mpv. An Android/TV client (`android/`) plays locally with ExoPlayer but still depends on the desktop server, because plugins run only there. See [README.md](README.md) for user-facing setup, [docs/PLAN.md](docs/PLAN.md) for design history and findings, and [DESIGN.md](DESIGN.md) for the design system (the web UI is the visual reference; Android mirrors it).
+A local Ktor server that runs Cloudstream plugins on the desktop JVM, serves a SvelteKit web UI, and plays streams in mpv. An Android/TV client (`android/`) plays locally with ExoPlayer and normally depends on the desktop server: plugins run there, unless the app is on "This device", its own trimmed server (`android-host/`). See [README.md](README.md) for user-facing setup, [docs/PLAN.md](docs/PLAN.md) for design history and findings, and [DESIGN.md](DESIGN.md) for the design system (the web UI is the visual reference; Android mirrors it).
 
 ## Commands
 

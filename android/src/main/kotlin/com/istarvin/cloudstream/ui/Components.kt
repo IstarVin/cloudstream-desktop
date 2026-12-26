@@ -75,6 +75,7 @@ import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.ApiException
+import com.istarvin.cloudstream.data.ThisDeviceException
 import java.io.IOException
 import java.net.SocketTimeoutException
 
@@ -263,7 +264,15 @@ fun ErrorBox(message: String, modifier: Modifier = Modifier, onRetry: (() -> Uni
         )
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 440.dp))
         if (onRetry != null) Button(shape = MaterialTheme.shapes.control, onClick = onRetry, modifier = Modifier.tvFocusIndicator()) { Text("Try again") }
+        if (offline) UseThisDevice()
     }
+}
+
+/** The way on while a desktop can't be reached: the server in the app itself. */
+@Composable
+internal fun UseThisDevice() {
+    val use = LocalUseThisDevice.current ?: return
+    OutlinedButton(shape = MaterialTheme.shapes.control, onClick = use, modifier = Modifier.tvFocusIndicator()) { Text("Use this ${deviceNoun()} instead") }
 }
 
 /**
@@ -306,6 +315,7 @@ fun LoadError(
             if (block) Button(shape = MaterialTheme.shapes.control, onClick = { if (!busy) onRetry() }, modifier = Modifier.tvFocusIndicator(onAccent = true)) { Text(label) }
             else OutlinedButton(shape = MaterialTheme.shapes.control, onClick = { if (!busy) onRetry() }, modifier = Modifier.tvFocusIndicator()) { Text(label) }
             if (onChange != null) OutlinedButton(shape = MaterialTheme.shapes.control, onClick = onChange, modifier = Modifier.tvFocusIndicator()) { Text("Change source") }
+            if (offline && block) UseThisDevice()
             if (!offline && !message.isNullOrBlank()) TextButton(
                 shape = MaterialTheme.shapes.control,
                 onClick = { details = !details },
@@ -469,6 +479,7 @@ const val UNREACHABLE = "Check that the server is running and that this device c
 /** What to tell the person: network failures name the likely cause instead of an OkHttp socket message. */
 fun Throwable.userMessage(): String = when (this) {
     is ApiException -> message.orEmpty()
+    is ThisDeviceException -> message.orEmpty()
     is SocketTimeoutException -> "The server took too long to answer. Try again in a moment."
     // Refused, unknown host, no route, a dropped connection: the server isn't there or went away mid-answer.
     is IOException -> UNREACHABLE

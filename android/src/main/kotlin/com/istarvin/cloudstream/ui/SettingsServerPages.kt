@@ -178,10 +178,14 @@ internal fun BrowserPage(vm: SettingsViewModel) {
 internal fun ServersPage(vm: SettingsViewModel, actions: SettingsActions) {
     val app = LocalContext.current.app
     val device = deviceNoun()
+    val onDevice = LocalOnDevice.current
     var signingOut by rememberSaveable { mutableStateOf(false) }
     var approving by rememberSaveable { mutableStateOf(false) }
-    SettingsPageFrame(SettingsPage.Servers.title) {
-        block { ServerList(onPick = actions.pickServer, onAdd = actions.addServer, label = "Servers") { app.servers.forget(it.config) } }
+    SettingsPageFrame(SettingsPage.Servers.titleFor(onDevice)) {
+        // The page is already called what the list would be.
+        block { ServerList(onPick = actions.pickServer, onAdd = actions.addServer, label = "Servers".takeUnless { onDevice }) { app.servers.forget(it.config) } }
+        // The server in the app has no accounts.
+        if (onDevice) return@SettingsPageFrame
         // With the Worker, other devices are approved on the account's own site.
         if (vm.auth?.mode == "local") block {
             SettingsGroup(label = "Other devices") {

@@ -65,7 +65,11 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.toVersion(jvmVersion)
         targetCompatibility = JavaVersion.toVersion(jvmVersion)
+        // For the plugin runtime, see `:android-host`.
+        isCoreLibraryDesugaringEnabled = true
     }
+
+    packaging { resources.excludes += setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES", "META-INF/versions/9/OSGI-INF/MANIFEST.MF") }
 
     buildFeatures {
         compose = true
@@ -117,6 +121,8 @@ dependencies {
     androidTestImplementation(libs.okhttp.mockwebserver)
     debugImplementation(libs.compose.ui.test.manifest)
     implementation(project(":shared"))
+    implementation(project(":android-host"))
+    coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
     implementation(libs.androidx.core)
     implementation(libs.androidx.activity.compose)

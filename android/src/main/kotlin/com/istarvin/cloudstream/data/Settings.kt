@@ -77,6 +77,7 @@ class Prefs(private val context: Context) {
     private object K {
         val server = stringPreferencesKey("server")
         val servers = stringPreferencesKey("servers")
+        val awayFrom = stringPreferencesKey("away_from")
         val homeProvider = stringPreferencesKey("home_provider")
         val homeType = stringPreferencesKey("home_type")
         val homeCategories = stringSetPreferencesKey("home_categories")
@@ -126,7 +127,7 @@ class Prefs(private val context: Context) {
 
     suspend fun server(): ServerConfig? =
         context.store.data.first()[K.server]?.let {
-            runCatching { json.decodeFromString<ServerConfig>(it).let { config -> config.copy(token = SessionVault.open(config.token)) } }.getOrNull()
+            runCatching { json.decodeFromString<ServerConfig>(it).let { config -> if (config.onDevice) config else config.copy(token = SessionVault.open(config.token)) } }.getOrNull()
         }
 
     /** Every server signed in to, the one in use included (versions before the list only stored that one). */
@@ -140,10 +141,14 @@ class Prefs(private val context: Context) {
     /** Saves the server in use together with the whole list, so the two can't disagree. */
     suspend fun setServers(active: ServerConfig?, all: List<SavedServer>) {
         context.store.edit { p ->
-            if (active == null) p.remove(K.server) else p[K.server] = json.encodeToString(active.copy(token = SessionVault.seal(active.token)))
-            p[K.servers] = json.encodeToString(all.map { it.copy(token = SessionVault.seal(it.token)) })
+            if (active == null) p.remove(K.server) else p[K.server] = json.encodeToString(if (active.onDevice) active else active.copy(token = SessionVault.seal(active.token)))
+            p[K.servers] = json.encodeToString(all.filterNot { it.onDevice }.map { it.copy(token = SessionVault.seal(it.token)) })
         }
     }
+
+    /** The desktop that was left for "This device" because it couldn't be reached, by address. */
+    suspend fun awayFrom(): String? = context.store.data.first()[K.awayFrom]
+    suspend fun setAwayFrom(server: String?) = context.store.edit { p -> if (server == null) p.remove(K.awayFrom) else p[K.awayFrom] = server }
 
     /** The source Home opens with on [server]. Each server has its own plugins; the shared key predates that. */
     suspend fun homeProvider(server: String): String? =

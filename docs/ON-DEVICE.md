@@ -1,6 +1,6 @@
 # "This device": the Android app without the desktop server
 
-Status: step 0 (a proof on the emulator), step 1 (`:core`) and step 2 (`:android-host`) are done. Of step 1's checks, playing in
+Status: step 0 (a proof on the emulator), step 1 (`:core`), step 2 (`:android-host`) and step 3 (the app) are done. Of step 1's checks, playing in
 mpv and in the current Android app are still to do. The plan was checked against the code on 2026-12-27.
 Branch `feat/on-device-server`. The throwaway test app is on `spike/android-local-runtime` and is not for merging.
 
@@ -190,27 +190,32 @@ through the proxy, on Android 8 and on a current version. The `DatabaseTest` cas
 Run them with `ANDROID_SERIAL=<disposable emulator> ./gradlew :android-host:connectedDebugAndroidTest`. The plugin they install is
 built from `android-host/test-plugin`.
 
-## Step 3: the app
+## Step 3: the app (done 2026-12-27)
 
-- **Server entry.** `SavedServer` and `ServerConfig` get an `onDevice` mark and a fixed id. Per-server state
-  (`home_provider@…`, the screens' view models) is keyed by the address today, and this server's port changes at every start.
-  Neither the port nor the token is saved.
-- **Starting.** Picking "This device" starts the server and shows "Starting…" until it answers. If it was in use when the app
-  closed, it starts with the app, without blocking `App.onCreate`. Leaving it stops the server, but only after the closing
-  player's last position is saved: the player sends that in the background, and nobody notices when it fails.
+- **Server entry.** "This device" is an ordinary `SavedServer` with an address that never changes, `http://this-device.invalid`, so
+  everything kept per server stays with it. An interceptor in `Api` sends its requests to the current port with the current token
+  (`data/ThisDevice.kt`). Neither is saved.
+- **Starting.** Requests made while the server starts wait for it, so the screens just show that they are loading. If it was in use
+  when the app closed, it starts with the app, without blocking `App.onCreate`. Leaving it stops the server 20 seconds later: the
+  closing player sends its last position in the background.
 - **Where it is offered**
-  - Switch server: always listed, and it can't be removed. Home's shortcut then shows as soon as one other server is saved.
+  - Switch server: always listed, last, and it can't be removed. Home's shortcut then shows as soon as one other server is saved.
   - Sign-in: "Use without a server".
-  - Screens that say "Can't reach the server" (`ErrorBox`, `LoadError`, the settings): "Use this device".
-  - On "This device", when the last desktop answers again: a quiet "Switch back". Never by itself.
+  - Where the app says "Can't reach the server" (`ErrorBox`, `LoadError`, the title page, the settings): "Use this phone instead".
+  - On "This device", when a desktop that was left because it couldn't be reached answers again: "Switch back" on Home. Never by
+    itself, and not for a desktop that was left on purpose.
 - **First use.** With no plugins yet, Home leads to adding a repository, or to copying the setup (step 4).
-- **Left out on this server.** The Downloads tab and buttons; the casting socket, "play on" and now playing; the settings pages
-  Downloads, Desktop player and Server browser; the browser-check banner; approving other devices; signing out.
-- **Wording.** Texts that say "the server" or "the desktop" need a version for this mode, such as "Couldn't load your plugins".
+- **Left out on this server** (`LocalOnDevice`, `Api.onDevice`). The Downloads tab and buttons; the casting socket, "play on" and now
+  playing; the settings pages Downloads, Desktop player and Server browser; the browser-check banner; approving other devices;
+  signing out.
+- **Plugin settings.** A plugin that declares none used to be editable in the web app only. The app now lists what it keeps, by the
+  plugin's own names, on every server.
+- **Wording.** Texts that say "the server" or "the desktop" have a version for this mode.
 - **Playback** goes through the player as it is. The playback service already keeps the process alive with the screen off.
 
 **Done when** the app can be installed on a device that has never seen a server and play something from a repo added on it.
-Switching back and forth keeps each side's own history, and the TV flow works with the remote alone.
+Switching back and forth keeps each side's own history, and the TV flow works with the remote alone. (Walked through on emulators,
+a phone and a TV, both Android 14, with the test plugin.)
 
 ## Step 4: copy the setup
 
