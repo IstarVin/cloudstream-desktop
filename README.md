@@ -345,7 +345,7 @@ Set up the project as described in [From source](#from-source), then run command
 | --- | --- |
 | Web UI with hot reload | `cd web && vp dev` (needs a running server) |
 | Web checks and tests | `cd web && vp check && vpr check && vp test` |
-| Server and shared tests | `./gradlew :shared:test :server:test` (Chromium tests are skipped without Chromium) |
+| Server and shared tests | `./gradlew :shared:test :core:test :server:test` (Chromium tests are skipped without Chromium) |
 | Try one plugin from the command line | `./gradlew :server:run --args="spike Dulo dune"` |
 | Android build, tests, and lint | `./gradlew :android:assembleDebug :android:testDebugUnitTest :android:lintDebug` |
 | Android TV UI tests | `ANDROID_SERIAL=emulator-5556 ./gradlew :android:connectedDebugAndroidTest` |
@@ -369,7 +369,8 @@ test fallback. `-Dcs.debug.webview` logs what the emulated WebViews do.
 
 | Path | Contents |
 | --- | --- |
-| [`server/`](server/) | Ktor server: plugin host, API, mpv control, stream proxy, downloads, SQLite storage |
+| [`server/`](server/) | Ktor server: plugin runtime, mpv control, downloads, casting, sign-in |
+| [`core/`](core/) | What any host of the plugins needs: catalog, links, stream proxy, plugin repos, storage |
 | [`shared/`](shared/) | API models and playback rules used by the server and the Android app |
 | [`web/`](web/) | SvelteKit web UI, bundled into the server |
 | [`android/`](android/) | Compose app for phones, tablets, and TV |

@@ -38,7 +38,7 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
 /** Whether a host gives [status] for a while (busy, too many requests, its own backend down), as opposed to refusing the file. */
-internal fun passes(status: Int): Boolean = status == 408 || status == 429 || status >= 500
+fun passes(status: Int): Boolean = status == 408 || status == 429 || status >= 500
 
 /**
  * The address [ref] stands for in a playlist or manifest that came from [base], the way a browser works it out: characters that

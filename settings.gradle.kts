@@ -20,7 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-include(":shared", ":compat:android-shim", ":compat:webview-cdp", ":server")
+include(":shared", ":core", ":compat:android-shim", ":compat:webview-cdp", ":server")
 
 // The Android app needs an Android SDK; without one (CI's server job, a desktop-only checkout) it's left out so the
 // server still builds.

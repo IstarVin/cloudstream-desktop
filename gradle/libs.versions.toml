@@ -63,6 +63,7 @@ ktor-serialization-json = { module = "io.ktor:ktor-serialization-kotlinx-json", 
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite-jdbc" }
 logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 jul-to-slf4j = { module = "org.slf4j:jul-to-slf4j", version.ref = "jul-to-slf4j" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "jul-to-slf4j" }
 dex2jar = { module = "de.femtopedia.dex2jar:dex-translator", version.ref = "dex2jar" }
 cloudstream-library = { module = "com.github.recloudstream.cloudstream:library-jvm", version.ref = "cloudstream" }
 

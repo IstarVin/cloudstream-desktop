@@ -224,6 +224,7 @@ class DownloadPartsTest {
         val (host, stream) = prepared("https://cdn7.host.co.uk/x/index.m3u8", ExtractorLinkType.M3U8)
         val (path, ticket) = stream.first.removePrefix("http://127.0.0.1:6969").split("?ticket=")
         assertEquals(StreamTickets.of(path), ticket)
+        assertTrue(Auth.INTERNAL_TOKEN !in stream.first)
         assertEquals(emptyMap(), stream.second)
         assertEquals("host.co.uk", host, "whichever of its machines answers")
         // A plain file comes straight from its host, which gets to see what the provider said it wants.

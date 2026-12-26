@@ -16,8 +16,8 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-
 # can still matter outside them (the skill reviews diffs), and docs/notes/agent files never count.
 BUILD_FILES = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/", "gradlew"]
 COMPONENT_PATHS = {
-    "android": ["android/", "shared/", "testdata/", ".github/workflows/android-release.yml", *BUILD_FILES],
-    "server": ["server/", "web/", "compat/", "mpv/", "docker/", "shared/", "testdata/", "packaging/", "Dockerfile",
+    "android": ["android/", "core/", "compat/android-shim/", "shared/", "testdata/", ".github/workflows/android-release.yml", *BUILD_FILES],
+    "server": ["server/", "core/", "web/", "compat/", "mpv/", "docker/", "shared/", "testdata/", "packaging/", "Dockerfile",
                "docker-compose.yml", ".github/workflows/docker.yml", *BUILD_FILES],
     # The extension shares the web UI's API types (web/src/lib/types.ts) but nothing else outside its folder.
     "extension": ["extension/", "web/src/lib/types.ts", ".github/workflows/extension-release.yml"],

@@ -1,6 +1,5 @@
 package desktop
 
-import desktop.auth.Auth
 import desktop.auth.StreamTickets
 import desktop.links.MpdBaseUrls
 import desktop.links.StreamProxy
@@ -196,7 +195,6 @@ class StreamProxyTest {
                 suspend fun open(address: String): String {
                     val (path, ticket) = address.split("?ticket=")
                     assertEquals(StreamTickets.of(path), ticket, address)
-                    assertTrue(Auth.INTERNAL_TOKEN !in address)
                     return client.get(address).bodyAsText()
                 }
                 val master = open(proxy.register("${upstream.url}/master.m3u8", emptyMap(), null, signed = true))

@@ -121,7 +121,6 @@ class LinkSet(val provider: String, val data: String) {
     @Volatile var error: String? = null
     /** Only tests change it. */
     @Volatile var created = System.currentTimeMillis()
-        internal set
     lateinit var job: Job
 
     /** Old enough that [LinkService.resolve] would run `loadLinks` again (stream URLs expire). */
@@ -280,7 +279,7 @@ class LinkService(
      * Retires finished sets older than three TTLs and drops the subtitles read for them, which can be read again. The link and
      * subtitle ids go after [KEEP_MS]: what plays now came from such a set, and its viewer can still pick another of them.
      */
-    internal fun expire(now: Long = System.currentTimeMillis()) {
+    fun expire(now: Long = System.currentTimeMillis()) {
         fun over(s: LinkSet, age: Long) = s.done && now - s.created > age
         for ((key, s) in sets) if (over(s, TTL * 3) && sets.remove(key, s)) retired.add(s)
         for (s in retired) if (over(s, TTL * 3)) s.subtitles.forEach { it.cached = null }

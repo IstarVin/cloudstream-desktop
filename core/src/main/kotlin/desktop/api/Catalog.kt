@@ -25,7 +25,7 @@ class NotFound(message: String) : Exception(message)
 class PluginFailure(message: String, cause: Throwable) : Exception(message, cause)
 
 /** Home pages, search and details, with NSFW filtering applied here so filtered data never reaches the browser. */
-class Catalog internal constructor(
+class Catalog(
     private val providers: () -> List<PluginHost.Provider>,
     private val lookup: (String) -> PluginHost.Provider?,
     private val noteFailure: (PluginHost.Provider, Throwable) -> Unit,

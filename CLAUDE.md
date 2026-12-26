@@ -11,8 +11,8 @@ A local Ktor server that runs Cloudstream plugins on the desktop JVM, serves a S
 ```bash
 ./gradlew :server:run                          # builds the web UI, loads plugins, serves http://127.0.0.1:6969
 ./gradlew :server:run --args="spike Dulo dune" # CLI check of one plugin (search + links), no web UI
-./gradlew :shared:test :server:test            # server tests (Chromium tests skip if Chromium isn't installed)
-./gradlew :server:test --tests 'desktop.StoreTest'   # single Kotlin test class (add .method for one test)
+./gradlew :shared:test :core:test :server:test # server tests (Chromium tests skip if Chromium isn't installed)
+./gradlew :core:test --tests 'desktop.StoreTest'     # single Kotlin test class (add .method for one test)
 ./gradlew :android:assembleDebug :android:lintDebug  # needs ANDROID_HOME or local.properties sdk.dir
 ./gradlew :android:testDebugUnitTest           # Android unit tests
 cd web && vp dev                               # web UI with hot reload; proxies /api, /proxy, /pair to a running server
@@ -31,9 +31,11 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v   # release tooling te
 
 ## Architecture
 
-Modules (Gradle): `shared`, `compat:android-shim`, `compat:webview-cdp`, `server`, `android`; plus `web/` (pnpm, not Gradle-managed except through `server`'s `webBuild`) and `extension/` (pnpm, standalone).
+Modules (Gradle): `shared`, `core`, `compat:android-shim`, `compat:webview-cdp`, `server`, `android`; plus `web/` (pnpm, not Gradle-managed except through `server`'s `webBuild`) and `extension/` (pnpm, standalone).
 
-**Plugin runtime** (`server/.../plugins/`). Cloudstream plugins are Android code; the server loads them on a plain JVM against `library-jvm`, so the compat modules stand in for Android APIs:
+**Core** (`core/`). The part of the server that any host of the plugins needs, with the same `desktop.*` packages as `:server`: catalog, links and the stream proxy, plugin repos and `PluginHost`, settings, the database schema and store, skip times and up next. A host supplies `PluginLoader`, `PluginPackage`, `PluginPrefs` and a `SqlConnection`. It compiles against the Cloudstream library with `compileOnly` and must not depend on `compat/*`, since the Android app is going to run it too (see [docs/ON-DEVICE.md](docs/ON-DEVICE.md)). `LocalServer` for tests is in its `testFixtures`.
+
+**Plugin runtime** (`core/.../plugins/` and `server/.../plugins/`). Cloudstream plugins are Android code; the server loads them on a plain JVM against `library-jvm`, so the compat modules stand in for Android APIs:
 - `compat/android-shim` provides `Context`, JSON-backed `SharedPreferences`, `Log`, `Uri`, `DataStore`, `Plugin`, `Dispatchers.Main` and empty fragment classes (needed only so the JVM verifier can load converted plugins' settings sheets). `AndroidStubs` also layers the SDK's `android.jar` between the host and plugin class loaders (parent-first, so shims win).
 - `compat/webview-cdp` supplies `WebViewResolver`, `CloudflareKiller`, `CookieManager` and a slice of `android.webkit.WebView` on one shared lazily-started Chromium over CDP. **It must come before `library-jvm` on the classpath** because the library ships its own `WebViewResolver`; a startup check and `WebViewResolverShadowTest` enforce this.
 - Plugin sources (`PluginSource`): *dev mode* (`plugins.dev_path`, a local extensions repo built by Gradle with `server/src/main/resources/gradle/desktop-jars.init.gradle`, hot-reloaded when jars change) or *repo mode* (`RepoSource`: reads `repo.json`/`plugins.json`, hash-verifies downloads, keeps two versions for rollback; non-cross-platform `.cs3` plugins are converted dex→jar by `Cs3Converter`/dex2jar). `LinkageCheck` verifies each plugin's constant-pool references against the host runtime at load. In repo mode plugins are kept per repo: a plugin's id is `Name@<repoKey>` (`RepoSource.idOf`), records/state/API paths are keyed by it, and a bare name still resolves to the earliest repo's copy. Same-named providers from a later repo get the id `Name (Repo name)` (`PluginHost.providerIds`). The plugin source mode may only be changed from loopback; the repo list (`plugin_repo_urls`) can also be edited by paired devices (Android/web), and removing a repo deletes the plugins installed from it.

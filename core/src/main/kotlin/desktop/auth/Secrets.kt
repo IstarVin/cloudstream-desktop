@@ -3,7 +3,7 @@ package desktop.auth
 import java.security.MessageDigest
 import java.security.SecureRandom
 
-internal object Secrets {
+object Secrets {
     val rng = SecureRandom()
     fun random(bytes: Int = 32): String = ByteArray(bytes).also(rng::nextBytes).hex()
     fun sha256(value: String): String = MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).hex()
