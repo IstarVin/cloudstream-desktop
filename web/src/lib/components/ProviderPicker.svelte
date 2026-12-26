@@ -52,12 +52,18 @@
   let query = $state("");
   let contentTypes = $state<string[]>([]);
   let trigger: HTMLButtonElement;
+  let field = $state<HTMLInputElement>();
   const filters = $derived(
     CONTENT_TYPES.filter((group) => providers.some((p) => matchesContentType(p.types, group.id))),
   );
+  const hasFilters = $derived(contentTypes.length > 0 || query.trim() !== "");
+  /** The list waits for a type or a search, unless there is no type to choose. */
+  const waiting = $derived(!hasFilters && filters.length > 0);
   const matching = $derived(
     providers.filter(
-      (p) => !contentTypes.length || contentTypes.some((type) => matchesContentType(p.types, type)),
+      (p) =>
+        !waiting &&
+        (!contentTypes.length || contentTypes.some((type) => matchesContentType(p.types, type))),
     ),
   );
   const selectedLabels = $derived(
@@ -126,6 +132,13 @@
         ? contentTypes.filter((selected) => selected !== type)
         : [...contentTypes, type],
     );
+  }
+
+  /** The button goes with the filters, so the focus moves to the field. */
+  function resetFilters() {
+    query = "";
+    setFilters([]);
+    field?.focus();
   }
 
   function toggle() {
@@ -197,6 +210,7 @@
             placeholder="Find a source or plugin…"
             aria-label="Find a source or plugin"
             bind:value={query}
+            bind:this={field}
             {@attach (input) => input.focus()}
           />
         </div>
@@ -212,16 +226,27 @@
             aria-pressed={contentTypes.includes(filter.id)}
             onclick={() => toggleFilter(filter.id)}
           >
-            <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+            <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
             <span>{filter.label}</span>
           </button>
         {/each}
       </div>
-      <div class="list-heading" role="status">
-        {visible.length}
-        {visible.length === 1 ? "source" : "sources"}{selectedLabels
-          ? ` for ${selectedLabels}`
-          : " available"}
+      <div class="list-heading">
+        <span role="status">
+          {#if waiting}
+            Choose a type or search to see sources
+          {:else}
+            {visible.length}
+            {visible.length === 1 ? "source" : "sources"}{selectedLabels
+              ? ` for ${selectedLabels}`
+              : hasFilters
+                ? " found"
+                : " available"}
+          {/if}
+        </span>
+        {#if hasFilters}
+          <button class="reset" onclick={resetFilters}>Reset filters</button>
+        {/if}
       </div>
       {#if visible.length}
         <ul class="source-list">
@@ -258,16 +283,9 @@
             </li>
           {/each}
         </ul>
-      {:else}
+      {:else if !waiting}
         <div class="no-sources">
           <p>No sources match{query.trim() ? ` “${query.trim()}”` : " these categories"}.</p>
-          <button
-            class="btn"
-            onclick={() => {
-              query = "";
-              setFilters([]);
-            }}>Reset filters</button
-          >
         </div>
       {/if}
       <div class="manage">
@@ -432,21 +450,25 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 16px;
+    margin-top: 12px;
   }
+  /* Lower than other chips, for there can be ten of them over the list. */
   .filters .chip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    min-height: 44px;
-    padding: 0 15px;
+    position: relative;
+    min-height: 32px;
+    padding: 0 11px;
+    font-size: var(--fs-body-sm);
     line-height: 1;
-    font-weight: 500;
     transition:
       background-color 160ms,
       border-color 160ms,
       color 160ms;
+  }
+  /* A press in the gap over or under a chip counts too. */
+  .filters .chip::after {
+    content: "";
+    position: absolute;
+    inset: -5px -1px;
   }
   .filters .chip span {
     display: block;
@@ -454,7 +476,7 @@
   }
   .filters .chip :global(svg) {
     display: block;
-    flex: 0 0 16px;
+    flex: 0 0 14px;
   }
   .filters .chip:hover:not(.on) {
     border-color: var(--muted);
@@ -515,10 +537,30 @@
   .close:hover {
     background: var(--surface-3);
   }
+  /* As high without the button, so that nothing moves when it comes. */
   .list-heading {
-    margin: 14px 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 40px;
+    margin-top: 4px;
     color: var(--muted);
     font-size: var(--fs-sm);
+  }
+  .reset {
+    flex-shrink: 0;
+    min-height: 40px;
+    padding-inline: 8px;
+    margin-right: -8px;
+    border-radius: var(--radius-sm);
+    color: var(--accent);
+    font-size: var(--fs-body-sm);
+    font-weight: 600;
+  }
+  .reset:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .source-list {
     list-style: none;
@@ -575,7 +617,7 @@
     color: var(--muted);
   }
   .no-sources p {
-    margin: 0 0 16px;
+    margin: 0;
     overflow-wrap: anywhere;
   }
   @media (prefers-reduced-motion: reduce) {
@@ -597,12 +639,6 @@
       flex: none;
       width: auto;
     }
-    .filters {
-      gap: 6px;
-    }
-    .filters .chip {
-      padding-inline: 12px;
-    }
     .source-browser {
       padding: 12px;
     }
@@ -612,6 +648,20 @@
     .source-list {
       grid-template-columns: minmax(0, 1fr);
       max-height: 320px;
+    }
+  }
+  /* One row to swipe, out to the panel's edges. A mouse has no easy way along it, so there they wrap. */
+  @media (max-width: 599px) and (pointer: coarse) {
+    .filters {
+      flex-wrap: nowrap;
+      margin: 6px -12px -6px;
+      padding: 6px 12px;
+      overflow-x: auto;
+      scroll-padding-inline: 12px;
+      scrollbar-width: none;
+    }
+    .filters .chip::after {
+      inset-block: -7px;
     }
   }
 </style>
