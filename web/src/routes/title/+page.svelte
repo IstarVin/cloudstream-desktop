@@ -8,6 +8,7 @@
   import TitleHeader from "#lib/components/TitleHeader.svelte";
   import TitleHero from "#lib/components/TitleHero.svelte";
   import { downloads } from "#lib/downloads.svelte";
+  import { detailsOptions } from "#lib/home";
   import { defaultDub, nextUp } from "#lib/next-up";
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
@@ -40,8 +41,7 @@
   $effect(() => (downloadsEnabled ? untrack(() => downloads.useWhileVisible()) : undefined));
 
   const details = createQuery(() => ({
-    queryKey: ["details", provider, url],
-    queryFn: () => api.details(provider, url),
+    ...detailsOptions(provider, url),
     enabled: !!provider && !!url,
   }));
   // Progress changes while something plays; refresh the episode marks when the player moves on.

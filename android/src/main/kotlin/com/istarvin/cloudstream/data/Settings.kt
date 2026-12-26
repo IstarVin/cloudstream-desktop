@@ -144,6 +144,14 @@ class Prefs(private val context: Context) {
         context.store.data.first().let { it[stringPreferencesKey("home_provider@$server")] ?: it[K.homeProvider] }
     suspend fun setHomeProvider(server: String, name: String) = context.store.edit { it[stringPreferencesKey("home_provider@$server")] = name }
 
+    /** The sources on [server] whose titles had no backdrop, for which Home holds no room for its hero. */
+    suspend fun homeWithoutHero(server: String): Set<String> =
+        context.store.data.first()[stringSetPreferencesKey("home_without_hero@$server")].orEmpty()
+    suspend fun setHomeWithoutHero(server: String, source: String, without: Boolean) = context.store.edit {
+        val key = stringSetPreferencesKey("home_without_hero@$server")
+        it[key] = if (without) it[key].orEmpty() + source else it[key].orEmpty() - source
+    }
+
     // Preserve the old single-category preference until the user changes their selection.
     val homeCategories: Flow<Set<String>> = context.store.data.map {
         it[K.homeCategories] ?: setOfNotNull(it[K.homeType]?.takeUnless { id -> id == "all" })

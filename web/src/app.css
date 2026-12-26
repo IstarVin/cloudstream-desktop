@@ -1051,6 +1051,7 @@ h3 {
 
 /* The title page's measures, shared with its placeholder so that nothing moves when the title arrives. */
 .title-hero {
+  --pace: 0.5;
   /* 72% of the window at the most, which also wins over the 420. */
   --hero-h: max(240px, min(72svh, clamp(420px, 133vw, 760px)));
   position: relative;
@@ -1067,6 +1068,51 @@ h3 {
     /* Lower here, so that what follows the backdrop is on the first screen. */
     --hero-h: max(240px, min(60svh, clamp(420px, 45vw, 720px)));
     padding-top: calc(76px + env(safe-area-inset-top, 0px));
+  }
+}
+
+/*
+ * A hero's picture, on the title page and on Home. It ends a pixel above the melt, so that no line of it shows where the
+ * page begins.
+ */
+.hero-art {
+  position: absolute;
+  inset: 0 0 1px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.hero-picture,
+.hero-picture img {
+  position: absolute;
+  inset: 0;
+}
+
+.hero-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+
+/* The picture moves down by --pace of what has scrolled, inside its box. */
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .hero-picture {
+      animation-name: hero-parallax;
+      /* The scroll sets the pace, but Firefox wants a duration. */
+      animation-duration: 1ms;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: scroll(root);
+      animation-range: 0px var(--hero-h);
+    }
+  }
+}
+
+@keyframes hero-parallax {
+  to {
+    transform: translateY(calc(var(--hero-h) * var(--pace)));
   }
 }
 

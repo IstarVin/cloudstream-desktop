@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vite-plus/test";
-import { homeEmptyState, mergeHomeRows, nextHomePage } from "./home";
+import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { detailsOptions, homeEmptyState, loadDetails, mergeHomeRows, nextHomePage } from "./home";
 import type { HomePage, SearchItem } from "./types";
 
 const item = (url: string, provider = "Demo"): SearchItem => ({
@@ -87,5 +88,76 @@ describe("an empty home", () => {
       "failed",
     );
     expect(homeEmptyState(idle, [plugin(true, "loaded")], repos)).toBe("no-home");
+  });
+});
+
+describe("loading the details of several titles", () => {
+  let requests: { url: string; signal: AbortSignal; answer: () => void }[] = [];
+  let client: QueryClient;
+  const titles = [item("one"), item("two"), item("three")];
+  const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  beforeEach(() => {
+    requests = [];
+    client = new QueryClient();
+    vi.stubGlobal(
+      "fetch",
+      (path: string, { signal }: { signal: AbortSignal }) =>
+        new Promise<Response>((resolve, reject) => {
+          const url = new URL(path, "http://x").searchParams.get("url")!;
+          signal.addEventListener("abort", () => reject(new Error("aborted")));
+          requests.push({ url, signal, answer: () => resolve(Response.json({ url })) });
+        }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks for two at a time, in order", async () => {
+    const settled = vi.fn();
+    loadDetails(client, titles, settled);
+    await later();
+    expect(requests.map((r) => r.url)).toEqual(["one", "two"]);
+    requests[1].answer();
+    await later();
+    expect(requests.map((r) => r.url)).toEqual(["one", "two", "three"]);
+    expect(settled.mock.calls).toEqual([[titles[1], { url: "two" }]]);
+  });
+
+  it("cancels what is running when stopped, and calls none of it failed", async () => {
+    const settled = vi.fn();
+    const stop = loadDetails(client, titles, settled);
+    await later();
+    stop();
+    await later();
+    expect(requests.map((r) => r.signal.aborted)).toEqual([true, true]);
+    expect(settled).not.toHaveBeenCalled();
+    const { queryKey } = detailsOptions("Demo", "one");
+    expect(client.getQueryState(queryKey)?.status).toBe("pending");
+  });
+
+  it("leaves a request that another has started to watch", async () => {
+    const stop = loadDetails(client, titles, vi.fn());
+    await later();
+    stop();
+    // The page that takes over subscribes after the one that left is torn down.
+    const off = new QueryObserver(client, detailsOptions("Demo", "two")).subscribe(() => {});
+    await later();
+    expect(requests.map((r) => [r.url, r.signal.aborted])).toEqual([
+      ["one", true],
+      ["two", false],
+    ]);
+    off();
+  });
+
+  it("asks again when another cancels a request", async () => {
+    const settled = vi.fn();
+    loadDetails(client, titles.slice(0, 1), settled);
+    await later();
+    await client.cancelQueries();
+    await later();
+    expect(requests.map((r) => r.url)).toEqual(["one", "one"]);
+    requests[1].answer();
+    await later();
+    expect(settled.mock.calls).toEqual([[titles[0], { url: "one" }]]);
   });
 });

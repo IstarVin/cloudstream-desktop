@@ -4,6 +4,7 @@
   import { api } from "#lib/api";
   import { Layers } from "@lucide/svelte";
   import ContinueCard from "#lib/components/ContinueCard.svelte";
+  import HomeHero from "#lib/components/HomeHero.svelte";
   import HomeShelf from "#lib/components/HomeShelf.svelte";
   import HomeRow from "#lib/components/HomeRow.svelte";
   import LoadError from "#lib/components/LoadError.svelte";
@@ -11,6 +12,7 @@
   import ProviderPicker from "#lib/components/ProviderPicker.svelte";
   import SearchField from "#lib/components/SearchField.svelte";
   import { homeEmptyState, type HomeEmpty } from "#lib/home";
+  import { readLastSource, saveLastSource } from "#lib/home-hero";
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
   import type { ContinueEntry } from "#lib/types";
@@ -87,6 +89,38 @@
   let query = $state("");
   let picker = $state<ReturnType<typeof ProviderPicker>>();
 
+  // The hero stands above the page's column, and takes the heading's place while it is there.
+  const heroPossible = $derived(providers.isPending || !!current);
+  let heroShown = $state(false);
+  const hero = $derived(heroPossible && heroShown);
+  /** While the sources load, the one shown last time is the likely one. */
+  const lastSource = readLastSource();
+  const heroSource = $derived(current?.name ?? lastSource ?? chosen ?? undefined);
+  $effect(() => {
+    if (current) saveLastSource(current.name);
+  });
+
+  // The search field stands in another place with a hero than without. Where the caret was in the one that is going,
+  // for the one that comes to take over. Noted as the hero asks, which is the last moment the old field is there.
+  let caret: [number, number] | null = null;
+  function showHero(shown: boolean) {
+    const field = document.activeElement;
+    if (
+      shown !== untrack(() => heroShown) &&
+      field instanceof HTMLInputElement &&
+      field.closest(".browse-search")
+    )
+      caret = [field.selectionStart ?? 0, field.selectionEnd ?? 0];
+    heroShown = shown;
+  }
+  function takeOver(box: HTMLElement) {
+    if (!caret) return;
+    const field = box.querySelector<HTMLInputElement>("input[type=search]");
+    field?.focus({ preventScroll: true });
+    field?.setSelectionRange(...caret);
+    caret = null;
+  }
+
   function read() {
     try {
       return localStorage.getItem("home-provider");
@@ -148,23 +182,47 @@
   />
 {/snippet}
 
-<div class="page home">
-  <div class="top">
-    <div class="page-heading">
-      <h1 class="page-title">Home</h1>
-      <p>Your next watch starts here.</p>
+{#snippet search()}
+  {#if current}
+    <div class="browse-search" {@attach takeOver}>
+      <SearchField bind:value={query} label={`Search ${current.name}`} action="/search">
+        <input type="hidden" name="provider" value={current.name} />
+      </SearchField>
     </div>
-    {#if current}
-      <div class="browse-search">
-        <SearchField bind:value={query} label={`Search ${current.name}`} action="/search">
-          <input type="hidden" name="provider" value={current.name} />
-        </SearchField>
+  {/if}
+{/snippet}
+
+{#snippet building()}
+  {#if status.data?.building && !nothing}<span class="building"
+      ><span class="spinner"></span> Building plugins…</span
+    >{/if}
+{/snippet}
+
+{#if hero}<h1 class="sr-only">Home</h1>{/if}
+{#if heroPossible}
+  {#key heroSource}
+    <HomeHero
+      source={heroSource}
+      section={sections.data?.[0]}
+      failed={sections.isError || sections.data?.length === 0}
+      bind:shown={() => heroShown, showHero}
+    />
+  {/key}
+{/if}
+
+<div class={["page home", { "with-hero": hero }]}>
+  {#if hero}
+    {@render building()}
+  {:else}
+    <div class="top">
+      <div class="page-heading">
+        <h1 class="page-title">Home</h1>
+        <p>Your next watch starts here.</p>
       </div>
-    {/if}
-    {#if status.data?.building && !nothing}<span class="building"
-        ><span class="spinner"></span> Building plugins…</span
-      >{/if}
-  </div>
+      {@render search()}
+      {@render building()}
+    </div>
+  {/if}
 
   {#if providers.isPending}
     <LoadingSkeleton variant="home" />
@@ -200,7 +258,13 @@
       {/if}
     </div>
   {:else}
-    <ProviderPicker bind:this={picker} providers={withHome} {current} onchoose={choose} />
+    <ProviderPicker
+      bind:this={picker}
+      providers={withHome}
+      {current}
+      onchoose={choose}
+      aside={hero ? search : undefined}
+    />
 
     {#if continueQ.data?.length}
       <HomeShelf title="Continue watching">
@@ -217,11 +281,11 @@
             {@render broken(outcomes[0]!)}
           {/if}
           <div hidden={allFailed}>
-            {#each sections.data as s (s.index)}
+            {#each sections.data as s, i (s.index)}
               <HomeRow
                 provider={current.name}
                 section={s}
-                eager={probe}
+                eager={probe || (hero && i === 0)}
                 onresult={(error) => (results[resultKey(s.index)] = error)}
               />
             {:else}
@@ -247,6 +311,13 @@
 </div>
 
 <style>
+  /* The hero is above; the source row follows it closely. */
+  .page.with-hero {
+    padding-top: 16px;
+  }
+  .with-hero > .building {
+    margin-bottom: 12px;
+  }
   .top {
     display: flex;
     align-items: center;

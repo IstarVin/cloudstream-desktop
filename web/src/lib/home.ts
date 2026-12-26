@@ -1,6 +1,20 @@
-import { infiniteQueryOptions } from "@tanstack/svelte-query";
+import {
+  hashKey,
+  infiniteQueryOptions,
+  isCancelledError,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/svelte-query";
 import { api } from "./api";
-import type { HomePage, HomeRow, PluginInfo, PluginSource, Status } from "./types";
+import type {
+  Details,
+  HomePage,
+  HomeRow,
+  PluginInfo,
+  PluginSource,
+  SearchItem,
+  Status,
+} from "./types";
 
 export type HomeEmpty =
   | "loading"
@@ -69,3 +83,57 @@ export const homePagesOptions = (provider: string, section: number) =>
     getNextPageParam: nextHomePage,
     staleTime: 5 * 60_000,
   });
+
+/** A title's details, as the title page and Home's hero ask for them, so that one's answer serves the other. */
+export const detailsOptions = (provider: string, url: string) =>
+  queryOptions({
+    queryKey: ["details", provider, url],
+    queryFn: ({ signal }) => api.details(provider, url, signal),
+  });
+
+/**
+ * Asks for each title's details, two at a time and in order. `settled` hears of each as it arrives, with null for one
+ * that failed. Returns what stops it: nothing more is asked for or heard of, and the requests still running that nothing
+ * else watches are cancelled, so that they don't hold up what comes next.
+ */
+export function loadDetails(
+  client: QueryClient,
+  titles: SearchItem[],
+  settled: (title: SearchItem, details: Details | null) => void,
+): () => void {
+  let next = 0;
+  let stopped = false;
+  const running = new Set<string>();
+  async function load() {
+    while (!stopped && next < titles.length) {
+      const title = titles[next++];
+      const options = detailsOptions(title.provider, title.url);
+      const hash = hashKey(options.queryKey);
+      running.add(hash);
+      let details: Details | null = null;
+      for (;;) {
+        try {
+          details = await client.fetchQuery({ ...options, staleTime: 5 * 60_000, retry: false });
+          break;
+        } catch (error) {
+          if (stopped) return;
+          // Cancelled by someone else who was watching it, which is no failure: ask again.
+          if (!isCancelledError(error)) break;
+        }
+      }
+      running.delete(hash);
+      if (!stopped) settled(title, details);
+    }
+  }
+  void load();
+  void load();
+  return () => {
+    stopped = true;
+    // Once what takes this page's place is watching: a title page keeps the request it shares.
+    setTimeout(() => {
+      void client.cancelQueries({
+        predicate: (query) => running.has(query.queryHash) && !query.getObserversCount(),
+      });
+    });
+  };
+}

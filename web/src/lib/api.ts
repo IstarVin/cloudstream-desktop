@@ -40,9 +40,15 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(path, {
     method,
+    signal,
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(content.flag === null ? {} : { "x-show-nsfw": content.flag }),
@@ -65,7 +71,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return (text ? JSON.parse(text) : null) as T;
 }
 
-const get = <T>(path: string) => request<T>("GET", path);
+const get = <T>(path: string, signal?: AbortSignal) => request<T>("GET", path, undefined, signal);
 const post = <T>(path: string, body?: unknown) => request<T>("POST", path, body ?? {});
 const put = <T>(path: string, body: unknown) => request<T>("PUT", path, body);
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
@@ -160,7 +166,8 @@ export const api = {
     get<HomeSection[]>(`/api/providers/${encodeURIComponent(provider)}/home`),
   homeRow: (provider: string, section: number, page = 1) =>
     get<HomePage>(`/api/providers/${encodeURIComponent(provider)}/home/${section}?page=${page}`),
-  details: (provider: string, url: string) => get<Details>(`/api/load?${q({ provider, url })}`),
+  details: (provider: string, url: string, signal?: AbortSignal) =>
+    get<Details>(`/api/load?${q({ provider, url })}`, signal),
 
   play: (body: PlayRequest) => post("/api/play", body),
   player: (cmd: string, body: Record<string, unknown> = {}) => post(`/api/player/${cmd}`, body),

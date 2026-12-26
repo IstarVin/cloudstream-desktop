@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -104,9 +106,9 @@ internal class TitleArt {
 }
 
 /** The page's colour over the foot of the backdrop: in small steps, so that neither its start nor its end shows. */
-private val Melt = listOf(0f to 0f, 0.16f to 0.04f, 0.32f to 0.14f, 0.5f to 0.34f, 0.68f to 0.62f, 0.84f to 0.84f, 1f to 1f)
+internal val Melt = listOf(0f to 0f, 0.16f to 0.04f, 0.32f to 0.14f, 0.5f to 0.34f, 0.68f to 0.62f, 0.84f to 0.84f, 1f to 1f)
 
-private fun meltHeight(backdrop: Dp) = min(320.dp, backdrop * 0.75f)
+internal fun meltHeight(backdrop: Dp) = min(320.dp, backdrop * 0.75f)
 
 /** True while the system's animations are off. */
 @Composable
@@ -124,13 +126,48 @@ internal fun windowHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.c
 
 /** The title's logo, or its [name] while there is none, it loads, or it failed; never both. */
 @Composable
-private fun LogoOrName(d: Details, art: TitleArt, modifier: Modifier, alignment: Alignment, name: @Composable () -> Unit) {
+internal fun LogoOrName(d: Details, art: TitleArt, modifier: Modifier, alignment: Alignment, name: @Composable () -> Unit) {
     val request = imageRequest(d.logo)
     if (request != null && !art.logoFailed) AsyncImage(
         request, null, modifier.alpha(if (art.logoLoaded) 1f else 0f), contentScale = ContentScale.Fit, alignment = alignment,
         onSuccess = { art.logoLoaded = true }, onError = { art.logoFailed = true },
     )
     if (request == null || art.logoFailed || !art.logoLoaded) name()
+}
+
+/** The room a logo, or the name in its place, gets on a backdrop so [width]. */
+internal fun logoSize(width: Dp, wide: Boolean, short: Boolean) =
+    DpSize(if (wide) min(width * 0.6f, 400.dp) else width * 0.6f, if (short) 56.dp else if (wide) 120.dp else 80.dp)
+
+/** A title's name on a backdrop, where there is no logo. */
+@Composable
+internal fun TitleName(name: String, maxLines: Int = 3) {
+    val layout = LocalCatalogLayout.current
+    val large = MaterialTheme.typography.headlineLarge
+    Text(
+        name,
+        style = (if (layout.short || name.length > 30) large.copy(fontSize = 28.sp, lineHeight = 32.sp) else large)
+            .copy(lineBreak = LineBreak.Heading),
+        color = Palette.onImage, textAlign = if (layout.expanded) TextAlign.Start else TextAlign.Center,
+        maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Under the words of a wide backdrop, from the side they start at. */
+internal fun Modifier.sideShade(): Modifier = drawBehind {
+    val rtl = layoutDirection == LayoutDirection.Rtl
+    val from = if (rtl) size.width else 0f
+    val to = if (rtl) size.width * 0.4f else size.width * 0.6f
+    drawRect(Brush.horizontalGradient(listOf(Palette.bg.copy(alpha = 0.75f), Palette.bg.copy(alpha = 0f)), startX = from, endX = to))
+}
+
+/** For the status bar and the buttons over a backdrop. */
+internal fun Modifier.topShade(): Modifier = drawBehind {
+    val depth = 96.dp.toPx()
+    drawRect(
+        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0f)), endY = depth),
+        size = Size(size.width, depth),
+    )
 }
 
 /** The backdrop with the title and its genres at its foot. [scrolled] is how far the page has moved under the window. */
@@ -171,25 +208,9 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
                     }
                 }
                 // Under the words on a real backdrop; the poster out of focus is dim enough.
-                if (wide && !posterStandsIn) Box(
-                    Modifier.matchParentSize().drawBehind {
-                        val rtl = layoutDirection == LayoutDirection.Rtl
-                        val from = if (rtl) size.width else 0f
-                        val to = if (rtl) size.width * 0.4f else size.width * 0.6f
-                        drawRect(Brush.horizontalGradient(listOf(Palette.bg.copy(alpha = 0.75f), Palette.bg.copy(alpha = 0f)), startX = from, endX = to))
-                    },
-                )
+                if (wide && !posterStandsIn) Box(Modifier.matchParentSize().sideShade())
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
-                // For the status bar and the buttons.
-                Box(
-                    Modifier.matchParentSize().drawBehind {
-                        val depth = 96.dp.toPx()
-                        drawRect(
-                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0f)), endY = depth),
-                            size = Size(size.width, depth),
-                        )
-                    },
-                )
+                Box(Modifier.matchParentSize().topShade())
             }
             Row(
                 // Clear of the Back button.
@@ -220,18 +241,7 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
                             },
                         contentAlignment = align,
                     ) {
-                        val logoWidth = if (wide) min(width * 0.6f, 400.dp) else width * 0.6f
-                        val logoHeight = if (layout.short) 56.dp else if (wide) 120.dp else 80.dp
-                        LogoOrName(d, art, Modifier.size(logoWidth, logoHeight), align) {
-                            val large = MaterialTheme.typography.headlineLarge
-                            Text(
-                                d.name,
-                                style = (if (layout.short || d.name.length > 30) large.copy(fontSize = 28.sp, lineHeight = 32.sp) else large)
-                                    .copy(lineBreak = LineBreak.Heading),
-                                color = Palette.onImage, textAlign = if (wide) TextAlign.Start else TextAlign.Center,
-                                maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        LogoOrName(d, art, Modifier.size(logoSize(width, wide, layout.short)), align) { TitleName(d.name) }
                     }
                     val genres = d.tags.filter { it.isNotBlank() }.take(3).joinToString(" · ") { typeLabel(it) }
                     if (genres.isNotEmpty()) Text(
@@ -244,12 +254,9 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
     }
 }
 
-/**
- * What covers the top of the page once the name has scrolled under it. With the navigation at the bottom that is a [bar]
- * with the name in it; in a wider window only the system's status bar needs covering.
- */
+/** The page's colour over its top once what stood there has scrolled away: behind the status bar, and a [bar] below it. */
 @Composable
-internal fun TitleHeader(d: Details, art: TitleArt, shown: Boolean, bar: Boolean, modifier: Modifier = Modifier) {
+internal fun TopCover(shown: Boolean, modifier: Modifier = Modifier, bar: Dp = 0.dp, content: @Composable BoxScope.() -> Unit = {}) {
     val statusBar = LocalStatusBar.current
     AnimatedVisibility(
         shown, modifier,
@@ -262,15 +269,24 @@ internal fun TitleHeader(d: Details, art: TitleArt, shown: Boolean, bar: Boolean
                 .pointerInput(Unit) { detectTapGestures { } }
                 // It only repeats the page's heading.
                 .clearAndSetSemantics { }
-                .padding(top = statusBar).height(if (bar) 56.dp else 0.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (bar) LogoOrName(d, art, Modifier.fillMaxWidth(0.5f).height(28.dp), Alignment.Center) {
-                Text(
-                    d.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 64.dp),
-                )
-            }
+                .padding(top = statusBar).height(bar),
+            contentAlignment = Alignment.Center, content = content,
+        )
+    }
+}
+
+/**
+ * What covers the top of the page once the name has scrolled under it. With the navigation at the bottom that is a [bar]
+ * with the name in it; in a wider window only the system's status bar needs covering.
+ */
+@Composable
+internal fun TitleHeader(d: Details, art: TitleArt, shown: Boolean, bar: Boolean, modifier: Modifier = Modifier) {
+    TopCover(shown, modifier, bar = if (bar) 56.dp else 0.dp) {
+        if (bar) LogoOrName(d, art, Modifier.fillMaxWidth(0.5f).height(28.dp), Alignment.Center) {
+            Text(
+                d.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 64.dp),
+            )
         }
     }
 }
@@ -312,7 +328,6 @@ internal fun TitlePlaceholder() {
     val wide = layout.expanded
     val window = windowHeight()
     val type = MaterialTheme.typography
-    val corner = if (wide) Alignment.Start else Alignment.CenterHorizontally
     // Scrolls only so that what doesn't fit is measured in full.
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = false)
@@ -320,20 +335,7 @@ internal fun TitlePlaceholder() {
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = maxWidth
-            val height = backdropHeight(width, window, wide)
-            Box(Modifier.fillMaxWidth().height(height)) {
-                Box(Modifier.matchParentSize().loadingFill(RectangleShape))
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
-                Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp),
-                    horizontalAlignment = corner, verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val logoWidth = if (wide) min(width * 0.6f, 400.dp) else width * 0.6f
-                    val logoHeight = if (layout.short) 56.dp else if (wide) 120.dp else 80.dp
-                    Box(Modifier.size(logoWidth, logoHeight).loadingFill(MaterialTheme.shapes.medium))
-                    LinePlaceholder(type.bodyMedium.lineHeight, Modifier.width(180.dp))
-                }
-            }
+            BackdropPlaceholder(width, backdropHeight(width, window, wide))
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = Gutter)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -352,6 +354,24 @@ internal fun TitlePlaceholder() {
             userScrollEnabled = false,
         ) {
             items(4) { Box(Modifier.size(card).loadingFill(MaterialTheme.shapes.medium)) }
+        }
+    }
+}
+
+/** A backdrop still loading, with shapes where the logo and the line under it will be. */
+@Composable
+internal fun BackdropPlaceholder(width: Dp, height: Dp, modifier: Modifier = Modifier) {
+    val layout = LocalCatalogLayout.current
+    Box(modifier.fillMaxWidth().height(height)) {
+        Box(Modifier.matchParentSize().loadingFill(RectangleShape))
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp),
+            horizontalAlignment = if (layout.expanded) Alignment.Start else Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.size(logoSize(width, layout.expanded, layout.short)).loadingFill(MaterialTheme.shapes.medium))
+            LinePlaceholder(MaterialTheme.typography.bodyMedium.lineHeight, Modifier.width(180.dp))
         }
     }
 }

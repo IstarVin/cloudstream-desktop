@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import {
     Check,
     ChevronDown,
@@ -23,10 +24,13 @@
     providers,
     current,
     onchoose,
+    aside,
   }: {
     providers: Provider[];
     current: Provider | undefined;
     onchoose: (name: string) => void;
+    /** What stands at the far end of the row, on wider windows. */
+    aside?: Snippet;
   } = $props();
 
   const categoryIcons = {
@@ -176,6 +180,7 @@
       />
     </button>
     <a class="manage" href="/settings/plugins">Manage plugins</a>
+    {#if aside}<div class="aside">{@render aside()}</div>{/if}
   </div>
 
   {#if open}
@@ -347,6 +352,11 @@
   .manage-row {
     display: none;
   }
+  .aside {
+    flex: 0 1 380px;
+    min-width: 0;
+    margin-left: auto;
+  }
   .filters {
     display: flex;
     flex-wrap: wrap;
@@ -500,7 +510,8 @@
       flex-basis: 34px;
       height: 34px;
     }
-    .manage {
+    .manage,
+    .aside {
       display: none;
     }
     .manage-row {

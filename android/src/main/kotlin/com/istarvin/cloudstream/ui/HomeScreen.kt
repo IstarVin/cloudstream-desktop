@@ -1,6 +1,15 @@
 package com.istarvin.cloudstream.ui
 
 import android.app.Application
+import androidx.compose.runtime.DisposableEffect
+import androidx.activity.compose.LocalActivity
+import desktop.api.SearchItem
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardActions
@@ -99,6 +108,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val api = application.app.api
     private val prefs = application.app.prefs
     private val server = api.server?.baseUrl.orEmpty()
+    /** The featured titles of a touch screen; it asks for nothing until such a screen opens it. */
+    internal val hero = HomeHero(
+        viewModelScope,
+        object : HeroMemory {
+            override suspend fun source() = prefs.homeProvider(server)
+            override suspend fun bare() = prefs.homeWithoutHero(server)
+            override suspend fun setBare(source: String, bare: Boolean) { prefs.setHomeWithoutHero(server, source, bare) }
+        },
+        details = { api.details(it.provider, it.url) },
+        picture = { loadBackdrop(getApplication(), it) },
+    )
+    /** A shelf the hero asked for before it was on screen. */
+    private var askedAhead: Int? = null
 
     val providers = MutableStateFlow<Load<List<ProviderDto>>>(Load.Loading)
     val provider = MutableStateFlow<String?>(null)
@@ -153,6 +175,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             if (chosen == null) checkPlugins()
         } catch (e: Exception) {
             providers.value = Load.Failed(e.userMessage())
+            if (provider.value == null) hero.none()
         }
         refreshContinue().join()
         refreshing.value = false
@@ -177,6 +200,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         sectionJob = viewModelScope.launch {
             try {
                 sections.value = fetchSections(p)
+                if (sections.value is Load.Ok) hero.retry()
             } finally {
                 retrying = false
             }
@@ -197,13 +221,38 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         pageJobs.clear()
         provider.value = name
         pages.clear()
+        askedAhead = null
         if (name == null) {
             sections.value = Load.Ok(emptyList())
+            hero.none()
             return
         }
         if (remember) viewModelScope.launch { prefs.setHomeProvider(server, name) }
         sections.value = Load.Loading
         sectionJob = viewModelScope.launch { sections.value = fetchSections(name) }
+        // Only the viewer's own pick is remembered.
+        hero.choose(name, picked = remember, items = ::heroItems)
+    }
+
+    /** What the hero picks from, once the first shelf is in: it asks for that shelf as the shelf itself would. */
+    private suspend fun heroItems(): List<SearchItem>? {
+        val shelves = (sections.first { it !is Load.Loading } as? Load.Ok)?.value ?: return null
+        val first = shelves.firstOrNull() ?: return emptyList()
+        if (first.index !in pages) askedAhead = first.index
+        loadSection(first.index)
+        val pager = pages[first.index] ?: return null
+        // An error stays while it is being tried again.
+        snapshotFlow { pager.pages.isNotEmpty() || !pager.loading && pager.error != null }.first { it }
+        return pager.pages.firstOrNull()?.let { heroCandidates(it.rows) }
+    }
+
+    /** A shelf coming on screen. If it failed while only the hero had asked, it shows that rather than asking again. */
+    fun showSection(index: Int) {
+        if (index == askedAhead) {
+            askedAhead = null
+            if (pages[index]?.error != null) return
+        }
+        loadSection(index)
     }
 
     fun setCategories(ids: Set<String>) {
@@ -215,7 +264,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val p = provider.value ?: return
         val pager = pages.getOrPut(index) { HomeSectionPager() }
         if (!more && pager.pages.isNotEmpty()) return
-        pageJobs += viewModelScope.launch { pager.more { page -> api.home(p, index, page) } }
+        pageJobs += viewModelScope.launch {
+            pager.more { page -> api.home(p, index, page) }
+            // The hero's own shelf may have failed before.
+            if (!more && pager.pages.isNotEmpty() && index == (sections.value as? Load.Ok)?.value?.firstOrNull()?.index) hero.retry()
+        }
     }
 }
 
@@ -276,10 +329,71 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     val nothing = providers is Load.Ok && provider == null
 
     val bar = LocalBarSpace.current
-    Box(Modifier.fillMaxSize()) {
-        HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = bar.top, bottom = 24.dp + bar.bottom)) {
-                item(key = "heading") {
+    val statusBar = LocalStatusBar.current
+    if (!tv) {
+        val activity = LocalActivity.current
+        DisposableEffect(vm) {
+            vm.hero.open()
+            // Turning the device or changing the language makes the screen again, which doesn't open Home again.
+            onDispose { if (activity?.isChangingConfigurations == true) vm.hero.remake() }
+        }
+    }
+    // With a hero the page starts at the top of the window; without one it keeps below the status bar.
+    val featured = !tv && !nothing && vm.hero.shown
+    val list = rememberLazyListState()
+    val inView by remember(list) {
+        derivedStateOf {
+            val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
+            list.firstVisibleItemIndex == 0 && first != null && list.firstVisibleItemScrollOffset <= first.size / 2
+        }
+    }
+    val statusPx = with(LocalDensity.current) { statusBar.roundToPx() }
+    // The hero has scrolled out from behind the status bar.
+    val covered by remember(list, statusPx) {
+        derivedStateOf {
+            val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
+            list.firstVisibleItemIndex > 0 || first != null && list.firstVisibleItemScrollOffset >= first.size - statusPx
+        }
+    }
+    // Where there is a hero, the field stands at the end of the source row if it fits there.
+    val fieldInRow = featured && expanded && LocalCatalogLayout.current.width >= 840.dp
+    @Composable
+    fun SearchHere(modifier: Modifier) {
+        RemoteTextField(
+            value = query, onValueChange = { query = it },
+            placeholder = { Text(provider?.let { "Search $it" } ?: "Search titles…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.muted) },
+            trailingIcon = {
+                Button(shape = MaterialTheme.shapes.control, onClick = { onSearch(query.trim(), provider) }, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch(query.trim(), provider) }),
+            modifier = modifier,
+        )
+    }
+    Box(Modifier.fillMaxSize().padding(top = if (featured) 0.dp else statusBar)) {
+        HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }, indicatorTop = bar.top + if (featured) statusBar else 0.dp) {
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = if (featured) 0.dp else bar.top, bottom = 24.dp + bar.bottom)) {
+                // Either way the page could start would be a flash of the wrong one.
+                if (!tv && vm.hero.deciding) return@LazyColumn
+                if (featured) item(key = "hero") {
+                    HomeHeroBlock(
+                        vm.hero,
+                        scrolled = { if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else 0 },
+                        inView = inView,
+                        onTitle = onTitle,
+                    ) {
+                        // The server button has no look of its own for a picture: the cast button's, behind it.
+                        CompositionLocalProvider(LocalContentColor provides Palette.onImage) {
+                            Box(Modifier.padding(8.dp).drawBehind { if (size.minDimension > 0f) drawCircle(Palette.scrim, 20.dp.toPx()) }) {
+                                ServerButton(onSwitchServer)
+                            }
+                        }
+                        CastButton(overImage = true)
+                    }
+                }
+                else item(key = "heading") {
                     ScreenHeading("Home", subtitle = "Your next watch starts here.".takeUnless { compact }, bottom = 12.dp.takeIf { compact }) {
                         if (tv) {
                             IconButton(onClick = { vm.load() }, modifier = Modifier.tvFocusIndicator()) {
@@ -287,24 +401,13 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                             }
                         }
                         ServerButton(onSwitchServer)
-                        if (expanded && !tv) RemoteTextField(
-                            value = query, onValueChange = { query = it },
-                            placeholder = { Text(provider?.let { "Search $it" } ?: "Search titles…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.muted) },
-                            trailingIcon = {
-                                Button(shape = MaterialTheme.shapes.control, onClick = { onSearch(query.trim(), provider) }, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { onSearch(query.trim(), provider) }),
-                            modifier = Modifier.width(320.dp),
-                        )
+                        if (expanded && !tv) SearchHere(Modifier.width(320.dp))
                         CastButton()
                     }
                 }
                 if (!nothing) item(key = "source") {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = Gutter),
+                        Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -313,11 +416,12 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                             onClick = { picking = true },
                             modifier = (if (compact) Modifier.weight(1f) else Modifier.width(360.dp)).tvRemembersFocus("source"),
                         )
-                        if (!expanded || tv) provider?.let { source ->
+                        if (!expanded || tv || featured && !fieldInRow) provider?.let { source ->
                             SearchSourceButton(source, Modifier.tvRemembersFocus("search-source")) { onSearch("", source) }
                         }
                         // A phone finds it inside the picker.
                         if (!compact) TextButton(onClick = onManage, modifier = Modifier.tvFocusIndicator(), colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted)) { Text("Manage plugins") }
+                        if (fieldInRow) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { SearchHere(Modifier.widthIn(max = 320.dp).fillMaxWidth()) }
                     }
                 }
                 if (tv && refreshing) {
@@ -382,6 +486,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 }
             }
         }
+        if (featured) TopCover(covered, Modifier.align(Alignment.TopCenter))
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bar.bottom))
     }
 
@@ -444,7 +549,9 @@ private fun NothingToBrowse(vm: HomeViewModel, onManage: () -> Unit) {
 
 /** Focus-driven scrolling on TV must never enter the touch refresh gesture handler. */
 @Composable
-internal fun HomeRefreshContainer(isRefreshing: Boolean, onRefresh: () -> Unit, content: @Composable () -> Unit) {
+internal fun HomeRefreshContainer(
+    isRefreshing: Boolean, onRefresh: () -> Unit, indicatorTop: Dp = LocalBarSpace.current.top, content: @Composable () -> Unit,
+) {
     if (LocalTv.current) {
         Box(Modifier.fillMaxSize()) { content() }
     } else {
@@ -452,7 +559,7 @@ internal fun HomeRefreshContainer(isRefreshing: Boolean, onRefresh: () -> Unit, 
         PullToRefreshBox(
             isRefreshing = isRefreshing, onRefresh = onRefresh, state = state, modifier = Modifier.fillMaxSize(),
             indicator = {
-                PullToRefreshDefaults.Indicator(state, isRefreshing, Modifier.align(Alignment.TopCenter).padding(top = LocalBarSpace.current.top))
+                PullToRefreshDefaults.Indicator(state, isRefreshing, Modifier.align(Alignment.TopCenter).padding(top = indicatorTop))
             },
         ) {
             content()
@@ -478,7 +585,7 @@ private const val TvShelfTitles = 30
 @Composable
 private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (String, String) -> Unit, onMore: (String) -> Unit) {
     val provider by vm.provider.collectAsState()
-    LaunchedEffect(section.index, provider) { vm.loadSection(section.index) }
+    LaunchedEffect(section.index, provider) { vm.showSection(section.index) }
     val pager = vm.pages[section.index]
     var retried by remember(provider) { mutableStateOf(false) }
     when {

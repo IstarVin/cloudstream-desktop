@@ -1,6 +1,6 @@
 # Nuvio-style redesign
 
-The web UI and the Android phone and tablet app are being restyled after [Nuvio Mobile](https://github.com/NuvioMedia/NuvioMobile), one step at a time. This file holds the plan, what has been decided, and the measurements for the steps still to do. [DESIGN.md](../DESIGN.md) describes the design as it is now; update it in every step.
+The web UI and the Android phone and tablet app are being restyled after [Nuvio Mobile](https://github.com/NuvioMedia/NuvioMobile), one step at a time. This file holds the plan and what has been decided. [DESIGN.md](../DESIGN.md) describes the design as it is now; update it in every step.
 
 Work happens on the branch `design/nuvio-foundations`.
 
@@ -13,8 +13,8 @@ Work happens on the branch `design/nuvio-foundations`.
 | 3 | Shelves and cards | Nuvio's poster sizes and spacing; Continue watching text over the image | `Components.kt`, `HomeScreen.kt`, `Poster.svelte`, `HomeShelf.svelte` | Done, `b784b9d` |
 | 4 | Title page | Tall backdrop, centered logo, white Play pill, "…" button that fans out, episode cards | `TitleScreen.kt`, `title/+page.svelte`, `EpisodeBrowser.svelte` | Done, `315b37d` |
 | 5 | Settings, sheets, dialogs | 24-unit cards, icon tiles, floating sheets | `SettingsRows.kt`, `settings/ui/*` | Done, `d6d5125` |
-| 6 | Player | Bare icons, timeline without a thumb | `PlayerScreen.kt`, `WebPlayer.svelte`, `SeekBar.svelte` | Done |
-| 7 | Home hero | Up to 5 rotating titles from the first shelf | Home on both clients | |
+| 6 | Player | Bare icons, timeline without a thumb | `PlayerScreen.kt`, `WebPlayer.svelte`, `SeekBar.svelte` | Done, `c8f7078` |
+| 7 | Home hero | Up to 5 rotating titles from the first shelf | `HomeHero.kt`, `HomeScreen.kt`, `HomeHero.svelte`, `+page.svelte` | Done |
 
 Android TV comes after these, once the separate NuvioTV project has been looked at.
 
@@ -42,23 +42,10 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and i
 - **Player panels:** float like sheets, but stay beside the picture in a wide window.
 - **Now-playing bar on Android:** stays behind the keyboard while typing, which leaves more room for search results. It used to stay above it, and can again if that is missed.
 
-## Remaining steps
-
-Sizes are Nuvio's, in dp (px on the web), and type is size/line height. They were read from its source and not measured on a screen, so judge the result by eye.
-
-### 7. Home hero
-
-- **Height on a phone:** 82% of the screen, between 360 and 760, and low enough that Continue watching shows below it. From 600 wide: 0.58 × the width (320 to 380); from 840: 0.46 × (340 to 420); from 1200: 0.42 × (360 to 440). Bottom corners 28.
-- **Content:** logo or title, then type, genre, runtime and date; centered on a phone, left-aligned when wide. No buttons: tapping it opens the title.
-- **Pages:** changes every 8s with a crossfade. The dots are 8, and the open one stretches to 32.
-- **Scroll:** the picture moves at 0.3 × the scroll.
-
-**Data:** shelf items have no backdrop, logo or genres. Load the details of at most 5 titles from the first shelf. The server keeps loaded details for 10 minutes, so no new cache is needed. Skip titles without a backdrop, and leave the hero out when none has one.
-
-**What to watch for**
-- `DESIGN.md` forbids decorative heroes and invented featured titles. Change the rule in this step: the hero shows only real titles from the chosen source.
-- Loading details asks the plugins' sites, so it must not hold up or fail the shelves.
-- It must stop moving with reduced motion, while it has the focus and while it is off screen.
+- **Home hero:** stands above the source selector and takes the place of the "Home" heading, which a screen reader still finds. Its bottom corners are square, where Nuvio rounds them, because the edge of the picture showed there as a bright line.
+- **Which title leads:** the first of the shelf. If a later one is ready before it, that one waits 0.6 seconds.
+- **Sources without backdrops:** are remembered on the device, so that their Home opens without an empty place. They are asked again each time, in case they have some by now.
+- **A hero that fails or takes too long:** goes away without a message, and the shelves never wait for it.
 
 ## Finishing a step
 
@@ -74,4 +61,4 @@ Look at both clients with the same catalog:
 
 Chromium's device emulation at 2× shows sharp text through blurred glass. A real window doesn't, so check blur there.
 
-**Not yet checked for steps 1 and 2:** Safari, Firefox, a real phone, and the TV screens by eye.
+**Not yet checked for any step:** Safari, Firefox and a real phone.

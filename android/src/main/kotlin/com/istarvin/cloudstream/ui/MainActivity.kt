@@ -379,7 +379,7 @@ private fun MainScaffold(
         Row(
             Modifier.fillMaxSize()
                 .then(if (tv) Modifier else Modifier.nestedScroll(labels).backdropSource(backdrop))
-                // The top is each screen's to keep clear of ([Screen]): a title's page draws under the status bar.
+                // The top is each screen's to keep clear of ([Screen]): a title's page and Home's hero draw under the status bar.
                 .windowInsetsPadding(if (tv) WindowInsets.systemBars else WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
                 // The keyboard's height includes the bar at the bottom, so it comes before that is taken out: the bar is
                 // in the space the screens are told to keep.
@@ -448,7 +448,8 @@ private fun MainScaffold(
                             predictivePopExitTransition = { edge -> motion.predictiveExit(detail = initialState.isDetail(), swipeEdge = edge) },
                         ) {
                             composable<HomeRoute> {
-                                Screen(railFocus, { onRail }) {
+                                // Home keeps clear of the status bar itself, while it has no hero.
+                                Screen(railFocus, { onRail }, underStatusBar = true) {
                                     HomeScreen(
                                         onTitle = toTitle,
                                         onSection = { p, s, row, name -> nav.navigate(SectionRoute(p, s, row, name)) },
