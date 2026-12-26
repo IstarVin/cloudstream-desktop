@@ -93,6 +93,7 @@ import com.istarvin.cloudstream.ui.LocalInSheet
 import com.istarvin.cloudstream.ui.SheetRowShape
 import com.istarvin.cloudstream.ui.edgeLine
 import com.istarvin.cloudstream.ui.Palette
+import com.istarvin.cloudstream.ui.ProfilePicker
 import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.Lucide
 import com.istarvin.cloudstream.ui.tvFocusIndicator
@@ -225,6 +226,10 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
     val ranked = vm.ranked(s)
     val hidden = vm.hiddenCount(s)
     val links = if (showHidden) s.links.filter { it.playable }.sortedWith(desktop.links.LinkRanking.comparator(vm.profile)) else ranked
+    // The profiles can have been edited on another device since the title was opened.
+    LaunchedEffect(Unit) { vm.loadSettings() }
+    // Apply mustn't switch to a link that the profile chosen since has taken off the list.
+    LaunchedEffect(vm.profile) { if (links.none { it.id == link }) link = s.current?.id }
     val unplayable = s.links.filter { !it.playable }
     val best = ranked.firstOrNull()?.id
     val context = LocalContext.current
@@ -279,9 +284,6 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
             Column(Modifier.weight(1.4f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PanelTitle("Sources", Modifier.weight(1f))
-                    if (hidden > 0) TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.tvFocusIndicator()) {
-                        Text(if (showHidden) "Hide $hidden" else "$hidden hidden by profile")
-                    }
                     // A remote keeps its place while the links reload.
                     IconButton(onClick = { if (s.linksDone) { link = s.current?.id; vm.reloadLinks() } }, enabled = tv || s.linksDone, modifier = Modifier.tvFocusIndicator()) {
                         Icon(Lucide.RefreshCw, "Reload links", tint = Palette.muted)
@@ -289,6 +291,12 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                     // On touch it is in the panel's corner instead, as in the other panels.
                     if (tv) IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
                         Icon(Lucide.X, "Close panel", tint = Palette.text)
+                    }
+                }
+                Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { ProfilePicker(vm.settingsSaver) }
+                    if (hidden > 0) TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.tvFocusIndicator()) {
+                        Text(if (showHidden) "Hide $hidden" else "Show $hidden hidden")
                     }
                 }
                 LazyColumn(Modifier.weight(1f), state = rememberListAt(links.indexOfFirst { it.id == link })) {
@@ -320,7 +328,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                             CircularProgressIndicator(Modifier.padding(end = 12.dp).size(20.dp), strokeWidth = 2.dp)
                             Text("Resolving more links…", color = Palette.muted)
                         }
-                    } else if (links.isEmpty()) item { Text("No playable links. Reload to ask the source again.", color = Palette.muted, modifier = Modifier.padding(horizontal = PanelEdge, vertical = 16.dp)) }
+                    } else if (links.isEmpty()) item { Text(if (hidden > 0) "This profile hides every link. Choose another one or show the hidden links." else "No playable links. Reload to ask the source again.", color = Palette.muted, modifier = Modifier.padding(horizontal = PanelEdge, vertical = 16.dp)) }
                     if (unplayable.isNotEmpty()) {
                         item { Text("Can't play here", style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = PanelEdge, top = 12.dp)) }
                         items(unplayable, key = { "u" + it.id }) { l ->

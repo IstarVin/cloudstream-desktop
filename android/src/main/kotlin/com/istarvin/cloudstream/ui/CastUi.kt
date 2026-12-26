@@ -452,10 +452,10 @@ private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: Strin
     var subtitles by remember { mutableStateOf(emptyList<SubtitleDto>()) }
     var done by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var settings by remember { mutableStateOf(ServerSettings()) }
+    val saver = remember { SettingsSaver(api::updateSettings) }
     // Bumped by the reload button; the server then runs the plugin's loadLinks again.
     var reloads by remember(provider, data) { mutableStateOf(0) }
-    LaunchedEffect(provider, data) { runCatching { api.settings() }.onSuccess { settings = it } }
+    LaunchedEffect(provider, data) { runCatching { saver.load(api::settings) } }
     LaunchedEffect(provider, data, reloads) {
         links = emptyList(); subtitles = emptyList(); error = null; done = false
         try {
@@ -473,7 +473,7 @@ private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: Strin
         }
         done = true
     }
-    val profile = settings.activeProfile
+    val profile = (saver.shown ?: ServerSettings()).activeProfile
     val ranked = links.filter { it.playable }.sortedWith(LinkRanking.comparator(profile))
     AdaptiveSheet(onDismiss) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = if (LocalTv.current) 16.dp else 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -492,6 +492,7 @@ private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: Strin
                 Icon(Lucide.X, "Close sources")
             }
         }
+        ProfilePicker(saver, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp))
         if (!done) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         LazyColumn(

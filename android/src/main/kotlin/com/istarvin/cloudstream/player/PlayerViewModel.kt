@@ -34,6 +34,7 @@ import com.istarvin.cloudstream.data.ServerSettings
 import com.istarvin.cloudstream.data.error
 import com.istarvin.cloudstream.data.link
 import com.istarvin.cloudstream.data.subtitle
+import com.istarvin.cloudstream.ui.SettingsSaver
 import com.istarvin.cloudstream.ui.episodeTitle
 import desktop.links.LinkRanking
 import desktop.player.AudioPreference
@@ -140,7 +141,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val _session = MutableStateFlow(Session())
     val session: StateFlow<Session> = _session
 
-    private var settings = ServerSettings()
+    /** The server's settings; what the source picker changes in them shows at once. */
+    internal val settingsSaver = SettingsSaver(api::updateSettings)
+    private val settings get() = settingsSaver.shown ?: ServerSettings()
     val profile: SourceProfile get() = settings.activeProfile
 
     private var linksJob: Job? = null
@@ -297,10 +300,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 _loadError.value = e
                 return@launch
             }
-            settings = runCatching { api.settings() }.getOrDefault(settings)
+            loadSettings()
             ensureActive()
             open(Item.of(details, req.data), req.startAt, req.linkId, req.subtitleIds)
         }
+    }
+
+    /** Reads the settings again; the ones from before stay when the server doesn't answer. */
+    suspend fun loadSettings() {
+        runCatching { settingsSaver.load(api::settings) }
     }
 
     fun retryRequest() {
