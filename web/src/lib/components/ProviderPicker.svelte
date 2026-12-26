@@ -183,7 +183,12 @@
   </div>
 
   {#if open}
-    <div class="source-browser" id="{id}-sources" role="region" aria-label="Available sources">
+    <div
+      class="source-browser lit-edge"
+      id="{id}-sources"
+      role="region"
+      aria-label="Available sources"
+    >
       <div class="search-row">
         <div class="search-box">
           <Search size={18} strokeWidth={1.8} aria-hidden="true" />
@@ -278,6 +283,10 @@
 </section>
 
 <style>
+  .provider-picker {
+    /* Behind a source's icon. Solid, for the icon covers the one that stands in for it. */
+    --tile: var(--surface-3);
+  }
   .toolbar {
     display: flex;
   }
@@ -290,7 +299,8 @@
     height: 48px;
     padding: 4px;
     border-radius: var(--radius-full);
-    background: var(--pill-bg, var(--surface-2));
+    /* Only the page's glow is behind it, which is blurred already: letting it through is all the glass needs. */
+    background: var(--pill-bg, rgb(255 255 255 / 0.08));
     -webkit-backdrop-filter: var(--pill-blur, none);
     backdrop-filter: var(--pill-blur, none);
     box-shadow: var(--pill-shadow, none);
@@ -339,7 +349,6 @@
     flex-basis: 28px;
     height: 28px;
     border-radius: 50%;
-    background: var(--surface-3);
   }
   .source-trigger .source-icon img {
     padding: 0;
@@ -351,7 +360,7 @@
     flex: 0 0 40px;
     height: 40px;
     color: var(--muted);
-    background: var(--surface-2);
+    background: var(--tile);
     border-radius: var(--radius-sm);
     overflow: hidden;
   }
@@ -362,7 +371,7 @@
     height: 100%;
     padding: 7px;
     object-fit: contain;
-    background: var(--surface-2);
+    background: var(--tile);
   }
   .option-text {
     display: flex;
@@ -450,12 +459,16 @@
   .filters .chip:hover:not(.on) {
     border-color: var(--muted);
   }
+  /* Clear glass like the pill, and so is what stands on it. The words are lighter for the lighter ground. */
   .source-browser {
+    --surface-2: rgb(255 255 255 / 0.08);
+    --surface-3: rgb(255 255 255 / 0.14);
+    --muted: var(--on-glass);
+    position: relative;
     margin-top: 16px;
     padding: 16px;
-    border: 1px solid var(--line);
     border-radius: var(--radius);
-    background: var(--surface);
+    background: rgb(255 255 255 / 0.06);
   }
   .search-row {
     display: flex;
