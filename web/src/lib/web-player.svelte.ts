@@ -21,6 +21,7 @@ import {
   LINK_TTL_MS,
   orderSubtitles,
   playsSilently,
+  decodesAhead,
   PREFETCH_FRACTION,
   preferredLanguage,
   rankedLinks,
@@ -94,6 +95,9 @@ const SOUND_CHECK_TICKS = 3;
 
 /** `HTMLMediaElement.HAVE_FUTURE_DATA`: there is enough to start playing. */
 const HAVE_FUTURE_DATA = 3;
+
+/** `HTMLMediaElement.NETWORK_IDLE`: the browser has stopped fetching. */
+const NETWORK_IDLE = 1;
 
 /** How long starting waits to hear where the episode was left. */
 const RESUME_WAIT_MS = 5000;
@@ -214,6 +218,8 @@ class WebPlayer {
   private recordedSuccess = false;
   /** Ticks the current link has played, until its sound has been checked; null once it has. */
   private soundTicks: number | null = 0;
+  /** A file that isn't played until it's known whether it has sound here. */
+  private holding = false;
   /** The current link was chosen by auto-play, so it may be swapped for one with sound. */
   private autoPicked = false;
   /** What the current link's file plays from, for having the server convert its audio. */
@@ -347,8 +353,11 @@ class WebPlayer {
         if (this.status === "playing") this.pictured = true;
         break;
       case "loadeddata":
-        // Not one that arrives late, after its stream was let go of.
-        if (this.status === "loading") this.pictured = true;
+        // Not one that arrives late, after its stream was let go of. One held back may yet make way for its conversion.
+        if (this.status === "loading" && !this.holding) this.pictured = true;
+        break;
+      case "canplay":
+        this.settleSound();
         break;
       case "waiting":
         this.buffering = true;
@@ -572,6 +581,7 @@ class WebPlayer {
     if (shown) this.keepSub = shown.label;
     this.engine?.destroy();
     this.engine = null;
+    this.holding = false;
     this.dropJassub();
     this.audioTracks = [];
     this.levels = [];
@@ -695,7 +705,9 @@ class WebPlayer {
       this.syncTracks();
       // dash.js starts playback once its stream is initialized. Calling play here emits the play event before
       // its manifest updater is listening, so a live feed never refreshes and stops after its initial segments.
-      if (engine.kind !== "dash" && !this.stayPaused) this.playVideo(video);
+      // A plain file starts from [settleSound] where the browser can tell that early that it'd be silent.
+      this.holding = engine.kind === "native" && decodesAhead(navigator.userAgent);
+      if (engine.kind !== "dash" && !this.holding && !this.stayPaused) this.playVideo(video);
       void this.applyDefaultSubtitles(link);
     } catch (e) {
       if (!wanted()) return;
@@ -713,6 +725,11 @@ class WebPlayer {
     });
   }
 
+  /** Whether the current stream is still waiting for [settleSound]. */
+  private get held() {
+    return this.holding && this.status === "loading";
+  }
+
   /**
    * Whether the viewer has [v] paused. Browsers also pause it on an error, and where a file breaks off, after which the
    * next link is to play.
@@ -727,8 +744,13 @@ class WebPlayer {
     // A live stream has no place to go back to.
     if (this.status === "playing" && this.item?.details.kind !== "live")
       this.startAt = this.position;
-    // dash.js only starts the video once it has loaded.
-    if (v && this.engine && !(this.status === "loading" && this.engine.kind === "dash"))
+    // dash.js only starts the video once it has loaded, and neither does a held one say anything by being paused.
+    if (
+      v &&
+      this.engine &&
+      !this.held &&
+      !(this.status === "loading" && this.engine.kind === "dash")
+    )
       this.stayPaused = this.scrubbing ? !this.resumeAfterScrub : this.isPaused(v);
   }
 
@@ -814,13 +836,43 @@ class WebPlayer {
    */
   private checkSound(v: HTMLVideoElement) {
     if (this.soundTicks == null || this.engine?.kind !== "native") return;
-    if (++this.soundTicks < SOUND_CHECK_TICKS) return;
+    if (++this.soundTicks >= SOUND_CHECK_TICKS) this.judgeSound(v);
+  }
+
+  /** Sees to it if none of the file's sound has been decoded; false if there's nothing to do. */
+  private judgeSound(v: HTMLVideoElement): boolean {
     this.soundTicks = null;
     const link = this.current;
-    if (!link || !playsSilently(v as Parameters<typeof playsSilently>[0])) return;
+    if (!link || !playsSilently(v as Parameters<typeof playsSilently>[0])) return false;
     if (canConvert() && this.stream?.proxied && !this.unconvertible.has(link.id))
       void this.convertSound(link, this.stream);
     else this.giveUpOnSound(link);
+    return true;
+  }
+
+  /** Plays a held file once enough of it is there to tell that it has sound, so a silent one is never seen running. */
+  private settleSound() {
+    const v = this.video;
+    if (!v || !this.held || this.soundTicks == null || v.error || v.seeking) return;
+    if (v.readyState >= HAVE_FUTURE_DATA) {
+      // The counts can trail `canplay`: sound that's there is believed at once, its absence after a few more looks.
+      const counts = v as Parameters<typeof playsSilently>[0];
+      if (!counts.webkitAudioDecodedByteCount && ++this.soundTicks < SOUND_CHECK_TICKS) return;
+      // Nothing counted at all says nothing yet, so [checkSound] looks again while it plays.
+      if (!counts.webkitVideoDecodedByteCount) this.soundTicks = 0;
+      else if (this.judgeSound(v)) return;
+    } else if (v.networkState !== NETWORK_IDLE) return;
+    // A browser saving data fetches no more until it's played; [checkSound] looks again then.
+    this.release();
+  }
+
+  /** Lets a held file play. */
+  private release() {
+    const v = this.video;
+    this.holding = false;
+    if (!v) return;
+    this.pictured ||= v.readyState >= HAVE_FUTURE_DATA;
+    if (!this.stayPaused) this.playVideo(v);
   }
 
   /** Swaps the silent file for the same one with its audio converted to AAC by the server, from the current position. */
@@ -835,8 +887,12 @@ class WebPlayer {
       return;
     }
     const video = this.video;
+    if (this.engine !== silent || !video) return;
     // A file without any audio is meant to be silent.
-    if (this.engine !== silent || !video || !info.audio.length) return;
+    if (!info.audio.length) {
+      if (this.held) this.release();
+      return;
+    }
     this.noteState();
     const at = video.currentTime;
     const tracks = convertedTracks(info, -1);
@@ -898,6 +954,7 @@ class WebPlayer {
     if (!this.silentLinks.some((l) => l.id === link.id)) this.silentLinks.push(link);
     if (!this.autoPicked) {
       this.noSound = true;
+      if (this.held) this.release();
       return;
     }
     console.info(`Link ${link.source} has no audio this browser can play; looking for another`);
@@ -1229,6 +1286,7 @@ class WebPlayer {
     const ready = v.readyState >= HAVE_FUTURE_DATA;
     if (ready) this.buffering = false;
     if (this.status === "loading") {
+      if (this.holding) return this.settleSound();
       // Neither does one that starts paused, or that the browser won't play before a click.
       if (!v.paused || !ready || v.error) return;
       this.status = "playing";
@@ -1551,7 +1609,7 @@ class WebPlayer {
   toggle() {
     const v = this.video;
     if (!v) return;
-    if (!this.engine || v.error) {
+    if (!this.engine || v.error || this.held) {
       // The link is still on its way, or another one after an error, and will start like this.
       this.paused = this.stayPaused = !this.paused;
       return;

@@ -786,6 +786,7 @@
       <video
         bind:this={video}
         playsinline
+        preload="auto"
         onemptied={() => (natural = { w: 0, h: 0 })}
         onloadedmetadata={(e) =>
           (natural = {
@@ -799,6 +800,7 @@
           })}
         onplaying={() => p.onVideoEvent("playing")}
         onloadeddata={() => p.onVideoEvent("loadeddata")}
+        oncanplay={() => p.onVideoEvent("canplay")}
         onwaiting={() => p.onVideoEvent("waiting")}
         onpause={() => p.onVideoEvent("pause")}
         onplay={() => p.onVideoEvent("play")}

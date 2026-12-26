@@ -92,6 +92,12 @@ export function playsSilently(video: {
   return video.webkitAudioDecodedByteCount === 0 && (video.webkitVideoDecodedByteCount ?? 0) > 0;
 }
 
+/**
+ * Chromium has decoded some of a file's sound by the time it can start, so [playsSilently] can be asked before any of it
+ * plays. Other browsers aren't known to.
+ */
+export const decodesAhead = (userAgent: string) => /Chrom(e|ium)\//.test(userAgent);
+
 const sourceLabel = /[([]([^()[\]]+)[)\]]\s*$/;
 
 /** Source labels are supplied by some aggregate providers as a suffix, e.g. "English (Reanime)". */

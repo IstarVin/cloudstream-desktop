@@ -779,6 +779,7 @@ describe("a server out of reach", () => {
 describe("sound the server converts", () => {
   let shows = 0;
   beforeEach(() => {
+    vi.stubGlobal("navigator", { userAgent: "Chrome/150.0" });
     vi.stubGlobal("MediaSource", {});
     kind = "native";
     Object.assign(video, { webkitAudioDecodedByteCount: 0 });
@@ -793,6 +794,68 @@ describe("sound the server converts", () => {
     await watch(links, 100);
     await pass(2000);
   }
+
+  it("is asked for before the silent file has played at all", async () => {
+    await watch([link("a")], 100);
+    await pass(2000);
+    expect([playing().link, video.play.mock.calls.length]).toEqual(["converted a", 1]);
+    expect(server.convertInfo).toHaveBeenCalledOnce();
+  });
+
+  it("isn't for a file with sound, which plays as soon as it can", async () => {
+    video.webkitAudioDecodedByteCount = 100;
+    const started = p.start(target);
+    answer([link("a")]);
+    await started;
+    await pass(0);
+    expect(video.play).not.toHaveBeenCalled();
+    p.onVideoEvent("canplay");
+    expect([video.play.mock.calls.length, p.status]).toEqual([1, "playing"]);
+    expect(server.convertInfo).not.toHaveBeenCalled();
+  });
+
+  it("isn't asked for when the browser is late counting the sound", async () => {
+    video.webkitVideoDecodedByteCount = 0;
+    const started = p.start(target);
+    answer([link("a")]);
+    await started;
+    await pass(0);
+    p.onVideoEvent("canplay");
+    expect(video.play).not.toHaveBeenCalled();
+    Object.assign(video, { webkitAudioDecodedByteCount: 100, webkitVideoDecodedByteCount: 100 });
+    await pass(500);
+    expect([playing().link, video.play.mock.calls.length]).toEqual(["a", 1]);
+    expect(server.convertInfo).not.toHaveBeenCalled();
+  });
+
+  it("stays paused when paused before it could start", async () => {
+    const started = p.start(target);
+    answer([link("a")]);
+    await started;
+    await pass(0);
+    p.toggle();
+    await pass(2000);
+    expect([playing().link, video.play.mock.calls.length, p.paused]).toEqual([
+      "converted a",
+      0,
+      true,
+    ]);
+  });
+
+  it("plays a file that has no sound to convert", async () => {
+    server.convertInfo.mockResolvedValue({ audio: [] });
+    await watch([link("a")], 100);
+    await pass(2000);
+    expect([playing().link, video.paused, p.status]).toEqual(["a", false, "playing"]);
+  });
+
+  it("is noticed while playing where the browser can't tell any earlier", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Version/19.0 Safari/605.1.15" });
+    await watch([link("a")], 100);
+    expect([playing().link, video.play.mock.calls.length]).toEqual(["a", 1]);
+    await pass(2000);
+    expect(playing().link).toBe("converted a");
+  });
 
   it("goes on after the server was away", async () => {
     await convert([link("a"), link("b")]);
@@ -820,12 +883,15 @@ describe("sound the server converts", () => {
   });
 
   it("is looked up again when the server was restarted before it came", async () => {
+    const probe = deferred<void>();
+    server.convertInfo.mockImplementation(async () => {
+      await probe.promise;
+      throw new ApiError("Unknown stream", 404);
+    });
     await watch([link("a")], 100);
-    video.pause();
     await pass(10_000);
-    server.convertInfo.mockRejectedValue(new ApiError("Unknown stream", 404));
     server.stream.mockRejectedValue(new ApiError("Unknown link", 410));
-    p.toggle();
+    probe.resolve();
     await pass(2000);
     expect(lists.open.at(-1)).toMatchObject({ data: "e1", fresh: true });
   });
