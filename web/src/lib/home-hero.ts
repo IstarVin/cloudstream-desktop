@@ -73,24 +73,32 @@ export function keyStep(key: string, rtl: boolean): number {
   return rtl ? -step : step;
 }
 
+type Pictures = Pick<Details, "background" | "poster">;
+
+/** What stands on a title's page: its backdrop, or its poster when there is none or it is among the `failed`. */
+export function heroPicture(details: Pictures, failed: string[] = []): string | undefined {
+  return (
+    [details.background, details.poster].find((p) => p?.trim() && !failed.includes(p)) ?? undefined
+  );
+}
+
 /**
- * Whether the candidates' details show that the source has backdrops: true as soon as one has, false once all have
+ * Whether the candidates' details show that the source has pictures: true as soon as one has, false once all have
  * loaded without one, and unknown while any is still to come or has failed (null).
  */
-export function hasBackdrops(
-  details: (Pick<Details, "background"> | null | undefined)[],
-): boolean | undefined {
-  if (details.some((d) => d?.background)) return true;
+export function hasPictures(details: (Pictures | null | undefined)[]): boolean | undefined {
+  if (details.some((d) => d && heroPicture(d))) return true;
   return details.length && details.every((d) => d) ? false : undefined;
 }
 
-/** The sources known to have no backdrops, after what was just learnt about one. Only the latest are kept. */
-export function noteBackdrops(bare: string[], source: string, has: boolean): string[] {
+/** The sources known to have no pictures, after what was just learnt about one. Only the latest are kept. */
+export function notePictures(bare: string[], source: string, has: boolean): string[] {
   const others = bare.filter((name) => name !== source);
   return has ? others : [...others, source].slice(-20);
 }
 
-const BARE_KEY = "home-hero-bare";
+// Not "home-hero-bare", which older versions filled with sources that do have posters.
+const BARE_KEY = "home-hero-no-pictures";
 
 export function readBare(): string[] {
   try {

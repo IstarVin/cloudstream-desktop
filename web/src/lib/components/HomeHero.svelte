@@ -2,13 +2,14 @@
   import { titleHref } from "#lib/api";
   import { homePagesOptions, loadDetails } from "#lib/home";
   import {
-    hasBackdrops,
+    hasPictures,
     heroCandidates,
     heroHeight,
     heroKey,
     heroMeta,
+    heroPicture,
     keyStep,
-    noteBackdrops,
+    notePictures,
     readBare,
     saveBare,
     stepPage,
@@ -41,7 +42,7 @@
 
   const client = useQueryClient();
 
-  // Gone for as long as Home stays open: what turns up later must not push the page down. A source without backdrops
+  // Gone for as long as Home stays open: what turns up later must not push the page down. A source without pictures
   // starts out so, and is still asked, in case it has some by now.
   let gone = $state(untrack(() => !!source && readBare().includes(source)));
   $effect.pre(() => {
@@ -62,7 +63,9 @@
 
   /** Each candidate's details, or null where they failed. */
   let found = $state.raw<Record<string, Details | null>>({});
-  let pictures = $state<Record<string, "ready" | "failed">>({});
+  /** The picture that has loaded for each title, and all that didn't load, so that a poster can stand in. */
+  let loaded = $state<Record<string, string>>({});
+  let failedPictures = $state.raw<string[]>([]);
 
   // What has been asked for stays in the cache for the title page.
   $effect(() => {
@@ -76,21 +79,22 @@
 
   $effect(() => {
     if (!source) return;
-    const has = hasBackdrops(candidates.map((c) => found[heroKey(c)]));
-    if (has !== undefined) saveBare(noteBackdrops(readBare(), source, has));
+    const has = hasPictures(candidates.map((c) => found[heroKey(c)]));
+    if (has !== undefined) saveBare(notePictures(readBare(), source, has));
   });
 
   const pictured = $derived(
     candidates.flatMap((item) => {
       const key = heroKey(item);
       const details = found[key];
-      return details?.background && pictures[key] !== "failed"
-        ? [{ key, item, details, background: details.background }]
+      const picture = details && heroPicture(details, failedPictures);
+      return picture
+        ? [{ key, item, details, picture, posterOnly: picture !== details.background }]
         : [];
     }),
   );
   /** Those whose picture has loaded, so that no page turns to an empty box. */
-  const pages = $derived(pictured.filter((p) => pictures[p.key] === "ready"));
+  const pages = $derived(pictured.filter((p) => loaded[p.key] === p.picture));
   const ready = $derived(pages.length > 0);
 
   const unusable = $derived(
@@ -128,8 +132,7 @@
     for (const item of candidates) {
       const key = heroKey(item);
       if (key === pages[0].key) return true;
-      if (found[key] === undefined || (found[key]?.background && pictures[key] !== "failed"))
-        return false;
+      if (found[key] === undefined || pictured.some((p) => p.key === key)) return false;
     }
     return true;
   });
@@ -226,7 +229,7 @@
   <div class="probe screen" bind:clientHeight={screenHeight}></div>
   <div class="probe bar" bind:clientHeight={bottomBar}></div>
   <div
-    class="title-hero home-hero"
+    class={["title-hero home-hero", { "poster-only": open?.posterOnly }]}
     style:--hero-h="{height}px"
     role={open ? "group" : undefined}
     aria-label={open ? "Featured" : undefined}
@@ -244,15 +247,15 @@
   >
     <div class="hero-art">
       <div class="hero-picture">
-        {#each pictured as p (p.key)}
+        {#each pictured as p (`${p.key} ${p.picture}`)}
           <img
-            class={{ open: p.key === open?.key }}
-            src={p.background}
+            class={{ open: p.key === open?.key, poster: p.posterOnly }}
+            src={p.picture}
             alt=""
             draggable="false"
             referrerpolicy="no-referrer"
-            onload={() => (pictures[p.key] = "ready")}
-            onerror={() => (pictures[p.key] = "failed")}
+            onload={() => (loaded[p.key] = p.picture)}
+            onerror={() => (failedPictures = [...failedPictures, p.picture])}
           />
         {/each}
       </div>
@@ -279,11 +282,22 @@
           {#each pages as p (p.key)}
             {@const meta = heroMeta(p.details)}
             <div class={["slide", { open: p.key === open.key }]}>
-              <!-- The link already has the name. -->
-              <div aria-hidden="true">
-                <LogoOrName name={p.details.name} logo={p.details.logo} />
+              {#if p.posterOnly}
+                <img
+                  class="sharp"
+                  src={p.picture}
+                  alt=""
+                  draggable="false"
+                  referrerpolicy="no-referrer"
+                />
+              {/if}
+              <div class="text">
+                <!-- The link already has the name. -->
+                <div aria-hidden="true">
+                  <LogoOrName name={p.details.name} logo={p.details.logo} />
+                </div>
+                {#if meta}<div class="meta">{meta}</div>{/if}
               </div>
-              {#if meta}<div class="meta">{meta}</div>{/if}
             </div>
           {/each}
         </div>
@@ -371,6 +385,9 @@
   .slide.open {
     visibility: visible;
   }
+  .sharp {
+    display: none;
+  }
   /* At every width, so that a long name that turns up late doesn't make the hero taller. */
   .slide :global(.name:not(.sr-only)) {
     display: -webkit-box;
@@ -430,6 +447,59 @@
     }
     .dots {
       justify-content: flex-start;
+    }
+    /* As on the title page: a window too wide for a poster has it out of focus, and sharp beside the words. */
+    .hero-picture img.poster {
+      /* Dark rather than see-through, or the picture it fades in over would show until it is taken away. */
+      filter: blur(40px) brightness(0.5);
+      /* A blur fades for twice its size at the edges; this keeps them outside the box. */
+      inset: -80px;
+      width: calc(100% + 160px);
+      height: calc(100% + 160px);
+    }
+    .home-hero :global(.side) {
+      transition: opacity 600ms;
+    }
+    /* The blurred poster is dim enough; with the scrim too it is all but black. */
+    .poster-only :global(.side) {
+      opacity: 0;
+    }
+    .slide {
+      display: flex;
+      align-items: flex-end;
+      gap: 24px;
+    }
+    .text {
+      flex: 1;
+      min-width: 0;
+    }
+    .sharp {
+      display: block;
+      width: 160px;
+      aspect-ratio: 0.675;
+      flex-shrink: 0;
+      object-fit: cover;
+      border-radius: var(--radius);
+    }
+  }
+  /* The source row leaves the words little room here. */
+  @media (min-width: 900px) and (max-width: 1099px) {
+    .slide {
+      gap: 16px;
+    }
+    .sharp {
+      width: 96px;
+    }
+    /* As a long name's, so that fewer words are broken. */
+    .sharp + .text :global(.name) {
+      font-size: 28px;
+      line-height: 32px;
+    }
+  }
+  /* A low window has no room for it. */
+  @media (max-height: 479px) {
+    .sharp {
+      display: none;
     }
   }
   @media (min-width: 900px) {

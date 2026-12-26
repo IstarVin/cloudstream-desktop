@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  hasBackdrops,
+  hasPictures,
   heroCandidates,
   heroHeight,
   heroMeta,
+  heroPicture,
   keyStep,
-  noteBackdrops,
+  notePictures,
   stepPage,
   swipeStep,
 } from "./home-hero";
@@ -109,19 +110,40 @@ describe("hero paging", () => {
   });
 });
 
-describe("sources without backdrops", () => {
-  it("counts a source as bare only when every title loaded and none had one", () => {
-    expect(hasBackdrops([{ background: null }, { background: null }])).toBe(false);
-    expect(hasBackdrops([undefined, { background: "b" }])).toBe(true);
-    expect(hasBackdrops([{ background: null }, null])).toBeUndefined();
-    expect(hasBackdrops([{ background: null }, undefined])).toBeUndefined();
-    expect(hasBackdrops([])).toBeUndefined();
+const pictures = (background: string | null, poster: string | null = null) => ({
+  background,
+  poster,
+});
+
+describe("a title's picture", () => {
+  it("is the backdrop, then the poster", () => {
+    expect(heroPicture(pictures("b", "p"))).toBe("b");
+    expect(heroPicture(pictures(null, "p"))).toBe("p");
+    expect(heroPicture(pictures("b", "p"), ["b"])).toBe("p");
   });
 
-  it("remembers a few names and forgets one that turns out to have backdrops", () => {
-    expect(noteBackdrops(["a"], "b", false)).toEqual(["a", "b"]);
-    expect(noteBackdrops(["a", "b"], "a", true)).toEqual(["b"]);
+  it("is missing without either, or when both failed", () => {
+    expect(heroPicture(pictures(null))).toBeUndefined();
+    expect(heroPicture(pictures(" ", ""))).toBeUndefined();
+    expect(heroPicture(pictures("b", "p"), ["b", "p"])).toBeUndefined();
+  });
+});
+
+describe("sources without pictures", () => {
+  it("counts a source as bare only when every title loaded and none had one", () => {
+    const none = pictures(null);
+    expect(hasPictures([none, none])).toBe(false);
+    expect(hasPictures([undefined, pictures("b")])).toBe(true);
+    expect(hasPictures([none, pictures(null, "p")])).toBe(true);
+    expect(hasPictures([none, null])).toBeUndefined();
+    expect(hasPictures([none, undefined])).toBeUndefined();
+    expect(hasPictures([])).toBeUndefined();
+  });
+
+  it("remembers a few names and forgets one that turns out to have pictures", () => {
+    expect(notePictures(["a"], "b", false)).toEqual(["a", "b"]);
+    expect(notePictures(["a", "b"], "a", true)).toEqual(["b"]);
     const many = Array.from({ length: 20 }, (_, i) => `${i}`);
-    expect(noteBackdrops(many, "new", false)).toEqual([...many.slice(1), "new"]);
+    expect(notePictures(many, "new", false)).toEqual([...many.slice(1), "new"]);
   });
 });
