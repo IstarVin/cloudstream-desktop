@@ -18,9 +18,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,12 +40,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.istarvin.cloudstream.app
@@ -196,15 +200,16 @@ private fun LazyListScope.pluginList(vm: SettingsViewModel, plugins: List<Plugin
     val off = plugins.filter { !it.enabled }
     val shown = filterPlugins(plugins, view.query, view.filter) { it in c.changes }
     item("count") {
-        // Side by side while both fit; with a large font the button goes under the count.
+        // The label of the card below. Side by side while both fit; with a large font the button goes under the count.
         FlowRow(
-            Modifier.fillMaxWidth().padding(start = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 if (view.narrowed) "${shown.size} of ${plugins.size} plugins" else pluginCount(plugins),
                 // As high as the button, so it stays put when that comes or goes.
-                Modifier.heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall, color = Palette.muted,
+                Modifier.heightIn(min = 48.dp).wrapContentHeight().padding(horizontal = 12.dp),
+                style = MaterialTheme.typography.run { bodySmall.copy(fontWeight = FontWeight.SemiBold) }, color = Palette.muted,
             )
             if (off.size > 1 && !view.narrowed) TextButton(onClick = { c.setEnabled(off, true) }, enabled = !c.locked, modifier = Modifier.tvFocusIndicator()) {
                 Text(if (off.size == plugins.size) "Turn on all" else "Turn on the other ${off.size}")
@@ -224,7 +229,8 @@ private fun LazyListScope.pluginList(vm: SettingsViewModel, plugins: List<Plugin
 
 @Composable
 private fun FindPlugins(view: PluginView) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // The same gap under the field everywhere: a phone's chips have room inside their touch target, a TV's don't.
+    Column(verticalArrangement = Arrangement.spacedBy(if (LocalTv.current) 12.dp else 4.dp)) {
         RemoteTextField(
             view.query, { view.query = it },
             Modifier.fillMaxWidth().semantics { contentDescription = "Find a plugin or provider" },
@@ -234,17 +240,38 @@ private fun FindPlugins(view: PluginView) {
                 IconButton(onClick = { view.query = "" }, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.X, "Clear") }
             }),
             singleLine = true,
+            // A filled pill like the chips under it, with a line only while it has the focus: as in the source picker.
+            shape = CircleShape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Palette.surface,
+                unfocusedContainerColor = Palette.surface,
+                unfocusedBorderColor = Color.Transparent,
+                focusedBorderColor = Palette.accent,
+            ),
         )
         val selected = remember { FocusRequester() }
+        val tv = LocalTv.current
         Row(
             Modifier.horizontalScroll(rememberScrollState()).focusProperties { onEnter = { selected.requestFocus() } }.focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PluginFilter.entries.forEach { filter ->
                 val on = view.filter == filter
+                // Material keeps a 48dp touch target around the compact chip. On TV the chip is as large as that, so
+                // that the focus ring is around the pill.
                 FilterChip(
-                    on, { view.filter = filter }, { Text(filter.label) },
-                    (if (on) Modifier.focusRequester(selected) else Modifier).heightIn(min = 48.dp).tvFocusIndicator(),
+                    on, { view.filter = filter },
+                    { Text(filter.label, Modifier.padding(horizontal = if (tv) 8.dp else 0.dp), style = MaterialTheme.typography.labelMedium) },
+                    (if (on) Modifier.focusRequester(selected) else Modifier)
+                        .then(if (tv) Modifier.heightIn(min = 48.dp) else Modifier).tvFocusIndicator(CircleShape),
+                    shape = CircleShape,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Palette.surface,
+                        labelColor = Palette.muted,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = Palette.text,
+                    ),
+                    border = null,
                 )
             }
         }
