@@ -143,6 +143,8 @@ describe("owner authentication", () => {
     const res = await SELF.fetch(origin + "/activate");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    // The portal's own font and logo.
+    expect(res.headers.get("content-security-policy")).toContain("font-src 'self'; img-src 'self'");
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 });

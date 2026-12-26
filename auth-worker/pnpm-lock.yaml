@@ -11,6 +11,9 @@ importers:
 
   .:
     dependencies:
+      '@fontsource-variable/inter':
+        specifier: ^5.3.2
+        version: 5.3.2
       '@lucide/svelte':
         specifier: ^1.68.0
         version: 1.68.0(svelte@5.57.3)
@@ -44,7 +47,7 @@ importers:
         version: 1.4.0(esbuild@0.28.2)(svelte@5.57.3)(typescript@6.0.3)
       vitest:
         specifier: ^4.1.0
-        version: 4.1.12(@vitest/browser-preview@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3))
+        version: 4.1.12(@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3))
       wrangler:
         specifier: ^4.45.0
         version: 4.157.0(@cloudflare/workers-types@5.20261104.1)
@@ -279,6 +282,9 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@fontsource-variable/inter@5.3.2':
+    resolution: {integrity: sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -1674,7 +1680,7 @@ snapshots:
       cjs-module-lexer: 1.2.3
       esbuild: 0.28.2
       miniflare: 5.20261103.0-beta
-      vitest: 4.1.12(@vitest/browser-preview@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3))
+      vitest: 4.1.12(@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3))
       wrangler: 4.157.0(@cloudflare/workers-types@5.20261104.1)
       zod: 4.6.6
     transitivePeerDependencies:
@@ -1786,6 +1792,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@fontsource-variable/inter@5.3.2': {}
 
   '@img/colour@1.1.0': {}
 
@@ -2768,7 +2776,7 @@ snapshots:
     optionalDependencies:
       vite: '@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3)'
 
-  vitest@4.1.12(@vitest/browser-preview@5.0.5)(@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3)):
+  vitest@4.1.12(@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3)):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3))
@@ -2790,8 +2798,6 @@ snapshots:
       tinyrainbow: 3.2.0
       vite: '@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3)'
       why-is-node-running: 2.3.0
-    optionalDependencies:
-      '@vitest/browser-preview': 5.0.5(@voidzero-dev/vite-plus-core@1.4.0(esbuild@0.28.2)(typescript@6.0.3))(vitest@5.0.5)
     transitivePeerDependencies:
       - msw
 

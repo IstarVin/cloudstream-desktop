@@ -4,7 +4,8 @@ import { defineConfig } from "vite-plus";
 // `vp dev` serves the portal and proxies the API to a local `wrangler dev` Worker.
 export default defineConfig({
   root: "web",
-  build: { outDir: "../dist", emptyOutDir: true },
+  // Nothing is inlined as a data: URL, which the Worker's Content-Security-Policy would block.
+  build: { outDir: "../dist", emptyOutDir: true, assetsInlineLimit: 0 },
   fmt: { svelte: true },
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],

@@ -6,7 +6,7 @@ One central Worker handles the owner account, device approvals, and account-wide
 
 ## Layout
 
-The Worker is `src/index.ts`. The portal is a Svelte 5 app in `web/`, built by Vite+ (`vp build`) into `dist/` and served by the Worker through its static-assets binding, so the same security headers and CSP apply.
+The Worker is `src/index.ts`. The portal is a Svelte 5 app in `web/`, built by Vite+ (`vp build`) into `dist/` and served by the Worker through its static-assets binding, so the same security headers and CSP apply. It follows the app's design system ([DESIGN.md](../DESIGN.md)): the tokens and shared classes in `web/src/app.css`, and `CodeField` and `ConfirmDialog`, are copies from the app's `web/`, so carry changes over.
 
 ## Deploy
 
@@ -24,7 +24,7 @@ pnpm run deploy
 
 Enter an owner username and a unique password of at least 12 characters. Generate the service secret with `openssl rand -hex 32`; enter it as `SERVER_SECRET` and configure the same value on your server. Do not use the owner password as the service secret.
 
-Open the deployed HTTPS URL and sign in once to initialize the account. The bootstrap secrets are read only when the account does not exist; changing them later does not overwrite credentials saved on the site. Use **Account settings → Change your sign-in** to change the username or password. Changes sign out devices on all configured servers within one minute. **Sign out all devices** does the same without changing credentials.
+Open the deployed HTTPS URL and sign in once to initialize the account. The bootstrap secrets are read only when the account does not exist; changing them later does not overwrite credentials saved on the site. Use **Account → Username and password → Change** to change either. Changes sign out devices on all configured servers within one minute. **Sign out all** does the same without changing credentials.
 
 Only give the service secret to your own trusted Cloudstream servers: possession of it lets a server verify owner passwords and request approvals for this account. For a future multi-owner service, replace this shared service credential with explicit server enrollment and owner binding.
 
