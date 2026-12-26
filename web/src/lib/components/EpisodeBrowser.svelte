@@ -781,7 +781,6 @@
     list-style: none;
     margin: 12px 0 0;
     padding: 0;
-    border-top: 1px solid var(--line);
   }
   li {
     display: flex;
@@ -789,16 +788,31 @@
     gap: 8px;
     padding: 12px;
     border-bottom: 1px solid var(--line);
-    transition: background 150ms;
+    transition:
+      background-color 150ms,
+      border-color 150ms;
   }
+  li:first-child {
+    border-top: 1px solid var(--line);
+  }
+  /* A marked row is a rounded box, and the lines it touches go: a straight one doesn't fit its corners. */
+  li:is(:hover, .next, .now) {
+    border-color: transparent;
+    border-radius: var(--radius-item);
+    background-clip: padding-box;
+  }
+  li:has(+ li:is(:hover, .next, .now)) {
+    border-bottom-color: transparent;
+  }
+  /* Light laid over the page rather than a surface of its own, which would cover the glow and show as a dark band. */
   li:hover {
-    background: var(--surface);
-  }
-  li.now {
-    background: var(--accent-soft);
+    background-color: color-mix(in srgb, var(--accent) 4%, transparent);
   }
   li.next {
-    background: var(--surface);
+    background-color: var(--selected);
+  }
+  li.now {
+    background-color: var(--accent-soft);
   }
   .episode {
     flex: 1;
@@ -938,7 +952,7 @@
     flex-shrink: 0;
   }
   .mark:hover {
-    background: var(--surface-2);
+    background: var(--accent-soft);
     color: var(--text);
   }
   .mark[aria-pressed="true"] {

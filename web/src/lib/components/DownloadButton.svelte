@@ -127,7 +127,7 @@
       color 150ms ease;
   }
   .download:hover:not(:disabled) {
-    background: var(--surface-2);
+    background: var(--accent-soft);
     color: var(--text);
   }
   .download:disabled {
