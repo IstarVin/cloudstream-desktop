@@ -573,9 +573,14 @@ private fun TitleContent(
     }
 
     Box(Modifier.fillMaxSize().then(if (tv) Modifier else Modifier.onPressElsewhere(actionsPress) { actionsOpen = false })) {
+        val glow = rememberGlowBackdrop()
+        // Once the backdrop is there, so that it isn't fetched twice. Far down the page there is none to wait for.
+        val ready by remember(art) { derivedStateOf { art.loaded || listState.firstVisibleItemIndex > 0 } }
+        val pictures = remember(d, art.failed, ready) { if (ready) listOfNotNull(d.background, d.poster).filter { it.isNotBlank() }.drop(art.failed) else emptyList() }
+        Glow(rememberGlow(pictures, d.posterHeaders), glow)
         Pane(summary + episodeParts + cast + related, listState, Modifier.fillMaxSize())
         if (!tv) {
-            TitleHeader(d, art, scrolledPast, bar = narrow, Modifier.align(Alignment.TopCenter))
+            TitleHeader(d, art, scrolledPast, bar = narrow, glow, Modifier.align(Alignment.TopCenter))
             // They stay put over the page and its header.
             BackButton(onBack, Modifier.align(Alignment.TopStart).cornerButton(statusBar))
             CastButton(Modifier.align(Alignment.TopEnd).cornerButton(statusBar), overImage = true)

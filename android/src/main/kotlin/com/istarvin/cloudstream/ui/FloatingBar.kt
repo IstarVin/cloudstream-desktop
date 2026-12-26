@@ -112,17 +112,20 @@ internal fun rememberBarLabels(): BarLabels {
     return remember(density) { with(density) { BarLabels(60.dp.toPx(), 12.dp.toPx()) } }
 }
 
-/** What is behind the bar, kept as it is drawn so that the bar can show it blurred. Before Android 12 nothing can blur it. */
+/**
+ * What is behind the bar, kept as it is drawn so that the bar can show it blurred. Before Android 12 nothing can blur it.
+ * What is [under] it shows where it is see-through.
+ */
 @Stable
-internal class Backdrop(val layer: GraphicsLayer) {
+internal class Backdrop(val layer: GraphicsLayer, val under: Backdrop? = null) {
     var origin by mutableStateOf(Offset.Zero)
 }
 
 @Composable
-internal fun rememberBackdrop(): Backdrop? {
+internal fun rememberBackdrop(under: Backdrop? = null): Backdrop? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
     val layer = rememberGraphicsLayer()
-    return remember(layer) { Backdrop(layer) }
+    return remember(layer, under) { Backdrop(layer, under) }
 }
 
 internal fun Modifier.backdropSource(backdrop: Backdrop?): Modifier = if (backdrop == null) this else
@@ -151,8 +154,10 @@ internal fun Modifier.glass(backdrop: Backdrop?, tint: Color = Palette.glass, sh
         blurred.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
         blurred.record {
             drawRect(Palette.bg)
-            val by = backdrop.origin - origin
-            translate(by.x, by.y) { drawLayer(backdrop.layer) }
+            for (behind in listOfNotNull(backdrop.under, backdrop)) {
+                val by = behind.origin - origin
+                translate(by.x, by.y) { drawLayer(behind.layer) }
+            }
         }
         drawLayer(blurred)
         // Dark enough that the names stay readable over a white poster.

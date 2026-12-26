@@ -60,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -151,6 +150,9 @@ internal class HomeHero(
     /** The viewer has turned a page, so they no longer turn by themselves. */
     var byHand by mutableStateOf(false)
         private set
+
+    /** The open page. */
+    val page get() = titles.firstOrNull { it.item.url == url } ?: titles.firstOrNull()
 
     val shown get() = waiting || titles.isNotEmpty()
     /** What the device remembers is still being read, so it isn't known yet which way the page starts. */
@@ -403,6 +405,8 @@ internal fun HomeHeroBlock(
     inView: Boolean,
     onTitle: (String, String) -> Unit,
     source: @Composable (surface: Modifier) -> Unit,
+    /** The page's glow, which goes on under the source pill's glass. */
+    glow: Backdrop? = null,
     heroFocus: FocusRequester = remember { FocusRequester() },
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -417,7 +421,7 @@ internal fun HomeHeroBlock(
     // The source pill grows with the font: its line and the padding.
     val sourceRow = HeroRowGap + maxOf(PillHeight, with(density) { type.titleMedium.lineHeight.toDp() } + 16.dp)
     val pillOnIt = !tv && LocalCatalogLayout.current.width >= PillOnHeroWidth
-    val behind = if (pillOnIt) rememberBackdrop() else null
+    val behind = if (pillOnIt) rememberBackdrop(glow) else null
     BoxWithConstraints(Modifier.underRail().fillMaxWidth()) {
         val width = maxWidth
         val height = if (tv) tvHeroHeight(window) else heroHeight(width, window, navigation, sourceRow)
@@ -458,7 +462,7 @@ private fun HeroPages(
 ) {
     val tv = LocalTv.current
     val titles = hero.titles
-    val page = titles.firstOrNull { it.item.url == hero.url } ?: titles.first()
+    val page = hero.page ?: return
     val wide = LocalCatalogLayout.current.expanded
     val reduced = rememberReducedMotion()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -496,24 +500,25 @@ private fun HeroPages(
                 contentDescription = "Featured"
             },
     ) {
-        // Slower than the page.
-        Box(Modifier.matchParentSize().background(Palette.surface2).graphicsLayer { if (!reduced) translationY = scrolled() * 0.3f }) {
-            transition.Crossfade(Modifier.matchParentSize(), tween(PageFade), contentKey = { it.item.url }) {
-                AsyncImage(
-                    imageRequest(it.picture, it.details.posterHeaders), null,
-                    // As on the title page: a pane too wide for a poster has it out of focus, and sharp beside the words.
-                    Modifier.fillMaxSize().then(if (wide && it.posterOnly) Modifier.background(Palette.bg).outOfFocus() else Modifier),
-                    contentScale = ContentScale.Crop,
-                    // A wide one shows about half of the picture's height, and the faces are in the upper one.
-                    alignment = BiasAlignment(0f, if (width >= PillOnHeroWidth) -1f else -0.6f),
-                )
+        Box(Modifier.matchParentSize().meltAway(Melt, meltHeight(height))) {
+            // Slower than the page.
+            Box(Modifier.matchParentSize().background(Palette.surface2).graphicsLayer { if (!reduced) translationY = scrolled() * 0.3f }) {
+                transition.Crossfade(Modifier.matchParentSize(), tween(PageFade), contentKey = { it.item.url }) {
+                    AsyncImage(
+                        imageRequest(it.picture, it.details.posterHeaders), null,
+                        // As on the title page: a pane too wide for a poster has it out of focus, and sharp beside the words.
+                        Modifier.fillMaxSize().then(if (wide && it.posterOnly) Modifier.background(Palette.bg).outOfFocus() else Modifier),
+                        contentScale = ContentScale.Crop,
+                        // A wide one shows about half of the picture's height, and the faces are in the upper one.
+                        alignment = BiasAlignment(0f, if (width >= PillOnHeroWidth) -1f else -0.6f),
+                    )
+                }
             }
+            // The poster out of focus is dim enough.
+            val shade by animateFloatAsState(if (page.posterOnly) 0f else 1f, tween(PageFade), label = "hero shade")
+            if (wide) Box(Modifier.matchParentSize().graphicsLayer { alpha = shade }.sideShade())
+            Box(Modifier.matchParentSize().topShade())
         }
-        // The poster out of focus is dim enough.
-        val shade by animateFloatAsState(if (page.posterOnly) 0f else 1f, tween(PageFade), label = "hero shade")
-        if (wide) Box(Modifier.matchParentSize().graphicsLayer { alpha = shade }.sideShade())
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
-        Box(Modifier.matchParentSize().topShade())
         val dots = titles.size > 1
         // Every page's words lie on each other: the hero is as tall as the most needs, and logos load ahead.
         titles.forEach { title ->

@@ -25,7 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -82,9 +82,8 @@ internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPl
                 }
                 .padding(CardInset),
         ) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape).background(Palette.surface2)) {
-                FirstPicture(entry.wideImages) { }
-                Box(Modifier.matchParentSize().drawBehind { drawScrim(Palette.bg, ScrimSteps) })
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape)) {
+                Box(Modifier.matchParentSize().meltAway(ScrimSteps).background(Palette.surface2)) { FirstPicture(entry.wideImages) { } }
                 Column(
                     Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = TextBottom).clearAndSetSemantics { },
                     verticalArrangement = Arrangement.spacedBy(LineGap),
@@ -144,7 +143,7 @@ internal fun episodeText(number: String?, name: String?, strong: Color): Annotat
     }
 }
 
-/** How strongly the page's colour covers the picture, by height: in small steps, or its start shows as a line across a bright one. */
+/** How much of the picture is taken away, by height: in small steps, or its start shows as a line across a bright one. */
 private val ScrimSteps = listOf(0.28f to 0f, 0.38f to 0.12f, 0.49f to 0.38f, 0.61f to 0.68f, 0.78f to 0.88f, 1f to 0.95f)
 
 /**
@@ -152,13 +151,13 @@ private val ScrimSteps = listOf(0.28f to 0f, 0.38f to 0.12f, 0.49f to 0.38f, 0.6
  * for each step, because a single one with uneven steps crashes the emulator's software renderer. A pixel over the edges,
  * where rounding would leave a bright hairline of the picture.
  */
-internal fun DrawScope.drawScrim(color: Color, steps: List<Pair<Float, Float>>) {
+internal fun DrawScope.drawScrim(color: Color, steps: List<Pair<Float, Float>>, blendMode: BlendMode = BlendMode.SrcOver) {
     for ((from, to) in steps.zipWithNext()) {
         val top = round(from.first * size.height)
         val bottom = if (to == steps.last()) size.height + 1f else round(to.first * size.height)
         drawRect(
             Brush.verticalGradient(listOf(color.copy(alpha = from.second), color.copy(alpha = to.second)), startY = top, endY = bottom),
-            topLeft = Offset(-1f, top), size = Size(size.width + 2f, bottom - top),
+            topLeft = Offset(-1f, top), size = Size(size.width + 2f, bottom - top), blendMode = blendMode,
         )
     }
 }

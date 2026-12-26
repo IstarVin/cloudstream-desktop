@@ -97,13 +97,15 @@ import kotlin.coroutines.coroutineContext
 internal class TitleArt {
     /** How many of the backdrop's pictures didn't load. */
     var failed by mutableIntStateOf(0)
+    /** One of them did. */
+    var loaded by mutableStateOf(false)
     var logoLoaded by mutableStateOf(false)
     var logoFailed by mutableStateOf(false)
     /** Where the logo or the title ends, in pixels from the top of the page. */
     var titleBottom by mutableIntStateOf(Int.MAX_VALUE)
 }
 
-/** The page's colour over the foot of the backdrop: in small steps, so that neither its start nor its end shows. */
+/** How much of the backdrop is taken away towards its foot, where the page begins: in small steps, so that neither its start nor its end shows. */
 internal val Melt = listOf(0f to 0f, 0.16f to 0.04f, 0.32f to 0.14f, 0.5f to 0.34f, 0.68f to 0.62f, 0.84f to 0.84f, 1f to 1f)
 
 internal fun meltHeight(backdrop: Dp) = min(320.dp, backdrop * 0.75f)
@@ -199,20 +201,21 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
             if (picture == null) {
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Palette.surface2, Palette.bg))))
             } else {
-                // Half as fast as the page.
-                Box(Modifier.matchParentSize().graphicsLayer { if (!reduced) translationY = scrolled() * 0.5f }) {
-                    val soft = if (posterStandsIn) Modifier.outOfFocus() else Modifier
-                    key(at) {
-                        AsyncImage(
-                            picture, null, Modifier.fillMaxSize().then(soft), contentScale = ContentScale.Crop,
-                            alignment = BiasAlignment(0f, -0.6f), onError = { art.failed = at + 1 },
-                        )
+                Box(Modifier.matchParentSize().meltAway(Melt, meltHeight(height))) {
+                    // Half as fast as the page.
+                    Box(Modifier.matchParentSize().graphicsLayer { if (!reduced) translationY = scrolled() * 0.5f }) {
+                        val soft = if (posterStandsIn) Modifier.outOfFocus() else Modifier
+                        key(at) {
+                            AsyncImage(
+                                picture, null, Modifier.fillMaxSize().then(soft), contentScale = ContentScale.Crop,
+                                alignment = BiasAlignment(0f, -0.6f), onSuccess = { art.loaded = true }, onError = { art.failed = at + 1 },
+                            )
+                        }
                     }
+                    // Under the words on a real backdrop; the poster out of focus is dim enough.
+                    if (wide && !posterStandsIn) Box(Modifier.matchParentSize().sideShade())
+                    Box(Modifier.matchParentSize().topShade())
                 }
-                // Under the words on a real backdrop; the poster out of focus is dim enough.
-                if (wide && !posterStandsIn) Box(Modifier.matchParentSize().sideShade())
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
-                Box(Modifier.matchParentSize().topShade())
             }
             Row(
                 // Clear of the Back button.
@@ -257,9 +260,9 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
     }
 }
 
-/** The page's colour over its top once what stood there has scrolled away: behind the status bar, and a [bar] below it. */
+/** The page's ground, with its [glow], over its top once what stood there has scrolled away: behind the status bar, and a [bar] below it. */
 @Composable
-internal fun TopCover(shown: Boolean, modifier: Modifier = Modifier, bar: Dp = 0.dp, content: @Composable BoxScope.() -> Unit = {}) {
+internal fun TopCover(shown: Boolean, glow: Backdrop?, modifier: Modifier = Modifier, bar: Dp = 0.dp, content: @Composable BoxScope.() -> Unit = {}) {
     val statusBar = LocalStatusBar.current
     AnimatedVisibility(
         shown, modifier,
@@ -267,7 +270,7 @@ internal fun TopCover(shown: Boolean, modifier: Modifier = Modifier, bar: Dp = 0
         exit = slideOutVertically(tween(100)) { -it } + fadeOut(tween(100)),
     ) {
         Box(
-            Modifier.fillMaxWidth().background(Palette.bg)
+            Modifier.fillMaxWidth().pageGround(glow)
                 // Nothing under it can be pressed through it.
                 .pointerInput(Unit) { detectTapGestures { } }
                 // It only repeats the page's heading.
@@ -283,8 +286,8 @@ internal fun TopCover(shown: Boolean, modifier: Modifier = Modifier, bar: Dp = 0
  * with the name in it; in a wider window only the system's status bar needs covering.
  */
 @Composable
-internal fun TitleHeader(d: Details, art: TitleArt, shown: Boolean, bar: Boolean, modifier: Modifier = Modifier) {
-    TopCover(shown, modifier, bar = if (bar) 56.dp else 0.dp) {
+internal fun TitleHeader(d: Details, art: TitleArt, shown: Boolean, bar: Boolean, glow: Backdrop?, modifier: Modifier = Modifier) {
+    TopCover(shown, glow, modifier, bar = if (bar) 56.dp else 0.dp) {
         if (bar) LogoOrName(d, art, Modifier.fillMaxWidth(0.5f).height(28.dp), Alignment.Center) {
             Text(
                 d.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,

@@ -1,6 +1,7 @@
 package com.istarvin.cloudstream.ui
 
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.material3.IconButtonDefaults
 import android.app.Application
@@ -364,7 +365,14 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
         withFrameNanos { }
         if (!touched && memory.key != null) heroFocus.requestFocus()
     }
+    val glow = rememberGlowBackdrop()
     Box(Modifier.fillMaxSize().padding(top = if (featured) 0.dp else statusBar).onPreviewKeyEvent { touched = true; false }) {
+        val depth = remember(list) { ScrollDepth() }
+        val window = LocalWindowInfo.current
+        val title = vm.hero.page.takeIf { featured }
+        Glow(rememberGlow(remember(title?.picture) { listOfNotNull(title?.picture) }, title?.details?.posterHeaders), glow) {
+            glowLeft(depth.of(list), window.containerSize.height)
+        }
         HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }, indicatorTop = bar.top + if (featured) statusBar else 0.dp) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = LocalRailSpace.current, top = if (featured) 0.dp else bar.top, bottom = 24.dp + bar.bottom)) {
                 // Either way the page could start would be a flash of the wrong one.
@@ -376,6 +384,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                         inView = inView,
                         onTitle = onTitle,
                         source = { Pill(it) },
+                        glow = glow,
                         heroFocus = heroFocus,
                     ) {
                         if (tv) return@HomeHeroBlock TvActions()
@@ -457,7 +466,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 }
             }
         }
-        if (featured && !tv) TopCover(covered, Modifier.align(Alignment.TopCenter))
+        if (featured && !tv) TopCover(covered, glow, Modifier.align(Alignment.TopCenter))
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bar.bottom))
     }
 
