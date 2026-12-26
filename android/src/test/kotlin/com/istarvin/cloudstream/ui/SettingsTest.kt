@@ -165,6 +165,43 @@ class SettingsTest {
         assertNull(draft.profile)
     }
 
+    @Test fun aSourceBackAtItsUsualPriorityIsNoChange() {
+        val stepped = profile.withSource("Mixdrop", 2, profile)
+        assertEquals(1, profileChanges(stepped, listOf(profile)))
+        assertEquals(profile, stepped.withSource("Mixdrop", 1, profile))
+        assertEquals(emptyMap<String, Int>(), profile.withSource("Vidstream", 1, profile).sourcePriorities)
+        // One that is saved at the usual value stays listed.
+        val listed = profile.copy(sourcePriorities = mapOf("Mixdrop" to 1))
+        assertEquals(listed, listed.withSource("Mixdrop", 2, listed).withSource("Mixdrop", 1, listed))
+    }
+
+    @Test fun sourcesThatCountTheSameShareALevel() {
+        val levels = profile.copy(sourcePriorities = mapOf("Vidstream" to 4, "Mixdrop" to -5, "Doodstream" to 4)).levels()
+        assertEquals(listOf(PriorityLevel(4, listOf("Doodstream", "Vidstream")), PriorityLevel(1, emptyList()), PriorityLevel(-5, listOf("Mixdrop"))), levels)
+        assertEquals(listOf(PriorityLevel(1, listOf("Vidstream"))), profile.copy(sourcePriorities = mapOf("Vidstream" to 1)).levels())
+        val many = profile.copy(sourcePriorities = (0..8).associate { "S$it" to it * 3 - 6 }).levels()
+        assertEquals(10, many.size)
+        assertEquals(listOf(18, 15, 12, 1, -6), many.folded(5).map { it.value })
+        assertEquals(levels, levels.folded(5))
+    }
+
+    @Test fun startingOverCanBeUndoneUntilTheNextEdit() {
+        val draft = ProfileDraft()
+        draft.vidstream(9)
+        draft.reset(profile)
+        assertTrue(draft.profile!!.isUsual)
+        assertTrue(draft.canUndoReset)
+        // What another device changes meanwhile isn't undone with it.
+        draft.rebase(listOf(profile.copy(hideNegativeSources = true)))
+        draft.undoReset(profile)
+        assertEquals(9, draft.profile.vidstream)
+        assertTrue(draft.profile!!.hideNegativeSources)
+        assertFalse(draft.canUndoReset)
+        draft.reset(profile)
+        draft.vidstream(2)
+        assertFalse(draft.canUndoReset)
+    }
+
     /** A server whose answers are released by hand, so a test decides what arrives when. */
     private class Server {
         var stored = ServerSettings()

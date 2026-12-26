@@ -414,6 +414,7 @@ internal fun SettingsPageFrame(
     modifier: Modifier = Modifier,
     intro: String? = null,
     bottomBar: @Composable () -> Unit = {},
+    state: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
     val chrome = LocalPageChrome.current
@@ -443,6 +444,7 @@ internal fun SettingsPageFrame(
         val below = 32.dp + if (tv) 0.dp else covered
         LazyColumn(
             Modifier.padding(top = padding.calculateTopPadding(), bottom = if (tv) covered else 0.dp).fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth().testTag("settings-content"),
+            state = state,
             contentPadding = if (chrome.alone) PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = below)
             else PaddingValues(start = if (tv) 8.dp else 24.dp, end = if (tv) 8.dp else 24.dp, top = 12.dp + bar.top, bottom = below),
         ) {

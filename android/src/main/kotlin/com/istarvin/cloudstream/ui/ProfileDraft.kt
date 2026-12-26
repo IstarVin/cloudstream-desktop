@@ -18,10 +18,25 @@ internal class ProfileDraft {
     private var base: SourceProfile? = null
     /** What is on its way to the server. Edits made meanwhile start from it once it is stored. */
     private var sent by mutableStateOf<SourceProfile?>(null)
+    /** The profile as it was before [reset], until the next edit. */
+    private var beforeReset by mutableStateOf<SourceProfile?>(null)
+    val canUndoReset: Boolean get() = beforeReset != null
     val saving: Boolean get() = sent != null
 
     /** Edits the profile being edited, or [active] when there is none. */
     fun edit(active: SourceProfile, change: (SourceProfile) -> SourceProfile) = set(change(profile ?: active), base ?: active)
+
+    /** Puts everything but the name back to normal. */
+    fun reset(active: SourceProfile) {
+        val before = profile ?: active
+        edit(active) { SourceProfile(it.id, it.name) }
+        if (profile != null) beforeReset = before
+    }
+
+    fun undoReset(active: SourceProfile) {
+        val before = beforeReset ?: return
+        edit(active) { before }
+    }
 
     fun discard() { if (!saving) set(null, null) }
 
@@ -31,7 +46,10 @@ internal class ProfileDraft {
         val edited = profile ?: return
         val from = base ?: return
         val now = stored.firstOrNull { it.id == edited.id } ?: return
-        if (now != from) set(rebaseProfile(edited, from, now), now)
+        if (now == from) return
+        val before = beforeReset?.let { rebaseProfile(it, from, now) }
+        set(rebaseProfile(edited, from, now), now)
+        if (profile != null) beforeReset = before
     }
 
     /** Starts a save: the edits as a change to the stored profiles, or null when there is nothing to send. */
@@ -56,8 +74,41 @@ internal class ProfileDraft {
     private fun set(edited: SourceProfile?, from: SourceProfile?) {
         profile = edited?.takeIf { saving || (from != null && profileChanges(it, listOf(from)) > 0) }
         base = from.takeIf { profile != null }
+        beforeReset = null
     }
 }
+
+/** What a source counts as when the profile doesn't list it. */
+internal const val UsualSource = 1
+
+/** Sources that count the same, so that they share a row in the table of what plays first. */
+internal data class PriorityLevel(val value: Int, val sources: List<String>) {
+    /** Every source the profile doesn't list is on this level too. */
+    val rest: Boolean get() = value == UsualSource
+}
+
+/** The profile's sources by what they count as, best first. The level of the unlisted sources is always there. */
+internal fun SourceProfile.levels(): List<PriorityLevel> =
+    (sourcePriorities.entries.groupBy({ it.value }, { it.key }) + if (UsualSource in sourcePriorities.values) emptyMap() else mapOf(UsualSource to emptyList()))
+        .map { (value, names) -> PriorityLevel(value, names.sortedBy { it.lowercase() }) }.sortedByDescending { it.value }
+
+/** At most [count] of the levels: the best, the unlisted sources and the worst say the most. */
+internal fun List<PriorityLevel>.folded(count: Int): List<PriorityLevel> {
+    if (size <= count) return this
+    val kept = (listOfNotNull(firstOrNull { it.rest }, last()) + this).distinct().take(count)
+    return filter { it in kept }
+}
+
+/** With [name] at [value]. Back at the usual value it leaves the profile, unless the [saved] one has it listed at that. */
+internal fun SourceProfile.withSource(name: String, value: Int, saved: SourceProfile): SourceProfile = copy(
+    sourcePriorities = if (value == UsualSource && saved.sourcePriorities[name] != UsualSource) sourcePriorities - name
+    else sourcePriorities + (name to value),
+)
+
+/** Whether the profile has nothing but usual values, whatever its name. */
+internal val SourceProfile.isUsual: Boolean
+    get() = sourcePriorities.isEmpty() && keywordPriorities.isEmpty() && !hideFailedSources && !hideNegativeSources &&
+        Quality.entries.all { priorityOf(it) == it.defaultPriority }
 
 /** The priority a quality has in this profile, its own or the usual one. */
 internal fun SourceProfile.priorityOf(quality: Quality) = qualityPriorities[quality.value] ?: quality.defaultPriority

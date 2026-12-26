@@ -61,7 +61,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     /** The source profile with the edits that aren't saved yet; null when there are none. */
     val draft: SourceProfile? get() = edits.profile
     val savingProfile: Boolean get() = edits.saving
-    /** Source names added by hand, so they stay listed after their priority is put back to normal. */
+    /** Source names added by hand. They are listed first, and aren't a change until their priority is one. */
     var addedSources by mutableStateOf(emptySet<String>())
         private set
 
@@ -191,10 +191,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun addSource(name: String) {
         addedSources = addedSources + name
-        editProfile { if (name in it.sourcePriorities) it else it.copy(sourcePriorities = it.sourcePriorities + (name to 1)) }
     }
 
-    fun discardProfile() = edits.discard()
+    val canUndoReset: Boolean get() = edits.canUndoReset
+    fun resetProfile() { edits.reset(saver.shown?.activeProfile ?: return) }
+    fun undoReset() { edits.undoReset(saver.shown?.activeProfile ?: return) }
+
+    fun discardProfile() {
+        if (savingProfile) return
+        edits.discard()
+        addedSources = emptySet()
+    }
 
     private val pluginPrefs = mutableMapOf<String, PluginPrefs>()
     /** The settings of plugin [p]. Every visit to its page gets the same, so a change still being saved isn't lost. */
@@ -202,6 +209,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun saveProfile() {
         val apply = edits.send() ?: return
+        val name = draft?.name
         viewModelScope.launch {
             val saved = trySave {
                 saver.savePart("source_profiles", api::settings, { json.encodeToJsonElement(it.sourceProfiles) }) {
@@ -209,7 +217,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             edits.finish(saved, storedProfiles)
-            if (saved) tell("Profile saved")
+            if (saved) {
+                addedSources = emptySet()
+                tell("$name saved")
+            }
         }
     }
 }
