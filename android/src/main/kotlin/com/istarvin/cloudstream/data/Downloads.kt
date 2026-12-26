@@ -84,6 +84,13 @@ fun DownloadDto.label(): String {
     return if (!dub.isNullOrEmpty()) "$name · $dub" else name
 }
 
+/**
+ * The link it is saved from, such as "Pickle 1080p". Without what says nothing: a source named like the provider, which
+ * the page already shows, and "Auto", which stands for a quality nobody knows.
+ */
+fun DownloadDto.linkName(): String =
+    listOfNotNull(source.takeIf { it != provider }, quality.takeIf { it != "Auto" }).filter { it.isNotEmpty() }.joinToString(" ")
+
 fun DownloadDto.statusText(): String = when (status) {
     // An error here isn't a failure: the server tries again by itself.
     "pending" -> if (!error.isNullOrEmpty()) "Waiting: $error" else "Queued"

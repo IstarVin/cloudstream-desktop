@@ -2,6 +2,7 @@ package com.istarvin.cloudstream.ui
 
 import desktop.api.DownloadDto
 import com.istarvin.cloudstream.data.BulkAction
+import com.istarvin.cloudstream.data.linkName
 import com.istarvin.cloudstream.data.targets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -77,6 +78,38 @@ class DownloadsScreenTest {
         assertEquals("Movie · Dubbed", rowLabel(movie.copy(dub = "Dubbed")))
         assertEquals("Director's cut", rowLabel(movie.copy(episodeName = "Director's cut")))
         assertEquals("S1 E2 · Two", rowLabel(movie.copy(season = 1, episode = 2, episodeName = "Two")))
+    }
+
+    /** The cases of web/src/lib/downloads.test.ts. */
+    @Test fun theLinkIsNamedWithoutWhatThePageAlreadySays() {
+        fun name(source: String?, quality: String?) = d(1, "done").copy(source = source, quality = quality).linkName()
+        assertEquals("Pickle 1080p", name("Pickle", "1080p"))
+        assertEquals("1080p", name("P", "1080p"))
+        assertEquals("Pickle", name("Pickle", "Auto"))
+        assertEquals("", name("P", "Auto"))
+        assertEquals("", name(null, null))
+    }
+
+    @Test fun aTitleSaysHowManyItHasAndTheSizeOfThoseStillThere() {
+        val gb = 1024L * 1024 * 1024
+        fun episode(id: Long) = d(id, "done", season = 1, episode = id.toInt()).copy(bytesDone = gb)
+        fun plain(items: List<DownloadDto>) = groupLine(items).replace('\u00a0', ' ')
+        assertEquals("2 episodes · 2.0 GB · P", plain(listOf(episode(1), episode(2))))
+        assertEquals("2 episodes · 1.0 GB · P", plain(listOf(episode(1), episode(2).copy(missing = true))))
+        assertEquals("2 videos · P", plain(listOf(d(1, "done"), d(2, "done"))))
+    }
+
+    @Test fun theFocusGoesToTheRowThatTakesTheDeletedOnesPlace() {
+        val queue = listOf(d(9, "pending"))
+        val finished = finishedDownloads(listOf(d(1, "done", url = "a", episode = 1, updated = 5), d(2, "done", url = "a", episode = 2), d(3, "done", url = "b", updated = 1)))
+        val rows = rowKeys(queue, finished, setOf("P\na"))
+        assertEquals(listOf("q9", "gP\na", "d1", "d2", "d3"), rows)
+        assertEquals("a closed title's episodes aren't rows", listOf("q9", "gP\na", "d3"), rowKeys(queue, finished, emptySet()))
+        assertEquals("d2", nextFocus(rows, setOf("d1")).first())
+        // All of a title: the next title, and without one what is above.
+        assertEquals("d3", nextFocus(rows, setOf("gP\na", "d1", "d2")).first())
+        assertEquals("d2", nextFocus(rows, setOf("d3")).first())
+        assertEquals(emptyList<String>(), nextFocus(rows, setOf("d7")))
     }
 
     @Test fun theStopQuestionStaysWhileTheDownloadCanStillBeStopped() {

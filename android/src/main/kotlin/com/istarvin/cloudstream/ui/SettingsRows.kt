@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -117,9 +118,11 @@ private val TileShape = RoundedCornerShape(12.dp)
 
 /** The hairline under a row of a card, from where its words begin to the card's edge. */
 @Composable
-internal fun Modifier.rowDivider(lead: Boolean = false): Modifier {
+internal fun Modifier.rowDivider(lead: Boolean = false): Modifier = rowDivider(textStart(lead))
+
+@Composable
+internal fun Modifier.rowDivider(start: Dp): Modifier {
     if (!LocalRowDivided.current) return this
-    val start = textStart(lead)
     return drawWithContent {
         drawContent()
         val line = 1.dp.toPx()

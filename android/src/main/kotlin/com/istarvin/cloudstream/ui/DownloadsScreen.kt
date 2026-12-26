@@ -1,7 +1,19 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.state.ToggleableState
+import com.istarvin.cloudstream.data.linkName
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.SpanStyle
@@ -36,9 +48,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ButtonDefaults
@@ -46,7 +56,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -189,6 +198,43 @@ private class AskAll(val action: BulkAction, val ids: Set<Long>? = null) {
 /** A question about deleting finished downloads: all of one title's ([title] set), or the selected ones. */
 private class AskDelete(val items: List<DownloadDto>, val title: String?)
 
+/** What a title's downloads are kept under while its episodes are shown. */
+private fun DownloadDto.groupKey() = "$provider\n$url"
+
+private val KeysSaver = Saver<Set<String>, ArrayList<String>>(save = { ArrayList(it) }, restore = { it.toSet() })
+
+/** The rows of the screen from top to bottom, by the key each has in the list. */
+internal fun rowKeys(queue: List<DownloadDto>, finished: List<List<DownloadDto>>, expanded: Set<String>): List<String> = buildList {
+    queue.mapTo(this) { "q${it.id}" }
+    for (group in finished) {
+        val key = group.first().groupKey()
+        if (group.size > 1) add("g$key")
+        if (group.size == 1 || key in expanded) group.mapTo(this) { "d${it.id}" }
+    }
+}
+
+/** Where the focus goes when the rows in [gone] leave [rows]: to the one that moves into their place, else to the one before. */
+internal fun nextFocus(rows: List<String>, gone: Set<String>): List<String> {
+    val at = rows.indexOfFirst { it in gone }.takeIf { it >= 0 } ?: return emptyList()
+    return (rows.drop(at) + rows.take(at).reversed()).filter { it !in gone }
+}
+
+/** What the finished [items] take on the server. */
+private fun sizeOf(items: List<DownloadDto>): Long = items.sumOf { if (it.missing) 0 else it.bytesDone }
+
+/** Joined so that a line breaks between the parts and not inside "3 min left"; a long name may still break. */
+private fun joined(parts: List<String>): String =
+    parts.filter { it.isNotEmpty() }.joinToString("\u00a0· ") { if (it.length > 14) it else it.replace(' ', '\u00a0') }
+
+/** Under the name of a title with several downloads. */
+internal fun groupLine(items: List<DownloadDto>): String {
+    val size = sizeOf(items)
+    return joined(listOf(
+        "${items.size} ${if (items.all { it.episode != null }) "episodes" else "videos"}",
+        if (size > 0) formatBytes(size) else "", items.first().provider,
+    ))
+}
+
 /** Includes the title, which a bare "S1 E2" doesn't say. */
 private fun DownloadDto.pickLabel(): String = if (episode != null) "$title, ${label()}" else label()
 
@@ -227,6 +273,8 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     // Selection mode: rows get checkboxes and a bar at the bottom acts on the ticked ones.
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(stateSaver = IdsSaver) { mutableStateOf<Set<Long>>(emptySet()) }
+    /** The titles whose episodes are shown. */
+    var expanded by rememberSaveable(stateSaver = KeysSaver) { mutableStateOf<Set<String>>(emptySet()) }
     val chosen = remember(list, selected) { list.filter { it.id in selected } }
     val chosenPausable = remember(chosen) { chosen.targets(BulkAction.Pause) }
     val chosenResumable = remember(chosen) { chosen.targets(BulkAction.Resume) }
@@ -237,9 +285,25 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     val tv = LocalTv.current
     val selectToggle = remember { FocusRequester() }
     val barFocus = remember { FocusRequester() }
-    val firstRow = remember { FocusRequester() }
+    val rows = remember(queue, finished, expanded) { rowKeys(queue, finished, expanded) }
+    val rowFocus = remember { HashMap<String, FocusRequester>() }
+    /** Rows a remote has asked to delete, and where its focus goes once they are gone. */
+    var leaving by remember { mutableStateOf<Pair<Set<String>, List<String>>?>(null) }
+    fun leave(items: List<DownloadDto>) {
+        if (!tv || selecting) return
+        val ids = items.mapTo(HashSet()) { it.id }
+        val gone = queue.filter { it.id in ids }.map { "q${it.id}" } +
+            finished.flatten().filter { it.id in ids }.map { "d${it.id}" } +
+            finished.filter { group -> group.all { it.id in ids } }.map { "g${it.first().groupKey()}" }
+        leaving = gone.toSet().let { it to nextFocus(rows, it) }
+    }
     fun toggleSelecting() { selecting = !selecting; selected = emptySet() }
     fun pick(d: DownloadDto) { selected = if (d.id in selected) selected - d.id else selected + d.id }
+    fun pickAll(items: List<DownloadDto>) {
+        val ids = items.map { it.id }
+        selected = if (selected.containsAll(ids)) selected - ids.toSet() else selected + ids
+    }
+    fun toggleGroup(key: String) { expanded = if (key in expanded) expanded - key else expanded + key }
     /** The bar's first button never goes away, so TV focus has somewhere to land when the button that was pressed does. */
     suspend fun refocusBar() {
         if (!tv) return
@@ -262,7 +326,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     LaunchedEffect(selecting) {
         if (tv && selecting != wasSelecting) {
             withFrameNanos { }
-            val target = if (selecting) firstRow else selectToggle
+            val target = if (selecting) rowFocus[rows.firstOrNull()] ?: selectToggle else selectToggle
             // The button is gone from a list that was scrolled far down; it is back once the top is showing.
             if (runCatching { target.requestFocus() }.getOrDefault(false) != true) {
                 listState.scrollToItem(0)
@@ -327,6 +391,16 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         }
     }
 
+    // Not before the dialog is gone, which has the focus until then.
+    LaunchedEffect(rows, anyDialog) {
+        val (gone, next) = leaving ?: return@LaunchedEffect
+        if (anyDialog || rows.any { it in gone }) return@LaunchedEffect
+        // The dialog's window hands the focus back in the first frame, and what then has it may be a button above the list.
+        repeat(2) { withFrameNanos { } }
+        leaving = null
+        next.firstOrNull { it in rows }?.let { key -> runCatching { rowFocus[key]?.requestFocus() } }
+    }
+
     /** Runs a change on the server; a refusal is said out loud. Resolves to whether it went through. */
     suspend fun attempt(block: suspend () -> Unit): Boolean = try {
         block()
@@ -339,7 +413,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     }
     fun act(d: DownloadDto, action: String) { scope.launch { attempt { downloads.action(d, action) } } }
     /** A failed or stopped row with nothing on disk can go without asking. If it has moved on since, it stays. */
-    fun removeRow(d: DownloadDto) { if (d.bytesDone > 0) asking = d to Ask.Remove else scope.launch { attempt { downloads.bulk(BulkAction.Clear, listOf(d)) } } }
+    fun removeRow(d: DownloadDto) { if (d.bytesDone > 0) asking = d to Ask.Remove else { leave(listOf(d)); scope.launch { attempt { downloads.bulk(BulkAction.Clear, listOf(d)) } } } }
     fun bulk(action: BulkAction, targets: List<DownloadDto>, then: () -> Unit = {}) {
         if (working) return
         working = true
@@ -385,6 +459,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     fun deleteSeries(ask: AskDelete, files: Boolean) {
         if (working) return
         working = true
+        leave(ask.items)
         // Said app-wide, and deleted in the app's scope: rotating mustn't leave the rest behind.
         val app = context.applicationContext
         val deletion = downloads.removeInBackground(ask.items, files) { result ->
@@ -403,6 +478,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     fun confirm(d: DownloadDto, kind: Ask, files: Boolean) {
         if (working) return
         working = true
+        if (kind != Ask.Cancel) leave(listOf(d))
         scope.launch {
             try {
                 val ok = attempt {
@@ -429,19 +505,18 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         stoppable.takeIf { it.isNotEmpty() }?.let { MenuAction("Stop all", Lucide.X, danger = true) { askingAll = AskAll(BulkAction.Stop) } },
     )
     val tools: @Composable (List<MenuAction>) -> Unit = { actions ->
-        OutlinedButton(
+        TextButton(
             onClick = ::toggleSelecting, shape = MaterialTheme.shapes.control,
             modifier = Modifier.heightIn(min = 48.dp).focusRequester(selectToggle).tvFocusIndicator(),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+            colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted),
         ) {
             Icon(Lucide.ListChecks, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Select")
         }
-        if (actions.isNotEmpty()) MoreActions(actions)
+        if (actions.isNotEmpty()) MoreActions(actions, "Actions for all unfinished downloads")
     }
-    val firstPickable = queue.firstOrNull()?.id ?: finished.firstOrNull()?.firstOrNull()?.id
-    fun entry(d: DownloadDto) = if (d.id == firstPickable) Modifier.focusRequester(firstRow) else Modifier
+    fun entry(key: String) = Modifier.focusRequester(rowFocus.getOrPut(key) { FocusRequester() })
 
     val bar = LocalBarSpace.current
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -453,8 +528,8 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 if (serverTools != null && !downloads.available) item { Notice(downloads.unavailableReason()) }
 
                 if (queue.isNotEmpty()) {
-                    item(key = "queue-head") { SectionHead(queueTitle(queue), queue.size) { if (!selecting) tools(bulkActions) } }
-                    items(queue, key = { "q" + it.id }) { d ->
+                    item(key = "queue-head") { SectionHead(queueTitle(queue), queue.size.toString()) { if (!selecting) tools(bulkActions) } }
+                    itemsIndexed(queue, key = { _, d -> "q" + d.id }) { i, d -> JoinedRow(i, queue.size) {
                         QueueRow(
                             d, canMoveFirst = d.status == "pending" && pendingIds.firstOrNull() != d.id,
                             selecting = selecting, picked = d.id in selected, onPick = { pick(d) },
@@ -462,23 +537,45 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                             onFirst = { first(d) },
                             onAction = { act(d, it) },
                             onStop = { if (d.status == "stopped" || d.status == "failed") removeRow(d) else asking = d to Ask.Cancel },
-                            modifier = entry(d),
+                            modifier = Modifier.cardMotion(this), mainModifier = entry("q${d.id}"),
                         )
-                    }
+                    } }
                 }
                 if (finished.isNotEmpty()) {
-                    item(key = "finished-head") { SectionHead("Downloaded") { if (!selecting && queue.isEmpty()) tools(emptyList()) } }
-                    for (group in finished) {
+                    val size = sizeOf(finished.flatten())
+                    item(key = "finished-head") { SectionHead("Downloaded", if (size > 0) formatBytes(size) else null) { if (!selecting && queue.isEmpty()) tools(emptyList()) } }
+                    finished.forEachIndexed { at, group ->
                         val head = group.first()
-                        item(key = "g" + head.provider + head.url) { GroupHead(head, onOpen = { onTitle(head.provider, head.url) }, onDeleteAll = if (group.size > 1 && !selecting) ({ askingSeries = AskDelete(group, head.title) }) else null) }
-                        items(group, key = { "d" + it.id }) { d -> FinishedRow(d, playing = playingId == d.id, selecting = selecting, picked = d.id in selected, onPick = { pick(d) }, onPlay = { play(d) }, onOpen = { onTitle(d.provider, d.url) }, onAgain = { again(d) }, onSave = { saveToDevice(d) }, onDelete = { asking = d to Ask.Delete }, modifier = entry(d)) }
+                        val gap = Modifier.padding(top = if (at == 0) 0.dp else 12.dp)
+                        fun saved(d: DownloadDto) = Saved(
+                            d, playing = playingId == d.id, selecting = selecting, picked = d.id in selected, onPick = { pick(d) },
+                            onMain = { if (d.missing) again(d) else play(d) }, onOpen = { onTitle(d.provider, d.url) },
+                            onSave = { saveToDevice(d) }, onDelete = { asking = d to Ask.Delete },
+                        )
+                        if (group.size == 1) item(key = "d" + head.id) { JoinedRow(0, 1) { SavedTitle(saved(head), Modifier.cardMotion(this).then(gap), entry("d${head.id}")) } }
+                        else {
+                            val key = head.groupKey()
+                            val open = key in expanded
+                            val rows = if (open) group.size + 1 else 1
+                            item(key = "g$key") {
+                                JoinedRow(0, rows) {
+                                    GroupHead(
+                                        group, open, selecting, picked = group.count { it.id in selected },
+                                        onToggle = { toggleGroup(key) }, onPick = { pickAll(group) },
+                                        onOpen = { onTitle(head.provider, head.url) }, onDeleteAll = { askingSeries = AskDelete(group, head.title) },
+                                        modifier = Modifier.cardMotion(this).then(gap), mainModifier = entry("g$key"),
+                                    )
+                                }
+                            }
+                            if (open) itemsIndexed(group, key = { _, d -> "d" + d.id }) { i, d -> JoinedRow(i + 1, rows) { SavedEpisode(saved(d), Modifier.cardMotion(this), entry("d${d.id}")) } }
+                        }
                     }
                 }
                 if (!loaded) item {
                     when {
                         denied -> ErrorBox("The server no longer accepts this device. Sign in again to see your downloads.", onRetry = downloads::retry)
                         !connected -> ErrorBox(UNREACHABLE, onRetry = downloads::retry)
-                        else -> Loading()
+                        else -> DownloadsLoading()
                     }
                 }
                 else if (queue.isEmpty() && finished.isEmpty()) item {
@@ -559,12 +656,12 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
 
 private class MenuAction(val label: String, val icon: ImageVector, val danger: Boolean = false, val onClick: () -> Unit)
 
-/** The "all" controls, out of the way behind one button. */
+/** Several actions, out of the way behind one button. */
 @Composable
-private fun MoreActions(actions: List<MenuAction>) {
+private fun MoreActions(actions: List<MenuAction>, description: String) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.Ellipsis, "More actions") }
+        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.Ellipsis, description, tint = Palette.muted) }
         AppMenu(open, { open = false }) {
             val first = remember { FocusRequester() }
             InitialTvFocus(first)
@@ -580,17 +677,17 @@ private fun MoreActions(actions: List<MenuAction>) {
     }
 }
 
-/** A section's name, with how many are in it, and what acts on the whole of it. */
+/** A section's name, with how many or how much is in it, and what acts on the whole of it. */
 @Composable
-private fun SectionHead(title: String, count: Int? = null, actions: @Composable () -> Unit = {}) {
+private fun SectionHead(title: String, note: String? = null, actions: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter - 8.dp, top = 16.dp, bottom = 8.dp).heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter - 12.dp, top = 16.dp, bottom = 8.dp).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             buildAnnotatedString {
                 append(title)
-                if (count != null) withStyle(SpanStyle(color = Palette.muted, fontWeight = FontWeight.Normal)) { append(" $count") }
+                if (note != null) withStyle(SpanStyle(color = Palette.muted, fontWeight = FontWeight.Medium, fontSize = MaterialTheme.typography.bodyMedium.fontSize)) { append("  $note") }
             },
             style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() },
         )
@@ -666,20 +763,105 @@ private fun Art(d: DownloadDto, modifier: Modifier = Modifier) {
     }
 }
 
-/** What a finished download takes on the server, and the link it came from. */
-private fun DownloadDto.savedLine(): String = listOfNotNull(
-    bytesDone.takeIf { it > 0 }?.let(::formatBytes),
-    source?.takeIf { it.isNotEmpty() }?.let { it + (quality?.takeIf { q -> q.isNotEmpty() }?.let { q -> " $q" } ?: "") },
-).joinToString(" · ").ifEmpty { "Downloaded" }
+/** A finished download: its size, the link it came from and, for a title's only one, the [provider]; or that the file is gone. */
+private fun DownloadDto.savedLine(provider: String = ""): String =
+    if (missing) statusText()
+    else joined(listOf(if (bytesDone > 0) formatBytes(bytesDone) else "", linkName(), provider)).ifEmpty { "Downloaded" }
 
 /** The status, and the link it is using. */
 private fun DownloadDto.statusLine(): String {
-    val link = if (!source.isNullOrEmpty() && status != "failed") source + (quality?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "") else ""
-    return listOf(statusText(), link).filter { it.isNotEmpty() }.joinToString(" · ")
+    val status = statusText()
+    // An error is a sentence: it wraps like one.
+    if (this.status == "failed" || !error.isNullOrEmpty()) return status
+    return joined(status.split(" · ") + linkName())
 }
 
-/** The card a download sits on. Its parts are side by side, each a target of its own, so a remote reaches all of them. */
-private fun Modifier.downloadRow(shape: Shape, gutter: Dp) = fillMaxWidth().padding(horizontal = gutter - 8.dp, vertical = 4.dp).clip(shape).background(Palette.surface)
+private val LeadWidth = 48.dp
+private val RowPadding = 14.dp
+/** Where the words of a row begin: after the first column, which has the artwork, what plays or what picks. */
+private val RowTextStart = RowPadding + LeadWidth + 14.dp
+
+/** Phones have room for two buttons beside an unfinished download and one beside a finished one; "…" has the others. */
+@Composable
+private fun compact() = !LocalTv.current && LocalCatalogLayout.current.width < 600.dp
+
+/** Rows glide to their new place when a title opens or closes, or something above them goes. */
+private fun Modifier.cardMotion(item: LazyItemScope): Modifier =
+    with(item) { animateItem(fadeInSpec = tween(200), placementSpec = tween(200), fadeOutSpec = tween(90)) }
+
+/** One row of a card. Its parts are side by side, each a target of its own, so a remote reaches all of them. */
+@Composable
+private fun CardRow(modifier: Modifier, picked: Boolean, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = Gutter).clip(LocalRowShape.current)
+            .background(if (picked) ChosenFill.compositeOver(Palette.surface) else Palette.surface).rowDivider(RowTextStart),
+        verticalAlignment = Alignment.CenterVertically, content = content,
+    )
+}
+
+/** The part of a row that reacts as a whole to [interaction]; [key] is what a TV finds it again by. */
+@Composable
+private fun RowScope.RowMain(key: String, modifier: Modifier, interaction: Modifier, vertical: Dp = 12.dp, content: @Composable RowScope.() -> Unit) {
+    val shape = LocalRowShape.current
+    Row(
+        modifier.weight(1f).tvRemembersFocus(key).clip(shape).rowFocus(shape).then(interaction)
+            .heightIn(min = 60.dp).padding(start = RowPadding, end = if (LocalTv.current) 16.dp else 8.dp, top = vertical, bottom = vertical),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), content = content,
+    )
+}
+
+/** The first column with artwork, and what lies on it. */
+@Composable
+private fun ArtLead(d: DownloadDto, mark: (@Composable () -> Unit)? = null) {
+    Box(Modifier.size(LeadWidth, 72.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().clip(MaterialTheme.shapes.small).background(Palette.surface2), contentAlignment = Alignment.Center) {
+            val request = imageRequest(d.poster)
+            if (request != null) AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else if (mark == null) Icon(Lucide.Film, null, Modifier.size(20.dp), tint = Palette.muted)
+        }
+        mark?.invoke()
+    }
+}
+
+/** What pressing a finished download does: it plays, or is downloaded again when its file is gone. */
+@Composable
+private fun PlayMark(s: Saved, onArt: Boolean) {
+    Box(
+        Modifier.size(if (onArt) 32.dp else 36.dp).clip(CircleShape).background(if (onArt) Color.Black.copy(alpha = 0.6f) else Palette.surface3),
+        contentAlignment = Alignment.Center,
+    ) {
+        val tint = if (onArt) Palette.onImage else Palette.text
+        if (s.playing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = tint, trackColor = Color.Transparent)
+        else Icon(if (s.d.missing) Lucide.RotateCw else Lucide.PlayFilled, null, Modifier.size(16.dp), tint = tint)
+    }
+}
+
+/** The round check of the selection, which takes the place of what plays. */
+@Composable
+private fun CheckMark(state: ToggleableState, description: String) {
+    val on = state != ToggleableState.Off
+    Box(
+        Modifier.size(26.dp).clip(CircleShape).background(if (on) Palette.accent else Color.Black.copy(alpha = 0.55f))
+            .border(2.dp, if (on) Palette.accent else Palette.onImage, CircleShape).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (on) Icon(if (state == ToggleableState.On) Lucide.CheckBold else Lucide.Minus, null, Modifier.size(16.dp), tint = Palette.accentInk)
+    }
+}
+
+@Composable
+private fun RowScope.RowWords(content: @Composable () -> Unit) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { content() }
+}
+
+@Composable
+private fun NameText(text: String) = Text(text, style = MaterialTheme.typography.titleMedium.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize), maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+@Composable
+private fun LabelText(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+@Composable
+private fun NoteText(text: String, color: Color = Palette.muted) = Text(text, style = MaterialTheme.typography.bodySmall, color = color)
 
 @Composable
 private fun QueueRow(
@@ -692,127 +874,202 @@ private fun QueueRow(
     onFirst: () -> Unit,
     onAction: (String) -> Unit,
     onStop: () -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
+    mainModifier: Modifier,
 ) {
     val label = d.label()
     val fraction = d.fraction()
-    val shape = MaterialTheme.shapes.medium
     val halted = d.status == "stopped" || d.status == "failed"
-    Row(Modifier.downloadRow(shape, Gutter), verticalAlignment = Alignment.CenterVertically) {
+    CardRow(modifier, picked = selecting && picked) {
         Column(Modifier.weight(1f)) {
-            Row(
-                modifier.fillMaxWidth().tvRemembersFocus("q${d.id}").clip(shape).tvFocusIndicator(shape)
-                    .then(
-                        if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
-                        else Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen).semantics { stateDescription = d.statusName() },
-                    )
-                    .padding(start = 8.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp).semantics { contentDescription = d.pickLabel() })
-                Art(d, Modifier.size(48.dp, 72.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(rowLabel(d), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    // A failure's reason is what to act on, so none of it is cut.
-                    Text(d.statusLine(), style = MaterialTheme.typography.bodySmall, color = if (d.status == "failed") Palette.danger else Palette.muted)
-                    if (d.status == "downloading" || d.status == "paused" || d.status == "resolving") {
-                        val color = if (d.status == "paused") Palette.muted else Palette.accent
-                        if (fraction != null) LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3, drawStopIndicator = {})
-                        else if (d.status != "paused") LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3)
+            Row {
+                RowMain(
+                    "q${d.id}", mainModifier,
+                    if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
+                    else Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen).semantics { stateDescription = d.statusName() },
+                ) {
+                    ArtLead(d, if (selecting) ({ CheckMark(ToggleableState(picked), d.pickLabel()) }) else null)
+                    RowWords {
+                        NameText(d.title)
+                        LabelText(rowLabel(d))
+                        // A failure's reason is what to act on, so none of it is cut.
+                        NoteText(d.statusLine(), if (d.status == "failed") Palette.danger else Palette.muted)
+                        if (d.status == "downloading" || d.status == "paused" || d.status == "resolving") {
+                            val color = if (d.status == "paused") Palette.muted else Palette.accent
+                            if (fraction != null) LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3, drawStopIndicator = {})
+                            else if (d.status != "paused") LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3)
+                        }
                     }
                 }
             }
             if (halted && !selecting) TextButton(
                 onClick = { onAction("retry") },
-                // Its words start under the row's text.
-                modifier = Modifier.padding(start = 56.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Retry download: $label" }.tvFocusIndicator(),
+                // Its icon starts under the row's text.
+                modifier = Modifier.padding(start = RowTextStart - 12.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Retry download: $label" }.tvFocusIndicator(),
                 shape = MaterialTheme.shapes.control,
             ) {
                 Icon(Lucide.RotateCw, null, Modifier.size(18.dp))
                 Text("Retry download", Modifier.padding(start = 8.dp))
             }
         }
-        if (!selecting) Row(Modifier.padding(horizontal = 4.dp)) {
-            if (canMoveFirst) RowAction(Lucide.ArrowUp, "Download $label next", onClick = onFirst)
+        if (!selecting) Row(Modifier.padding(end = 4.dp)) {
+            val folded = canMoveFirst && compact()
+            if (canMoveFirst && !folded) RowAction(Lucide.ArrowUp, "Download $label next", onClick = onFirst)
             if (d.status in ActiveDownloadStatuses) RowAction(Lucide.Pause, "Pause $label") { onAction("pause") }
             else if (d.status == "paused") RowAction(Lucide.Play, "Resume $label") { onAction("resume") }
-            RowAction(Lucide.X, if (halted) "Remove $label" else "Stop $label and delete what it has", onClick = onStop)
+            if (folded) MoreActions(
+                listOf(MenuAction("Download next", Lucide.ArrowUp, onClick = onFirst), MenuAction("Stop and delete", Lucide.X, danger = true, onClick = onStop)),
+                "More actions for ${d.pickLabel()}",
+            ) else RowAction(Lucide.X, if (halted) "Remove $label" else "Stop $label and delete what it has", onClick = onStop)
         }
     }
 }
 
 @Composable
 private fun RowAction(icon: ImageVector, description: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.tvFocusIndicator()) { Icon(icon, description, tint = Palette.muted) }
+    IconButton(onClick = onClick, modifier = Modifier.tvFocusIndicator()) { Icon(icon, description, Modifier.size(20.dp), tint = Palette.muted) }
 }
 
+/** A finished download and what can be done with it. */
+private class Saved(
+    val d: DownloadDto, val playing: Boolean, val selecting: Boolean, val picked: Boolean, val onPick: () -> Unit,
+    /** Plays it, or downloads it again when its file is gone. */
+    val onMain: () -> Unit,
+    val onOpen: () -> Unit, val onSave: () -> Unit, val onDelete: () -> Unit,
+) {
+    fun mainLabel() = if (d.missing) "Download ${d.label()} again" else "Play ${d.label()}"
+}
+
+/** Plays, or picks while selecting. Stays enabled while it opens, so the remote doesn't lose its place; a second press is ignored. */
+private fun Modifier.presses(s: Saved): Modifier =
+    if (s.selecting) toggleable(s.picked, role = Role.Checkbox, onValueChange = { s.onPick() })
+    else clickable(role = Role.Button, onClickLabel = s.mainLabel(), onClick = s.onMain)
+
+/** A title with several downloads: pressing it shows them, or hides them again. */
 @Composable
-private fun GroupHead(head: DownloadDto, onOpen: () -> Unit, onDeleteAll: (() -> Unit)?) {
-    val shape = MaterialTheme.shapes.medium
-    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter - 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).tvRemembersFocus("g${head.provider} ${head.url}").clip(shape).tvFocusIndicator(shape)
-                .clickable(role = Role.Button, onClickLabel = "Open ${head.title}", onClick = onOpen)
-                .padding(8.dp).heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+private fun GroupHead(
+    items: List<DownloadDto>, open: Boolean, selecting: Boolean, picked: Int,
+    onToggle: () -> Unit, onPick: () -> Unit, onOpen: () -> Unit, onDeleteAll: () -> Unit,
+    modifier: Modifier, mainModifier: Modifier,
+) {
+    val head = items.first()
+    val state = when (picked) { 0 -> ToggleableState.Off; items.size -> ToggleableState.On; else -> ToggleableState.Indeterminate }
+    val change = if (open) "Hide the downloads" else "Show the downloads"
+    val turn by animateFloatAsState(if (open) 180f else 0f, tween(200), label = "arrow")
+    val arrow: @Composable (String?) -> Unit = { Icon(Lucide.ChevronDown, it, Modifier.size(20.dp).rotate(turn), tint = Palette.muted) }
+    CardRow(modifier, picked = selecting && state == ToggleableState.On) {
+        RowMain(
+            "g${head.provider} ${head.url}", mainModifier,
+            if (selecting) Modifier.triStateToggleable(state, role = Role.Checkbox, onClick = onPick)
+            else Modifier.clickable(role = Role.Button, onClickLabel = change, onClick = onToggle).semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
         ) {
-            Art(head, Modifier.size(32.dp, 48.dp))
-            Column(Modifier.weight(1f)) {
-                Text(head.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(head.provider, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ArtLead(head, if (selecting) ({ CheckMark(state, "All ${items.size} downloads of ${head.title}") }) else null)
+            RowWords {
+                NameText(head.title)
+                NoteText(groupLine(items))
+                val gone = items.count { it.missing }
+                if (gone > 0) NoteText("$gone no longer on the server", Palette.warning)
             }
+            if (!selecting) arrow(null)
         }
-        if (onDeleteAll != null) Box(Modifier.padding(horizontal = 4.dp)) { RowAction(Lucide.Trash2, "Delete all downloads of ${head.title}", onDeleteAll) }
+        // While selecting, pressing the row picks the title, so the arrow is a button of its own.
+        Box(Modifier.padding(end = 4.dp)) {
+            if (selecting) IconButton(onClick = onToggle, modifier = Modifier.tvFocusIndicator()) { arrow("$change of ${head.title}") }
+            else MoreActions(
+                listOf(MenuAction("Open title page", Lucide.Info, onClick = onOpen), MenuAction("Delete all ${items.size}", Lucide.Trash2, danger = true, onClick = onDeleteAll)),
+                "More actions for ${head.title}",
+            )
+        }
     }
 }
 
+/** One of a title's downloads, under its [GroupHead]. */
 @Composable
-private fun FinishedRow(
-    d: DownloadDto, playing: Boolean, selecting: Boolean, picked: Boolean, onPick: () -> Unit, onPlay: () -> Unit, onOpen: () -> Unit, onAgain: () -> Unit,
-    onSave: () -> Unit, onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val label = d.label()
-    val shape = MaterialTheme.shapes.medium
-    Row(Modifier.downloadRow(shape, Gutter), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Row(
-                modifier.fillMaxWidth().tvRemembersFocus("d${d.id}").clip(shape).tvFocusIndicator(shape)
-                    .then(
-                        if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
-                        // With no file there is nothing to play, so the row opens the title, as one in the queue does.
-                        else if (d.missing) Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen)
-                        // Stays enabled while it opens, so the remote doesn't lose its place; a second press is ignored.
-                        else Modifier.clickable(role = Role.Button, onClickLabel = "Play $label", onClick = onPlay),
-                    )
-                    .padding(start = 12.dp).heightIn(min = 64.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.semantics { contentDescription = d.pickLabel() })
-                else if (d.missing) Icon(Lucide.CircleAlert, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
-                else if (playing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Palette.accent, trackColor = Palette.surface3)
-                else Icon(Lucide.Play, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    Text(rowLabel(d), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (d.missing) d.statusText() else d.savedLine(), style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+private fun SavedEpisode(s: Saved, modifier: Modifier, mainModifier: Modifier) {
+    val d = s.d
+    CardRow(modifier, picked = s.selecting && s.picked) {
+        RowMain("d${d.id}", mainModifier, Modifier.presses(s), vertical = 10.dp) {
+            Box(Modifier.width(LeadWidth), contentAlignment = Alignment.Center) {
+                if (s.selecting) CheckMark(ToggleableState(s.picked), d.pickLabel()) else PlayMark(s, onArt = false)
             }
-            if (d.missing && !selecting) TextButton(
-                onClick = onAgain,
-                // Its words start under the row's text.
-                modifier = Modifier.padding(start = 32.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Download $label again" }.tvFocusIndicator(),
-                shape = MaterialTheme.shapes.control,
-            ) {
-                Icon(Lucide.Download, null, Modifier.size(18.dp))
-                Text("Download again", Modifier.padding(start = 8.dp))
+            RowWords {
+                Text(rowLabel(d), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                NoteText(d.savedLine(), if (d.missing) Palette.warning else Palette.muted)
             }
         }
-        // The system downloader is a phone affordance; on TV the file stays on the server's machine.
-        if (!selecting) Row(Modifier.padding(horizontal = 4.dp)) {
-            if (!d.missing && !LocalTv.current) RowAction(Lucide.Download, "Save $label to this device", onSave)
-            RowAction(Lucide.Trash2, "Delete $label", onDelete)
+        if (!s.selecting) SavedActions(s)
+    }
+}
+
+/**
+ * A title with a single download, all in one row. On a touch screen the poster plays and the rest opens the title's page,
+ * like a Continue-watching card; a remote plays from the whole row and finds the page behind "…".
+ */
+@Composable
+private fun SavedTitle(s: Saved, modifier: Modifier, mainModifier: Modifier) {
+    val d = s.d
+    val words: @Composable RowScope.() -> Unit = {
+        RowWords {
+            NameText(d.title)
+            rowLabel(d).takeIf { it != "Movie" }?.let { LabelText(it) }
+            NoteText(d.savedLine(d.provider), if (d.missing) Palette.warning else Palette.muted)
+        }
+    }
+    CardRow(modifier, picked = s.selecting && s.picked) {
+        if (s.selecting || LocalTv.current) RowMain("d${d.id}", mainModifier, Modifier.presses(s)) {
+            ArtLead(d) { if (s.selecting) CheckMark(ToggleableState(s.picked), d.pickLabel()) else PlayMark(s, onArt = true) }
+            words()
+        } else {
+            val small = MaterialTheme.shapes.small
+            Box(
+                Modifier.padding(start = RowPadding, top = 12.dp, bottom = 12.dp).clip(small).rowFocus(small).presses(s)
+                    .semantics { contentDescription = s.mainLabel() },
+            ) { ArtLead(d) { PlayMark(s, onArt = true) } }
+            val shape = LocalRowShape.current
+            Row(
+                mainModifier.weight(1f).clip(shape).rowFocus(shape).clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = s.onOpen)
+                    .heightIn(min = 96.dp).padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, content = words,
+            )
+        }
+        if (!s.selecting) SavedActions(s, alone = true)
+    }
+}
+
+/** The buttons beside a finished download. The system downloader is a phone affordance; on TV the file stays on the server's machine. */
+@Composable
+private fun SavedActions(s: Saved, alone: Boolean = false) {
+    val label = s.d.label()
+    val delete = MenuAction("Delete", Lucide.Trash2, danger = true, onClick = s.onDelete)
+    Row(Modifier.padding(end = 4.dp)) {
+        when {
+            LocalTv.current && alone -> MoreActions(listOf(MenuAction("Open title page", Lucide.Info, onClick = s.onOpen), delete), "More actions for ${s.d.pickLabel()}")
+            s.d.missing || LocalTv.current -> RowAction(Lucide.Trash2, "Delete $label", s.onDelete)
+            compact() -> MoreActions(listOf(MenuAction("Save to this device", Lucide.Download, onClick = s.onSave), delete), "More actions for ${s.d.pickLabel()}")
+            else -> {
+                RowAction(Lucide.Download, "Save $label to this device", s.onSave)
+                RowAction(Lucide.Trash2, "Delete $label", s.onDelete)
+            }
+        }
+    }
+}
+
+/** Cards that are still loading. */
+@Composable
+private fun DownloadsLoading() {
+    Column(Modifier.padding(top = 16.dp).clearAndSetSemantics { contentDescription = "Loading downloads" }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(3) {
+            JoinedRow(0, 1) {
+                CardRow(Modifier, picked = false) {
+                    Row(Modifier.padding(horizontal = RowPadding, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.size(LeadWidth, 72.dp).loadingFill(MaterialTheme.shapes.small))
+                        Column {
+                            LinePlaceholder(MaterialTheme.typography.bodyLarge.lineHeight, Modifier.width(180.dp))
+                            LinePlaceholder(MaterialTheme.typography.bodySmall.lineHeight, Modifier.width(110.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }
