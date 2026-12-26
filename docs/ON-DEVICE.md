@@ -1,0 +1,263 @@
+# "This device": the Android app without the desktop server
+
+Status: step 0 (a proof on the emulator) and part 1 of step 1 are done; `:core` doesn't exist yet. The plan was checked against the
+code on 2026-12-27.
+Branch `feat/on-device-server`. The throwaway test app is on `spike/android-local-runtime` and is not for merging.
+
+## Goal
+
+Plugins run only on the desktop server today, so the app is useless when that server can't be reached. The app gets a
+trimmed server of its own, listening on `127.0.0.1` inside the app's process. It shows up in **Switch server** as
+**This device**, and the rest of the app talks to it through the same `/api` as any other server.
+
+### In the first version
+
+- Home, search, titles, links, playback, the stream proxy and subtitles.
+- Installing, updating, rolling back and configuring plugins from repos.
+- History, bookmarks, resume, up next and skip times, kept on the device.
+- Phone and TV.
+
+### Not in the first version
+
+- Downloads. The server's need yt-dlp and aria2c, and Android needs a downloader of its own.
+- Syncing history and bookmarks with the desktop. They stay separate.
+- mpv, casting, the web UI, dev-mode plugins, Dolby/DTS conversion, and serving other devices.
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| A server in the app's process behind the existing `/api` | Every screen already uses that API. Calling plugins directly would mean a second data layer, and many streams need the local proxy anyway |
+| One shared `:core` module, not a copy | The rules for links, the proxy and repos change often; a copy would drift |
+| The app loads the `.cs3` as published | It is Android code. dex2jar and `LinkageCheck` are for the desktop |
+| History and bookmarks separate at first | Decided 2026-12-26. Syncing comes later |
+| No downloads at first | Decided 2026-12-26 |
+| Starts with no plugin repo | Decided 2026-12-27. First use leads to adding one or copying the setup, not to the desktop's default repo |
+| No automatic switching between servers | The two have different histories, so a silent switch would look like lost data. The app offers the switch instead |
+| The official app is a reference for behaviour only | It is GPL-3.0. We write our own code, see [Licensing](#licensing) |
+
+## Step 0: does it work? Yes
+
+Debug build of the test app on an x86_64 emulator (Android 14, WebView 113), with the 37 plugins of the local extensions repo.
+
+| Question | Result |
+|---|---|
+| Do plugins load from their `.cs3`? | 36 of 37. Fetcharr needs the official app's `VideoClickAction`; the desktop leaves it out too |
+| How long does loading take? | 0.33 s one by one, 0.4 to 0.75 s in parallel |
+| Memory | 63 MB before loading, about 77 MB after, 149 to 167 MB with six to eight searches at once |
+| Links | Nine plugins gave links. OmniStream gave 60 in 31 s |
+| Cloudflare | Six protected sites passed, about 7 to 20 s each |
+| Ktor on loopback | Answers 0.5 to 0.9 s after a cold start |
+| Size | The whole test app is 19 MB, so at most that much on top of the app's 56 MB |
+
+Dulo, MkvDrama and StreamCorner gave no links, and failed on the desktop runtime too (CDN down, shortener 404, domain gone).
+
+**Not tested:** playing a stream, a real phone or TV, ARM, any Android version but 14, and a plugin that drives a raw
+WebView (StreamCorner's site is down).
+
+The test app can already try a real phone and TV: ARM, and Cloudflare on the TV's own WebView. Do that as early as possible.
+
+## Architecture
+
+```
+                 :shared   DTOs, ranking, playback rules (unchanged)
+                    |
+                 :core     routes, catalog, links, proxy, store, plugin host, repos
+                 /     \
+          :server       :android-host
+  Chromium, dex2jar,     PathClassLoader, WebView,
+  JDBC SQLite, mpv,      bundled SQLite, one token
+  downloads, casting,        |
+  sign-in, web UI         :android   the app
+```
+
+- `:core` is a plain Kotlin/JVM module, as `:shared` is. It compiles against `library-jvm` with `compileOnly`; each host
+  brings its own build of the library at run time (`library-jvm` or `library-android`, same commit).
+- Packages stay `desktop.*`, so the move is a `git mv` and history follows.
+- `:core` must not depend on `compat/*`. The shims define `android.*` classes and may never end up in the APK.
+
+### What goes where
+
+| Package | To `:core` | Stays in `:server` |
+|---|---|---|
+| `api` | `Catalog`, `Mapper`, `Failures`, the shared part of `Routes` | Desktop routes, `webRoutes` |
+| `config` | `Settings` | `Config`, `Paths`, `Toml` |
+| `db` | `Database` (as an interface, with the migrations), `Store`, the `DownloadRow` class | The JDBC driver |
+| `links` | `LinkService`, `ClientStreams`, `StreamProxy`, `Cenc`, `HlsDecryptor`, `MkvSubtitles`, `MpdBaseUrls` | `AudioConverter`, `FragmentedMp4` |
+| `player` | `SkipTimes`, `UpNext` | `Playback`, `MpvManager`, `MpvIpc`, `MpvTracks` |
+| `plugins` | `PluginHost`, `PluginSource`, `RepoSource`, `SettingsSchema`, `ModuleInfo` | `DevSource`, `GradleBuilder`, `Cs3Converter`, `LinkageCheck`, `AndroidStubs`, most of `PluginRuntime` |
+| `auth` | `Secrets` (without `RateLimit`), the stream tickets | Everything else |
+| `cast`, `download` | Nothing | Everything |
+| `desktop` (`Server.kt`) | The JSON setup and the error answers every host gives | Start-up, compression, sockets, the errors of mpv, Chromium, conversion and sign-in |
+
+### The seams
+
+| Seam | Used by | Desktop | Android |
+|---|---|---|---|
+| `Database` with a small `Row` instead of `java.sql.ResultSet` | `Store`, `Settings`, `SkipTimes`, `DownloadStore` | sqlite-jdbc | `androidx.sqlite` bundled driver |
+| `PluginLoader`: a file in, a loaded plugin with its preference files, link problems and `close()` out | `PluginHost` | `URLClassLoader`, android.jar stubs, `LinkageCheck` | `PathClassLoader` on a read-only copy |
+| `PluginPackage`: which of the repo's files to fetch and how to make it loadable | `RepoSource` | The jar, else the converted `.cs3` | The `.cs3` as it is |
+| `PluginPrefs`: read, list and replace a plugin's preference files | `PluginHost`, the plugin settings routes | `DesktopContext` | A `ContextWrapper` that records what the plugin opens |
+| An optional dev source | `PluginHost` | `DevSource` and `GradleBuilder` | None |
+| `canChange(call, key)` for guarded settings | `PUT /api/settings` | Loopback only, as now | Never |
+| `nsfwGranted(call, provider)`: a device that was cast a title may open it | `/load`, `/links`, `/progress`, `/bookmarks` | `DeviceHub` and `Auth` | Never |
+| What `/status` says about mpv, downloads and the caller | `/status` | `Playback`, the download tools, `Auth` | No mpv, no downloads |
+| The settings' defaults | `Settings` | `Config`, from `config.toml` | A fixed set: every key `Settings` reads, `plugin_source` at `repo`, no repos |
+
+Three of these need care:
+
+- `PluginSource` is a `sealed interface`. It has to stop being one, because `DevSource` ends up in another module.
+- The guard on `plugin_source`, `plugin_repo_url` and `mpv_extra_args` is "loopback only". On a phone **every** call is
+  loopback, so carrying the check over as it is would allow all three.
+- `Settings` fails on a key without a default (`bool` and `long` cast it), so a key left out breaks the route that reads it.
+
+### Routes
+
+| Shared (`:core`) | Desktop only |
+|---|---|
+| `/proxy/…`, `/status`, `/providers…`, `/search`, `/load`, `/links`, `/links/report` | `/play`, `/play-title`, `/player/…`, `/cast…` |
+| `/stream`, `/subtitle`, `/embedded-subs`, `/skips` | `/convert`, `/convert/info` |
+| `/history…`, `/continue`, `/progress`, `/resume`, `/bookmarks` | `/downloads…`, `/browser…` |
+| `/settings`, `/plugins…` | `/plugins/rebuild`, `/plugins/build-log`, `/auth/…` |
+
+The app must not call the right-hand column on "This device". It knows that from the server entry itself, so the API needs
+no new "capabilities" field and older servers keep working.
+
+One exception: the app asks `/api/auth/status` whether a server is up, what it is called and whether the session still counts
+(`Servers.check`, `Api.reachable`, the settings). The phone's server answers that one address of `/auth/…` itself.
+
+The error answers are part of the API too. The player takes a 410 to mean that its links have expired.
+
+## Step 1: split the server
+
+The desktop must behave exactly as before. Each part builds and passes the tests on its own.
+
+1. **Cut the seams in place** (done 2026-12-27). Add the interfaces above inside `:server` and move the desktop code behind them.
+   No files move.
+   - Drop the `ChromiumUnavailableException` case from `describe()`; the general case already shows its message.
+   - Move the stream tickets out of `Auth`, which `StreamProxy` needs and the phone doesn't have.
+   - Move `ModuleInfo.read` (it parses Gradle files) to `DevSource`.
+   - Pass `PluginHost` its folders, instead of `Config` and `Paths`.
+   - Move `limitRequestsPerHost` and `setSyncIdPrefixes` out of `PluginRuntime`; both hosts need them.
+2. **Create `:core`** and `git mv` the files. `internal` stops at the module, so what stays behind needs these made public:
+   `passes` (`Engines`), `Secrets` (`Auth`, `LocalBackend`), and for `PlaybackTest` the constructor of `Catalog` and
+   `LinkService.expire`. The other tests that use `internal` code move along with it.
+3. **Split `Routes.kt`** and its `Services` class into a shared and a desktop part, and the JSON setup and error answers out of
+   `Server.kt`.
+4. **Move the tests** that only touch `:core` (proxy, links, store, catalog, repos, skip times). Tests of Chromium, mpv,
+   downloads, sign-in and conversion stay.
+5. **Update what names modules:** `settings.gradle.kts`; CI (`:core:test` next to `:server:test`); `scripts/release.py`, where
+   `core/` counts for both the server and Android, and `compat/android-shim/` for Android as well; `CLAUDE.md`. The Dockerfile
+   copies the whole tree and needs no change.
+
+**Done when**
+
+- `:shared:test :core:test :server:test` pass, with no fewer tests in total than before.
+- The startup check still finds the Chromium `WebViewResolver` ahead of the library's.
+- A server from the new jar, run beside the live one with its own data folder, opens a copy of an existing database, loads
+  plugins in both modes, and plays in the web UI, in mpv and in the current Android app.
+
+## Step 2: `:android-host`
+
+An Android library with one entry point: start, stop, and the address and token to use.
+
+- **Plugins.** Copy the `.cs3` to private storage, make it read-only (Android 14 refuses writable dex), load it with
+  `PathClassLoader`, and read the entry class from `manifest.json`. `Extractors` first, the rest one by one: parallel loading
+  wasn't faster. `Plugin`, `CloudStreamApp` and `DataStore` compile unchanged from `compat/android-shim`'s source folder.
+- **Plugin settings.** The generic form keeps working through `PluginPrefs`, including keys a plugin asked for but never saved.
+- **HTTP client.** The first interceptor turns anything but an `IOException` into one. OkHttp rethrows the rest on its own
+  thread, and on Android that ends the app.
+- **Cloudflare.** The library's `WebViewResolver` works as it is. Our `CloudflareKiller` opens the page in an off-screen WebView
+  until `cf_clearance` appears, one per site at a time, and repeats the request on the same chain. A new call from inside the
+  interceptor can deadlock on OkHttp's per-host limit. A device without a WebView gets a plain message, not a crash.
+- **Database.** The bundled SQLite, because the server's upserts need 3.24 and Android 8 to 10 ship an older one.
+- **Older Android.** Replace the calls Android 8 lacks: `URLDecoder.decode(String, Charset)` in `StreamProxy` and
+  `CompletableFuture.delayedExecutor` in `PluginHost`. Add a check to CI that `:core` only uses what API 26 has.
+- **Newer Java calls in libraries.** NewPipeExtractor uses `URLDecoder`, `URLEncoder` and `Collectors` calls from Android 13, so the
+  app turns on core library desugaring with `desugar_jdk_libs_nio`. Rhino calls `BigInteger.intValueExact` (Android 12); see on
+  Android 8 whether a plugin gets there.
+- **Background.** In repo mode `PluginHost.watch()` wakes every 2 s to see whether 6 hours have passed. Make it sleep until then.
+- **Logging.** `:core` logs through SLF4J, which says nothing on Android without a binding to `Log`.
+- **Access.** Listen on `127.0.0.1` only, on a free port the system picks. Make a new random token at each start, keep it in
+  memory, and refuse every request without it: any app on the phone can reach the port.
+- **Stopping.** Take no new requests, but finish the open ones first.
+- **Releases.** Add `android-host/` to the Android paths in `scripts/release.py`.
+
+**Done when** an instrumented test installs a plugin from a local test repo, loads it, resolves a link and reads the stream
+through the proxy, on Android 8 and on a current version. The `DatabaseTest` cases pass on the bundled driver too.
+
+## Step 3: the app
+
+- **Server entry.** `SavedServer` and `ServerConfig` get an `onDevice` mark and a fixed id. Per-server state
+  (`home_provider@…`, the screens' view models) is keyed by the address today, and this server's port changes at every start.
+  Neither the port nor the token is saved.
+- **Starting.** Picking "This device" starts the server and shows "Starting…" until it answers. If it was in use when the app
+  closed, it starts with the app, without blocking `App.onCreate`. Leaving it stops the server, but only after the closing
+  player's last position is saved: the player sends that in the background, and nobody notices when it fails.
+- **Where it is offered**
+  - Switch server: always listed, and it can't be removed. Home's shortcut then shows as soon as one other server is saved.
+  - Sign-in: "Use without a server".
+  - Screens that say "Can't reach the server" (`ErrorBox`, `LoadError`, the settings): "Use this device".
+  - On "This device", when the last desktop answers again: a quiet "Switch back". Never by itself.
+- **First use.** With no plugins yet, Home leads to adding a repository, or to copying the setup (step 4).
+- **Left out on this server.** The Downloads tab and buttons; the casting socket, "play on" and now playing; the settings pages
+  Downloads, Desktop player and Server browser; the browser-check banner; approving other devices; signing out.
+- **Wording.** Texts that say "the server" or "the desktop" need a version for this mode, such as "Couldn't load your plugins".
+- **Playback** goes through the player as it is. The playback service already keeps the process alive with the screen off.
+
+**Done when** the app can be installed on a device that has never seen a server and play something from a repo added on it.
+Switching back and forth keeps each side's own history, and the TV flow works with the remote alone.
+
+## Step 4: copy the setup
+
+This is what makes the fallback ready *before* the desktop goes away.
+
+- While a desktop is in use, the app keeps a copy of its setup, refreshed at most once a day. It is applied the first time "This
+  device" is used, and on request later ("Copy from …"). It never overwrites later changes made on the device without asking.
+- **Copied:** plugin repos, which plugins are on, source profiles, auto-play, skipping and the plugin update setting. All of it is
+  in the API already (`/api/plugins/source`, `/api/plugins`, `/api/settings`).
+- **Asked first:** plugin settings, as they can hold logins. The copy is encrypted with `SessionVault`, like the session tokens.
+- **Not copied:** history, bookmarks, mpv, Chromium and download settings.
+- A desktop in dev mode has plugin ids without a repo. Match them by name against its repo list and say which had no match.
+
+**Done when** the server is stopped and one tap on "Use this device" leads to a working Home with the same plugins.
+
+## Step 5: test and release
+
+| Where | What |
+|---|---|
+| Emulator: Android 8, 10, current | Install, load, links, Cloudflare, TLS to current sites |
+| Real phone (ARM) | Playback of HLS, DASH, MKV with subtitles and an interceptor-only source (AnimeX); screen off; the app closed by the system while paused |
+| TV, a slow one if possible | Startup, memory, Cloudflare on its WebView, the remote |
+| Desktop | Everything in step 1's list once more |
+
+The debug build is its own app, so testing on a phone leaves the installed one alone.
+
+## Licensing
+
+Our source stays MIT. The Cloudstream library and NewPipeExtractor are GPL-3.0, so a build that includes them has to be
+distributed under GPL-3.0 as a whole. That is already so for the server jar and the Docker image, and will be for the APK.
+This is our reading, not legal advice.
+
+Before the first APK with this in it:
+
+- Put the GPL-3.0 text and the third-party notices in the APK (in the settings), the server jar and the Docker image.
+- Say in the README and the release notes that the source is MIT and the builds are GPL-3.0.
+- Keep each release's tag on the exact source it was built from.
+- Copy nothing from `recloudstream/cloudstream` into this repo.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| The split breaks the desktop | Seams first, moves second, tests after each. Compare with the live version before merging |
+| Cloudflare on old TV WebViews | Test early in step 2. If a check can't pass by itself, show the WebView and let the person solve it |
+| A plugin crashes the app, where it only failed a request on the desktop | The guard interceptor, a catch around every plugin call, and starting without plugins after a crash while loading |
+| Slow boxes with little memory | Measure in step 2. Loading a plugin when it's first used is the fallback |
+| Old TLS on Android 8 and 9 | The official app adds Conscrypt for this. Add it only if the Android 8 test needs it |
+| The APK grows | At most 19 MB. R8 stays off, because plugins find these classes by name |
+
+## Later
+
+Two-way sync of history and bookmarks, downloads on the device, solving Cloudflare checks by hand in a visible WebView, and
+letting a TV use a phone as its server.
