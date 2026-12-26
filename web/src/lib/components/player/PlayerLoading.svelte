@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fade } from "svelte/transition";
+  import { isLandscape } from "../../home-hero";
   import type { Details } from "../../types";
 
   /** Stands in for the picture before an episode's first one: the title's backdrop with its logo or name. */
@@ -23,6 +24,8 @@
   /** Pictures and logos that didn't load, so that the next one stands in. */
   let failed = $state<string[]>([]);
   let loadedLogo = $state("");
+  /** The picture that turned out to be a landscape one: a poster like that needs no blur. */
+  let landscape = $state("");
 
   const picture = $derived(
     [details?.background, details?.poster].find((p) => p && !failed.includes(p)),
@@ -35,10 +38,13 @@
   {#if picture}
     {#key picture}
       <img
-        class={["backdrop", { poster: picture !== details?.background }]}
+        class={["backdrop", { poster: picture !== details?.background && picture !== landscape }]}
         src={picture}
         alt=""
         referrerpolicy="no-referrer"
+        onload={(e) => {
+          if (isLandscape(e.currentTarget as HTMLImageElement)) landscape = picture;
+        }}
         onerror={() => failed.push(picture)}
       />
     {/key}

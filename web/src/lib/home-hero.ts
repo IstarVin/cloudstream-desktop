@@ -83,6 +83,14 @@ export function heroPicture(details: Pictures, failed: string[] = []): string | 
 }
 
 /**
+ * Whether a poster that has loaded is wide enough to be a backdrop itself, as many sources' are. One nearer to a square
+ * would lose too much of its height to a wide window.
+ */
+export function isLandscape(image: Pick<HTMLImageElement, "naturalWidth" | "naturalHeight">) {
+  return image.naturalHeight > 0 && image.naturalWidth >= image.naturalHeight * 1.3;
+}
+
+/**
  * Whether the candidates' details show that the source has pictures: true as soon as one has, false once all have
  * loaded without one, and unknown while any is still to come or has failed (null).
  */

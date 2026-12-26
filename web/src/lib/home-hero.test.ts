@@ -5,6 +5,7 @@ import {
   heroHeight,
   heroMeta,
   heroPicture,
+  isLandscape,
   keyStep,
   notePictures,
   stepPage,
@@ -126,6 +127,21 @@ describe("a title's picture", () => {
     expect(heroPicture(pictures(null))).toBeUndefined();
     expect(heroPicture(pictures(" ", ""))).toBeUndefined();
     expect(heroPicture(pictures("b", "p"), ["b", "p"])).toBeUndefined();
+  });
+});
+
+describe("a poster as the backdrop", () => {
+  const shape = (naturalWidth: number, naturalHeight: number) => ({ naturalWidth, naturalHeight });
+
+  it("needs to be a landscape one", () => {
+    expect(isLandscape(shape(1280, 720))).toBe(true);
+    expect(isLandscape(shape(640, 480))).toBe(true);
+    expect(isLandscape(shape(500, 500))).toBe(false);
+    expect(isLandscape(shape(500, 750))).toBe(false);
+  });
+
+  it("needs a size, which a picture that hasn't loaded lacks", () => {
+    expect(isLandscape(shape(0, 0))).toBe(false);
   });
 });
 

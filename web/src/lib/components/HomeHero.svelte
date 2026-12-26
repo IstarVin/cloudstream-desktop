@@ -8,6 +8,7 @@
     heroKey,
     heroMeta,
     heroPicture,
+    isLandscape,
     keyStep,
     notePictures,
     readBare,
@@ -68,6 +69,8 @@
   /** The picture that has loaded for each title, and all that didn't load, so that a poster can stand in. */
   let loaded = $state<Record<string, string>>({});
   let failedPictures = $state.raw<string[]>([]);
+  /** Those that turned out to be landscape, so that a poster among them can be the backdrop. */
+  let landscape = $state.raw<string[]>([]);
 
   // What has been asked for stays in the cache for the title page.
   $effect(() => {
@@ -91,7 +94,15 @@
       const details = found[key];
       const picture = details && heroPicture(details, failedPictures);
       return picture
-        ? [{ key, item, details, picture, posterOnly: picture !== details.background }]
+        ? [
+            {
+              key,
+              item,
+              details,
+              picture,
+              posterOnly: picture !== details.background && !landscape.includes(picture),
+            },
+          ]
         : [];
     }),
   );
@@ -261,7 +272,11 @@
             alt=""
             draggable="false"
             referrerpolicy="no-referrer"
-            onload={() => (loaded[p.key] = p.picture)}
+            onload={(e) => {
+              if (isLandscape(e.currentTarget as HTMLImageElement))
+                landscape = [...landscape, p.picture];
+              loaded[p.key] = p.picture;
+            }}
             onerror={() => (failedPictures = [...failedPictures, p.picture])}
           />
         {/each}

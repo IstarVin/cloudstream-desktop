@@ -2,6 +2,7 @@
   import Glow from "./Glow.svelte";
   import HeroScrims from "./HeroScrims.svelte";
   import LogoOrName from "./LogoOrName.svelte";
+  import { isLandscape } from "../home-hero";
   import { typeLabel } from "../type-label";
   import type { Details } from "../types";
 
@@ -22,12 +23,17 @@
   let failed = $state<string[]>([]);
   /** The picture that has arrived, for the glow. */
   let loaded = $state<string>();
+  /** The picture that turned out to be a landscape one. */
+  let landscape = $state<string>();
 
   const picture = $derived(
     [details.background, details.poster].find((p) => p && !failed.includes(p)),
   );
-  /** A poster is all there is: a wide window blurs it and stands it sharp beside the name. */
-  const posterOnly = $derived(!!picture && picture !== details.background);
+  /**
+   * An upright poster is all there is: a wide window blurs it and stands it sharp beside the name. A landscape one is
+   * as good as a backdrop, but its shape is only known once it has loaded.
+   */
+  const posterOnly = $derived(!!picture && picture !== details.background && picture !== landscape);
   const genres = $derived(details.tags.slice(0, 3).map(typeLabel).join(" · "));
 </script>
 
@@ -41,7 +47,10 @@
             src={picture}
             alt=""
             referrerpolicy="no-referrer"
-            onload={() => (loaded = picture)}
+            onload={(e) => {
+              if (isLandscape(e.currentTarget as HTMLImageElement)) landscape = picture;
+              loaded = picture;
+            }}
             onerror={() => failed.push(picture)}
           />
         </div>
@@ -51,7 +60,13 @@
   </div>
   <div class="title-column content">
     {#if posterOnly}
-      <img class="poster" src={picture} alt="" referrerpolicy="no-referrer" />
+      <!-- Its place is held, but it isn't shown before its shape is known. -->
+      <img
+        class={["poster", { waiting: loaded !== picture }]}
+        src={picture}
+        alt=""
+        referrerpolicy="no-referrer"
+      />
     {/if}
     <div class="text">
       <div class="brand" bind:this={brand}>
@@ -112,6 +127,9 @@
       flex-shrink: 0;
       object-fit: cover;
       border-radius: var(--radius);
+    }
+    .poster.waiting {
+      visibility: hidden;
     }
   }
 </style>
