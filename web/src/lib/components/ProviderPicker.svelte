@@ -16,6 +16,7 @@
     Download,
     Shield,
     Ellipsis,
+    Puzzle,
   } from "@lucide/svelte";
   import { CONTENT_TYPES, contentTypeLabels, matchesContentType } from "../content-types";
   import type { Provider } from "../types";
@@ -262,7 +263,14 @@
           >
         </div>
       {/if}
-      <a class="manage-row" href="/settings/plugins">Manage plugins</a>
+      <div class="manage">
+        <a class="manage-row" href="/settings/plugins">
+          <span class="manage-icon">
+            <Puzzle size={20} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          Manage plugins
+        </a>
+      </div>
     </div>
   {/if}
 </section>
@@ -377,18 +385,31 @@
   .source-trigger :global(.expanded) {
     transform: rotate(180deg);
   }
+  /* As much room under the row as over it, and its sides in line with the sources'. */
+  .manage {
+    margin: 8px 0 -8px;
+    padding: 8px 2px 0;
+    border-top: 1px solid var(--line);
+  }
   .manage-row {
     display: flex;
     align-items: center;
-    justify-content: center;
-    min-height: 44px;
-    margin-top: 8px;
-    border-top: 1px solid var(--line);
-    color: var(--muted);
+    gap: 10px;
+    min-height: 48px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
     font-size: var(--fs-body);
+    font-weight: 600;
   }
   .manage-row:hover {
-    color: var(--text);
+    background: var(--surface-2);
+  }
+  /* As wide as a source's icon, so the names line up. */
+  .manage-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 34px;
+    color: var(--muted);
   }
   .aside {
     flex: 0 1 auto;
@@ -561,6 +582,9 @@
     }
     .source-browser {
       padding: 12px;
+    }
+    .manage {
+      margin-bottom: -4px;
     }
     .source-list {
       grid-template-columns: minmax(0, 1fr);
