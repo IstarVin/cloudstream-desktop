@@ -225,16 +225,20 @@ This is what makes the fallback ready *before* the desktop goes away. The code i
   Each desktop has its own copy, in one file encrypted with `SessionVault`, like the session tokens. Forgetting a server drops its copy.
 - **Using it.** The first time "This device" is used, the newest copy is applied, unless a repo or plugin was set up here already.
   After that it only happens on request: Plugins, "Copy from …", which reads the desktop as it is now and falls back on the copy.
-  Repos and plugins are added to those on the device; the other settings are replaced. A message says what was copied.
+  Repos and plugins are added to those on the device; the other settings are replaced. A message says what was copied, and a dialog
+  if something couldn't be. The app can move to another server meanwhile, so all of it goes through an `Api` bound to this device.
 - **Copied:** plugin repos, which plugins are on, source profiles, auto-play, skipping and the plugin update setting.
 - **Asked first:** plugin settings, as they can hold logins. "Copy plugin settings too" is off until it's turned on, on the desktop's page
-  for the daily copy and next to "Copy from …" for a copy by hand. Turning it off takes them out of the copies.
+  for the daily copy and next to "Copy from …" for a copy by hand. The choice is
+  made per server. Turning it off takes them out of the copy, and if that can't be saved, the whole file is deleted.
+  A plugin whose settings can't be read doesn't stop the copy; it's named, and tried again after an hour.
 - **Not copied:** history, bookmarks, mpv, Chromium and download settings, and repos that aren't on the web.
 - **A desktop in dev mode** knows its plugins by name. They are matched against the desktop's repos once the device has read those, the
   earliest repo first, and the message names those that none of them has.
+  Names from a repo that can't be read yet are remembered and tried again whenever the app opens on "This device".
 
 **Done when** the server is stopped and one tap on "Use this phone instead" leads to a working Home with the same plugins. (Walked
-through on the phone emulator, with a stand-in desktop in both modes.)
+through on the phone emulator, with a stand-in desktop in both modes. `SetupsTest` covers what can go wrong on the way.)
 
 ## Step 5: test and release
 

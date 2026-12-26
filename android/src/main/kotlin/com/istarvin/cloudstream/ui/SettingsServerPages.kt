@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -189,14 +190,15 @@ internal fun ServersPage(vm: SettingsViewModel, actions: SettingsActions) {
         // The server in the app has no accounts.
         if (onDevice) return@SettingsPageFrame
         block {
-            val withPlugins by app.prefs.copyPluginSettingsChoice.collectAsState(null)
+            val server = app.api.server ?: return@block
+            val withPlugins by remember(server.baseUrl) { app.prefs.pluginSettingsCopied(server.baseUrl) }.collectAsState(null)
             SettingsGroup(
                 label = "If this server can't be reached",
                 note = "This $device keeps a copy of the server's repositories, plugins and playback settings, and is set up with it the first time you use This device.",
             ) {
                 row {
                     SwitchRow("Copy plugin settings too", withPlugins == true, help = "They can hold logins. The copy is encrypted on this $device.") { on ->
-                        app.scope.launch { app.setups.includePluginSettings(on) }
+                        app.scope.launch { app.setups.includePluginSettings(server, on) }
                     }
                 }
             }

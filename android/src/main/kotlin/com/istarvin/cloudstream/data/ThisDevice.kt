@@ -6,10 +6,12 @@ import desktop.api.PluginSettingsDto
 import desktop.device.OnDeviceServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import java.io.IOException
@@ -50,7 +52,11 @@ class ThisDevice(private val context: Context, private val scope: CoroutineScope
     }
 
     /** Puts the plugins' preference [files] in place of the ones here. */
-    suspend fun replacePluginSettings(files: PluginSettingsDto) = OnDeviceServer.replacePrefs(context, files)
+    suspend fun replacePluginSettings(files: PluginSettingsDto) {
+        // Not after the app has left this server: that would start it again, for nobody.
+        withContext(Dispatchers.IO) { address() }
+        OnDeviceServer.replacePrefs(context, files)
+    }
 
     /** Waits until the server is up. Not for the main thread. */
     fun address(): DeviceAddress {

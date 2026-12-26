@@ -74,6 +74,9 @@ android {
     buildFeatures {
         compose = true
     }
+
+    // Logging does nothing in unit tests, instead of throwing.
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 apply(from = rootProject.file("gradle/notices.gradle.kts"))
@@ -122,6 +125,7 @@ kotlin {
 
 dependencies {
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.runner)

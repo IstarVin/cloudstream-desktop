@@ -69,7 +69,9 @@ class App : Application(), SingletonImageLoader.Factory {
         // Android won't open the player from the background, where the socket only stays up for a remote session.
         cast.onPlay = { req -> if (started > 0) PlayerActivity.startCast(this, req) }
         downloads = Downloads(api, scope)
-        setups = Setups(File(filesDir, "setups"), prefs, api, scope, thisDevice::replacePluginSettings)
+        setups = Setups(File(filesDir, "setups"), prefs, api, scope,
+            // NSFW plugins count too, shown here or not.
+            bind = { Api(it, thisDevice::address).also { own -> own.showNsfw = true } }, replacePluginSettings = thisDevice::replacePluginSettings)
         servers = Servers(api, prefs, cast, downloads, scope, runBlocking { prefs.servers() }, thisDevice, runBlocking { prefs.awayFrom() }, setups)
         media = MediaHub(this)
         media.onRemoteReleased = { if (started == 0) cast.stop() }

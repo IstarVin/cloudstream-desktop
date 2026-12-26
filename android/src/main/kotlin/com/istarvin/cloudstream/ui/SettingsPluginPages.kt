@@ -105,6 +105,12 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
     var showingLog by rememberSaveable { mutableStateOf(false) }
     val settings = (vm.settings as? Load.Ok)?.value
     val onDevice = LocalOnDevice.current
+    val copying by LocalContext.current.app.setups.busy.collectAsState()
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copying) {
+        if (copied && !copying) vm.refresh()
+        copied = copying
+    }
     SettingsPageFrame(SettingsPage.Plugins.title) {
         val source = c.source
         if (source == null) return@SettingsPageFrame noPluginsYet(vm)

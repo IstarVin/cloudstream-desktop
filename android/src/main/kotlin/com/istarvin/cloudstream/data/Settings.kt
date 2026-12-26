@@ -73,12 +73,12 @@ data class PlayerPrefs(
 
 private val Context.store by preferencesDataStore("prefs")
 
-class Prefs(private val context: Context) {
+class Prefs(private val context: Context) : SetupChoices {
     private object K {
         val server = stringPreferencesKey("server")
         val servers = stringPreferencesKey("servers")
         val awayFrom = stringPreferencesKey("away_from")
-        val copyPluginSettings = booleanPreferencesKey("copy_plugin_settings")
+        val copyPluginSettings = stringSetPreferencesKey("copy_plugin_settings_of")
         val setupApplied = booleanPreferencesKey("setup_applied")
         val homeProvider = stringPreferencesKey("home_provider")
         val homeType = stringPreferencesKey("home_type")
@@ -152,14 +152,14 @@ class Prefs(private val context: Context) {
     suspend fun awayFrom(): String? = context.store.data.first()[K.awayFrom]
     suspend fun setAwayFrom(server: String?) = context.store.edit { p -> if (server == null) p.remove(K.awayFrom) else p[K.awayFrom] = server }
 
-    /** Whether [Setups] keep the plugins' settings too, which can hold logins. */
-    val copyPluginSettingsChoice: Flow<Boolean> = context.store.data.map { it[K.copyPluginSettings] ?: false }
-    suspend fun copyPluginSettings(): Boolean = copyPluginSettingsChoice.first()
-    suspend fun setCopyPluginSettings(on: Boolean) = context.store.edit { it[K.copyPluginSettings] = on }
+    fun pluginSettingsCopied(server: String): Flow<Boolean> = context.store.data.map { server in it[K.copyPluginSettings].orEmpty() }
+    override suspend fun copiesPluginSettings(server: String): Boolean = pluginSettingsCopied(server).first()
+    override suspend fun setCopiesPluginSettings(server: String, on: Boolean) {
+        context.store.edit { all -> all[K.copyPluginSettings].orEmpty().let { all[K.copyPluginSettings] = if (on) it + server else it - server } }
+    }
 
-    /** "This device" was set up like a desktop once; it isn't done again unasked. */
-    suspend fun setupApplied(): Boolean = context.store.data.first()[K.setupApplied] ?: false
-    suspend fun setSetupApplied() = context.store.edit { it[K.setupApplied] = true }
+    override suspend fun setupApplied(): Boolean = context.store.data.first()[K.setupApplied] ?: false
+    override suspend fun setSetupApplied() { context.store.edit { it[K.setupApplied] = true } }
 
     /** The source Home opens with on [server]. Each server has its own plugins; the shared key predates that. */
     suspend fun homeProvider(server: String): String? =

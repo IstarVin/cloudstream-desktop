@@ -44,7 +44,7 @@ class SetupTest {
         assertEquals(listOf("Beta"), setup("dev").enabled)
         assertEquals(listOf("Alpha@11") to listOf("Gamma"), setup("repo").match(listOf(plugin("Alpha", "11", "a"), plugin("Gamma", "9", "a"))))
         assertEquals("Copied 2 repositories and 1 plugin. Not in those repositories: Lost.", Setups.summary(setup, missing))
-        assertEquals("Copied 1 repository, but couldn't read it.", Setups.summary(setup("repo"), null))
-        assertEquals("Copied 2 repositories, but couldn't read them. Turn plugins on later.", Setups.summary(setup, null))
+        assertEquals("Copied 1 repository, but couldn't read it yet. Its plugins follow once it can be read.", Setups.summary(setup("repo"), null))
+        assertEquals("Copied 2 repositories, but couldn't read all of them yet. The other plugins follow once they can be read.", Setups.summary(setup, null))
     }
 }
