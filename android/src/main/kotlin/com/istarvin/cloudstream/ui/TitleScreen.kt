@@ -60,6 +60,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -931,6 +932,8 @@ private fun EpisodeRange(page: Int, total: Int, onPage: (Int) -> Unit) {
     }
 }
 
+private val EpisodeRowShape = RoundedCornerShape(14.dp)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeRow(
@@ -971,14 +974,15 @@ private fun EpisodeRow(
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Gutter - CardInset, vertical = 4.dp)) {
         val thumbnailWidth = if (maxWidth < 360.dp || fontScale > 1.2f) 88.dp else 112.dp
-        // The row plays; what else it offers sits beside that, not inside it, so a remote can reach each.
+        // The row plays; what else it offers sits beside that, not inside it, so a remote can reach each. The next one is lit
+        // rather than filled with a surface colour, which would cover the glow and show as a dark band.
         Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(if (isNext) Palette.surface2 else Color.Transparent),
+            Modifier.fillMaxWidth().clip(EpisodeRowShape).background(if (isNext) ChosenFill else Color.Transparent),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                Modifier.weight(1f).focusRequester(focus).tvRemembersFocus("ep-${e.data}").clip(MaterialTheme.shapes.medium)
-                    .tvFocusIndicator(MaterialTheme.shapes.medium)
+                Modifier.weight(1f).focusRequester(focus).tvRemembersFocus("ep-${e.data}").clip(EpisodeRowShape)
+                    .tvFocusIndicator(EpisodeRowShape)
                     .combinedClickable(
                         role = Role.Button, onClickLabel = "Play $title", onClick = onPlay,
                         onLongClickLabel = if (tv) null else "More options", onLongClick = if (tv) null else ({ options = true }),
@@ -1022,7 +1026,7 @@ private fun EpisodeRow(
                     e.description?.takeIf { it.isNotBlank() }?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    if (cover == null && played != null) ProgressLine(played, Palette.surface, Modifier.padding(top = 4.dp))
+                    if (cover == null && played != null) ProgressLine(played, Palette.accentSoft, Modifier.padding(top = 4.dp))
                 }
             }
             // A phone has room for one button; the rest is behind a long press.
