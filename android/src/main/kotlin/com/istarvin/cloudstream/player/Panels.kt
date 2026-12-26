@@ -278,6 +278,9 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
     val tv = LocalTv.current
     val current = remember { FocusRequester() }
     val entries = subtitleEntries(vm, s, selected = subtitle)
+    // Apply is under both lists: a remote would have to walk past every row left, so a pick takes it there.
+    val applyButton = remember { FocusRequester() }
+    fun toApply() { if (tv) applyButton.requestFocus() }
 
     SidePanel(onDismiss, widthFraction = 0.8f, initialFocus = current) {
         Row(Modifier.weight(1f)) {
@@ -320,7 +323,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                             dim = l.id in s.failed,
                             onDownload = if (tools?.available == true && l.downloadable() && item != null && item.details.kind != "live") ({ download(l) }) else null,
                             modifier = if (l.id == link) Modifier.focusRequester(current) else Modifier,
-                            onClick = { link = l.id },
+                            onClick = { link = l.id; toApply() },
                         )
                     }
                     if (!s.linksDone) item {
@@ -342,7 +345,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                 PanelTitle("Subtitles", onDismiss = onDismiss.takeIf { !tv })
                 s.subtitleError?.let { Text(it, color = Palette.muted, modifier = Modifier.padding(horizontal = PanelEdge, vertical = 8.dp)) }
                 LazyColumn(Modifier.weight(1f)) {
-                    subtitleChoices(entries, s.linksDone, onPick = { subtitle = it })
+                    subtitleChoices(entries, s.linksDone, onPick = { subtitle = it; toApply() })
                 }
             }
         }
@@ -360,7 +363,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
             // A dialog's answers, and no wider than a dialog has them.
             DialogButtons(Modifier.widthIn(max = 420.dp)) {
                 Answer("Cancel", Palette.surface3, Palette.text, onDismiss)
-                Answer("Apply", Palette.accent, Palette.accentInk, ::applyChoices)
+                Answer("Apply", Palette.accent, Palette.accentInk, ::applyChoices, Modifier.focusRequester(applyButton))
             }
         }
     }
@@ -374,9 +377,9 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
 
 /** A filled button as a dialog's answers are. */
 @Composable
-private fun Answer(label: String, fill: Color, ink: Color, onClick: () -> Unit) {
+private fun Answer(label: String, fill: Color, ink: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Button(
-        onClick = onClick, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(AnswerShape, onAccent = fill == Palette.accent), shape = AnswerShape,
+        onClick = onClick, modifier = modifier.heightIn(min = 48.dp).tvFocusIndicator(AnswerShape, onAccent = fill == Palette.accent), shape = AnswerShape,
         colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
     ) {

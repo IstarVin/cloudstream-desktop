@@ -83,12 +83,12 @@ class SourceProfileTest {
         server.close()
     }
 
-    private fun openPanel(): PlayerViewModel {
+    private fun openPanel(links: List<LinkDto> = listOf(link("Alpha"), link("Beta"))): PlayerViewModel {
         lateinit var vm: PlayerViewModel
         compose.runOnUiThread {
             vm = ViewModelProvider(compose.activity)[PlayerViewModel::class.java]
             @Suppress("UNCHECKED_CAST")
-            (vm.session as MutableStateFlow<Session>).value = Session(status = "playing", links = listOf(link("Alpha"), link("Beta")), linksDone = true)
+            (vm.session as MutableStateFlow<Session>).value = Session(status = "playing", links = links, linksDone = true)
         }
         compose.setContent {
             val session by vm.session.collectAsState()
@@ -188,6 +188,17 @@ class SourceProfileTest {
         refuse = true
         choose("No Alpha", "Everything")
         compose.waitUntil(5_000) { vm.profile.id == 2 && compose.onAllNodesWithText("Show 1 hidden").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun aRemoteGoesFromAPickStraightToApply() {
+        openPanel(List(20) { link("Source $it") })
+        listOf("Source 0 · 1080p", "Off").forEach { row ->
+            compose.onNodeWithText(row).performSemanticsAction(SemanticsActions.RequestFocus)
+            focused(hasText(row))
+            key(KeyEvent.KEYCODE_DPAD_CENTER)
+            focused(hasText("Apply"))
+        }
+        captureTvScreen("tv-sources-apply")
     }
 
     private fun shows(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
