@@ -184,15 +184,17 @@
 
   {#if open}
     <div class="source-browser" id="{id}-sources" role="region" aria-label="Available sources">
-      <div class="search-box">
-        <Search size={18} strokeWidth={1.8} aria-hidden="true" />
-        <input
-          type="search"
-          placeholder="Find a source or plugin…"
-          aria-label="Find a source or plugin"
-          bind:value={query}
-          {@attach (input) => input.focus()}
-        />
+      <div class="search-row">
+        <div class="search-box">
+          <Search size={18} strokeWidth={1.8} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Find a source or plugin…"
+            aria-label="Find a source or plugin"
+            bind:value={query}
+            {@attach (input) => input.focus()}
+          />
+        </div>
         <button class="close" aria-label="Close source picker" onclick={close}
           ><X size={18} strokeWidth={1.8} aria-hidden="true" /></button
         >
@@ -455,15 +457,23 @@
     border-radius: var(--radius);
     background: var(--surface);
   }
-  .search-box {
+  .search-row {
     display: flex;
     align-items: center;
+    gap: 8px;
+  }
+  /* A filled pill like the chips under it, with a line only while it has the focus. */
+  .search-box {
+    display: flex;
+    flex: 1;
+    align-items: center;
     gap: 10px;
+    min-width: 0;
     color: var(--muted);
-    border: 1px solid var(--line);
-    background: var(--bg);
-    border-radius: var(--radius-control);
-    padding-left: 12px;
+    border: 1px solid transparent;
+    background: var(--surface-2);
+    border-radius: var(--radius-full);
+    padding-inline: 16px;
   }
   .search-box:focus-within {
     border-color: var(--accent);
@@ -484,13 +494,13 @@
   .close {
     display: grid;
     place-items: center;
-    flex: 0 0 44px;
-    height: 44px;
-    border-radius: var(--radius-control);
+    flex: 0 0 46px;
+    height: 46px;
+    background: var(--surface-2);
+    border-radius: 50%;
   }
   .close:hover {
-    color: var(--text);
-    background: var(--surface-2);
+    background: var(--surface-3);
   }
   .list-heading {
     margin: 14px 0 8px;

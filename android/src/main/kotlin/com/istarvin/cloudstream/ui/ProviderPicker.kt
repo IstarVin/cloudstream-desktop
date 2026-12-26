@@ -31,6 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -127,9 +128,9 @@ fun ProviderPicker(
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).semantics { paneTitle = "Choose a source" }) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = if (tv) 20.dp else 8.dp, bottom = 8.dp),
+                Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 RemoteTextField(
                     value = query,
@@ -147,8 +148,18 @@ fun ProviderPicker(
                         focusManager.clearFocus()
                     }),
                     modifier = Modifier.weight(1f).focusRequester(field).semantics { contentDescription = "Find a source by name, plugin or language" },
+                    // A filled pill like the chips under it, with a line only while it has the focus.
+                    shape = CircleShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Palette.surface2,
+                        unfocusedContainerColor = Palette.surface2,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedBorderColor = Palette.accent,
+                    ),
                 )
-                if (!tv) IconButton(onClick = onDismiss) { Icon(Lucide.X, "Close source picker") }
+                if (!tv) IconButton(onClick = onDismiss, modifier = Modifier.size(56.dp).background(Palette.surface2, CircleShape)) {
+                    Icon(Lucide.X, "Close source picker", modifier = Modifier.size(20.dp))
+                }
             }
             LazyColumn(
                 state = listState,
