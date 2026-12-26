@@ -3,11 +3,14 @@ package com.istarvin.cloudstream.ui
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -25,10 +28,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -61,7 +60,6 @@ fun QrScanner(title: String, onResult: (String) -> Unit, onDismiss: () -> Unit) 
     }
 }
 
-@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @Composable
 private fun CameraPreview(onResult: (String) -> Unit) {
     val context = LocalContext.current
@@ -69,7 +67,6 @@ private fun CameraPreview(onResult: (String) -> Unit) {
     val currentOnResult by rememberUpdatedState(onResult)
     val previewView = remember { PreviewView(context) }
     val executor = remember { Executors.newSingleThreadExecutor() }
-    val scanner = remember { BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()) }
     val done = remember { AtomicBoolean(false) }
 
     DisposableEffect(lifecycleOwner) {
@@ -81,16 +78,21 @@ private fun CameraPreview(onResult: (String) -> Unit) {
             if (disposed) return@addListener
             val provider = future.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+            // Enough for a code across the room, and still quick to go through.
+            val size = ResolutionSelector.Builder()
+                .setResolutionStrategy(ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()
+            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setResolutionSelector(size).build()
+            val reader = QrReader()
             analysis.setAnalyzer(executor) { proxy ->
-                val image = proxy.image
-                if (image == null || done.get()) { proxy.close(); return@setAnalyzer }
-                scanner.process(InputImage.fromMediaImage(image, proxy.imageInfo.rotationDegrees))
-                    .addOnSuccessListener(main) { codes ->
-                        val text = codes.firstNotNullOfOrNull { it.rawValue }
-                        if (!disposed && text != null && done.compareAndSet(false, true)) currentOnResult(text)
-                    }
-                    .addOnCompleteListener(main) { proxy.close() }
+                val text = proxy.use {
+                    if (done.get()) return@setAnalyzer
+                    // The first plane is the brightness, which is all it takes.
+                    val plane = it.planes[0]
+                    val bytes = ByteArray(plane.rowStride * it.height)
+                    plane.buffer.run { get(bytes, 0, minOf(remaining(), bytes.size)) }
+                    runCatching { reader.read(bytes, plane.rowStride, it.width, it.height) }.getOrNull()
+                } ?: return@setAnalyzer
+                main.execute { if (!disposed && done.compareAndSet(false, true)) currentOnResult(text) }
             }
             runCatching {
                 provider.unbindAll()
@@ -100,7 +102,6 @@ private fun CameraPreview(onResult: (String) -> Unit) {
         onDispose {
             disposed = true
             runCatching { if (future.isDone) future.get().unbindAll() }
-            scanner.close()
             executor.shutdown()
         }
     }
