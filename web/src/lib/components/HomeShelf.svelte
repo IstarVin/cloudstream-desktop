@@ -60,23 +60,25 @@
   .all span {
     display: none;
   }
-  /* Beside the scroll arrows, a chevron alone would look like one of them. */
+  /* Beside the scroll arrows it is words alone: with their fill or a chevron it would look like one of them. */
   @media (min-width: 600px) {
-    .all {
-      display: flex;
-      align-items: center;
-      gap: 2px;
+    .actions .all {
       width: auto;
-      padding: 0 8px 0 14px;
+      padding: 0 8px;
+      background: none;
       color: var(--muted);
       font-size: var(--fs-body-sm);
       font-weight: 600;
     }
-    .all:hover {
+    .actions .all:hover {
+      background: none;
       color: var(--text);
     }
     .all span {
       display: inline;
+    }
+    .all :global(svg) {
+      display: none;
     }
   }
 </style>
