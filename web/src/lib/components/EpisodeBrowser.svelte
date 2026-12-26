@@ -10,8 +10,9 @@
     Play,
     Search,
     Volume1,
+    X,
   } from "@lucide/svelte";
-  import { tick, untrack, type Snippet } from "svelte";
+  import { flushSync, tick, untrack, type Snippet } from "svelte";
   import { formatTime } from "../api";
   import { downloads } from "../downloads.svelte";
   import { ScrollRow } from "../scroll-row.svelte";
@@ -56,6 +57,10 @@
   const uid = $props.id();
   let selectedSeason = $state<number | null>(null);
   let search = $state("");
+  /** The search field is open; it stays behind its button until asked for. */
+  let finding = $state(false);
+  let searchInput = $state<HTMLInputElement>();
+  let searchButton = $state<HTMLButtonElement>();
   let navigation = $state<{ scope: string; page: number } | null>(null);
   let section: HTMLElement;
 
@@ -87,7 +92,8 @@
   const cards = $derived(showsCards(inSeason.map(({ episode }) => episode)));
   const canFind = $derived(offersFind(episodes.length));
   const canJump = $derived(!!nextEpisode && offersJump(episodes.length));
-  const query = $derived(canFind ? search.trim().toLocaleLowerCase() : "");
+  const searching = $derived(canFind && finding);
+  const query = $derived(searching ? search.trim().toLocaleLowerCase() : "");
   const filtered = $derived(
     inSeason.filter(
       ({ episode, index }) =>
@@ -96,6 +102,15 @@
     ),
   );
   const watched = $derived(inSeason.filter(({ episode }) => episode.progress?.watched).length);
+  /** With several seasons the picker names the one on screen, and cards carry their season's number. */
+  const summary = $derived.by(() => {
+    const count = watched
+      ? `${watched} of ${inSeason.length} watched`
+      : `${inSeason.length} ${inSeason.length === 1 ? "episode" : "episodes"}`;
+    const name = seasonName(activeSeason);
+    const plain = name === "Episodes" || name === "Season 1";
+    return cards || seasonNumbers.length > 1 || plain ? count : `${name} · ${count}`;
+  });
   const pageCount = $derived(Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
   const lastPlayedIndex = $derived(
     filtered.findIndex(({ episode }) => episode.data === lastPlayed?.data),
@@ -229,9 +244,21 @@
     });
   });
 
-  // Over cards there is often nothing to say, and then only arrows, where the row scrolls, keep the line.
-  const quiet = $derived(cards && !query && !canJump);
   const scrolls = $derived(row.canBack || row.canForward);
+
+  function openSearch() {
+    finding = true;
+    // Within the tap itself, or iOS keeps the keyboard down.
+    flushSync();
+    searchInput?.focus();
+  }
+
+  /** Closing also clears it: a hidden search would leave episodes out without saying why. */
+  function closeSearch() {
+    finding = false;
+    search = "";
+    searchButton?.focus({ preventScroll: true });
+  }
 
   async function goToPage(value: number, fromBottom = false) {
     navigation = { scope, page: Math.max(1, Math.min(pageCount, value)) };
@@ -245,6 +272,7 @@
   async function findNext() {
     if (!nextEpisode) return;
     selectedSeason = nextEpisode.season ?? 0;
+    finding = false;
     search = "";
     const index = episodes
       .filter((e) => (e.season ?? 0) === selectedSeason)
@@ -261,6 +289,7 @@
 
   function resetFilters() {
     selectedSeason = null;
+    finding = false;
     search = "";
     navigation = null;
   }
@@ -302,31 +331,54 @@
 
 <section class="episode-browser" aria-labelledby="{uid}-heading" bind:this={section} tabindex="-1">
   <div class="episode-heading">
-    <div>
+    <div class="heading-text">
       <h2 class="shelf-title" id="{uid}-heading">Episodes</h2>
-      <p>
+      <div class="summary">
         {#if queuing}
-          Queuing {queuing.done}/{queuing.total}…
-          <button
-            class="link-btn stop-queuing"
-            onclick={() => downloads.stopQueuing()}
-            aria-label="Cancel queuing">Cancel</button
+          <span
+            >Queuing {queuing.done}/{queuing.total}…
+            <button
+              class="link-btn stop-queuing"
+              onclick={() => downloads.stopQueuing()}
+              aria-label="Cancel queuing">Cancel</button
+            ></span
           >
-        {:else}
-          {inSeason.length}
-          {inSeason.length === 1 ? "episode" : "episodes"}{watched
-            ? ` · ${watched} watched`
-            : ""}{seasonNumbers.length > 1 && seasonName(activeSeason) !== "Episodes"
-            ? ` in ${seasonName(activeSeason)}`
-            : ""}
         {/if}
-      </p>
+        <span aria-live="polite"
+          >{query
+            ? `${filtered.length} matching episode${filtered.length === 1 ? "" : "s"}`
+            : queuing
+              ? ""
+              : summary}</span
+        >
+        {#if canJump}
+          <button class="find-next" onclick={findNext} aria-label="Jump to next episode"
+            >Jump to next <ArrowRight size={14} strokeWidth={1.8} aria-hidden="true" /></button
+          >
+        {/if}
+      </div>
     </div>
     <div class="episode-tools">
+      {#if canFind}
+        <button
+          class={["tool", { on: searching }]}
+          bind:this={searchButton}
+          onclick={() => (searching ? closeSearch() : openSearch())}
+          aria-label="Search episodes"
+          aria-expanded={searching}
+          title={searching ? "Close search" : "Search episodes"}
+        >
+          {#if searching}<X size={18} strokeWidth={1.8} aria-hidden="true" />{:else}<Search
+              size={18}
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />{/if}
+        </button>
+      {/if}
       {#if downloadFrom}
         {@const what = seasonNumbers.length > 1 ? "Download season" : "Download all"}
         <button
-          class="download-all"
+          class="tool"
           onclick={askDownload}
           disabled={!downloads.available || !toDownload.length || downloads.bulkBusy}
           aria-busy={!!queuing}
@@ -339,16 +391,16 @@
                 ? `Nothing new to queue: ${held}. Retry or resume them in Downloads`
                 : "Everything here is already downloaded or queued"}
         >
-          <Download size={17} strokeWidth={1.8} aria-hidden="true" />
+          <Download size={18} strokeWidth={1.8} aria-hidden="true" />
           <span>{what}</span>
         </button>
       {/if}
-      {#if audio}{@render audio(resetFilters)}{/if}
     </div>
+    {#if audio}<div class="audio">{@render audio(resetFilters)}</div>{/if}
   </div>
 
-  {#if seasonNumbers.length > 1 || canFind}
-    <div class="toolbar">
+  {#if seasonNumbers.length > 1 || searching || filtered.length > PAGE_SIZE}
+    <div class={["toolbar", { searching }]}>
       {#if seasonNumbers.length > 1}
         <label class="season-picker">
           <span class="sr-only">Season</span>
@@ -367,7 +419,7 @@
           </select>
         </label>
       {/if}
-      {#if canFind}
+      {#if searching}
         <div class="episode-search">
           <Search size={17} strokeWidth={1.8} aria-hidden="true" />
           <input
@@ -375,37 +427,31 @@
             aria-label={seasonNumbers.length > 1
               ? `Find an episode in ${seasonName(activeSeason)}`
               : "Find an episode"}
-            placeholder={seasonNumbers.length > 1 ? "Search this season" : "Find by name or number"}
+            placeholder={seasonNumbers.length > 1
+              ? `Search ${seasonName(activeSeason)}`
+              : "Find by name or number"}
             enterkeyhint="search"
             bind:value={search}
+            bind:this={searchInput}
+            onkeydown={(e) => {
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              closeSearch();
+            }}
           />
         </div>
       {/if}
+      {#if filtered.length > PAGE_SIZE}{@render pagination()}{/if}
     </div>
   {/if}
 
-  <div class={["list-heading", { cards, quiet, bare: quiet && !scrolls }]}>
-    <!-- The season picker already names a season, the heading says "Episodes", and each card has its season's number. -->
-    <span class="list-label" aria-live="polite"
-      >{query
-        ? `${filtered.length} matching episode${filtered.length === 1 ? "" : "s"}`
-        : cards || seasonNumbers.length > 1 || activeSeason === 0
-          ? ""
-          : seasonName(activeSeason)}</span
-    >
-    {#if filtered.length > PAGE_SIZE}{@render pagination()}{/if}
-    {#if canJump}
-      <button class="find-next" onclick={findNext} aria-label="Jump to next episode"
-        ><ArrowRight size={16} strokeWidth={1.8} aria-hidden="true" />
-        <span>Jump to next <span class="long">episode</span></span></button
-      >
-    {/if}
-    {#if cards && visible.length && scrolls}
-      <div class="row-arrows">
+  {#if cards}
+    <div class={["card-arrows", { bare: !scrolls }]}>
+      {#if visible.length && scrolls}
         <ScrollArrows {row} name="episodes" controls="{uid}-cards" />
-      </div>
-    {/if}
-  </div>
+      {/if}
+    </div>
+  {/if}
 
   {#if visible.length && cards}
     <ol
@@ -514,7 +560,7 @@
     <div class="empty-results">
       <Search size={28} strokeWidth={1.8} aria-hidden="true" />
       <p>No episodes match “{search.trim()}”.</p>
-      <button class="btn" onclick={() => (search = "")}>Clear search</button>
+      <button class="btn" onclick={closeSearch}>Clear search</button>
     </div>
   {/if}
 
@@ -551,7 +597,6 @@
   }
   .episode-heading,
   .toolbar,
-  .list-heading,
   .list-footer,
   .pagination {
     display: flex;
@@ -565,8 +610,15 @@
   h2.shelf-title {
     margin: 0;
   }
-  .episode-heading p {
-    margin: 4px 0 0;
+  .heading-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+    margin-top: 4px;
     color: var(--muted);
     font-size: var(--fs-body-sm);
   }
@@ -575,13 +627,24 @@
     /* A 44px target that doesn't push the heading's line apart. */
     margin-block: -14px;
   }
+  .summary > span:empty {
+    display: contents;
+  }
   .toolbar {
-    flex-wrap: wrap;
     gap: 12px;
-    margin-top: 20px;
+    margin-top: 16px;
+  }
+  .season-picker {
+    display: flex;
+    min-width: 0;
   }
   .season-picker select {
+    min-width: 0;
     max-width: 100%;
+    /* A long name ends before the chevron rather than under it. */
+    overflow: clip;
+    overflow-clip-margin: content-box;
+    white-space: nowrap;
     min-height: 44px;
     font-weight: 600;
   }
@@ -605,11 +668,15 @@
   }
   .episode-search input {
     width: 100%;
-    min-height: 44px;
+    min-height: 42px;
     padding: 0;
     border: 0;
     background: none;
     font-size: var(--fs-body-sm);
+  }
+  /* The heading's button closes and clears. */
+  .episode-search input::-webkit-search-cancel-button {
+    display: none;
   }
   .episode-search input:focus-visible {
     outline: none;
@@ -617,61 +684,41 @@
   .episode-tools {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-left: auto;
+    gap: 4px;
   }
   .find-next {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     color: var(--accent);
     font-size: var(--fs-body-sm);
+    font-weight: 600;
     min-height: 44px;
-    padding: 0 4px;
-    margin-left: auto;
+    /* A 44px target that keeps to the count's line. */
+    margin-block: -13px;
   }
   .find-next:hover {
     text-decoration: underline;
     text-underline-offset: 4px;
   }
-  .list-heading {
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    min-height: 60px;
-    padding-block: 8px;
-    color: var(--muted);
-    font-size: var(--fs-body-sm);
-  }
-  /* Over cards it is only as tall as what it holds, and often holds nothing. */
-  .list-heading.cards {
-    /* Its arrows' targets reach over the padding around the row. */
+  .card-arrows {
+    /* The arrows' targets reach over the padding around the row. */
     position: relative;
     z-index: 1;
-    min-height: 0;
+    display: flex;
+    justify-content: flex-end;
     padding-block: 12px;
   }
-  /* With nothing in it the line has no height, and the cards sit 10 below the heading. */
-  .list-heading.bare {
+  /* Without arrows the line has no height, and the cards sit 10 below what is above. */
+  .card-arrows.bare {
     padding-block: 0;
     margin-bottom: 10px;
   }
-  .row-arrows {
-    display: flex;
-    margin-left: auto;
+  /* Most titles have one audio version, and the snippet then renders nothing. */
+  .audio:empty {
+    display: none;
   }
-  .find-next + .row-arrows {
-    margin-left: 0;
-  }
-  .list-label {
-    margin-right: auto;
-  }
-  /* Out of the row's spacing while it says nothing, but still there to announce what a search finds. */
-  .list-label:empty {
-    position: absolute;
-  }
-  .download-all {
+  .tool {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -683,25 +730,31 @@
     color: var(--muted);
     font-size: var(--fs-body-sm);
   }
-  .download-all:hover:not(:disabled) {
+  .tool:hover:not(:disabled),
+  .tool.on {
     background: var(--surface-2);
     color: var(--text);
   }
-  .download-all:disabled {
+  .tool:disabled {
     opacity: 0.4;
     cursor: default;
   }
+  /* One control: the arrows step through the ranges that the list between them picks from. */
   .pagination {
-    gap: 8px;
     flex-shrink: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--surface);
     font-variant-numeric: tabular-nums;
+  }
+  .toolbar .pagination:not(:first-child) {
+    margin-left: auto;
   }
   .page-button {
     display: grid;
     place-items: center;
     width: 44px;
-    height: 44px;
-    border: 1px solid var(--line);
+    height: 42px;
     border-radius: var(--radius-control);
   }
   .page-button:hover:not(:disabled) {
@@ -713,19 +766,22 @@
     cursor: default;
   }
   .range-picker select {
-    min-height: 44px;
-    padding: 6px 38px 6px 8px;
+    min-height: 42px;
+    padding: 6px 30px 6px 8px;
+    border-color: transparent;
     font-size: var(--fs-body-sm);
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
-    background-color: var(--surface);
+    background-color: transparent;
   }
   .page-total {
+    margin-inline: 4px;
     font-size: var(--fs-sm);
     color: var(--muted);
   }
   .episodes {
     list-style: none;
-    margin: 0;
+    margin: 12px 0 0;
     padding: 0;
     border-top: 1px solid var(--line);
   }
@@ -899,6 +955,7 @@
     font-variant-numeric: tabular-nums;
   }
   .empty-results {
+    margin-top: 12px;
     text-align: center;
     padding: 40px 16px;
     color: var(--muted);
@@ -909,45 +966,42 @@
     margin: 0 auto;
   }
   @media (max-width: 599px) {
-    /* The arrows are gone here; their box would still take a gap, and the line its height. */
-    .list-heading.quiet {
+    /* The arrows are gone here; the line would still take its height. */
+    .card-arrows {
       padding-block: 0;
       margin-bottom: 10px;
     }
-    .row-arrows {
+    .card-arrows > :global(*) {
       display: none;
     }
-    .download-all span {
+    .tool span,
+    .page-total {
       display: none;
     }
-    .toolbar {
-      margin-top: 12px;
+    /* The audio versions on a line of their own, so that the buttons stay beside the heading. */
+    .audio {
+      flex-basis: 100%;
+    }
+    .episode-heading {
+      gap: 12px;
     }
     .toolbar {
       gap: 8px;
-    }
-    .season-picker,
-    .episode-search {
-      flex: 1 1 100%;
-      min-width: 0;
+      margin-top: 12px;
     }
     .season-picker select {
-      width: 100%;
       font-size: var(--fs-body-sm);
-      padding-inline: 8px;
+    }
+    /* The field takes the line of the pickers, so that opening it moves nothing. The pages are also below the list. */
+    .toolbar.searching > :not(.episode-search) {
+      display: none;
     }
     .episode-search {
       max-width: none;
+      min-width: 0;
     }
     .episode-search input {
       font-size: var(--fs-body-lg);
-    }
-    .find-next .long,
-    .list-heading .page-total {
-      display: none;
-    }
-    .list-label:not(:empty) {
-      flex-basis: 100%;
     }
     .episode {
       gap: 10px;
