@@ -40,6 +40,7 @@ class Servers(
     initial: List<SavedServer>,
     private val thisDevice: ThisDevice? = null,
     awayFrom: String? = null,
+    private val setups: Setups? = null,
 ) {
     private val _list = MutableStateFlow(initial.withThisDevice())
     val list: StateFlow<List<SavedServer>> = _list
@@ -64,6 +65,7 @@ class Servers(
         // Both hold a connection to the server that was in use.
         downloads.retry()
         cast.reconnect()
+        setups?.check()
         // Learns the server's name, for the lists it shows in.
         _list.value.firstOrNull { it.baseUrl == config.baseUrl }?.let { scope.launch { check(it) } }
     }
@@ -79,6 +81,7 @@ class Servers(
             cast.stop()
         }
         if (_awayFrom.value == config.baseUrl) stayAway()
+        setups?.forget(config.baseUrl)
         save()
     }
 

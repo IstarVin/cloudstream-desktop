@@ -373,6 +373,11 @@ class PluginHost(
         }
     }
 
+    /** Loads the plugins that use one of the preference [files] again, as many read them only while they load. */
+    suspend fun reloadUsing(files: Set<String>) = mutex.withLock {
+        for (r in records.values) if (r.loaded?.plugin?.openedPrefs.orEmpty().any { it in files }) source.jar(r.id)?.let { load(r, it) }
+    }
+
     private fun keyOf(jar: File) = "${jar.absolutePath}:${jar.lastModified()}"
 
     private fun load(r: Record, jar: File) {

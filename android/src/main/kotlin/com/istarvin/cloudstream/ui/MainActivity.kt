@@ -188,6 +188,12 @@ private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
     fun useThisDevice() = use(ServerConfig(ServerConfig.THIS_DEVICE, ""))
     fun pick(server: SavedServer) { if (server.baseUrl == current) picking = false else use(server.config) }
 
+    val copied by context.app.setups.message.collectAsState()
+    LaunchedEffect(copied) {
+        Toast.makeText(context, copied ?: return@LaunchedEffect, Toast.LENGTH_LONG).show()
+        context.app.setups.said()
+    }
+
     val server = current
     if (server == null) {
         val saved by servers.list.collectAsState()

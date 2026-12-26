@@ -358,6 +358,9 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
 
     suspend fun settings(): ServerSettings = json.decodeFromString(call(Request.Builder().url(url("/api/settings")).build()))
 
+    /** The same with every key the server has, also those this app doesn't know. */
+    suspend fun settingsJson(): JsonObject = get("/api/settings")
+
     /** Saves some settings (`/api/settings` takes partial updates) and returns them all. */
     suspend fun updateSettings(values: JsonObject): ServerSettings =
         json.decodeFromString(call(Request.Builder().url(url("/api/settings")).put(body(values.toString())).build()))

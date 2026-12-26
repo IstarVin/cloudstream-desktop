@@ -20,6 +20,7 @@ import com.istarvin.cloudstream.data.Cast
 import com.istarvin.cloudstream.data.Downloads
 import com.istarvin.cloudstream.data.Prefs
 import com.istarvin.cloudstream.data.Servers
+import com.istarvin.cloudstream.data.Setups
 import com.istarvin.cloudstream.data.ThisDevice
 import com.istarvin.cloudstream.player.MediaHub
 import com.istarvin.cloudstream.player.PlayerActivity
@@ -30,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
 
 class App : Application(), SingletonImageLoader.Factory {
     internal val updater by lazy { com.istarvin.cloudstream.update.AppUpdater(this, prefs, scope) }
@@ -45,6 +47,8 @@ class App : Application(), SingletonImageLoader.Factory {
     lateinit var downloads: Downloads
         private set
     lateinit var servers: Servers
+        private set
+    lateinit var setups: Setups
         private set
 
     /** For writes that must outlive the screen that started them (the last progress save of a closing player). */
@@ -65,7 +69,8 @@ class App : Application(), SingletonImageLoader.Factory {
         // Android won't open the player from the background, where the socket only stays up for a remote session.
         cast.onPlay = { req -> if (started > 0) PlayerActivity.startCast(this, req) }
         downloads = Downloads(api, scope)
-        servers = Servers(api, prefs, cast, downloads, scope, runBlocking { prefs.servers() }, thisDevice, runBlocking { prefs.awayFrom() })
+        setups = Setups(File(filesDir, "setups"), prefs, api, scope, thisDevice::replacePluginSettings)
+        servers = Servers(api, prefs, cast, downloads, scope, runBlocking { prefs.servers() }, thisDevice, runBlocking { prefs.awayFrom() }, setups)
         media = MediaHub(this)
         media.onRemoteReleased = { if (started == 0) cast.stop() }
         media.start()
@@ -82,6 +87,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 pendingStop?.cancel()
                 downloads.setForeground(true)
                 cast.start()
+                setups.check()
             }
         }
 

@@ -1,7 +1,7 @@
 # "This device": the Android app without the desktop server
 
-Status: step 0 (a proof on the emulator), step 1 (`:core`), step 2 (`:android-host`) and step 3 (the app) are done. Of step 1's checks, playing in
-mpv and in the current Android app are still to do. The plan was checked against the code on 2026-12-27.
+Status: step 0 (a proof on the emulator), step 1 (`:core`), step 2 (`:android-host`), step 3 (the app) and step 4 (copying the setup) are done. Of
+step 1's checks, playing in mpv and in the current Android app are still to do. The plan was checked against the code on 2026-12-27.
 Branch `feat/on-device-server`. The throwaway test app is on `spike/android-local-runtime` and is not for merging.
 
 ## Goal
@@ -217,19 +217,24 @@ built from `android-host/test-plugin`.
 Switching back and forth keeps each side's own history, and the TV flow works with the remote alone. (Walked through on emulators,
 a phone and a TV, both Android 14, with the test plugin.)
 
-## Step 4: copy the setup
+## Step 4: copy the setup (done 2026-12-27)
 
-This is what makes the fallback ready *before* the desktop goes away.
+This is what makes the fallback ready *before* the desktop goes away. The code is `data/Setups.kt`.
 
-- While a desktop is in use, the app keeps a copy of its setup, refreshed at most once a day. It is applied the first time "This
-  device" is used, and on request later ("Copy from …"). It never overwrites later changes made on the device without asking.
-- **Copied:** plugin repos, which plugins are on, source profiles, auto-play, skipping and the plugin update setting. All of it is
-  in the API already (`/api/plugins/source`, `/api/plugins`, `/api/settings`).
-- **Asked first:** plugin settings, as they can hold logins. The copy is encrypted with `SessionVault`, like the session tokens.
-- **Not copied:** history, bookmarks, mpv, Chromium and download settings.
-- A desktop in dev mode has plugin ids without a repo. Match them by name against its repo list and say which had no match.
+- **Taking the copy.** While a desktop is in use, the app copies its setup at most once a day, five seconds after it comes on screen.
+  Each desktop has its own copy, in one file encrypted with `SessionVault`, like the session tokens. Forgetting a server drops its copy.
+- **Using it.** The first time "This device" is used, the newest copy is applied, unless a repo or plugin was set up here already.
+  After that it only happens on request: Plugins, "Copy from …", which reads the desktop as it is now and falls back on the copy.
+  Repos and plugins are added to those on the device; the other settings are replaced. A message says what was copied.
+- **Copied:** plugin repos, which plugins are on, source profiles, auto-play, skipping and the plugin update setting.
+- **Asked first:** plugin settings, as they can hold logins. "Copy plugin settings too" is off until it's turned on, on the desktop's page
+  for the daily copy and next to "Copy from …" for a copy by hand. Turning it off takes them out of the copies.
+- **Not copied:** history, bookmarks, mpv, Chromium and download settings, and repos that aren't on the web.
+- **A desktop in dev mode** knows its plugins by name. They are matched against the desktop's repos once the device has read those, the
+  earliest repo first, and the message names those that none of them has.
 
-**Done when** the server is stopped and one tap on "Use this device" leads to a working Home with the same plugins.
+**Done when** the server is stopped and one tap on "Use this phone instead" leads to a working Home with the same plugins. (Walked
+through on the phone emulator, with a stand-in desktop in both modes.)
 
 ## Step 5: test and release
 

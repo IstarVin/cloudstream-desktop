@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -47,11 +48,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.istarvin.cloudstream.app
+import com.istarvin.cloudstream.data.SavedServer
 import desktop.api.PluginDto
 import desktop.api.PrefTypes
 import desktop.plugins.SettingField
 import desktop.plugins.SettingOption
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** The Plugins page, or one repository's or plugin's page below it. */
 @Composable
@@ -63,6 +66,37 @@ internal fun PluginPages(place: SettingsPlace, vm: SettingsViewModel, actions: S
     }
 }
 
+/** Setting this device up like a saved server, which happens by itself only the first time. */
+private fun LazyListScope.copySetup() = block("copy") {
+    val app = LocalContext.current.app
+    val servers by app.servers.list.collectAsState()
+    val copies by app.setups.all.collectAsState()
+    val busy by app.setups.busy.collectAsState()
+    var withPlugins by rememberSaveable { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<SavedServer?>(null) }
+    val desktops = servers.filterNot { it.onDevice }
+    if (desktops.isEmpty()) return@block
+    SettingsGroup(label = "Copy from a server") {
+        row { SwitchRow("Copy plugin settings too", withPlugins, help = "They can hold logins, and replace the ones here.") { withPlugins = it } }
+        desktops.forEach { server ->
+            row {
+                val at = copies?.get(server.baseUrl)?.at
+                ActionRow("Copy from ${server.label}", help = at?.let { "Last copy ${ago(it)}, for when it can't be reached" }, enabled = !busy, busy = busy) { asking = server }
+            }
+        }
+    }
+    asking?.let { server ->
+        ConfirmDialog(
+            "Copy from ${server.label}?",
+            "Adds its repositories and turns on the same plugins. Source priority, auto-play and skipping here are replaced" + (if (withPlugins) ", and so are plugin settings." else "."),
+            confirm = "Copy", onDismiss = { asking = null },
+        ) {
+            asking = null
+            app.scope.launch { app.setups.copyFrom(server, withPlugins) }
+        }
+    }
+}
+
 @Composable
 private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: SettingsActions) {
     val c = vm.plugins
@@ -70,6 +104,7 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
     var adding by rememberSaveable { mutableStateOf(false) }
     var showingLog by rememberSaveable { mutableStateOf(false) }
     val settings = (vm.settings as? Load.Ok)?.value
+    val onDevice = LocalOnDevice.current
     SettingsPageFrame(SettingsPage.Plugins.title) {
         val source = c.source
         if (source == null) return@SettingsPageFrame noPluginsYet(vm)
@@ -111,6 +146,7 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
             }
         } else pluginList(vm, c.list, view, "No plugins found in the local extensions repo.") { actions.open(place.copy(plugin = it.id)) }
         hiddenPlugins(vm, actions)
+        if (onDevice) copySetup()
         if (source.mode == "repo") block("update") {
             SettingsGroup(label = "Updates") {
                 if (settings != null) row {

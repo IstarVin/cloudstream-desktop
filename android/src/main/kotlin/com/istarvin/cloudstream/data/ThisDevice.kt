@@ -2,6 +2,7 @@ package com.istarvin.cloudstream.data
 
 import android.content.Context
 import android.util.Log
+import desktop.api.PluginSettingsDto
 import desktop.device.OnDeviceServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +48,9 @@ class ThisDevice(private val context: Context, private val scope: CoroutineScope
             OnDeviceServer.stop()
         }
     }
+
+    /** Puts the plugins' preference [files] in place of the ones here. */
+    suspend fun replacePluginSettings(files: PluginSettingsDto) = OnDeviceServer.replacePrefs(context, files)
 
     /** Waits until the server is up. Not for the main thread. */
     fun address(): DeviceAddress {

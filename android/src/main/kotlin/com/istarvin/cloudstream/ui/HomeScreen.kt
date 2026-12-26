@@ -136,6 +136,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         load()
         // A change to this device's NSFW choice changes which providers and titles show.
         viewModelScope.launch { api.showNsfwChoice.drop(1).collect { load() } }
+        // A setup was just copied to this device, so what was read before says nothing any more.
+        viewModelScope.launch {
+            application.app.setups.busy.drop(1).collect { busy ->
+                if (busy) return@collect
+                plugins.value = null
+                pluginSource.value = null
+                load()
+            }
+        }
         // Plugins build in the background after the server starts; show the progress and reload when they're in.
         viewModelScope.launch {
             while (true) {
@@ -516,7 +525,8 @@ private fun NothingToBrowse(vm: HomeViewModel, onManage: () -> Unit) {
     val source by vm.pluginSource.collectAsState()
     val error by vm.checkError.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
-    val why = homeEmptyState(status, plugins, source)
+    val settingUp by LocalContext.current.app.setups.busy.collectAsState()
+    val why = homeEmptyState(status, plugins, source, settingUp)
     val failed = error
     if (failed != null) {
         LoadError("Couldn't check your plugins", failed, { vm.load() }, busy = refreshing)

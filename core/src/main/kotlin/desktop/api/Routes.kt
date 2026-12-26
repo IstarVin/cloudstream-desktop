@@ -9,6 +9,7 @@ import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.player.Watched
 import desktop.plugins.PluginHost
+import desktop.plugins.PluginPrefs
 import desktop.plugins.RepoSource
 import io.ktor.http.CacheControl
 import io.ktor.http.ContentType
@@ -355,14 +356,8 @@ fun Route.apiRoutes(s: Services) {
             val name = call.parameters["name"]!!
             val body = call.receive<PluginSettingsDto>()
             val allowed = prefFiles(s, name)
-            for ((file, entries) in body.files) {
-                require(file in allowed) { "$name doesn't use preference file $file" }
-                val values = entries.filter { it.value != null }.associate { e ->
-                    val v: Any = if (e.type == "stringSet") e.value!!.split(',').map(String::trim).filter(String::isNotEmpty) else e.value!!
-                    e.key to (PrefTypes.typed(e.type, v) ?: throw IllegalArgumentException("${e.key} isn't a valid ${e.type}"))
-                }
-                s.host.prefs.replace(file, values)
-            }
+            body.files.keys.forEach { file -> require(file in allowed) { "$name doesn't use preference file $file" } }
+            s.host.prefs.replace(body)
             call.respond(pluginSettings(s, name))
         }
     }
@@ -390,6 +385,17 @@ private fun prefFiles(s: Services, name: String): Set<String> {
     val opened = r.loaded?.plugin?.openedPrefs?.toSet().orEmpty()
     val declared = r.loaded?.settingsSchema.orEmpty().mapNotNull { it.file }
     return (opened + declared).ifEmpty { setOf(name) }
+}
+
+/** Saves [settings] as all there is in their files. */
+fun PluginPrefs.replace(settings: PluginSettingsDto) {
+    val typed = settings.files.mapValues { (_, entries) ->
+        entries.filter { it.value != null }.associate { e ->
+            val v: Any = if (e.type == "stringSet") e.value!!.split(',').map(String::trim).filter(String::isNotEmpty) else e.value!!
+            e.key to (PrefTypes.typed(e.type, v) ?: throw IllegalArgumentException("${e.key} isn't a valid ${e.type}"))
+        }
+    }
+    for ((file, values) in typed) replace(file, values)
 }
 
 private fun pluginSettings(s: Services, name: String): PluginSettingsDto {

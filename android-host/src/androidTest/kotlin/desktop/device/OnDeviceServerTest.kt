@@ -6,6 +6,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.insecureApp
 import com.lagradost.cloudstream3.network.CloudflareKiller
+import desktop.api.PluginSettingsDto
+import desktop.api.PrefEntry
 import desktop.plugins.RepoSource
 import desktop.plugins.RequestedPref
 import kotlinx.coroutines.Dispatchers
@@ -166,6 +168,11 @@ class OnDeviceServerTest {
 
         ok(server, "/api/progress", "POST", """{"provider":"Test","url":"$base/movie","data":"$data","position":60.0,"duration":600.0}""")
         assertEquals("Test Movie", JSONArray(ok(server, "/api/history")).getJSONObject(0).getString("title"))
+
+        // Settings copied from a desktop reach a plugin that is loaded, too.
+        OnDeviceServer.replacePrefs(context, PluginSettingsDto(mapOf("TestPlugin" to listOf(PrefEntry("site", "string", "http://copied.invalid")))))
+        assertEquals("http://copied.invalid/movie", events(ok(server, "/api/search?q=x"), "results").single().getJSONArray("items").getJSONObject(0).getString("url"))
+        assertEquals("loaded", plugin(server).getString("status"))
 
         OnDeviceServer.stop()
         assertFailsWith<IOException> { call(server, "/api/status") }

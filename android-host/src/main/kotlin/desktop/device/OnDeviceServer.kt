@@ -8,10 +8,12 @@ import desktop.api.AuthStatus
 import desktop.api.Catalog
 import desktop.api.DownloadToolsDto
 import desktop.api.HostStatus
+import desktop.api.PluginSettingsDto
 import desktop.api.Services
 import desktop.api.apiRoutes
 import desktop.api.commonErrors
 import desktop.api.installJson
+import desktop.api.replace
 import desktop.api.respondError
 import desktop.compat.DesktopContext
 import desktop.config.Settings
@@ -89,6 +91,16 @@ object OnDeviceServer {
                 log.info("Listening on {}:{}", LOOPBACK, port)
                 Address("http://$LOOPBACK:$port", token).also { address = it }
             }
+        }
+    }
+
+    /** Makes [settings] all there is in the plugins' preference files they name, also for plugins that aren't installed yet. */
+    suspend fun replacePrefs(context: Context, settings: PluginSettingsDto) {
+        start(context)
+        val host = checkNotNull(services).host
+        withContext(Dispatchers.IO) {
+            host.prefs.replace(settings)
+            host.reloadUsing(settings.files.keys)
         }
     }
 
