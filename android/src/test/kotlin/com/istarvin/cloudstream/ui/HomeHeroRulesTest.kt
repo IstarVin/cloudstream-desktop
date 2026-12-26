@@ -83,10 +83,18 @@ class HomeHeroRulesTest {
         assertEquals(348f, heroHeight(600.dp, 900.dp, 0.dp, 0.dp).value, 0.01f)
         assertEquals(380.dp, heroHeight(800.dp, 900.dp, 0.dp, 0.dp))
         assertEquals(386.4f, heroHeight(840.dp, 900.dp, 0.dp, 0.dp).value, 0.01f)
-        assertEquals(420.dp, heroHeight(1199.dp, 900.dp, 0.dp, 0.dp))
-        assertEquals(440.dp, heroHeight(1400.dp, 900.dp, 0.dp, 0.dp))
         // A phone on its side, whatever the width.
         assertEquals(240f, heroHeight(900.dp, 400.dp, 0.dp, 0.dp).value, 0.01f)
         assertEquals(220.dp, heroHeight(360.dp, 320.dp, 100.dp, 66.dp))
+    }
+
+    @Test fun aWidePaneGivesTheHeroTheSourcePillsRoom() {
+        assertEquals(413.54f, heroHeight(899.dp, 900.dp, 0.dp, 0.dp).value, 0.01f)
+        assertEquals(494f, heroHeight(900.dp, 900.dp, 0.dp, 0.dp).value, 0.01f)
+        assertEquals(500.dp, heroHeight(1199.dp, 900.dp, 0.dp, 0.dp))
+        assertEquals(520.dp, heroHeight(1400.dp, 900.dp, 0.dp, 0.dp))
+        // No more than 60% of the window, and never less than without it.
+        assertEquals(480f, heroHeight(1400.dp, 800.dp, 0.dp, 0.dp).value, 0.01f)
+        assertEquals(440.dp, heroHeight(1400.dp, 700.dp, 0.dp, 0.dp))
     }
 }

@@ -3,7 +3,7 @@ import { runtimeText } from "./title-rules";
 import { typeLabel } from "./type-label";
 import type { Details, HomePage, SearchItem } from "./types";
 
-// Home's hero: the rules it follows, the same as on Android but for the height.
+// Home's hero: the rules it follows, the same as on Android.
 
 /** The source row under the hero on a phone, with the gaps above and below it. */
 const SOURCE_ROW = 88;

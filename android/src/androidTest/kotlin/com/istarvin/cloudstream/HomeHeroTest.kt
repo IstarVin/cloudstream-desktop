@@ -6,10 +6,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.istarvin.cloudstream.data.ServerConfig
 import com.istarvin.cloudstream.ui.AppTheme
@@ -31,6 +35,8 @@ import mockwebserver3.RecordedRequest
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -68,7 +74,9 @@ class HomeHeroTest {
         }
     }
 
-    private fun home(backdrop: Boolean, test: (opened: () -> Pair<String, String>?) -> Unit) {
+    private var searched: Pair<String, String?>? = null
+
+    private fun home(backdrop: Boolean, width: Dp = 360.dp, test: (opened: () -> Pair<String, String>?) -> Unit) {
         val app = compose.activity.app
         val previous = app.api.server
         try {
@@ -79,9 +87,11 @@ class HomeHeroTest {
                 var opened: Pair<String, String>? = null
                 compose.setContent {
                     AppTheme {
-                        CompositionLocalProvider(LocalTv provides false, LocalCatalogLayout provides CatalogLayout(width = 360.dp)) {
+                        // The pane really gets that width, whatever the device's.
+                        val density = Density(LocalResources.current.displayMetrics.widthPixels / width.value)
+                        CompositionLocalProvider(LocalDensity provides density, LocalTv provides false, LocalCatalogLayout provides CatalogLayout(expanded = width >= 720.dp, width = width)) {
                             Surface(Modifier.fillMaxSize()) {
-                                HomeScreen(onTitle = { p, u -> opened = p to u }, onSection = { _, _, _, _ -> }, onManage = {}, onSwitchServer = {})
+                                HomeScreen(onTitle = { p, u -> opened = p to u }, onSection = { _, _, _, _ -> }, onManage = {}, onSwitchServer = {}, onSearch = { q, s -> searched = q to s })
                             }
                         }
                     }
@@ -118,5 +128,40 @@ class HomeHeroTest {
     @Test fun withoutABackdropThePageIsAsBefore() = home(backdrop = false) {
         compose.waitUntil(10_000) { !exists("Loading featured titles") && !exists("Featured") }
         compose.onNodeWithText("Home").assertIsDisplayed()
+    }
+
+    private val source = "Source: Alpha. Change source"
+
+    @Test fun onAPhoneTheSourceFollowsTheHero() = home(backdrop = true) {
+        compose.waitUntil(10_000) { exists(Name) && exists(source) }
+        val hero = compose.onNodeWithContentDescription("Featured").getUnclippedBoundsInRoot()
+        val pill = compose.onNodeWithContentDescription(source).assertHeightIsAtLeast(48.dp).getUnclippedBoundsInRoot()
+        assertTrue("$pill is below $hero", pill.top >= hero.bottom)
+        compose.onNodeWithText("Manage plugins").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Search Alpha").performClick()
+        compose.runOnIdle { assertEquals("" to "Alpha", searched) }
+    }
+
+    @Test fun inAWidePaneTheSourceStandsOnTheHero() = home(backdrop = true, width = 900.dp) {
+        compose.waitUntil(10_000) { exists(Name) && exists(source) }
+        val hero = compose.onNodeWithContentDescription("Featured").getUnclippedBoundsInRoot()
+        val pill = compose.onNodeWithContentDescription(source).getUnclippedBoundsInRoot()
+        assertTrue("$pill is on $hero", pill.top > hero.top && pill.bottom < hero.bottom)
+        val field = compose.onNode(hasSetTextAction())
+        // Nothing to search for yet.
+        field.performImeAction()
+        compose.runOnIdle { assertNull(searched) }
+        field.performTextInput(" dune ")
+        compose.onNodeWithContentDescription("Submit search").performClick()
+        compose.runOnIdle { assertEquals("dune" to "Alpha", searched) }
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithContentDescription("Submit search").assertDoesNotExist()
+    }
+
+    @Test fun inAWidePaneWithoutAHeroTheSourceStandsBesideTheHeading() = home(backdrop = false, width = 900.dp) {
+        compose.waitUntil(10_000) { !exists("Loading featured titles") && !exists("Featured") && exists(source) }
+        val heading = compose.onNodeWithText("Home").getUnclippedBoundsInRoot()
+        val pill = compose.onNodeWithContentDescription(source).getUnclippedBoundsInRoot()
+        assertTrue("$pill is beside $heading", pill.top < heading.bottom && pill.bottom > heading.top)
     }
 }

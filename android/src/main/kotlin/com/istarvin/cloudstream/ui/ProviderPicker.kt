@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -81,26 +82,28 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import desktop.api.ProviderDto
 
+/** A source's own icon. A [round] one fills its circle. */
 @Composable
-private fun SourceIcon(provider: ProviderDto?, size: Dp = 40.dp) {
+internal fun SourceIcon(provider: ProviderDto?, size: Dp = 40.dp, round: Boolean = false) {
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        Modifier.size(size).clip(if (round) CircleShape else RoundedCornerShape(10.dp)).background(if (round) Palette.surface3 else Palette.surface2),
         contentAlignment = Alignment.Center,
     ) {
         val fallback: @Composable () -> Unit = {
-            Icon(Icons.Rounded.Layers, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.Layers, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(if (round) 18.dp else 22.dp))
         }
         val request = imageRequest(provider?.iconUrl)
         if (request == null) fallback() else SubcomposeAsyncImage(
             model = request,
             contentDescription = null,
-            modifier = Modifier.size(size - 8.dp),
+            modifier = Modifier.size(if (round) size else size - 8.dp),
             loading = { fallback() },
             error = { fallback() },
         )
     }
 }
 
+/** A TV's way to the sources; touch screens have [SourcePill]. */
 @Composable
 fun SourceSelector(current: ProviderDto?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(

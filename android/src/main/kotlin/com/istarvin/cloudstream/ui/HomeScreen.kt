@@ -9,12 +9,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -84,7 +80,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -284,7 +279,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     val categories by vm.categories.collectAsState()
     val tv = LocalTv.current
     val expanded = LocalCatalogLayout.current.expanded
-    // A phone: the titles should start near the top, so searching the source is a button beside its name.
+    // A phone: the titles should start near the top.
     val compact = !expanded && !tv
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -355,23 +350,11 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
             list.firstVisibleItemIndex > 0 || first != null && list.firstVisibleItemScrollOffset >= first.size - statusPx
         }
     }
-    // Where there is a hero, the field stands at the end of the source row if it fits there.
-    val fieldInRow = featured && expanded && LocalCatalogLayout.current.width >= 840.dp
+    val current = (providers as? Load.Ok)?.value?.firstOrNull { it.name == provider }
+    // A wide pane has room for it on the hero or beside the heading, so it needs no row of its own.
+    val pillInRow = LocalCatalogLayout.current.width < PillOnHeroWidth
     @Composable
-    fun SearchHere(modifier: Modifier) {
-        RemoteTextField(
-            value = query, onValueChange = { query = it },
-            placeholder = { Text(provider?.let { "Search $it" } ?: "Search titles…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Palette.muted) },
-            trailingIcon = {
-                Button(shape = MaterialTheme.shapes.control, onClick = { onSearch(query.trim(), provider) }, modifier = Modifier.padding(end = 6.dp), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Go") }
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch(query.trim(), provider) }),
-            modifier = modifier,
-        )
-    }
+    fun Pill(surface: Modifier) = SourcePill(current, { picking = true }, query, { query = it }, { onSearch(it, provider) }, surface)
     Box(Modifier.fillMaxSize().padding(top = if (featured) 0.dp else statusBar)) {
         HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }, indicatorTop = bar.top + if (featured) statusBar else 0.dp) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = if (featured) 0.dp else bar.top, bottom = 24.dp + bar.bottom)) {
@@ -383,6 +366,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                         scrolled = { if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else 0 },
                         inView = inView,
                         onTitle = onTitle,
+                        source = { Pill(it) },
                     ) {
                         // The server button has no look of its own for a picture: the cast button's, behind it.
                         CompositionLocalProvider(LocalContentColor provides Palette.onImage) {
@@ -400,29 +384,24 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                                 Icon(Icons.Rounded.Refresh, "Refresh home")
                             }
                         }
+                        if (!tv && !nothing && !pillInRow) Pill(Modifier.pillPlain())
                         ServerButton(onSwitchServer)
-                        if (expanded && !tv) SearchHere(Modifier.width(320.dp))
                         CastButton()
                     }
                 }
-                if (!nothing) item(key = "source") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp),
+                if (!nothing && (tv || pillInRow)) item(key = "source") {
+                    if (tv) Row(
+                        Modifier.fillMaxWidth().padding(horizontal = Gutter),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        SourceSelector(
-                            current = (providers as? Load.Ok)?.value?.firstOrNull { it.name == provider },
-                            onClick = { picking = true },
-                            modifier = (if (compact) Modifier.weight(1f) else Modifier.width(360.dp)).tvRemembersFocus("source"),
-                        )
-                        if (!expanded || tv || featured && !fieldInRow) provider?.let { source ->
+                        SourceSelector(current, onClick = { picking = true }, modifier = Modifier.width(360.dp).tvRemembersFocus("source"))
+                        provider?.let { source ->
                             SearchSourceButton(source, Modifier.tvRemembersFocus("search-source")) { onSearch("", source) }
                         }
-                        // A phone finds it inside the picker.
-                        if (!compact) TextButton(onClick = onManage, modifier = Modifier.tvFocusIndicator(), colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted)) { Text("Manage plugins") }
-                        if (fieldInRow) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { SearchHere(Modifier.widthIn(max = 320.dp).fillMaxWidth()) }
+                        TextButton(onClick = onManage, modifier = Modifier.tvFocusIndicator(), colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted)) { Text("Manage plugins") }
                     }
+                    else Box(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp)) { Pill(Modifier.pillPlain()) }
                 }
                 if (tv && refreshing) {
                     item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Gutter)) }
@@ -506,7 +485,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     }
 }
 
-/** Searches only the source being browsed; the Search tab asks all of them. As tall as the source selector. */
+/** On a TV, searches only the source being browsed; Search in the rail asks all of them. As tall as the source selector. */
 @Composable
 private fun SearchSourceButton(source: String, modifier: Modifier, onClick: () -> Unit) {
     Surface(
@@ -514,7 +493,7 @@ private fun SearchSourceButton(source: String, modifier: Modifier, onClick: () -
         shape = MaterialTheme.shapes.medium,
         color = Palette.surface2,
         contentColor = Palette.muted,
-        modifier = modifier.size(if (LocalTv.current) 58.dp else 54.dp).tvFocusIndicator(MaterialTheme.shapes.medium),
+        modifier = modifier.size(58.dp).tvFocusIndicator(MaterialTheme.shapes.medium),
     ) {
         Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, "Search $source") }
     }

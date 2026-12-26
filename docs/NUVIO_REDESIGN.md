@@ -43,7 +43,7 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and i
 - **Now-playing bar on Android:** stays behind the keyboard while typing, which leaves more room for search results. It used to stay above it, and can again if that is missed.
 
 - **Home hero:** stands above the source selector and takes the place of the "Home" heading, which a screen reader still finds. Its bottom corners are square, where Nuvio rounds them, because the edge of the picture showed there as a bright line.
-- **Source row on wide windows:** from 900px the web puts the source selector and its search on the hero, because they decide what the hero shows and not what Continue watching does. Android still has them below it.
+- **Source row on wide windows:** from 900px both clients put the source selector and its search on the hero, because they decide what the hero shows and not what Continue watching does.
 - **Which title leads:** the first of the shelf. If a later one is ready before it, that one waits 0.6 seconds.
 - **Sources without backdrops:** are remembered on the device, so that their Home opens without an empty place. They are asked again each time, in case they have some by now.
 - **A hero that fails or takes too long:** goes away without a message, and the shelves never wait for it.

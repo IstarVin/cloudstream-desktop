@@ -1,6 +1,7 @@
 package com.istarvin.cloudstream.ui
 
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import desktop.api.Details
 import desktop.api.HomeRow
@@ -8,6 +9,9 @@ import desktop.api.SearchItem
 import kotlin.math.abs
 
 /* What Home's hero shows and how big it is, as web/src/lib/home-hero.ts decides it. */
+
+/** How much taller a wide hero may be for the source pill it carries. */
+private val PillRoom = 80.dp
 
 /** How many of a shelf's titles the hero tries. */
 internal const val HeroTitles = 5
@@ -54,12 +58,15 @@ internal fun heroMeta(d: Details): List<String> {
 
 /**
  * How tall the hero is in a pane so [width] of a [window] so tall. On a phone it leaves room under it for the
- * [sourceRow], the start of Continue watching and the [navigation].
+ * [sourceRow], the start of Continue watching and the [navigation]. From [PillOnHeroWidth] it takes the room the source
+ * pill leaves by standing on it, up to 60% of the window.
  */
 internal fun heroHeight(width: Dp, window: Dp, navigation: Dp, sourceRow: Dp): Dp = when {
     window < 480.dp -> (window * 0.6f).coerceAtLeast(220.dp)
     width < 600.dp -> minOf((window * 0.82f).coerceIn(360.dp, 760.dp), window - navigation - sourceRow - 130.dp).coerceAtLeast(280.dp)
     width < 840.dp -> (width * 0.58f).coerceIn(320.dp, 380.dp)
-    width < 1200.dp -> (width * 0.46f).coerceIn(340.dp, 420.dp)
-    else -> (width * 0.42f).coerceIn(360.dp, 440.dp)
+    else -> {
+        val base = if (width < 1200.dp) (width * 0.46f).coerceIn(340.dp, 420.dp) else (width * 0.42f).coerceIn(360.dp, 440.dp)
+        if (width < PillOnHeroWidth) base else base + (window * 0.6f - base).coerceIn(0.dp, PillRoom)
+    }
 }

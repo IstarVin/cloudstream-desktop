@@ -130,13 +130,16 @@ internal fun Modifier.backdropSource(backdrop: Backdrop?): Modifier = if (backdr
         drawLayer(backdrop.layer)
     }
 
-/** Frosted glass: the [backdrop] blurred under a dark tint, with an edge that catches light from above. */
+/** The edge of a floating pill, which catches light from above. */
+internal fun Modifier.litEdge(): Modifier =
+    border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.27f), Color.White.copy(alpha = 0.02f))), CircleShape)
+
+/** Frosted glass: the [backdrop] blurred under a dark [tint], with a lit edge. */
 @Composable
-private fun Modifier.glass(backdrop: Backdrop?): Modifier {
-    val edge = Modifier.border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.27f), Color.White.copy(alpha = 0.02f))), CircleShape)
+internal fun Modifier.glass(backdrop: Backdrop?, tint: Color = Palette.glass): Modifier {
     val base = shadow(12.dp, CircleShape, clip = false).clip(CircleShape)
     // Without the blur what is behind would make the icons hard to read.
-    if (backdrop == null) return base.background(Palette.glass.copy(alpha = 0.92f)).then(edge)
+    if (backdrop == null) return base.background(tint.copy(alpha = 0.92f)).litEdge()
     val blurred = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
     return base.onPlaced { origin = it.positionInRoot() }.drawBehind {
@@ -149,8 +152,8 @@ private fun Modifier.glass(backdrop: Backdrop?): Modifier {
         }
         drawLayer(blurred)
         // Dark enough that the names stay readable over a white poster.
-        drawRect(Palette.glass.copy(alpha = 0.7f))
-    }.then(edge)
+        drawRect(tint.copy(alpha = 0.7f))
+    }.litEdge()
 }
 
 /**

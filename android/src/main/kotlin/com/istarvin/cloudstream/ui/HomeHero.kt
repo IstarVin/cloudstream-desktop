@@ -383,7 +383,8 @@ private const val LogoPatience = 500L
 
 /**
  * The hero or its placeholder, from the very top of the window, with the [actions] at its top end. [scrolled] is how far
- * the page has moved under the window; [inView] is false once less than half of the hero is left.
+ * the page has moved under the window; [inView] is false once less than half of the hero is left. In a wide pane the
+ * [source] pill stands at the end of its foot, given how it looks there.
  */
 @Composable
 internal fun HomeHeroBlock(
@@ -391,6 +392,7 @@ internal fun HomeHeroBlock(
     scrolled: () -> Int,
     inView: Boolean,
     onTitle: (String, String) -> Unit,
+    source: @Composable (surface: Modifier) -> Unit,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val window = windowHeight()
@@ -399,21 +401,26 @@ internal fun HomeHeroBlock(
     val type = MaterialTheme.typography
     // The bar as it stands with names: the hero doesn't change its height as the bar does.
     val navigation = with(density) { WindowInsets.systemBars.getBottom(this).toDp() } + BarGap + BarHeight
-    // The source selector grows with the font: its two lines and their padding.
-    val sourceRow = HeroRowGap + maxOf(54.dp, with(density) { type.titleSmall.lineHeight.toDp() + type.bodySmall.lineHeight.toDp() } + 16.dp)
+    // The source pill grows with the font: its line and the padding.
+    val sourceRow = HeroRowGap + maxOf(PillHeight, with(density) { type.titleMedium.lineHeight.toDp() } + 16.dp)
+    val pillOnIt = LocalCatalogLayout.current.width >= PillOnHeroWidth
+    val behind = if (pillOnIt) rememberBackdrop() else null
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = maxWidth
         val height = heroHeight(width, window, navigation, sourceRow)
         // Square corners: rounded ones let the picture's edge show as a bright curve over the melt.
         // At least that tall: very large text makes it taller rather than running under the buttons.
         Box(Modifier.fillMaxWidth().heightIn(min = height).clipToBounds()) {
-            if (hero.titles.isEmpty()) BackdropPlaceholder(
-                width, height, Modifier.clip(PlaceholderShape).clearAndSetSemantics { contentDescription = "Loading featured titles" },
-            )
-            else HeroPages(hero, width, height, scrolled, inView, onTitle)
+            Box(Modifier.backdropSource(behind)) {
+                if (hero.titles.isEmpty()) BackdropPlaceholder(
+                    width, height, Modifier.clip(PlaceholderShape).clearAndSetSemantics { contentDescription = "Loading featured titles" },
+                )
+                else HeroPages(hero, width, height, scrolled, inView, onTitle)
+            }
             // The page's heading, for a screen reader alone.
             Box(Modifier.size(1.dp).semantics { heading(); contentDescription = "Home" })
             Row(Modifier.align(Alignment.TopEnd).offset(y = statusBar - 4.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+            if (pillOnIt) Box(Modifier.align(Alignment.BottomEnd).padding(end = Gutter, bottom = 16.dp)) { source(Modifier.pillGlass(behind)) }
         }
     }
 }
@@ -472,7 +479,9 @@ private fun HeroPages(
             transition.Crossfade(Modifier.matchParentSize(), tween(PageFade), contentKey = { it.item.url }) {
                 AsyncImage(
                     imageRequest(it.details.background, it.details.posterHeaders), null, Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.6f),
+                    contentScale = ContentScale.Crop,
+                    // A wide one shows about half of the picture's height, and the faces are in the upper one.
+                    alignment = BiasAlignment(0f, if (width >= PillOnHeroWidth) -1f else -0.6f),
                 )
             }
         }
@@ -536,8 +545,8 @@ private fun HeroWords(d: Details, width: Dp, bottom: Dp, modifier: Modifier) {
     }
     Box(modifier, contentAlignment = Alignment.BottomCenter) {
         Column(
-            // Clear of the buttons.
-            Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = LocalStatusBar.current + 56.dp, bottom = bottom),
+            // Clear of the buttons, and of the source pill.
+            Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter + if (width >= PillOnHeroWidth) pillRoom(width) else 0.dp).padding(top = LocalStatusBar.current + 56.dp, bottom = bottom),
             horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
