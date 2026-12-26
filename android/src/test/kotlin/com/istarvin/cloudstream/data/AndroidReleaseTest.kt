@@ -4,6 +4,7 @@ import com.istarvin.cloudstream.update.AndroidRelease
 import com.istarvin.cloudstream.update.ReleaseAsset
 import com.istarvin.cloudstream.update.compareVersions
 import com.istarvin.cloudstream.update.newestAndroidRelease
+import com.istarvin.cloudstream.update.updateCheckDue
 import com.istarvin.cloudstream.update.versionParts
 import org.junit.Assert.*
 import org.junit.Test
@@ -21,6 +22,17 @@ class AndroidReleaseTest {
         assertNull(versionParts("0.2.0-beta.1"))
         assertNull(versionParts("999999999999.0.0"))
         assertNull(versionParts("invalid"))
+    }
+
+    @Test fun checksForUpdatesOnceADay() {
+        val day = 24 * 60 * 60 * 1000L
+        val now = 100 * day
+        assertTrue(updateCheckDue(null, now))
+        assertFalse(updateCheckDue(now, now))
+        assertFalse(updateCheckDue(now - day + 1, now))
+        assertTrue(updateCheckDue(now - day, now))
+        // The clock was set back since the last check.
+        assertTrue(updateCheckDue(now + 1, now))
     }
 
     @Test fun onlySelectsPublishedStableAndroidReleasesWithTheExpectedApk() {

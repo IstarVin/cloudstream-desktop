@@ -41,6 +41,11 @@ internal data class AndroidRelease(
         Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(version) && versionParts(version) != null
 }
 
+private const val DAY_MS = 24 * 60 * 60 * 1000L
+
+/** Whether the app should look for updates by itself again. A time still to come means the clock was set back since. */
+internal fun updateCheckDue(checkedAt: Long?, now: Long): Boolean = checkedAt == null || now - checkedAt !in 0 until DAY_MS
+
 internal fun newestAndroidRelease(releases: List<AndroidRelease>): AndroidRelease? = releases
     .filter { it.isStableAndroid() && it.apk() != null }
     .maxWithOrNull { a, b -> compareVersions(a.version, b.version) }

@@ -18,10 +18,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,24 +45,14 @@ import com.istarvin.cloudstream.update.ReleaseNotes
 import com.istarvin.cloudstream.update.UpdateState
 import java.util.Locale
 
-/** Kept outside the page's lazy items, so permission callbacks and prompts survive scrolling. */
+/** Asks to download or install an update over whatever screen is open. [onDownload] runs once a download has started from here. */
 @Composable
-internal fun AppUpdatePrompts() {
+internal fun AppUpdatePrompts(onDownload: () -> Unit) {
     val context = LocalContext.current
     val updater = context.app.updater
     val state by updater.state.collectAsState()
-    var showPrompt by rememberSaveable { mutableStateOf(false) }
-    // What the prompt was last shown for, so turning the screen doesn't ask again.
-    var asked by rememberSaveable { mutableStateOf<String?>(null) }
+    val prompting by updater.prompting.collectAsState()
     var installError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state) {
-        val question = when (val s = state) {
-            is UpdateState.Available -> if (s.prompt) "download ${s.release.version}" else null
-            is UpdateState.Ready -> "install ${s.release.version}"
-            else -> null
-        }
-        if (question != null && question != asked) { asked = question; showPrompt = true }
-    }
 
     fun install() {
         val ready = updater.state.value as? UpdateState.Ready ?: return
@@ -73,7 +61,7 @@ internal fun AppUpdatePrompts() {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", ready.file)
             context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            showPrompt = false
+            updater.dismissPrompt()
         } catch (e: Exception) {
             installError = e.message ?: "Couldn't open Android's installer. Try again."
         }
@@ -91,18 +79,14 @@ internal fun AppUpdatePrompts() {
         }
     }
 
-    // The inline Install button can reopen this prompt after the installer is dismissed.
-    val requested by updater.installPrompt.collectAsState()
-    var answered by rememberSaveable { mutableIntStateOf(updater.installPrompt.value) }
-    LaunchedEffect(requested) { if (requested > answered) { answered = requested; showPrompt = true } }
     val available = state as? UpdateState.Available
     val ready = state as? UpdateState.Ready
     val newer by updater.newer.collectAsState()
-    if (showPrompt && (available != null || ready != null)) {
+    if (prompting && (available != null || ready != null)) {
         val release = available?.release ?: ready!!.release
         AppUpdateDialog(
-            release, newer, ready = ready != null, onDismiss = { showPrompt = false },
-            onConfirm = { if (ready != null) requestInstall() else { showPrompt = false; updater.download(release) } },
+            release, newer, ready = ready != null, onDismiss = updater::dismissPrompt,
+            onConfirm = { if (ready != null) requestInstall() else { updater.download(release); onDownload() } },
         )
     }
     installError?.let { message ->
@@ -167,7 +151,8 @@ internal fun UpdatesPage() {
                     }
                     release?.let(updater::download)
                 },
-                onInstall = updater::showInstallPrompt,
+                // Asks again after "Later", or after Android's installer was closed.
+                onInstall = updater::showPrompt,
                 onCancel = updater::cancelDownload,
             )
         }
@@ -180,7 +165,6 @@ internal fun UpdatesPage() {
             ) { opened = opened + (version.version to !open) }
         }
     }
-    AppUpdatePrompts()
 }
 
 @Composable
@@ -201,7 +185,7 @@ internal fun AppUpdateContent(
         is UpdateState.Failed -> if (failedDownload != null) "Couldn't download the update" else null
         UpdateState.Idle, UpdateState.Checking, UpdateState.Current -> null
     }
-    SettingsGroup(note = "Updates come from this app's stable releases on GitHub, and download and install here.") {
+    SettingsGroup(note = "Updates come from this app's stable releases on GitHub. Cloudstream looks for a new one once a day when you open it, and asks before it downloads or installs anything.") {
         row { ValueRow("Installed version", installedVersion) }
         if (title != null) row {
             UpdateStatus(

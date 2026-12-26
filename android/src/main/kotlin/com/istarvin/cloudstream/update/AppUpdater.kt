@@ -1,8 +1,10 @@
 package com.istarvin.cloudstream.update
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.Build
+import com.istarvin.cloudstream.data.Prefs
 import com.istarvin.cloudstream.data.json
 import java.io.File
 import java.io.IOException
@@ -33,7 +35,7 @@ internal sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
     data object Current : UpdateState
-    data class Available(val release: AndroidRelease, val prompt: Boolean = true) : UpdateState
+    data class Available(val release: AndroidRelease) : UpdateState
     data class Downloading(val release: AndroidRelease, val received: Long, val total: Long) : UpdateState
     data class Ready(val release: AndroidRelease, val file: File) : UpdateState
     data class Failed(val message: String, val release: AndroidRelease? = null) : UpdateState
@@ -43,16 +45,20 @@ internal sealed interface UpdateState {
 private const val NOTES = "release-notes"
 
 /** Application-owned: checks/downloads survive navigation and Activity recreation. No paired-server credentials. */
-internal class AppUpdater(private val context: Context, private val scope: CoroutineScope) {
+internal class AppUpdater(private val context: Context, private val prefs: Prefs, private val scope: CoroutineScope) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.MINUTES).build()
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state = mutableState.asStateFlow()
-    private val prompt = MutableStateFlow(0)
-    val installPrompt = prompt.asStateFlow()
-    fun showInstallPrompt() { prompt.value++ }
+    private val mutablePrompting = MutableStateFlow(false)
+    /** Whether to ask about the version that is available or ready. Kept here, so an answer outlives the Activity that asked. */
+    val prompting = mutablePrompting.asStateFlow()
+    fun showPrompt() { mutablePrompting.value = true }
+    fun dismissPrompt() { mutablePrompting.value = false }
     private var job: Job? = null
+    /** The check that is running was started by the app, so nobody waits to hear that it failed. */
+    private var quiet = false
     @Suppress("DEPRECATION")
     private val installed = context.packageManager.getPackageInfo(context.packageName, 0)
     val installedVersion: String = installed.versionName.orEmpty()
@@ -69,7 +75,27 @@ internal class AppUpdater(private val context: Context, private val scope: Corou
     }
 
     fun check() {
+        // Someone waits for the answer now, even when the app's own check is already on its way.
+        quiet = false
+        startCheck()
+    }
+
+    /** The app's own check when it comes on screen, at most once a day. Without an answer it tries again the next time. */
+    fun checkDaily() {
+        // A debug build is an app of its own, which no release can update.
+        if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) return
+        scope.launch {
+            if (!updateCheckDue(prefs.updatesCheckedAt(), System.currentTimeMillis())) return@launch
+            // Checking again would forget a download that only has to be installed.
+            if (job?.isActive == true || state.value is UpdateState.Ready) return@launch
+            quiet = true
+            startCheck()
+        }
+    }
+
+    private fun startCheck() {
         if (job?.isActive == true) return
+        val before = state.value
         mutableState.value = UpdateState.Checking
         job = scope.launch {
             try {
@@ -90,27 +116,31 @@ internal class AppUpdater(private val context: Context, private val scope: Corou
                 val latest = newestAndroidRelease(releases)
                 check(latest != null) { "No stable Android release is published yet. Please try again later." }
                 check(versionParts(installedVersion) != null) { "This build has an unsupported version: $installedVersion." }
+                prefs.setUpdatesCheckedAt(System.currentTimeMillis())
                 mutableNewer.value = notesSince(installedVersion, releases)
-                mutableState.value = if (compareVersions(latest.version, installedVersion) > 0)
-                    UpdateState.Available(latest) else UpdateState.Current
+                val available = compareVersions(latest.version, installedVersion) > 0
+                mutablePrompting.value = available
+                mutableState.value = if (available) UpdateState.Available(latest) else UpdateState.Current
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 coroutineContext.ensureActive()
-                mutableState.value = UpdateState.Failed(e.message ?: "Couldn't check for updates. Try again.")
+                mutableState.value = if (quiet) before else UpdateState.Failed(e.message ?: "Couldn't check for updates. Try again.")
             }
         }
     }
 
     fun download(release: AndroidRelease) {
         if (job?.isActive == true) return
+        dismissPrompt()
         mutableState.value = UpdateState.Downloading(release, 0, release.apk()?.size ?: 0)
         job = scope.launch {
             try {
                 val file = withContext(Dispatchers.IO) { downloadApk(release) }
+                showPrompt()
                 mutableState.value = UpdateState.Ready(release, file)
             } catch (e: CancellationException) {
-                mutableState.value = UpdateState.Available(release, prompt = false)
+                mutableState.value = UpdateState.Available(release)
                 throw e
             } catch (e: Exception) {
                 coroutineContext.ensureActive()

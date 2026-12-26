@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -98,6 +99,7 @@ class Prefs(private val context: Context) {
         val castReceiver = booleanPreferencesKey("cast_receiver")
         val playTarget = stringPreferencesKey("play_target")
         val showNsfw = booleanPreferencesKey("show_nsfw")
+        val updatesCheckedAt = longPreferencesKey("updates_checked_at")
     }
 
     /** This device on the casting socket: its id (made once), its name if the user set one, and whether it takes casts. */
@@ -117,6 +119,10 @@ class Prefs(private val context: Context) {
     /** Whether this device shows NSFW content, or null to follow the server's default. See [Api.showNsfw]. */
     suspend fun showNsfw(): Boolean? = context.store.data.first()[K.showNsfw]
     suspend fun setShowNsfw(on: Boolean) = context.store.edit { it[K.showNsfw] = on }
+
+    /** When a check for app updates last got an answer, or null before the first one. */
+    suspend fun updatesCheckedAt(): Long? = context.store.data.first()[K.updatesCheckedAt]
+    suspend fun setUpdatesCheckedAt(time: Long) = context.store.edit { it[K.updatesCheckedAt] = time }
 
     suspend fun server(): ServerConfig? =
         context.store.data.first()[K.server]?.let {

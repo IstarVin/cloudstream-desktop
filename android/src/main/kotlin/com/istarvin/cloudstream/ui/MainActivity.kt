@@ -294,6 +294,15 @@ private fun MainScaffold(
         val release = downloads.use(scope)
         onStopOrDispose { release() }
     }
+    LifecycleStartEffect(Unit) {
+        context.app.updater.checkDaily()
+        onStopOrDispose { }
+    }
+    AppUpdatePrompts(onDownload = {
+        // The page shows how the download goes and can cancel it. The settings' list says it too.
+        val settings = nav.currentBackStackEntry?.takeIf { it.destination.hasRoute<SettingsRoute>() }?.toRoute<SettingsRoute>()
+        if (settings == null || (settings.page != null && settings.page != SettingsPage.Updates.id)) nav.navigate(SettingsRoute(SettingsPage.Updates.id))
+    })
     fun open(target: Tab, restore: Boolean = target.route != HomeRoute) {
         nav.navigate(target.route) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }

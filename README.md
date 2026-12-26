@@ -204,7 +204,8 @@ Download the APK from the newest **Android** entry on the
 [releases page](https://github.com/IstarVin/cloudstream-desktop/releases) and open it on a device with
 Android 8.0 or newer. Enter the server's address and sign in as above.
 
-- **Updates:** **Settings → App updates** downloads new versions, checks them, and asks you to install.
+- **Updates:** the app looks for a new version once a day when you open it, and asks before downloading and
+  installing it. **Settings → App updates** checks right away and shows what changed.
 - **Several servers:** **Settings → Servers and sign-in → Add a server**. A button on Home then switches
   between them. Each server keeps its own library and history.
 - **TV remote:** Select, Up, or Down shows the player's controls, and Left or Right seeks while they are
