@@ -1486,8 +1486,12 @@
   .action:hover {
     background: rgb(255 255 255 / 0.14);
   }
+  /* Without the text field's box, whose padding stops the thumb short of the track's end. */
   .volume {
     width: 90px;
+    padding: 0;
+    border: 0;
+    background: none;
     accent-color: var(--accent);
   }
 
