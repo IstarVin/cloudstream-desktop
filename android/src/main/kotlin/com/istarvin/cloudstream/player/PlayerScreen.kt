@@ -314,6 +314,17 @@ fun PlayerScreen(
                 player.seekTo(remoteSeekPosition(player.currentPosition, player.duration, side * step * 1000L))
             }
 
+            override fun onCenterDoubleTap() {
+                val play = vm.paused
+                if (play) vm.resume() else vm.pause()
+                lastInteraction = System.currentTimeMillis()
+                // With the controls up their button already says which it is now.
+                if (!controls) {
+                    toggled = play
+                    toggledAt = lastInteraction
+                }
+            }
+
             override fun onHoldStart() {
                 if (!player.isPlaying) return
                 holdFrom = player.playbackParameters.speed
@@ -583,7 +594,7 @@ fun scrubPosition(from: Long, fraction: Float, duration: Long): Long {
     return remoteSeekPosition(from, duration, offset.toLong())
 }
 
-/** For a remote with the controls hidden: where a seek landed, and whether the video now plays or waits. */
+/** With the controls hidden: where a remote's seek landed, and whether the video now plays or waits. */
 @Composable
 private fun RemoteFeedback(position: () -> Long?, duration: Long, playing: Boolean?) {
     val seekedTo = position()

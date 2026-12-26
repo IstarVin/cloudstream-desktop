@@ -12,11 +12,13 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -31,6 +33,8 @@ import com.istarvin.cloudstream.ui.AppTheme
 import com.istarvin.cloudstream.ui.LocalTv
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -95,4 +99,31 @@ class TouchPlayerTest {
         compose.onNodeWithText("0:00 / 1:00").assertExists()
         compose.runOnIdle { assertEquals(listOf(true, false), chosen) }
     }
+
+    @Test fun aDoubleTapInTheMiddlePausesAndResumes() {
+        lateinit var vm: PlayerViewModel
+        compose.runOnUiThread {
+            vm = ViewModelProvider(compose.activity)[PlayerViewModel::class.java]
+            @Suppress("UNCHECKED_CAST")
+            (vm.session as MutableStateFlow<Session>).value = Session(status = "playing")
+            vm.player.setMediaSource(SilenceMediaSource.Factory().setDurationUs(60_000_000L).createMediaSource())
+            vm.player.prepare()
+            vm.player.play()
+        }
+        compose.setContent {
+            AppTheme {
+                CompositionLocalProvider(LocalTv provides false) { PlayerScreen(vm, PlayerPrefs(), false, {}, {}) }
+            }
+        }
+        // Above the play button, which takes its own taps while the controls are up.
+        fun doubleTap() = compose.onRoot().performTouchInput { doubleClick(Offset(centerX, height * 0.3f)) }
+
+        doubleTap()
+        compose.runOnIdle { assertFalse(vm.player.playWhenReady) }
+        doubleTap()
+        compose.runOnIdle { assertTrue(vm.player.playWhenReady) }
+        // It stayed a pause and a resume: neither was also taken for the tap that hides the controls.
+        compose.onNodeWithContentDescription("Show time remaining").assertExists()
+    }
 }
+

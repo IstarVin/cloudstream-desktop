@@ -19,6 +19,8 @@ interface GestureHandler {
     fun onTap()
     /** Each tap of a double (or longer) tap on the left (-1) or right (1) side. */
     fun onMultiTap(side: Int)
+    /** A double tap between the two sides. */
+    fun onCenterDoubleTap()
     fun onHoldStart()
     fun onHoldEnd()
     fun onSeekStart()
@@ -36,7 +38,7 @@ interface GestureHandler {
 private enum class Mode { Hold, Seek, Vertical, Pinch, Ignore }
 
 /**
- * The player's touch surface. One gesture at a time: a tap or multi-tap, a long press (held for speed), a horizontal
+ * The player's touch surface. One gesture at a time: a tap or multi-tap (seeking at the sides, pause or resume in the middle), a long press (held for speed), a horizontal
  * drag (scrub seek), a vertical drag (brightness on the left, volume on the right) or a pinch. Vertical drags that
  * start at the top or bottom edge are left to the system, where they bring back its bars.
  *
@@ -97,16 +99,17 @@ fun Modifier.playerGestures(handler: GestureHandler, locked: Boolean, swipeSeek:
                     val quick = lastTapAt > 0L && now - lastTapAt < doubleTap && side == lastTapSide
                     lastTapAt = now
                     lastTapSide = side
-                    if (!locked && side != 0 && quick) {
-                        pendingTap?.cancel()
-                        handler.onMultiTap(side)
-                    } else if (side == 0 || locked) {
-                        pendingTap?.cancel()
-                        handler.onTap()
-                    } else {
+                    pendingTap?.cancel()
+                    when {
+                        locked -> handler.onTap()
+                        quick && side != 0 -> handler.onMultiTap(side)
+                        quick -> {
+                            // Pairs only: a third tap must not take the pause straight back.
+                            lastTapAt = 0L
+                            handler.onCenterDoubleTap()
+                        }
                         // Wait out the double-tap window before treating it as a single tap.
-                        pendingTap?.cancel()
-                        pendingTap = launch {
+                        else -> pendingTap = launch {
                             delay(doubleTap)
                             handler.onTap()
                         }
