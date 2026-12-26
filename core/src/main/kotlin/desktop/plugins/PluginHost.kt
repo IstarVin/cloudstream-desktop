@@ -6,15 +6,17 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.extractorApis
 import desktop.config.Settings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.io.File
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -151,6 +153,9 @@ class PluginHost(
     /** Completes once [start] has loaded the plugins for the first time (whether or not all of them loaded). */
     val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
 
+    /** Completes once the plugins already installed have loaded, before anything is fetched. (In dev mode with [ready].) */
+    val installed = kotlinx.coroutines.CompletableDeferred<Unit>()
+
     @Volatile private var scope: CoroutineScope? = null
 
     /** Loads the plugins; updates to installed ones follow in [scope], as nothing needs to wait for them. */
@@ -159,6 +164,7 @@ class PluginHost(
         try {
             startLoading(scope)
         } finally {
+            installed.complete(Unit)
             ready.complete(Unit)
         }
         scope.launch { autoUpdate(refresh = false) }
@@ -172,6 +178,7 @@ class PluginHost(
             // Load what's installed first (that works offline), then look for plugins that are new to the repo.
             is RepoSource -> {
                 mutex.withLock { syncAll() }
+                installed.complete(Unit)
                 fetchRepo(src)
             }
         }
@@ -185,12 +192,17 @@ class PluginHost(
                     (source as? RepoSource)?.let { installEnabled(it) }
                     mutex.withLock { syncAll() }
                 }
-                Settings.PLUGIN_SOURCE, Settings.PLUGIN_REPO_URLS -> scope.launch { switchSource() }
+                Settings.PLUGIN_SOURCE, Settings.PLUGIN_REPO_URLS -> scope.launch {
+                    switchSource()
+                    sourceChanged.trySend(Unit)
+                }
             }
         }
     }
 
     private val sourceSwitchMutex = Mutex()
+    /** Wakes [watch], which may have hours to go until its next look at the old source's repos. */
+    private val sourceChanged = Channel<Unit>(Channel.CONFLATED)
 
     /** Changes to the source the settings now name, then checks its repos for new plugins and updates. */
     private suspend fun switchSource() {
@@ -339,6 +351,7 @@ class PluginHost(
             when {
                 !isEnabled(r, enabled) -> {
                     unload(r)
+                    loader.turnedOff(r.id)
                     infos[r.id]?.let { r.info = it }
                     r.status = Status.DISABLED
                     r.error = null
@@ -369,9 +382,9 @@ class PluginHost(
         // Load a private copy: gradle may rewrite the jar while the old class loader still has it open.
         // Numbered, because the copy of an earlier load of the same jar stays in use for a while (see [unload]).
         val copy = File(cacheDir, "${r.id.replace('@', '-')}-$mtime-${copies.incrementAndGet()}.${jar.extension}")
-        jar.copyTo(copy, overwrite = true)
         var plugin: OpenPlugin? = null
         try {
+            jar.copyTo(copy, overwrite = true)
             plugin = loader.open(copy, r.id, r.name)
             plugin.instance.filename = copy.absolutePath
             plugin.load()
@@ -433,10 +446,10 @@ class PluginHost(
         runCatching { loaded.plugin.instance.beforeUnload() }
         removeApis(loaded.filename)
         val copy = File(loaded.filename)
-        CompletableFuture.delayedExecutor(unloadGraceMs, TimeUnit.MILLISECONDS).execute {
+        closer.schedule({
             runCatching { loaded.plugin.close() }
             copy.delete()
-        }
+        }, unloadGraceMs, TimeUnit.MILLISECONDS)
         log.info("Unloaded {}", r.name)
     }
 
@@ -460,13 +473,18 @@ class PluginHost(
             if (building) continue
             val src = source
             if (src is RepoSource) {
-                if (System.currentTimeMillis() - src.checkedAt > REPO_CHECK_MS) {
-                    fetchRepo(src)
-                    mutex.withLock { syncAll() }
-                    autoUpdate(refresh = false, src)
-                    // Offline: don't retry every tick.
-                    if (src.error != null) delay(REPO_RETRY_MS)
+                // With no repo there is nothing to check; adding one checks it.
+                val wait = if (src.urls.isEmpty()) REPO_CHECK_MS else src.checkedAt + REPO_CHECK_MS - System.currentTimeMillis()
+                if (wait > 0) {
+                    // Without dev mode nothing else happens until then, and a phone shouldn't wake up for that.
+                    if (dev == null) withTimeoutOrNull(wait.coerceAtMost(REPO_CHECK_MS)) { sourceChanged.receive() }
+                    continue
                 }
+                fetchRepo(src)
+                mutex.withLock { syncAll() }
+                autoUpdate(refresh = false, src)
+                // Offline: don't retry every tick.
+                if (src.error != null) delay(REPO_RETRY_MS)
                 continue
             }
             if (src !is DevPlugins) continue
@@ -506,6 +524,11 @@ class PluginHost(
          * requests, so waiting that long would only pile up class loaders and jar copies.
          */
         private const val UNLOAD_GRACE_MS = 15 * 60_000L
+        /** Its thread ends when there's nothing left to close. */
+        private val closer = ScheduledThreadPoolExecutor(1) { Thread(it, "plugin-closer").apply { isDaemon = true } }.apply {
+            setKeepAliveTime(10, TimeUnit.SECONDS)
+            allowCoreThreadTimeOut(true)
+        }
         private const val REPO_CHECK_MS = 6 * 3600_000L
         private const val REPO_RETRY_MS = 10 * 60_000L
     }

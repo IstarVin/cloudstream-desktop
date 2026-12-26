@@ -11,6 +11,9 @@ interface PluginLoader {
      * [OpenPlugin.load]. Whatever was opened is closed again when this throws.
      */
     fun open(file: java.io.File, id: String, name: String): OpenPlugin
+
+    /** The plugin [id] is off. Whatever was held against it is forgotten, as turning it on again means trying it again. */
+    fun turnedOff(id: String) = Unit
 }
 
 /** A plugin whose classes can be loaded, until it is closed. */
@@ -27,12 +30,15 @@ interface OpenPlugin : AutoCloseable {
     fun linkProblems(): List<String>
 }
 
+/** How a plugin asked for a preference: as which of the types in [desktop.api.PrefTypes], and with what default. */
+data class RequestedPref(val type: String, val default: String)
+
 /** The preference files plugins keep their settings in, for the settings form. All plugins share them by name. */
 interface PluginPrefs {
     /** The saved values of [file] by key, typed as in [desktop.api.PrefTypes]. */
     fun all(file: String): Map<String, Any?>
-    /** The keys plugins have asked [file] for, saved or not, with the default they passed. */
-    fun requested(file: String): Map<String, String>
+    /** The keys plugins have asked [file] for, saved or not. */
+    fun requested(file: String): Map<String, RequestedPref>
     /** Makes [values] all there is in [file]. */
     fun replace(file: String, values: Map<String, Any>)
 }

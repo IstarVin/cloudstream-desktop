@@ -13,7 +13,8 @@ class JarPluginLoader(androidSdk: File?, devPath: File) : PluginLoader {
 
     override val prefs: PluginPrefs = object : PluginPrefs {
         override fun all(file: String): Map<String, Any?> = DesktopContext.prefs(file).getAll()
-        override fun requested(file: String): Map<String, String> = DesktopContext.prefs(file).requestedKeys
+        override fun requested(file: String): Map<String, RequestedPref> =
+            DesktopContext.prefs(file).requestedKeys.mapValues { (_, asked) -> RequestedPref(asked.first, asked.second) }
         override fun replace(file: String, values: Map<String, Any>) = DesktopContext.prefs(file).replaceAll(values)
     }
 

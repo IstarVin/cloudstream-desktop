@@ -17,35 +17,35 @@ class JsonSharedPreferences(val file: File) : SharedPreferences {
     private val listeners = CopyOnWriteArraySet<SharedPreferences.OnSharedPreferenceChangeListener>()
 
     /** Keys read so far, with the default the plugin passed (`null` when it passed none). */
-    val requestedKeys = ConcurrentHashMap<String, String>()
+    val requestedKeys = ConcurrentHashMap<String, Pair<String, String>>()
 
     init {
         if (file.exists()) values.putAll(PrefsCodec.decode(file.readText()))
     }
 
-    private fun requested(key: String, def: Any?) {
-        requestedKeys.putIfAbsent(key, def?.toString() ?: "")
+    private fun requested(key: String, type: String, def: Any?) {
+        requestedKeys.putIfAbsent(key, type to (def?.toString() ?: ""))
     }
 
     override fun getAll(): Map<String, *> = HashMap(values)
     override fun getString(key: String, defValue: String?): String? =
-        (values[key] as? String ?: defValue).also { requested(key, defValue) }
+        (values[key] as? String ?: defValue).also { requested(key, "string", defValue) }
 
     @Suppress("UNCHECKED_CAST")
     override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? =
-        (values[key] as? Set<String> ?: defValues).also { requested(key, defValues?.joinToString(",")) }
+        (values[key] as? Set<String> ?: defValues).also { requested(key, "stringSet", defValues?.joinToString(",")) }
 
     override fun getInt(key: String, defValue: Int): Int =
-        ((values[key] as? Number)?.toInt() ?: defValue).also { requested(key, defValue) }
+        ((values[key] as? Number)?.toInt() ?: defValue).also { requested(key, "int", defValue) }
 
     override fun getLong(key: String, defValue: Long): Long =
-        ((values[key] as? Number)?.toLong() ?: defValue).also { requested(key, defValue) }
+        ((values[key] as? Number)?.toLong() ?: defValue).also { requested(key, "long", defValue) }
 
     override fun getFloat(key: String, defValue: Float): Float =
-        ((values[key] as? Number)?.toFloat() ?: defValue).also { requested(key, defValue) }
+        ((values[key] as? Number)?.toFloat() ?: defValue).also { requested(key, "float", defValue) }
 
     override fun getBoolean(key: String, defValue: Boolean): Boolean =
-        (values[key] as? Boolean ?: defValue).also { requested(key, defValue) }
+        (values[key] as? Boolean ?: defValue).also { requested(key, "boolean", defValue) }
 
     override fun contains(key: String): Boolean = values.containsKey(key)
     override fun edit(): SharedPreferences.Editor = EditorImpl()

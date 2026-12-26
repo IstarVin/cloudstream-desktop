@@ -599,7 +599,7 @@ class StreamProxy(
 
         private fun dataUri(url: String): ByteArray? {
             val (meta, data) = url.removeRange(0, 5).split(',', limit = 2).takeIf { it.size == 2 } ?: return null
-            return if (meta.endsWith(";base64", true)) Base64.getMimeDecoder().decode(data) else URLDecoder.decode(data.replace("+", "%2B"), Charsets.UTF_8).toByteArray()
+            return if (meta.endsWith(";base64", true)) Base64.getMimeDecoder().decode(data) else URLDecoder.decode(data.replace("+", "%2B"), "UTF-8").toByteArray()
         }
 
         private const val PLAYLIST_SNIFF = 16L

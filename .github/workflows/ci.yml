@@ -55,14 +55,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Server tests
-        run: ./gradlew --console=plain :shared:test :core:test :server:test
+        run: ./gradlew --console=plain :shared:test :core:animalsnifferMain :core:test :server:test
 
       - name: Test report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: server-test-report
-          path: server/build/reports/tests/test
+          path: |
+            core/build/reports/tests/test
+            server/build/reports/tests/test
 
   android:
     runs-on: ubuntu-24.04
@@ -81,7 +83,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Build, test and lint the app
-        run: ./gradlew --console=plain :android:assembleDebug :android:testDebugUnitTest :android:lintDebug
+        run: ./gradlew --console=plain :android:assembleDebug :android:testDebugUnitTest :android:lintDebug :android-host:assembleDebugAndroidTest
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7

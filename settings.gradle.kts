@@ -26,4 +26,4 @@ include(":shared", ":core", ":compat:android-shim", ":compat:webview-cdp", ":ser
 // server still builds.
 val androidSdk = listOfNotNull(System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT")).firstOrNull()
     ?: file("local.properties").takeIf { it.exists() }?.readLines()?.firstOrNull { it.startsWith("sdk.dir=") }?.substringAfter('=')
-if (androidSdk != null && file(androidSdk).isDirectory) include(":android")
+if (androidSdk != null && file(androidSdk).isDirectory) include(":android", ":android-host", ":android-host:test-plugin")

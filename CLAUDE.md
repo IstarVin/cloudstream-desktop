@@ -25,13 +25,13 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v   # release tooling te
 
 - The web toolchain is **Vite+** (`vp`/`vpr`, from the local `vite-plus` package), with pnpm. Import from `vite-plus`, not `vite` (a lint rule enforces it). Svelte runs in forced runes mode.
 - `./gradlew :server:processResources` runs `vp install` + `vp build` (the `webBuild` task), which writes the SPA into `server/src/main/resources/web/` (gitignored). `vp` must be on PATH for any server build that processes resources.
-- `:android` is included in `settings.gradle.kts` only when an Android SDK is found, so server-only checkouts build without it.
+- `:android` and `:android-host` are included in `settings.gradle.kts` only when an Android SDK is found, so server-only checkouts build without them.
 - Debug flags for the server JVM: `-Dcs.debug.failSources="Dulo Pickle,…"` (force source failures to exercise fallback), `-Dcs.debug.webview` (trace emulated WebView CDP events).
 - Releases (Android `android-v*` tags, server `server-v*` tags, extension `extension-v*` tags, independent versions, notes in `release-notes/`) go through the `cloudstream-release` skill / `scripts/release.py`; don't tag by hand.
 
 ## Architecture
 
-Modules (Gradle): `shared`, `core`, `compat:android-shim`, `compat:webview-cdp`, `server`, `android`; plus `web/` (pnpm, not Gradle-managed except through `server`'s `webBuild`) and `extension/` (pnpm, standalone).
+Modules (Gradle): `shared`, `core`, `compat:android-shim`, `compat:webview-cdp`, `server`, `android-host`, `android`; plus `web/` (pnpm, not Gradle-managed except through `server`'s `webBuild`) and `extension/` (pnpm, standalone).
 
 **Core** (`core/`). The part of the server that any host of the plugins needs, with the same `desktop.*` packages as `:server`: catalog, links and the stream proxy, plugin repos and `PluginHost`, settings, the database schema and store, skip times and up next. A host supplies `PluginLoader`, `PluginPackage`, `PluginPrefs` and a `SqlConnection`. It compiles against the Cloudstream library with `compileOnly` and must not depend on `compat/*`, since the Android app is going to run it too (see [docs/ON-DEVICE.md](docs/ON-DEVICE.md)). `LocalServer` for tests is in its `testFixtures`.
 
@@ -48,6 +48,8 @@ Modules (Gradle): `shared`, `core`, `compat:android-shim`, `compat:webview-cdp`,
 **Web** (`web/`). SvelteKit static SPA (`adapter-static`, fallback `index.html`) served by Ktor at `/`; also an installable PWA (`src/service-worker`). Client state lives in `*.svelte.ts` stores in `src/lib/` (player, cast, search, sources); data fetching uses TanStack Query against `/api`.
 
 **Android** (`android/`). Compose + Media3 ExoPlayer + libass; talks to the same `/api` and casting protocol as the web client (`data/Api.kt`, `data/Cast.kt`). Has TV mode (D-pad/focus handling in `ui/Tv.kt`, `player/TvRemote.kt`); instrumented TV tests run with `ANDROID_SERIAL=<disposable emulator> ./gradlew :android:connectedDebugAndroidTest`.
+
+**On-device server** (`android-host/`). `OnDeviceServer` runs `:core` inside the Android app on `127.0.0.1`, so plugins work without a desktop ("This device"; see [docs/ON-DEVICE.md](docs/ON-DEVICE.md)). It loads `.cs3` plugins as they are, uses a bundled SQLite, and refuses every request without the token made at start. `:core:animalsnifferMain` checks that `:core` stays within Android 8's Java. Device tests: `ANDROID_SERIAL=<disposable emulator> ./gradlew :android-host:connectedDebugAndroidTest`.
 
 **Browser extension** (`extension/`). WXT + Svelte 5 + Lucide, MV3 for Chrome and Firefox. It matches pages to providers by `mainUrl` host (the newest `installedAt` wins on a shared host), opens `/title?provider=…&url=…` on the server, or starts playback through `POST /api/play-title` (which picks the movie or next-up episode via `NextUp` in `shared/`). It signs in with the device-code flow (`?client=extension` returns a Bearer token) and makes every request from the background script. `Auth.isExtension` lets extension origins through the Origin check only with a Bearer token or on the device sign-in endpoints. It imports API types from `web/src/lib/types.ts` through the `$shared` alias. Design in [docs/EXTENSION.md](docs/EXTENSION.md).
 

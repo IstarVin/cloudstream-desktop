@@ -1,7 +1,7 @@
 # "This device": the Android app without the desktop server
 
-Status: step 0 (a proof on the emulator) and step 1 (`:core`) are done. Of step 1's checks, playing in mpv and in the current
-Android app are still to do. The plan was checked against the code on 2026-12-27.
+Status: step 0 (a proof on the emulator), step 1 (`:core`) and step 2 (`:android-host`) are done. Of step 1's checks, playing in
+mpv and in the current Android app are still to do. The plan was checked against the code on 2026-12-27.
 Branch `feat/on-device-server`. The throwaway test app is on `spike/android-local-runtime` and is not for merging.
 
 ## Goal
@@ -157,9 +157,10 @@ The desktop must behave exactly as before. Each part builds and passes the tests
 - A server from the new jar, run beside the live one with its own data folder, opens a copy of an existing database, loads
   plugins in both modes, and plays in the web UI, in mpv and in the current Android app.
 
-## Step 2: `:android-host`
+## Step 2: `:android-host` (done 2026-12-27)
 
-An Android library with one entry point: start, stop, and the address and token to use.
+An Android library with one entry point, `OnDeviceServer`: start, stop, and the address and token to use. The services stay for
+as long as the process does, because loaded plugins can't be unloaded; stopping only closes the port.
 
 - **Plugins.** Copy the `.cs3` to private storage, make it read-only (Android 14 refuses writable dex), load it with
   `PathClassLoader`, and read the entry class from `manifest.json`. `Extractors` first, the rest one by one: parallel loading
@@ -172,7 +173,7 @@ An Android library with one entry point: start, stop, and the address and token 
   interceptor can deadlock on OkHttp's per-host limit. A device without a WebView gets a plain message, not a crash.
 - **Database.** The bundled SQLite, because the server's upserts need 3.24 and Android 8 to 10 ship an older one.
 - **Older Android.** Replace the calls Android 8 lacks: `URLDecoder.decode(String, Charset)` in `StreamProxy` and
-  `CompletableFuture.delayedExecutor` in `PluginHost`. Add a check to CI that `:core` only uses what API 26 has.
+  `CompletableFuture.delayedExecutor` in `PluginHost`. CI checks that `:core` only uses what API 26 has (`:core:animalsnifferMain`).
 - **Newer Java calls in libraries.** NewPipeExtractor uses `URLDecoder`, `URLEncoder` and `Collectors` calls from Android 13, so the
   app turns on core library desugaring with `desugar_jdk_libs_nio`. Rhino calls `BigInteger.intValueExact` (Android 12); see on
   Android 8 whether a plugin gets there.
@@ -185,6 +186,9 @@ An Android library with one entry point: start, stop, and the address and token 
 
 **Done when** an instrumented test installs a plugin from a local test repo, loads it, resolves a link and reads the stream
 through the proxy, on Android 8 and on a current version. The `DatabaseTest` cases pass on the bundled driver too.
+
+Run them with `ANDROID_SERIAL=<disposable emulator> ./gradlew :android-host:connectedDebugAndroidTest`. The plugin they install is
+built from `android-host/test-plugin`.
 
 ## Step 3: the app
 
@@ -252,7 +256,8 @@ Before the first APK with this in it:
 |---|---|
 | The split breaks the desktop | Seams first, moves second, tests after each. Compare with the live version before merging |
 | Cloudflare on old TV WebViews | Test early in step 2. If a check can't pass by itself, show the WebView and let the person solve it |
-| A plugin crashes the app, where it only failed a request on the desktop | The guard interceptor, a catch around every plugin call, and starting without plugins after a crash while loading |
+| A plugin crashes the app, where it only failed a request on the desktop | The guard interceptor, a catch around every plugin call. A plugin the app closed on while loading is left out at the next start, and after two in a row until it is turned off and on |
+| The system ends the WebView's process while the library's own `WebViewResolver` waits for a page, and the app goes with it | Known and not solved: the library doesn't handle it, and its class can't be replaced in the APK the way the desktop does. Our `CloudflareKiller` handles it. See how often it happens on a TV box in step 5 |
 | Slow boxes with little memory | Measure in step 2. Loading a plugin when it's first used is the fallback |
 | Old TLS on Android 8 and 9 | The official app adds Conscrypt for this. Add it only if the Android 8 test needs it |
 | The APK grows | At most 19 MB. R8 stays off, because plugins find these classes by name |

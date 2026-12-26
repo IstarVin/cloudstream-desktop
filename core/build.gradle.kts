@@ -2,6 +2,7 @@ plugins {
     kotlin("jvm")
     kotlin("plugin.serialization")
     `java-test-fixtures`
+    id("ru.vyarus.animalsniffer")
 }
 
 // What every host of the plugins needs: catalog, links, the stream proxy, plugin repos, settings and history. Each host
@@ -19,6 +20,8 @@ dependencies {
     compileOnly(libs.cloudstream.library)
     compileOnly(libs.nicehttp)
 
+    signature(variantOf(libs.android.api.min) { artifactType("signature") })
+
     testImplementation(kotlin("test"))
     testImplementation(libs.cloudstream.library)
     testImplementation(libs.nicehttp)
@@ -33,6 +36,13 @@ kotlin {
         optIn.add("com.lagradost.cloudstream3.Prerelease")
         optIn.add("com.lagradost.cloudstream3.InternalAPI")
     }
+}
+
+// The Android app runs this on Android 8 too, where a newer Java call would only fail once it's reached.
+animalsniffer {
+    sourceSets = listOf(project.sourceSets.main.get())
+    // How Kotlin compiles strings and lambdas; the Android build turns both into plain code.
+    ignore("java.lang.invoke.StringConcatFactory", "java.lang.invoke.LambdaMetafactory", "java.lang.invoke.MethodHandles", "java.lang.invoke.MethodHandles\$Lookup")
 }
 
 tasks.test {

@@ -401,13 +401,13 @@ private fun pluginSettings(s: Services, name: String): PluginSettingsDto {
             val v = all[k]
             PrefEntry(
                 key = k,
-                type = v?.let(PrefTypes::typeOf) ?: "string",
+                type = v?.let(PrefTypes::typeOf) ?: requested[k]?.type ?: "string",
                 value = when (v) {
                     null -> null
                     is Set<*> -> v.joinToString(",")
                     else -> v.toString()
                 },
-                default = requested[k],
+                default = requested[k]?.default,
             )
         }
     }

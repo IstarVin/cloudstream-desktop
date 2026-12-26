@@ -143,7 +143,7 @@ internal class MpdBaseUrls private constructor(private val mpd: String, address:
         private fun content(text: String) = CONTENT.findAll(text).joinToString("") { it.groupValues[1] + unescape(it.groupValues[2]) }.trim()
         private fun unescape(text: String) = ENTITY.replace(text) { m ->
             val (decimal, hex, name) = m.destructured
-            NAMED[name] ?: runCatching { Character.toString(if (hex.isEmpty()) decimal.toInt() else hex.toInt(16)) }.getOrDefault(m.value)
+            NAMED[name] ?: runCatching { String(Character.toChars(if (hex.isEmpty()) decimal.toInt() else hex.toInt(16))) }.getOrDefault(m.value)
         }
         private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
     }
