@@ -30,7 +30,7 @@ internal fun TitleCast(actors: List<Actor>) {
     Column(Modifier.padding(top = 9.dp)) {
         ShelfHeading { SectionTitle("Cast") }
         // An item is 8 wider than its picture on each side, so the first picture is at the gutter.
-        LazyRow(Modifier.padding(top = CardInset), contentPadding = PaddingValues(horizontal = Gutter - 8.dp)) {
+        LazyRow(Modifier.underRail().padding(top = CardInset), contentPadding = PaddingValues(start = LocalRailSpace.current + Gutter - 8.dp, end = Gutter - 8.dp)) {
             items(actors) { a ->
                 Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(80.dp).clip(CircleShape).background(Palette.surface2), contentAlignment = Alignment.Center) {

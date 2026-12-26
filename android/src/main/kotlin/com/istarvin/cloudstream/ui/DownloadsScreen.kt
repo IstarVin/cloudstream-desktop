@@ -447,7 +447,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         // The bar sits below the list, not over it, so every row can be reached and a remote can move between the two.
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter), state = listState, contentPadding = PaddingValues(top = bar.top, bottom = 32.dp + if (selecting) 0.dp else bar.bottom)) {
+            LazyColumn(Modifier.widthIn(max = pageWidth()).fillMaxSize().align(Alignment.TopCenter), state = listState, contentPadding = PaddingValues(top = bar.top, bottom = 32.dp + if (selecting) 0.dp else bar.bottom)) {
                 item { ScreenHeading("Downloads", subtitle = "Episodes and movies saved on the server. They keep downloading when you close the app.") { CastButton() } }
                 if (loaded && !connected) item { Notice("Lost the connection to the server. Reconnecting…") }
                 if (serverTools != null && !downloads.available) item { Notice(downloads.unavailableReason()) }
@@ -624,7 +624,7 @@ private fun SelectionBar(
     }
     Column(Modifier.fillMaxWidth().background(Palette.surface).padding(bottom = LocalBarSpace.current.bottom).semantics { contentDescription = "Selected downloads" }, horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalDivider(color = Palette.line)
-        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.widthIn(max = pageWidth()).fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("$count selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
                 val all = total > 0 && count == total
@@ -816,3 +816,7 @@ private fun FinishedRow(
         }
     }
 }
+
+/** On a TV the page starts level with all the others, beside the rail. */
+@Composable
+private fun pageWidth() = if (LocalTv.current) Dp.Unspecified else 760.dp

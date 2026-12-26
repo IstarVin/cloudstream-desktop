@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.ui.graphics.Shape
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -357,7 +358,7 @@ private fun SettingsList(
                 }
             }
             itemsIndexed(pages, key = { _, page -> page.id }) { i, page ->
-                Box(Modifier.padding(bottom = if (selected == null) rowGap() else RowGap)) {
+                Box(Modifier.padding(bottom = if (selected == null) 0.dp else RowGap)) {
                     if (selected == null) JoinedRow(i, pages.size) { PageRow(page, summary(page), pending, Modifier.clickable(role = Role.Button) { onOpen(page) }) }
                     else PageRow(
                         page, summary(page), pending,
@@ -378,20 +379,18 @@ private fun SettingsList(
  */
 @Composable
 private fun PageRow(page: SettingsPage, summary: Summary?, pending: Boolean, modifier: Modifier = Modifier, selected: Boolean? = null) {
-    val tv = LocalTv.current
     val shape = if (selected == null) LocalRowShape.current else MaterialTheme.shapes.control
     Row(
         Modifier.fillMaxWidth().clip(shape)
             .background(if (selected == null) Palette.surface else if (selected) Palette.accentSoft else Color.Transparent)
             // Beside an open page the list is plain, without a card or its lines.
             .then(if (selected == null) Modifier.rowDivider(lead = true) else Modifier)
-            .rowFocus(shape).then(modifier)
-            .heightIn(min = if (tv) 64.dp else 56.dp).padding(horizontal = if (selected == null) 16.dp else 12.dp, vertical = if (tv) 10.dp else 14.dp),
+            .then(if (selected == null) Modifier.rowFocus(shape) else Modifier.listFocus(shape)).then(modifier)
+            .heightIn(min = 56.dp).padding(horizontal = if (selected == null) 16.dp else 12.dp, vertical = if (LocalTv.current) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (tv) Icon(page.icon, null, Modifier.size(24.dp), tint = if (selected == true) Palette.accent else Palette.muted)
-        else IconBadge(page.icon)
+        IconBadge(page.icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(page.title, style = rowTitleStyle(), color = if (selected == true) Palette.accent else Palette.text)
             // Takes its line before it is known, so the list doesn't jump when the server answers.
@@ -403,6 +402,10 @@ private fun PageRow(page: SettingsPage, summary: Summary?, pending: Boolean, mod
         if (selected == null) Icon(Lucide.ChevronRight, null, Modifier.size(20.dp), tint = Palette.muted)
     }
 }
+
+/** The focus outline of a page in the list beside an open one, which stands free instead of in a card. */
+@Composable
+private fun Modifier.listFocus(shape: Shape): Modifier = if (LocalTv.current) tvFocusIndicator(shape) else rowFocus(shape)
 
 /** The frame every settings page shares: its title, a line about it, its groups and an optional bar for unsaved changes. */
 @Composable

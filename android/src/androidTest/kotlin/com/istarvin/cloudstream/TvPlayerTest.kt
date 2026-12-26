@@ -23,6 +23,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.player.PlayerScreen
 import com.istarvin.cloudstream.player.PlayerViewModel
+import com.istarvin.cloudstream.player.SKIP_PROMPT_MS
 import com.istarvin.cloudstream.player.Session
 import com.istarvin.cloudstream.ui.AppTheme
 import desktop.player.SkipRange
@@ -81,11 +82,23 @@ class TvPlayerTest {
         back()
         compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Play").fetchSemanticsNodes().isEmpty() }
         val opening = SkipRange("op", 0.0, 50.0)
-        compose.runOnUiThread { session.value = session.value.copy(skips = listOf(opening), skip = opening) }
-        awaitFocus(compose.onNodeWithText("Skip opening"))
+        // It counts down by frames, and the test's clock would run through all of them at once.
+        compose.mainClock.autoAdvance = false
+        fun offerSkip(range: SkipRange) {
+            compose.runOnUiThread { session.value = session.value.copy(skips = listOf(range), skip = range) }
+            compose.mainClock.advanceTimeBy(500)
+            compose.onNodeWithText("Skip opening").assertIsFocused()
+        }
+        offerSkip(opening)
         captureTvScreen("tv-player-skip")
         back()
+        compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("Skip opening").assertDoesNotExist()
+        // Left alone it goes by itself.
+        offerSkip(opening.copy(end = 40.0))
+        compose.mainClock.advanceTimeBy(SKIP_PROMPT_MS)
+        compose.onNodeWithText("Skip opening").assertDoesNotExist()
+        compose.mainClock.autoAdvance = true
         // The remote has the video again: OK brings the controls back.
         compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
         awaitFocus(compose.onNodeWithContentDescription("Play"))

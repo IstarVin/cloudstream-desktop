@@ -1,18 +1,15 @@
 package com.istarvin.cloudstream.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,7 +34,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.collectLatest
@@ -91,7 +87,7 @@ internal fun LinePlaceholder(line: TextUnit, modifier: Modifier) {
     }
 }
 
-/** A [Poster] that hasn't arrived, on a touch screen: the same size, corners and lines. */
+/** A [Poster] that hasn't arrived: the same size, corners and lines. */
 @Composable
 internal fun PosterPlaceholder(modifier: Modifier = Modifier, aspect: Float = LocalCatalogLayout.current.posterAspect) {
     Column(modifier.fillMaxWidth().padding(CardInset)) {
@@ -107,16 +103,9 @@ internal fun PosterPlaceholder(modifier: Modifier = Modifier, aspect: Float = Lo
 internal fun Modifier.loadingCell(index: Int): Modifier =
     clearAndSetSemantics { if (index == 0) contentDescription = "Loading titles" }
 
-/** A shelf that is still loading, under its [name], or a bar while that isn't known. A TV's is as it has always been. */
+/** A shelf that is still loading, under its [name], or a bar while that isn't known. */
 @Composable
 internal fun ShelfPlaceholder(name: String?, horizontal: Boolean = false) {
-    if (LocalTv.current) {
-        Column(Modifier.padding(Gutter)) {
-            SectionTitle(name.orEmpty())
-            PosterPlaceholders()
-        }
-        return
-    }
     val layout = LocalCatalogLayout.current
     Column {
         ShelfHeading {
@@ -124,8 +113,8 @@ internal fun ShelfPlaceholder(name: String?, horizontal: Boolean = false) {
             else LinePlaceholder(MaterialTheme.typography.titleLarge.lineHeight, Modifier.width(140.dp))
         }
         LazyRow(
-            Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading titles" },
-            contentPadding = PaddingValues(horizontal = Gutter - CardInset),
+            Modifier.underRail().fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading titles" },
+            contentPadding = PaddingValues(start = LocalRailSpace.current + Gutter - CardInset, end = Gutter - CardInset),
             horizontalArrangement = Arrangement.spacedBy(layout.cardSpacing),
             userScrollEnabled = false,
         ) {
@@ -137,39 +126,8 @@ internal fun ShelfPlaceholder(name: String?, horizontal: Boolean = false) {
     }
 }
 
-/** Where a TV shelf's artwork will be. */
-@Composable
-private fun PosterPlaceholders() {
-    val layout = LocalCatalogLayout.current
-    LazyRow(
-        Modifier.fillMaxWidth().padding(top = 16.dp).clearAndSetSemantics { contentDescription = "Loading titles" },
-        horizontalArrangement = Arrangement.spacedBy(CardInset * 2 + layout.cardSpacing),
-        userScrollEnabled = false,
-    ) {
-        val inset = layout.cardInset
-        items(8) {
-            Column(Modifier.width(layout.posterWidth - inset * 2)) {
-                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(MaterialTheme.shapes.medium).background(Palette.surface2))
-                Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth(0.8f).height(12.dp).clip(RoundedCornerShape(4.dp)).background(Palette.surface2))
-            }
-        }
-    }
-}
-
 /** Shelves that are still loading, names and all. */
 @Composable
-fun CatalogLoading(padding: Dp = Gutter) {
-    if (!LocalTv.current) {
-        Column(Modifier.clearAndSetSemantics { contentDescription = "Loading titles" }) { repeat(2) { ShelfPlaceholder(null) } }
-        return
-    }
-    Column(Modifier.padding(padding).clearAndSetSemantics { contentDescription = "Loading titles" }, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        repeat(2) {
-            Column {
-                Box(Modifier.width(140.dp).height(20.dp).clip(RoundedCornerShape(4.dp)).background(Palette.surface2))
-                PosterPlaceholders()
-            }
-        }
-    }
+fun CatalogLoading() {
+    Column(Modifier.clearAndSetSemantics { contentDescription = "Loading titles" }) { repeat(2) { ShelfPlaceholder(null) } }
 }

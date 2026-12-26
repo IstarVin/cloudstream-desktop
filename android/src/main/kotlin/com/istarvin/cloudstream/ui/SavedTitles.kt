@@ -21,12 +21,11 @@ internal fun savedList(provider: String, url: String): String? = LocalSavedTitle
 
 /**
  * Asks for the lists when the app is returned to, after this device changes one, and when what it may be shown changes.
- * A failure only means no new marks. A TV shows none, so it doesn't ask.
+ * A failure only means no new marks.
  */
 @Composable
 internal fun rememberSavedTitles(api: Api): Map<Pair<String, String>, String> {
     var saved by remember { mutableStateOf(emptyMap<Pair<String, String>, String>()) }
-    if (LocalTv.current) return saved
     val scope = rememberCoroutineScope()
     val changes by api.bookmarkChanges.collectAsState()
     val nsfw by api.showNsfwChoice.collectAsState()

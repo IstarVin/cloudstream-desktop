@@ -1,5 +1,15 @@
 package com.istarvin.cloudstream
 
+import androidx.compose.runtime.remember
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import com.istarvin.cloudstream.ui.FocusMemory
+import com.istarvin.cloudstream.ui.LocalFocusMemory
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,7 +50,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** The featured titles at the top of a touch screen's Home, and Home without them. */
+/** The featured titles at the top of Home, and Home without them. */
 class HomeHeroTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -76,7 +86,7 @@ class HomeHeroTest {
 
     private var searched: Pair<String, String?>? = null
 
-    private fun home(backdrop: Boolean, width: Dp = 360.dp, test: (opened: () -> Pair<String, String>?) -> Unit) {
+    private fun home(backdrop: Boolean, width: Dp = 360.dp, tv: Boolean = false, test: (opened: () -> Pair<String, String>?) -> Unit) {
         val app = compose.activity.app
         val previous = app.api.server
         try {
@@ -89,7 +99,7 @@ class HomeHeroTest {
                     AppTheme {
                         // The pane really gets that width, whatever the device's.
                         val density = Density(LocalResources.current.displayMetrics.widthPixels / width.value)
-                        CompositionLocalProvider(LocalDensity provides density, LocalTv provides false, LocalCatalogLayout provides CatalogLayout(expanded = width >= 720.dp, width = width)) {
+                        CompositionLocalProvider(LocalDensity provides density, LocalTv provides tv, LocalFocusMemory provides remember { FocusMemory() }, LocalCatalogLayout provides CatalogLayout(expanded = width >= 720.dp, television = tv, width = width)) {
                             Surface(Modifier.fillMaxSize()) {
                                 HomeScreen(onTitle = { p, u -> opened = p to u }, onSection = { _, _, _, _ -> }, onManage = {}, onSwitchServer = {}, onSearch = { q, s -> searched = q to s })
                             }
@@ -113,6 +123,18 @@ class HomeHeroTest {
         // The page's heading is only for a screen reader now.
         compose.onNodeWithText("Home").assertDoesNotExist()
         compose.onNodeWithContentDescription(Name).performClick()
+        compose.runOnIdle { assertEquals("Alpha" to "title", opened()) }
+    }
+
+    @Test fun aRemoteGoesFromTheSourceThroughTheHeroToTheShelf() = home(backdrop = true, width = 960.dp, tv = true) { opened ->
+        compose.waitUntil(10_000) { exists(Name) && exists(source) }
+        val hero = compose.onNodeWithContentDescription(Name)
+        val pill = compose.onNodeWithContentDescription(source)
+        hero.requestFocus().assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        pill.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        hero.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNode(hasText("Shelf title") and hasClickAction()).assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        hero.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals("Alpha" to "title", opened()) }
     }
 

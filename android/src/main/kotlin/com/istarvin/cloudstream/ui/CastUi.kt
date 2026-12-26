@@ -207,7 +207,7 @@ private fun skipLabel(s: PlayerState): String? = s.skip?.let { "Skip " + when (i
 
 /** The bar above the tabs while this device controls another's player; tapping it opens the remote. */
 @Composable
-fun NowPlayingBar(onTitle: (String, String) -> Unit) {
+fun NowPlayingBar(modifier: Modifier = Modifier, onTitle: (String, String) -> Unit) {
     val context = LocalContext.current
     val cast = context.app.cast
     val devices by cast.devices.collectAsState()
@@ -234,7 +234,7 @@ fun NowPlayingBar(onTitle: (String, String) -> Unit) {
         contentColor = Palette.text,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).tvFocusIndicator(),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).tvFocusIndicator(RoundedCornerShape(14.dp)),
     ) {
         Box {
             Row(Modifier.heightIn(min = 64.dp).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -438,7 +438,7 @@ private fun TrackMenu(label: String, kind: String, icon: ImageVector, tracks: Li
         AppMenu(open, onDismissRequest = { open = false }) {
             if (offLabel != null) AppMenuItem(offLabel, onClick = { open = false; onPick("no") })
             tracks.forEachIndexed { i, t ->
-                AppMenuItem(names[i], onClick = { open = false; onPick(t.id.toString()) }, selected = true.takeIf { t.selected }, tvMark = Lucide.Check)
+                AppMenuItem(names[i], onClick = { open = false; onPick(t.id.toString()) }, selected = true.takeIf { t.selected })
             }
         }
     }
@@ -533,7 +533,7 @@ private fun SourceRow(title: String, detail: String?, selected: Boolean, dim: Bo
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).tvFocusIndicator(shape)
-            .background(if (!selected) Color.Transparent else if (LocalTv.current) Palette.accent.copy(alpha = 0.14f) else ChosenFill)
+            .background(if (selected) ChosenFill else Color.Transparent)
             .then(if (quality != null) Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
                 else Modifier.clickable(role = Role.Button, onClick = onClick))
             .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 12.dp),

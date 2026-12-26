@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
 import desktop.api.Details
 import desktop.api.HomeRow
@@ -48,6 +49,21 @@ class HomeHeroRulesTest {
         assertEquals("a", heroStep(urls, "c", 1))
         assertEquals("c", heroStep(urls, "a", -1))
         assertNull(heroStep(emptyList(), "a", 1))
+    }
+
+    @Test fun aRemoteTurnsThePagesAndLeavesTheFirst() {
+        assertEquals(1, heroTurn(Key.DirectionRight, first = true, rtl = false))
+        assertEquals(-1, heroTurn(Key.DirectionLeft, first = false, rtl = false))
+        // The rail is there.
+        assertEquals(0, heroTurn(Key.DirectionLeft, first = true, rtl = false))
+        assertEquals(1, heroTurn(Key.DirectionLeft, first = true, rtl = true))
+        assertEquals(0, heroTurn(Key.DirectionRight, first = true, rtl = true))
+        assertEquals(0, heroTurn(Key.DirectionDown, first = false, rtl = false))
+    }
+
+    @Test fun aTvShowsTheStartOfWhatFollows() {
+        assertEquals(345.6f, tvHeroHeight(540.dp).value, 0.01f)
+        assertEquals(320.dp, tvHeroHeight(400.dp))
     }
 
     @Test fun aSwipeTurnsAndMirrors() {

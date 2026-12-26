@@ -2,10 +2,12 @@
 
 package com.istarvin.cloudstream.player
 
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import desktop.player.SkipRange
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -24,7 +26,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
@@ -47,14 +48,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,14 +70,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -108,7 +101,6 @@ import com.istarvin.cloudstream.ui.TabularNumbers
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.Lucide
-import com.istarvin.cloudstream.ui.tvSliderNavigation
 import com.istarvin.cloudstream.ui.tvFocusIndicator
 import com.istarvin.cloudstream.ui.formatTime
 import kotlinx.coroutines.delay
@@ -172,10 +164,12 @@ fun PlayerScreen(
     val upNext = s.upNext.takeUnless { inPip }
     // The ending's "Skip" would sit under "Up next", which already moves on.
     val skip = s.skip?.takeIf { it != dismissedSkip && upNext == null && !inPip }
+    val skipCountdown = rememberSkipCountdown(s.skip, held = inPip)
+    val skipTimeUp by remember(skipCountdown) { derivedStateOf { skipCountdown.left <= 0f } }
     // What a remote is asked about: "Up next" always, "Skip" only while the person isn't busy in the controls.
     val prompt = when {
         upNext != null -> RemotePrompt.UpNext
-        skip != null && !controls -> RemotePrompt.Skip
+        skip != null && !controls && !skipTimeUp -> RemotePrompt.Skip
         else -> null
     }
     // What the remote just did while the controls were hidden, shown for a moment.
@@ -272,7 +266,28 @@ fun PlayerScreen(
 
     val episode = s.item?.let { it.details.url to it.data }
     val pictureShown = rememberPictureShown(player, episode, playing = s.status == "playing")
-    val skipCountdown = rememberSkipCountdown(if (tv) null else s.skip, held = inPip)
+
+    val waiting = s.status == "resolving" || s.status == "loading"
+    val busy = waiting || buffering
+    // Until an episode's first picture the title's artwork is shown instead of a spinner on black.
+    val loadingScreen = !inPip && waiting && !pictureShown && s.item != null
+    // The logo has the middle and the timeline's place to itself, unless it is paused: then play has to be there.
+    val covered = loadingScreen && !(s.status == "loading" && paused)
+    // While it does, the remote waits on "Sources", and goes on to Play unless it has been used since.
+    var waitsOnSources by remember { mutableStateOf(false) }
+    // Where the focus goes by itself when Play makes way is no place somebody chose.
+    var remoteUsed by remember(episode) { mutableStateOf(false) }
+    var hasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(tv, windowFocused, controls, sheet, covered) {
+        if (!tv || !windowFocused || !controls || sheet != null) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        if (covered && (!remoteUsed || !hasFocus)) waitsOnSources = runCatching { sheetButtons.getValue(Sheet.Sources).requestFocus() }.getOrDefault(false)
+        else if (!covered && (waitsOnSources || !hasFocus) && s.status != "error") {
+            waitsOnSources = false
+            runCatching { playFocus.requestFocus() }
+        }
+    }
 
     val scrubber = remember(player) { Scrubber(player) }
     DisposableEffect(scrubber) {
@@ -373,14 +388,18 @@ fun PlayerScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { screenHeight = it.height }
+    Box(Modifier.fillMaxSize().background(Color.Black).onSizeChanged { screenHeight = it.height }.onFocusChanged { hasFocus = it.hasFocus }
         .onPreviewKeyEvent { event ->
             if (!tv || inPip) return@onPreviewKeyEvent false
             if (event.type == KeyEventType.KeyUp && consumedRemoteKey == event.nativeKeyEvent.keyCode) {
                 consumedRemoteKey = null
                 return@onPreviewKeyEvent true
             }
-            if (event.type == KeyEventType.KeyDown) lastInteraction = System.currentTimeMillis()
+            if (event.type == KeyEventType.KeyDown) {
+                lastInteraction = System.currentTimeMillis()
+                waitsOnSources = false
+                remoteUsed = true
+            }
             val action = remoteAction(event.nativeKeyEvent.keyCode, controls, sheet != null, prompt)
                 ?: return@onPreviewKeyEvent false
             if (event.type == KeyEventType.KeyDown) {
@@ -462,14 +481,8 @@ fun PlayerScreen(
             )
         }
 
-        // Loading, resolving and errors.
-        val waiting = s.status == "resolving" || s.status == "loading"
-        val busy = waiting || buffering
+        // Loading and resolving.
         val controlsShown = controls && !locked && !inPip
-        // Until an episode's first picture a phone or tablet shows the title's artwork instead of a spinner on black.
-        val loadingScreen = !tv && !inPip && waiting && !pictureShown && s.item != null
-        // The logo has the middle and the timeline's place to itself, unless it is paused: then play has to be there.
-        val covered = loadingScreen && !(s.status == "loading" && paused)
         // While the controls of a paused load are up they have the words, so that only one set of them shows.
         val words = keptWhile(loadingScreen, if (covered || !controlsShown) LoadingWords(s.item?.displayLabel, s.message) else null)
         AnimatedVisibility(loadingScreen, enter = EnterTransition.None, exit = fadeOut(tween(250))) {
@@ -477,28 +490,11 @@ fun PlayerScreen(
         }
         if (busy && !loadingScreen && scrubTarget == null) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                // With the controls up the spinner takes the play button's place. A TV's message then sits below the row;
-                // on touch it is under the title instead.
+                // With the controls up the spinner takes the play button's place, and the message stands under the title.
                 if (!controlsShown) CircularProgressIndicator(color = Palette.accent)
-                if (!inPip && s.status != "playing" && (tv || !controlsShown)) s.message?.let {
-                    StatusMessage(it, Modifier.padding(top = if (controlsShown) 120.dp else 12.dp))
-                }
+                if (!inPip && s.status != "playing" && !controlsShown) s.message?.let { StatusMessage(it, Modifier.padding(top = 12.dp)) }
             }
         }
-        if (tv && s.status == "error" && !inPip) {
-            Column(
-                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp)).padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(s.message ?: "Playback failed", color = Color.White)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { open(Sheet.Sources) }, modifier = Modifier.focusRequester(errorSourcesFocus).tvFocusIndicator(onAccent = true)) { Text("Sources") }
-                    OutlinedButton(onClick = { vm.retry() }, modifier = Modifier.focusRequester(errorFocus).tvFocusIndicator()) { Text("Try again") }
-                }
-            }
-        }
-
         if (!inPip) {
             Feedback(holding, prefs.holdSpeed, scrubTarget, scrubFrom, duration, tapSeek, level)
             // The position is read in there, and only while it shows: it changes several times a second.
@@ -523,21 +519,7 @@ fun PlayerScreen(
                     }
                     lastInteraction = System.currentTimeMillis()
                 }
-                if (tv) TvControls(
-                    vm, s,
-                    busy = busy && scrubTarget == null,
-                    position = scrubTarget ?: position, duration = duration, buffered = buffered, playing = playing, speed = speed,
-                    picture = PICTURE_SIZES[resizeIndex],
-                    onBack = onBack,
-                    playFocus = playFocus,
-                    seekStep = prefs.seekStep,
-                    onSheet = ::open,
-                    sheetButtons = sheetButtons,
-                    onBarHeight = { barHeight = it },
-                    onResize = resize,
-                    onInteract = interact,
-                    onScrub = scrub,
-                ) else TouchControls(
+                PlayerControls(
                     vm, s,
                     busy = busy && scrubTarget == null,
                     loading = covered,
@@ -549,6 +531,7 @@ fun PlayerScreen(
                     onBack = onBack,
                     onSheet = ::open,
                     sheetButtons = sheetButtons,
+                    remote = RemoteControls(playFocus, prefs.seekStep),
                     onBarHeight = { barHeight = it },
                     onLock = { locked = true; controls = true },
                     onResize = resize,
@@ -559,48 +542,19 @@ fun PlayerScreen(
             if (locked && controls) {
                 IconButton(
                     onClick = { locked = false },
-                    modifier = Modifier.align(Alignment.CenterStart).safeDrawingPadding().padding(16.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).tvFocusIndicator(),
+                    modifier = Modifier.align(Alignment.CenterStart).safeDrawingPadding().padding(16.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape),
                 ) { Icon(Lucide.LockOpen, "Unlock", tint = Color.White) }
             }
 
-            if (tv) {
-                // The TV keeps prompts inside the overscan margins, above the control bar while that shows.
-                val above = if (controls && !locked) with(LocalDensity.current) { barHeight.toDp() } else TvEdgeY
-                val prompts = Modifier.align(Alignment.BottomEnd).padding(end = TvEdgeX, bottom = above)
-                // Skip opening / ending, shown even without the controls.
-                skip?.let { range ->
-                    Button(
-                        onClick = { vm.skip(range) },
-                        shape = MaterialTheme.shapes.control,
-                        modifier = prompts.focusRequester(skipFocus).tvFocusIndicator(onAccent = true),
-                    ) { Text("Skip ${range.label.lowercase()}") }
-                }
-                upNext?.let { n ->
-                    Column(prompts.background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(12.dp)).padding(16.dp)) {
-                        Text("Up next in $n", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        s.item?.let { it.episodes.getOrNull(it.index + 1) }?.let { e ->
-                            Text(com.istarvin.cloudstream.ui.episodeTitle(e, s.item!!.index + 1), color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                            Button(
-                                onClick = { vm.next() }, shape = MaterialTheme.shapes.control,
-                                modifier = Modifier.focusRequester(upNextFocus).tvFocusIndicator(onAccent = true),
-                            ) { Text("Play now") }
-                            TextButton(onClick = ::declineUpNext, shape = MaterialTheme.shapes.control, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") }
-                        }
-                    }
-                }
-            } else {
-                // Above the controls, so that their dark foot doesn't lie over the cards.
-                if (s.status == "error") TouchError(
-                    s.message ?: "Playback failed", onSources = { open(Sheet.Sources) }, onRetry = vm::retry,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                TouchPrompts(
-                    s, skip, skipCountdown, upNext, controlsShown, barHeight,
-                    onSkip = vm::skip, onNext = vm::next, onCancel = ::declineUpNext,
-                )
-            }
+            // Above the controls, so that their dark foot doesn't lie over the cards.
+            if (s.status == "error") PlayerError(
+                s.message ?: "Playback failed", errorSourcesFocus, errorFocus, onSources = { open(Sheet.Sources) }, onRetry = vm::retry,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            Prompts(
+                s, skip, skipCountdown, upNext, controlsShown, barHeight, skipFocus, upNextFocus,
+                onSkip = vm::skip, onNext = vm::next, onCancel = ::declineUpNext,
+            )
 
             when (sheet) {
                 Sheet.Sources -> SourcesPanel(vm, s, onDismiss = { sheet = null; vm.dismissPicker() })
@@ -629,33 +583,28 @@ fun scrubPosition(from: Long, fraction: Float, duration: Long): Long {
     return remoteSeekPosition(from, duration, offset.toLong())
 }
 
-/** Overscan margins: TVs may cut off what is nearer an edge than this. */
-private val TvEdgeX = 48.dp
-private val TvEdgeY = 27.dp
-
 /** For a remote with the controls hidden: where a seek landed, and whether the video now plays or waits. */
 @Composable
 private fun RemoteFeedback(position: () -> Long?, duration: Long, playing: Boolean?) {
     val seekedTo = position()
     Box(Modifier.fillMaxSize()) {
-        if (playing != null) Box(Modifier.align(Alignment.Center).size(96.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(if (playing) Lucide.PlayFilled else Lucide.PauseFilled, if (playing) "Playing" else "Paused", tint = Color.White, modifier = Modifier.size(48.dp))
+        // As the button in the controls would be: the icon alone, in its soft shadow.
+        if (playing != null) Box(
+            Modifier.align(Alignment.Center).size(96.dp).drawBehind { drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0f)))) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (playing) Lucide.PlayFilled else Lucide.PauseFilled, if (playing) "Playing" else "Paused", tint = Color.White, modifier = Modifier.size(56.dp))
         }
         if (seekedTo != null && duration > 0) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
-                .padding(horizontal = TvEdgeX, vertical = TvEdgeY),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = TvEdgeX).padding(top = 48.dp, bottom = TvEdgeY + 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End,
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val style = MaterialTheme.typography.labelLarge.merge(TabularNumbers)
-                Text(formatTime(seekedTo / 1000.0), color = Color.White, style = style)
-                Text("−" + formatTime((duration - seekedTo).coerceAtLeast(0) / 1000.0), color = Color.White.copy(alpha = 0.8f), style = style)
+            Text(timeLabel(seekedTo, duration, timeLeft = true), color = Color.White.copy(alpha = 0.85f), style = wordStyle().merge(TabularNumbers))
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
+                Box(Modifier.fillMaxWidth((seekedTo.toFloat() / duration).coerceIn(0f, 1f)).height(6.dp).background(Palette.accent))
             }
-            LinearProgressIndicator(
-                progress = { (seekedTo.toFloat() / duration).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp),
-                color = Palette.accent, trackColor = Color.White.copy(alpha = 0.25f), drawStopIndicator = {},
-            )
         }
     }
 }
@@ -745,96 +694,6 @@ internal fun subLine(s: Session, video: VideoSize) = listOfNotNull(
     video.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}×${it.height}" },
 ).joinToString(" · ")
 
-@Composable
-private fun TvControls(
-    vm: PlayerViewModel,
-    s: Session,
-    busy: Boolean,
-    position: Long,
-    duration: Long,
-    buffered: Long,
-    playing: Boolean,
-    speed: Float,
-    picture: PictureSize,
-    onBack: () -> Unit,
-    playFocus: FocusRequester,
-    seekStep: Int,
-    onSheet: (Sheet) -> Unit,
-    sheetButtons: Map<Sheet, FocusRequester>,
-    onBarHeight: (Int) -> Unit,
-    onResize: () -> Unit,
-    onInteract: () -> Unit,
-    onScrub: (Long, Boolean) -> Unit,
-) {
-    val item = s.item
-    val video = rememberVideoInfo(vm.player)
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.65f), 0.22f to Color.Transparent, 0.62f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f)),
-        ),
-    ) {
-        // Top: back, title, source.
-        Row(
-            Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = TvEdgeX, vertical = TvEdgeY),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.ArrowLeft, "Back", tint = Color.White) }
-            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                Text(item?.details?.name.orEmpty(), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = subLine(s, video.size)
-                if (sub.isNotEmpty()) Text(sub, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            TextButton(
-                onClick = { onInteract(); onResize() },
-                modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Icon(picture.icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(picture.label, color = Color.White)
-            }
-        }
-
-        // Center: previous, play/pause, next.
-        if (s.status != "error") Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-            RoundButton(Lucide.SkipBackFilled, "Previous episode", enabled = item?.hasPrev == true, size = 56) { onInteract(); vm.prev() }
-            RoundButton(
-                if (s.status == "ended" && s.upNext == null) Lucide.RotateCcw else if (playing) Lucide.PauseFilled else Lucide.PlayFilled,
-                if (s.status == "ended") "Replay" else if (playing) "Pause" else "Play",
-                size = 72,
-                prominent = true,
-                busy = busy,
-                modifier = Modifier.focusRequester(playFocus),
-            ) {
-                onInteract()
-                if (vm.paused) vm.resume() else vm.pause()
-            }
-            RoundButton(Lucide.SkipForwardFilled, "Next episode", enabled = item?.hasNext == true, size = 56) { onInteract(); vm.next() }
-        }
-
-        // The timeline gets the full width; stable time labels sit above it.
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { onBarHeight(it.height) }.safeDrawingPadding()
-                .padding(horizontal = TvEdgeX, vertical = TvEdgeY),
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    formatTime(position / 1000.0), color = Color.White,
-                    style = MaterialTheme.typography.labelMedium.merge(TabularNumbers),
-                )
-                Text(
-                    "−" + formatTime((duration - position).coerceAtLeast(0) / 1000.0),
-                    color = Color.White.copy(alpha = 0.8f),
-                    style = MaterialTheme.typography.labelMedium.merge(TabularNumbers),
-                )
-            }
-            SeekBar(position, duration, buffered, s.skips, onScrub, seekStep, Modifier.fillMaxWidth())
-            ActionRow(item, speed, video.hasQualities, sheetButtons, onSheet)
-        }
-    }
-}
-
 /** Lock, then playback's settings. */
 @Composable
 internal fun ActionRow(
@@ -886,39 +745,10 @@ internal fun ActionRow(
 }
 
 @Composable
-private fun RoundButton(
-    icon: ImageVector,
-    label: String,
-    size: Int,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    prominent: Boolean = false,
-    /** Shows a spinner in place of the icon; the button stays, and with it the remote's focus. */
-    busy: Boolean = false,
-    onClick: () -> Unit,
-) {
-    IconButton(
-        onClick = { if (enabled) onClick() },
-        // A remote loses its place on a button that turns disabled, such as "Next" on the last episode.
-        enabled = enabled || LocalTv.current,
-        modifier = modifier.size(size.dp).tvFocusIndicator().background(
-            if (prominent) Color.Black.copy(alpha = 0.35f) else Color.Transparent, CircleShape,
-        ),
-    ) {
-        if (busy) CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading" }, color = Palette.accent)
-        else Icon(
-            icon, label,
-            tint = Color.White.copy(alpha = if (enabled) 1f else 0.35f),
-            modifier = Modifier.size(if (prominent) 36.dp else 24.dp),
-        )
-    }
-}
-
-@Composable
 private fun ActionButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, showLabel: Boolean = true, onClick: () -> Unit) {
     TextButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp).tvFocusIndicator(),
+        modifier = modifier.heightIn(min = 48.dp).tvFocusIndicator(CircleShape),
         shape = CircleShape,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     ) {
@@ -927,58 +757,4 @@ private fun ActionButton(icon: ImageVector, label: String, modifier: Modifier = 
             if (showLabel) Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-}
-
-/** The TV's seekbar: drags scrub live (see [Scrubber]) and land exactly on release; AniSkip ranges are marked on it. */
-@Composable
-private fun SeekBar(position: Long, duration: Long, buffered: Long, skips: List<desktop.player.SkipRange>, onScrub: (Long, Boolean) -> Unit, seekStep: Int, modifier: Modifier) {
-    val max = duration.coerceAtLeast(1L).toFloat()
-    val tv = LocalTv.current
-    // Keep Material's touch, keyboard and accessibility behavior with a quieter video timeline.
-    Slider(
-        value = if (duration > 0) position.toFloat().coerceIn(0f, max) else 0f,
-        onValueChange = { onScrub(it.toLong(), false) },
-        onValueChangeFinished = { onScrub(position, true) },
-        valueRange = 0f..max,
-        enabled = duration > 0,
-        modifier = modifier.tvSliderNavigation().heightIn(min = 48.dp).semantics { contentDescription = "Playback position" }
-            .onPreviewKeyEvent { event ->
-                if (!tv || duration <= 0 || event.key !in listOf(Key.DirectionLeft, Key.DirectionRight)) return@onPreviewKeyEvent false
-                if (event.type == KeyEventType.KeyDown) {
-                    val offset = seekStep * 1000L * if (event.key == Key.DirectionLeft) -1 else 1
-                    onScrub(remoteSeekPosition(position, duration, offset), false)
-                } else if (event.type == KeyEventType.KeyUp) onScrub(position, true)
-                true
-            }.tvFocusIndicator(),
-        thumb = {
-            // Slider measures this slot at its touch-target height. Center the visible dot inside it.
-            Box(Modifier.width(12.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(12.dp).background(if (duration > 0) Palette.accent else Color.White.copy(alpha = 0.4f), CircleShape))
-            }
-        },
-        track = { state ->
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-                    val center = size.height / 2
-                    fun segment(start: Float, end: Float, color: Color) {
-                        if (end > start) drawLine(
-                            color, Offset(start * size.width, center), Offset(end * size.width, center),
-                            strokeWidth = size.height, cap = StrokeCap.Round,
-                        )
-                    }
-                    segment(0f, 1f, Color.White.copy(alpha = 0.25f))
-                    segment(0f, if (duration > 0) (buffered / max).coerceIn(0f, 1f) else 0f, Color.White.copy(alpha = 0.45f))
-                    segment(0f, (state.value / max).coerceIn(0f, 1f), Palette.accent)
-                    skips.filter { duration > 0 }.forEach { range ->
-                        segment(
-                            (range.start * 1000 / max).toFloat().coerceIn(0f, 1f),
-                            (range.end * 1000 / max).toFloat().coerceIn(0f, 1f),
-                            Palette.good.copy(alpha = 0.85f),
-                        )
-                    }
-                }
-            }
-        },
-        colors = SliderDefaults.colors(thumbColor = Palette.accent, activeTrackColor = Palette.accent),
-    )
 }

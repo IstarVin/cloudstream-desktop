@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -50,25 +49,15 @@ import desktop.api.ContinueEntry
 import kotlin.math.round
 
 /**
- * Something to carry on with. A touch screen has everything on the wide picture, with a button that plays from where it
- * was left; the rest of the card opens the title. A TV keeps the words under the picture and no button ([onPlay] null).
+ * Something to carry on with, with everything on the wide picture: a button plays from where it was left, and the rest
+ * of the card opens the title. A TV has no button ([onPlay] null), because a remote can't aim at one on a card; the
+ * title's page starts on Play instead.
  */
 @Composable
 internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPlay: (() -> Unit)?, playBusy: Boolean, onClick: () -> Unit) {
     val progress = watchedFraction(entry.position, entry.duration)
     val layout = LocalCatalogLayout.current
     val (number, name) = episodeLine(entry.episodeLabel)
-    if (onPlay == null) {
-        Poster(
-            title = entry.title, poster = entry.poster, pictures = entry.wideImages, modifier = modifier,
-            width = layout.landscapeWidth, aspect = 16f / 9f,
-            // The time left doesn't break in the middle.
-            subtitle = listOfNotNull(entry.provider, number, name, shortTimeLeft(entry.position, entry.duration)?.replace(' ', '\u00a0')).joinToString(" · "),
-            reserveTextSpace = true,
-            progress = progress, onClick = onClick,
-        )
-        return
-    }
     val left = shortTimeLeft(entry.position, entry.duration)
     // The provider isn't on the picture; a screen reader still says it.
     val description = listOfNotNull(entry.title, entry.episodeLabel, timeLeft(entry.position, entry.duration), entry.provider).joinToString(", ")
@@ -119,6 +108,7 @@ internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPl
                 }
             }
         }
+        if (onPlay == null) return@Box
         // Lies over the picture but beside the card, so it is a control of its own rather than part of what opens.
         Box(Modifier.fillMaxWidth().padding(CardInset).height(height), contentAlignment = Alignment.TopCenter) {
             IconButton(

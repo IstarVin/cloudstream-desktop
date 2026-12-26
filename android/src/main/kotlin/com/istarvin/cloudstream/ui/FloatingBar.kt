@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.ui.graphics.Shape
 import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -131,15 +132,18 @@ internal fun Modifier.backdropSource(backdrop: Backdrop?): Modifier = if (backdr
     }
 
 /** The edge of a floating pill, which catches light from above. */
-internal fun Modifier.litEdge(): Modifier =
-    border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.27f), Color.White.copy(alpha = 0.02f))), CircleShape)
+internal fun Modifier.litEdge(shape: Shape = CircleShape): Modifier =
+    border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.27f), Color.White.copy(alpha = 0.02f))), shape)
 
-/** Frosted glass: the [backdrop] blurred under a dark [tint], with a lit edge. */
+/** How much of its tint glass has where nothing is blurred behind it. */
+internal const val GlassAlone = 0.92f
+
+/** Frosted glass: the [backdrop] blurred under a dark [tint], with a lit edge. Without a backdrop the tint covers as much as [alone] says. */
 @Composable
-internal fun Modifier.glass(backdrop: Backdrop?, tint: Color = Palette.glass): Modifier {
-    val base = shadow(12.dp, CircleShape, clip = false).clip(CircleShape)
+internal fun Modifier.glass(backdrop: Backdrop?, tint: Color = Palette.glass, shape: Shape = CircleShape, alone: Float = GlassAlone): Modifier {
+    val base = shadow(12.dp, shape, clip = false).clip(shape)
     // Without the blur what is behind would make the icons hard to read.
-    if (backdrop == null) return base.background(tint.copy(alpha = 0.92f)).litEdge()
+    if (backdrop == null) return base.background(tint.copy(alpha = alone)).litEdge(shape)
     val blurred = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
     return base.onPlaced { origin = it.positionInRoot() }.drawBehind {
@@ -153,7 +157,7 @@ internal fun Modifier.glass(backdrop: Backdrop?, tint: Color = Palette.glass): M
         drawLayer(blurred)
         // Dark enough that the names stay readable over a white poster.
         drawRect(tint.copy(alpha = 0.7f))
-    }.litEdge()
+    }.litEdge(shape)
 }
 
 /**

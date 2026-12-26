@@ -4,9 +4,12 @@ import android.view.KeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -23,7 +26,9 @@ import org.junit.Test
 class TvAppTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    /** A tab, row or button by its text. */
+    /** A tab of the rail, which shows its name only while the remote is on it. */
+    private fun tab(name: String): SemanticsNodeInteraction = compose.onNode(hasContentDescription(name) and isSelectable())
+    /** A row or button by its text. */
     private fun control(text: String): SemanticsNodeInteraction = compose.onNode(hasText(text) and hasClickAction())
     private fun SemanticsNodeInteraction.press(key: Key) = performKeyInput { pressKey(key) }
 
@@ -44,23 +49,42 @@ class TvAppTest {
         }
     }
 
+    /** The app starts in the page, and Back leads from there to the rail. */
+    private fun toRail() {
+        compose.waitUntil(10_000) { compose.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        tab("Home").assertIsNotFocused()
+        back()
+        tab("Home").assertIsFocused()
+    }
+
+    @Test fun theRailLeadsBackIntoThePage() = offline {
+        toRail()
+        tab("Home").press(Key.DirectionRight)
+        tab("Home").assertIsNotFocused()
+        compose.onNode(isFocused()).assertExists()
+        back()
+        tab("Home").assertIsFocused()
+    }
+
     @Test fun railNavigatesWithRemoteWhenServerIsOffline() = offline {
-        control("Home").assertIsFocused().press(Key.DirectionDown)
-        control("Search").assertIsFocused().press(Key.DirectionCenter)
+        toRail()
+        tab("Home").press(Key.DirectionDown)
+        tab("Search").assertIsFocused().press(Key.DirectionCenter)
         compose.onNodeWithText("Search every provider").assertExists()
-        control("Search").press(Key.DirectionDown)
-        control("Library").assertIsFocused().press(Key.DirectionDown)
-        control("Downloads").assertIsFocused().press(Key.DirectionDown)
-        control("Settings").assertIsFocused().press(Key.DirectionCenter)
+        tab("Search").press(Key.DirectionDown)
+        tab("Library").assertIsFocused().press(Key.DirectionDown)
+        tab("Downloads").assertIsFocused().press(Key.DirectionDown)
+        tab("Settings").assertIsFocused().press(Key.DirectionCenter)
         compose.onNodeWithTag("settings-list").performScrollToNode(hasText("Plugins"))
         control("Plugins").assertExists()
         captureTvScreen("tv-settings")
     }
 
     @Test fun settingsShowEachPageBesideTheListAndBackRetracesTheSteps() = offline {
+        toRail()
         repeat(4) { compose.onNode(isFocused()).press(Key.DirectionDown) }
-        control("Settings").assertIsFocused().press(Key.DirectionCenter)
-        control("Settings").press(Key.DirectionRight)
+        tab("Settings").assertIsFocused().press(Key.DirectionCenter)
+        tab("Settings").press(Key.DirectionRight)
         // Moving through the list is enough to see a page.
         control("General").assertIsFocused().press(Key.DirectionDown)
         control("Player").assertIsFocused()
@@ -73,6 +97,6 @@ class TvAppTest {
         back()
         control("Player").assertIsFocused()
         back()
-        control("Settings").assertIsFocused()
+        tab("Settings").assertIsFocused()
     }
 }

@@ -26,7 +26,7 @@ import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.player.PlayerScreen
 import com.istarvin.cloudstream.player.PlayerViewModel
 import com.istarvin.cloudstream.player.Session
-import com.istarvin.cloudstream.player.TouchTimeline
+import com.istarvin.cloudstream.player.Timeline
 import com.istarvin.cloudstream.ui.AppTheme
 import com.istarvin.cloudstream.ui.LocalTv
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +45,7 @@ class TouchPlayerTest {
             AppTheme {
                 CompositionLocalProvider(LocalTv provides false) {
                     Box(Modifier.width(300.dp)) {
-                        TouchTimeline({ position }, 60_000L, { 0L }, emptyList(), { target, done -> if (done) released++ else position = target })
+                        Timeline({ position }, 60_000L, { 0L }, emptyList(), { target, done -> if (done) released++ else position = target })
                     }
                 }
             }

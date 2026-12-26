@@ -1,6 +1,6 @@
 # Nuvio-style redesign
 
-The web UI and the Android phone and tablet app are being restyled after [Nuvio Mobile](https://github.com/NuvioMedia/NuvioMobile), one step at a time. This file holds the plan and what has been decided. [DESIGN.md](../DESIGN.md) describes the design as it is now; update it in every step.
+The web UI and the Android app, on phones, tablets and TV, are being restyled after [Nuvio Mobile](https://github.com/NuvioMedia/NuvioMobile), one step at a time. This file holds the plan and what has been decided. [DESIGN.md](../DESIGN.md) describes the design as it is now; update it in every step.
 
 Work happens on the branch `design/nuvio-foundations`.
 
@@ -15,8 +15,7 @@ Work happens on the branch `design/nuvio-foundations`.
 | 5 | Settings, sheets, dialogs | 24-unit cards, icon tiles, floating sheets | `SettingsRows.kt`, `settings/ui/*` | Done, `d6d5125` |
 | 6 | Player | Bare icons, timeline without a thumb | `PlayerScreen.kt`, `WebPlayer.svelte`, `SeekBar.svelte` | Done, `c8f7078` |
 | 7 | Home hero | Up to 5 rotating titles from the first shelf | `HomeHero.kt`, `HomeScreen.kt`, `HomeHero.svelte`, `+page.svelte` | Done |
-
-Android TV comes after these, once the separate NuvioTV project has been looked at.
+| 8 | Android TV | Steps 2 to 7 for a remote: glass rail, hero, new cards, title page, settings, player | `TvRail.kt`, `HomeHero.kt`, `TitleActions.kt`, `EpisodeCard.kt`, `PlayerControls.kt` | Done |
 
 Each step ends with the checks under [Finishing a step](#finishing-a-step) and its own commit.
 
@@ -26,7 +25,13 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and i
 - **Copy the look, not the work.** Nuvio is GPL-3.0 and this repository has no license, so recreate values in our own code. Never copy its code, icons or font files. Its JetBrains Sans says "All rights reserved"; we use Inter.
 - **Accent:** white. The logo, the app icon and the browser extension stay orange.
 - **Attention:** yellow (`#FFC857`), because a white accent can't say it.
-- **TV:** shares the colors and keeps its own layout, type sizes and focus rules, including the side rail.
+- **TV:** has the same look, from the same code wherever a remote doesn't need something else, and keeps its larger type and its focus rules. The layout is ours: the separate NuvioTV app was not looked at.
+- **TV navigation:** the floating pill stood on its end at the left edge, where a remote gets to it from every row. It shows names only while it is used, and is not blurred, because many TVs would drop frames.
+- **TV starts in the page,** not on the rail, and Right from the rail goes back to where the remote was.
+- **TV hero:** one target. Dots and buttons on it would each be a stop on the way down to the shelves.
+- **TV title page:** buttons with names instead of "…", which would cost a remote two more presses. The source's page isn't offered, because TVs rarely have a browser.
+- **TV episode cards:** OK plays and holding OK opens the options, since a card can't have buttons of its own.
+- **TV plugin management:** is at the end of the source picker, as on phones, and no longer a button on Home.
 - **Text size:** follows the phone's setting. Nuvio locks it.
 - **Kept from this app:** source selector, Downloads tab, cast button, Undo, predictive Back.
 - **Left out:** glass refraction, the jelly drag of the navigation, the ash effect when something is removed, and Nuvio's extra themes.
@@ -53,14 +58,14 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and i
 
 Run what `CLAUDE.md` lists: the web checks and tests, the Android build, lint and unit tests, and the instrumented tests on a disposable emulator.
 
-Two instrumented tests failed before the redesign began and still do: `AppUpdatesTest.changelogOpensOlderVersions` and `TvAppTest.settingsShowEachPageBesideTheListAndBackRetracesTheSteps`. `StreamPlaybackTest` is skipped unless it is given a stream.
+Two instrumented tests failed on an upright phone emulator before the redesign began and still do: `AppUpdatesTest.changelogOpensOlderVersions` and `TvAppTest.settingsShowEachPageBesideTheListAndBackRetracesTheSteps`. Both pass on a TV image. `StreamPlaybackTest` is skipped unless it is given a stream.
 
 Look at both clients with the same catalog:
 - Web at 320, 390, 960 (settings still open as one page) and 1440.
 - Android on a phone, on its side, on a tablet and at 1.3 font scale, with gesture and with three-button navigation, and with the keyboard open.
 - Page ends, messages and the now-playing bar stay clear of the navigation (`--nav-h` and `--nav-top` on the web, `LocalBarSpace` on Android).
-- TV looks and behaves as before.
+- TV with the remote's keys alone: into the rail and back, the hero, a short and a long season, the settings, and the player from loading to "Up next".
 
 Chromium's device emulation at 2× shows sharp text through blurred glass. A real window doesn't, so check blur there.
 
-**Not yet checked for any step:** Safari, Firefox and a real phone.
+**Not yet checked for any step:** Safari, Firefox, a real phone and a real TV.

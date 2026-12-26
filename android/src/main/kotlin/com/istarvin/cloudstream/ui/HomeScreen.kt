@@ -1,5 +1,8 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.material3.IconButtonDefaults
 import android.app.Application
 import androidx.compose.runtime.DisposableEffect
 import androidx.activity.compose.LocalActivity
@@ -15,7 +18,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,11 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -96,7 +95,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val api = application.app.api
     private val prefs = application.app.prefs
     private val server = api.server?.baseUrl.orEmpty()
-    /** The featured titles of a touch screen; it asks for nothing until such a screen opens it. */
+    /** The featured titles; it asks for nothing until the screen opens it. */
     internal val hero = HomeHero(
         viewModelScope,
         object : HeroMemory {
@@ -318,16 +317,14 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
 
     val bar = LocalBarSpace.current
     val statusBar = LocalStatusBar.current
-    if (!tv) {
-        val activity = LocalActivity.current
-        DisposableEffect(vm) {
-            vm.hero.open()
-            // Turning the device or changing the language makes the screen again, which doesn't open Home again.
-            onDispose { if (activity?.isChangingConfigurations == true) vm.hero.remake() }
-        }
+    val activity = LocalActivity.current
+    DisposableEffect(vm) {
+        vm.hero.open()
+        // Turning the device or changing the language makes the screen again, which doesn't open Home again.
+        onDispose { if (activity?.isChangingConfigurations == true) vm.hero.remake() }
     }
     // With a hero the page starts at the top of the window; without one it keeps below the status bar.
-    val featured = !tv && !nothing && vm.hero.shown
+    val featured = !nothing && vm.hero.shown
     val list = rememberLazyListState()
     val inView by remember(list) {
         derivedStateOf {
@@ -345,14 +342,33 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     }
     val current = (providers as? Load.Ok)?.value?.firstOrNull { it.name == provider }
     // A wide pane has room for it on the hero or beside the heading, so it needs no row of its own.
-    val pillInRow = LocalCatalogLayout.current.width < PillOnHeroWidth
+    val pillInRow = !tv && LocalCatalogLayout.current.width < PillOnHeroWidth
     @Composable
     fun Pill(surface: Modifier) = SourcePill(current, { picking = true }, query, { query = it }, { onSearch(it, provider) }, surface)
-    Box(Modifier.fillMaxSize().padding(top = if (featured) 0.dp else statusBar)) {
+    /** What a TV has at the top end, on the hero or beside the heading: a remote has no pull to refresh. */
+    @Composable
+    fun TvActions() {
+        if (!nothing) Pill(Modifier.pillGlass(null))
+        RefreshButton(refreshing) { vm.load() }
+        ServerButton(onSwitchServer)
+    }
+    // A remote starts on the featured titles. They take a moment, and until then something else has its focus, which keeps it
+    // once a key was pressed. Opened from the rail, Home leaves it there and has no key.
+    val heroFocus = remember { FocusRequester() }
+    val memory = LocalFocusMemory.current
+    var touched by rememberSaveable { mutableStateOf(false) }
+    val titled = tv && featured && vm.hero.titles.isNotEmpty()
+    SideEffect { memory?.start = heroFocus.takeIf { titled } }
+    LaunchedEffect(titled, memory?.placed) {
+        if (!titled || memory?.placed != true) return@LaunchedEffect
+        withFrameNanos { }
+        if (!touched && memory.key != null) heroFocus.requestFocus()
+    }
+    Box(Modifier.fillMaxSize().padding(top = if (featured) 0.dp else statusBar).onPreviewKeyEvent { touched = true; false }) {
         HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }, indicatorTop = bar.top + if (featured) statusBar else 0.dp) {
-            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = if (featured) 0.dp else bar.top, bottom = 24.dp + bar.bottom)) {
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = LocalRailSpace.current, top = if (featured) 0.dp else bar.top, bottom = 24.dp + bar.bottom)) {
                 // Either way the page could start would be a flash of the wrong one.
-                if (!tv && vm.hero.deciding) return@LazyColumn
+                if (vm.hero.deciding) return@LazyColumn
                 if (featured) item(key = "hero") {
                     HomeHeroBlock(
                         vm.hero,
@@ -360,7 +376,9 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                         inView = inView,
                         onTitle = onTitle,
                         source = { Pill(it) },
+                        heroFocus = heroFocus,
                     ) {
+                        if (tv) return@HomeHeroBlock TvActions()
                         // The server button has no look of its own for a picture: the cast button's, behind it.
                         CompositionLocalProvider(LocalContentColor provides Palette.onImage) {
                             Box(Modifier.padding(8.dp).drawBehind { if (size.minDimension > 0f) drawCircle(Palette.scrim, 20.dp.toPx()) }) {
@@ -372,32 +390,14 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 }
                 else item(key = "heading") {
                     ScreenHeading("Home", subtitle = "Your next watch starts here.".takeUnless { compact }, bottom = 12.dp.takeIf { compact }) {
-                        if (tv) {
-                            IconButton(onClick = { vm.load() }, modifier = Modifier.tvFocusIndicator()) {
-                                Icon(Lucide.RefreshCw, "Refresh home")
-                            }
-                        }
-                        if (!tv && !nothing && !pillInRow) Pill(Modifier.pillPlain())
+                        if (tv) return@ScreenHeading TvActions()
+                        if (!nothing && !pillInRow) Pill(Modifier.pillPlain())
                         ServerButton(onSwitchServer)
                         CastButton()
                     }
                 }
-                if (!nothing && (tv || pillInRow)) item(key = "source") {
-                    if (tv) Row(
-                        Modifier.fillMaxWidth().padding(horizontal = Gutter),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SourceSelector(current, onClick = { picking = true }, modifier = Modifier.width(360.dp).tvRemembersFocus("source"))
-                        provider?.let { source ->
-                            SearchSourceButton(source, Modifier.tvRemembersFocus("search-source")) { onSearch("", source) }
-                        }
-                        TextButton(onClick = onManage, modifier = Modifier.tvFocusIndicator(), colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted)) { Text("Manage plugins") }
-                    }
-                    else Box(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp)) { Pill(Modifier.pillPlain()) }
-                }
-                if (tv && refreshing) {
-                    item(key = "refreshing") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Gutter)) }
+                if (!nothing && pillInRow) item(key = "source") {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp)) { Pill(Modifier.pillPlain()) }
                 }
                 status?.takeIf { it.building && !nothing }?.let { s ->
                     item(key = "building") {
@@ -409,8 +409,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 }
                 if (cont.isNotEmpty() && !nothing) {
                     item(key = "continue-title") {
-                        if (tv) SectionTitle("Continue watching", Modifier.padding(start = Gutter, end = Gutter, top = 16.dp, bottom = 4.dp))
-                        else ShelfHeading { SectionTitle("Continue watching") }
+                        ShelfHeading { SectionTitle("Continue watching") }
                     }
                     item(key = "continue") {
                         Shelf {
@@ -458,7 +457,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 }
             }
         }
-        if (featured) TopCover(covered, Modifier.align(Alignment.TopCenter))
+        if (featured && !tv) TopCover(covered, Modifier.align(Alignment.TopCenter))
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = bar.bottom))
     }
 
@@ -478,17 +477,16 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     }
 }
 
-/** On a TV, searches only the source being browsed; Search in the rail asks all of them. As tall as the source selector. */
+/** On a TV, loads Home again. While it does it keeps the remote's focus and ignores presses. */
 @Composable
-private fun SearchSourceButton(source: String, modifier: Modifier, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = Palette.surface2,
-        contentColor = Palette.muted,
-        modifier = modifier.size(58.dp).tvFocusIndicator(MaterialTheme.shapes.medium),
+private fun RefreshButton(busy: Boolean, onClick: () -> Unit) {
+    IconButton(
+        onClick = { if (!busy) onClick() },
+        colors = IconButtonDefaults.iconButtonColors(containerColor = PillFill, contentColor = Palette.text),
+        modifier = Modifier.size(PillHeight).tvFocusIndicator(CircleShape),
     ) {
-        Box(contentAlignment = Alignment.Center) { Icon(Lucide.Search, "Search $source") }
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Refreshing" }, strokeWidth = 2.dp)
+        else Icon(Lucide.RefreshCw, "Refresh home", Modifier.size(22.dp))
     }
 }
 
@@ -653,7 +651,8 @@ private fun SeeAllCard(row: String, width: Dp, aspect: Float, modifier: Modifier
             Icon(Lucide.ArrowRight, null, tint = Palette.muted)
             Text("See all", style = MaterialTheme.typography.titleSmall)
         }
-        // The two title lines the posters reserve, so the focus ring is the same height.
-        Text("", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, minLines = 2)
+        // The two lines the posters reserve, so the focus ring is the same height.
+        Text("", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall)
+        Text("", style = MaterialTheme.typography.bodySmall)
     }
 }

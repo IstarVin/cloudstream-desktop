@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -101,13 +102,7 @@ internal fun TitleActions(
     )
     val shown by animateFloatAsState(if (open) 1f else 0f, tween(240), label = "actions")
     Column(Modifier.padding(horizontal = Gutter), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (nothing) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Nothing to play here yet", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            Text(
-                if (d.kind == "movie" || d.kind == "live") "This source has no video for it." else "This source lists no episodes for it.",
-                style = MaterialTheme.typography.bodyMedium, color = Palette.muted,
-            )
-        }
+        if (nothing) NothingToPlay(d)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // The narrowest phones give up some of the gaps, so that Play keeps a circle's width beside three.
             val gap = if (maxWidth - (CircleSize + CircleGap) * (extras.size + 1) < CircleSize) 6.dp else CircleGap
@@ -118,7 +113,7 @@ internal fun TitleActions(
                 when {
                     torrent -> Text("Torrents aren't supported.", color = Palette.muted, modifier = main)
                     play != null -> MainAction(play.label, Lucide.PlayFilled, narrowed, wide, main) { onPlay(play.data) }
-                    nothing && onSearch != null -> MainAction("Search other sources", Lucide.Search, narrowed, wide, main, onSearch)
+                    nothing && onSearch != null -> MainAction("Search other sources", Lucide.Search, narrowed, wide, main, onClick = onSearch)
                     nothing -> Spacer(main)
                     else -> Text("No playable video available.", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = main)
                 }
@@ -156,9 +151,92 @@ internal fun TitleActions(
     }
 }
 
-/** The white pill. While the circles narrow it, it keeps only its icon once [label] no longer fits on a line. */
+/** A TV's actions: all of them in the row, with their names, since a remote would have to open "…" to learn what is there. */
 @Composable
-private fun MainAction(label: String, icon: ImageVector, narrowed: Boolean, wide: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun TvTitleActions(
+    d: Details,
+    episodes: List<Episode>,
+    next: Episode?,
+    onPlay: (String) -> Unit,
+    onBookmark: (String?) -> Unit,
+    downloadUi: DownloadUi?,
+    onSearch: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val progress = if (episodes.isEmpty()) d.movieProgress else next?.progress
+    val torrent = d.kind == "torrent"
+    val nothing = !torrent && d.movieData == null && d.episodes.isEmpty()
+    val movie = d.movieData?.takeIf { episodes.isEmpty() && d.kind != "live" && !torrent }
+    val play = mainPlay(d, episodes, next)
+    Column(modifier.padding(horizontal = Gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (nothing) NothingToPlay(d)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CircleGap)) {
+            // The page's main action: where a remote starts, and where it comes back to.
+            val main = Modifier.weight(1f, fill = false)
+            val focus = Modifier.tvRemembersFocus("play").tvInitialFocus().tvFocusIndicator(CircleShape, onAccent = true)
+            val hasMain = play != null || (nothing && onSearch != null)
+            when {
+                torrent -> Text("Torrents aren't supported.", color = Palette.muted, modifier = main)
+                play != null -> MainAction(play.label, Lucide.PlayFilled, narrowed = false, wide = true, main, focus) { onPlay(play.data) }
+                nothing && onSearch != null -> MainAction("Search other sources", Lucide.Search, narrowed = false, wide = true, main, focus, onSearch)
+                nothing -> {}
+                else -> Text("No playable video available.", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = main)
+            }
+            LibraryPill(d.bookmarked, if (hasMain) Modifier else Modifier.tvInitialFocus(), onBookmark)
+            if (downloadUi != null && movie != null) {
+                val control = rememberDownloadControl(d.provider, d.url, movie, downloadUi)
+                // It keeps the remote's place when nothing can be downloaded, and the press says why.
+                NamedPill(control.action, control.click, Modifier.downloadSemantics(control, d.name)) { DownloadIcon(control) }
+            }
+        }
+        if (progress != null && resumes(progress)) ResumeLine(progress, Modifier.widthIn(max = 640.dp))
+    }
+}
+
+@Composable
+private fun NamedPill(name: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: @Composable () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick, shape = CircleShape,
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.surface2, contentColor = Palette.text),
+        contentPadding = PaddingValues(start = 18.dp, end = 22.dp),
+        modifier = modifier.heightIn(min = CircleSize).tvFocusIndicator(CircleShape),
+    ) {
+        icon()
+        Text(name, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+    }
+}
+
+@Composable
+private fun LibraryPill(current: String?, modifier: Modifier, onPick: (String?) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    Box {
+        NamedPill(if (current != null) "Saved" else "Save", { choosing = true }, modifier.semantics { stateDescription = savedState(current) }) {
+            Icon(if (current != null) Lucide.BookmarkFilled else Lucide.Bookmark, null)
+        }
+        AppMenu(choosing, { choosing = false }) { BookmarkItems(current) { choosing = false; onPick(it) } }
+    }
+}
+
+/** What a screen reader says of a title's place in the library. */
+private fun savedState(current: String?): String =
+    BOOKMARK_LISTS.firstOrNull { it.first == current }?.second?.let { "Saved to $it" } ?: "Not in your library"
+
+@Composable
+private fun NothingToPlay(d: Details) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Nothing to play here yet", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text(
+            if (d.kind == "movie" || d.kind == "live") "This source has no video for it." else "This source lists no episodes for it.",
+            style = MaterialTheme.typography.bodyMedium, color = Palette.muted,
+        )
+    }
+}
+
+/** The white pill, whose button also gets [button]. While the circles narrow it, it keeps only its icon once [label] no longer fits on a line. */
+@Composable
+private fun MainAction(
+    label: String, icon: ImageVector, narrowed: Boolean, wide: Boolean, modifier: Modifier, button: Modifier = Modifier, onClick: () -> Unit,
+) {
     val style = MaterialTheme.typography.titleMedium
     val measurer = rememberTextMeasurer()
     val words = with(LocalDensity.current) { remember(label, style, this) { measurer.measure(label, style, softWrap = false).size.width.toDp() } }
@@ -170,7 +248,7 @@ private fun MainAction(label: String, icon: ImageVector, narrowed: Boolean, wide
             colors = ButtonDefaults.buttonColors(containerColor = Palette.accent, contentColor = Palette.accentInk),
             // The icon alone may have no more than a circle's width.
             contentPadding = PaddingValues(horizontal = if (fits) 16.dp else 0.dp, vertical = 8.dp),
-            modifier = (if (wide) Modifier.widthIn(min = 200.dp) else Modifier.fillMaxWidth()).heightIn(min = 52.dp),
+            modifier = (if (wide) Modifier.widthIn(min = 200.dp) else Modifier.fillMaxWidth()).heightIn(min = CircleSize).then(button),
         ) {
             Icon(icon, if (fits) null else label)
             if (fits) Text(
@@ -206,13 +284,12 @@ private fun MoreButton(open: Boolean, turned: () -> Float, saved: String?, onCli
 @Composable
 private fun LibraryCircle(current: String?, onPick: (String?) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
-    val list = BOOKMARK_LISTS.firstOrNull { it.first == current }?.second
     Box {
         CircleButton(
             { choosing = true },
             Modifier.semantics {
                 contentDescription = if (current != null) "Saved" else "Save"
-                stateDescription = list?.let { "Saved to $it" } ?: "Not in your library"
+                stateDescription = savedState(current)
             },
         ) { Icon(if (current != null) Lucide.BookmarkFilled else Lucide.Bookmark, null) }
         AppMenu(choosing, { choosing = false }) { BookmarkItems(current) { choosing = false; onPick(it) } }

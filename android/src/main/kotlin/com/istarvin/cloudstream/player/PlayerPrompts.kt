@@ -1,5 +1,10 @@
 package com.istarvin.cloudstream.player
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.istarvin.cloudstream.ui.LocalTv
+import com.istarvin.cloudstream.ui.tvFocusIndicator
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -111,32 +116,36 @@ internal fun upNextSize(room: Dp, fontScale: Float) = when {
 /** How wide "Up next" is at most, and how far the prompts stand from the sides. */
 internal val UpNextWidth = 292.dp
 internal val PromptMargin = 16.dp
+private val TvUpNextWidth = 344.dp
 
 /**
- * The prompts on a phone or tablet: "Skip" at the left and "Up next" at the right, over the control bar while it shows
- * ([barHeight] pixels of it) and near the bottom edge without it.
+ * The prompts: "Skip" at the left and "Up next" at the right, over the control bar while it shows ([barHeight] pixels of
+ * it) and near the bottom edge without it. A remote goes to [skipFocus] and [nextFocus] when they appear.
  */
 @Composable
-internal fun TouchPrompts(
+internal fun Prompts(
     s: Session,
     skip: SkipRange?,
     countdown: SkipCountdown,
     upNext: Int?,
     controlsShown: Boolean,
     barHeight: Int,
+    skipFocus: FocusRequester,
+    nextFocus: FocusRequester,
     onSkip: (SkipRange) -> Unit,
     onNext: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val tv = LocalTv.current
     val density = LocalDensity.current
     val inset = WindowInsets.safeDrawing.getBottom(density)
     // The bar's height has the system's inset in it.
-    val above = with(density) { if (controlsShown) barHeight.toDp() + 12.dp else inset.toDp() + 24.dp }
+    val above = with(density) { if (controlsShown) barHeight.toDp() + 12.dp else inset.toDp() + if (tv) TvEdgeY else 24.dp }
     val bottom by animateDpAsState(above, tween(200), label = "prompts")
     // What the top row takes while the controls show.
     val top = with(density) { WindowInsets.safeDrawing.getTop(density).toDp() } + 56.dp
     BoxWithConstraints(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = PromptMargin),
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = if (tv) TvEdgeX else PromptMargin),
     ) {
         val low = maxHeight < LowHeight
         // Without much height the words stop growing, so that the card stays clear of the top row and "Skip" of the middle.
@@ -147,12 +156,12 @@ internal fun TouchPrompts(
         // Never both: "Skip" gives way to "Up next".
         skip?.let { range ->
             CompositionLocalProvider(LocalDensity provides card) {
-                SkipPrompt("Skip ${range.label.lowercase()}", controlsShown, countdown, Modifier.align(Alignment.BottomStart).padding(bottom = bottom)) { onSkip(range) }
+                SkipPrompt("Skip ${range.label.lowercase()}", controlsShown, countdown, Modifier.align(Alignment.BottomStart).padding(bottom = bottom).focusRequester(skipFocus)) { onSkip(range) }
             }
         }
         upNext?.let {
             CompositionLocalProvider(LocalDensity provides card) {
-                UpNextCard(s, it, size, picture, onNext, onCancel, Modifier.align(Alignment.BottomEnd).padding(bottom = bottom))
+                UpNextCard(s, it, size, picture, nextFocus, onNext, onCancel, Modifier.align(Alignment.BottomEnd).padding(bottom = bottom))
             }
         }
     }
@@ -164,13 +173,15 @@ private fun SkipPrompt(label: String, controlsShown: Boolean, countdown: SkipCou
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
+    val tv = LocalTv.current
     val timeUp by remember(countdown) { derivedStateOf { countdown.left <= 0f } }
-    if (!skipVisible(controlsShown, timeUp, focused || hovered || pressed)) return
+    // A remote is always on it, so there that doesn't hold it.
+    if (!skipVisible(controlsShown, timeUp, !tv && (focused || hovered || pressed))) return
     // Over the bare video it is filled, to be seen; among the controls it is as quiet as they are.
     val filled = !controlsShown
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 48.dp).tvFocusIndicator(MaterialTheme.shapes.large, onAccent = filled),
         shape = MaterialTheme.shapes.large,
         color = if (filled) Palette.accent else Color.Black.copy(alpha = 0.6f),
         contentColor = if (filled) Palette.accentInk else Color.White,
@@ -185,7 +196,7 @@ private fun SkipPrompt(label: String, controlsShown: Boolean, countdown: SkipCou
             }.padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, style = MaterialTheme.typography.bodyLarge, fontSize = if (tv) 16.sp else 15.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -202,6 +213,7 @@ private fun UpNextCard(
     seconds: Int,
     size: UpNextSize,
     picture: Boolean,
+    playFocus: FocusRequester,
     onNext: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier,
@@ -209,13 +221,14 @@ private fun UpNextCard(
     val item = s.item
     val next = item?.episodes?.getOrNull(item.index + 1)
     val full = size == UpNextSize.Full
-    val frame = modifier.widthIn(max = UpNextWidth).fillMaxWidth().promptCard().padding(if (full) 12.dp else 8.dp)
+    val tv = LocalTv.current
+    val frame = modifier.widthIn(max = if (tv) TvUpNextWidth else UpNextWidth).fillMaxWidth().promptCard().padding(if (full) 12.dp else 8.dp)
     val words: @Composable (Modifier) -> Unit = { m ->
         Column(m) {
-            Text("Up next in $seconds", color = Palette.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Up next in $seconds", color = Palette.muted, style = if (tv) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (next != null) Text(
                 episodeTitle(next, item.index + 1), color = Color.White, maxLines = if (full) 2 else 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleSmall.copy(lineHeight = 18.sp),
+                style = if (tv) MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp, lineHeight = 21.sp) else MaterialTheme.typography.titleSmall.copy(lineHeight = 18.sp),
             )
         }
     }
@@ -223,11 +236,15 @@ private fun UpNextCard(
     // one row with the words it gives way further, so that the countdown beside them is whole too.
     val padding = PaddingValues(horizontal = if (size == UpNextSize.Row) 4.dp else 8.dp, vertical = 8.dp)
     val play: @Composable () -> Unit = {
-        Button(onClick = onNext, shape = MaterialTheme.shapes.medium, contentPadding = padding) { Answer("Play now") }
+        Button(
+            onClick = onNext, shape = MaterialTheme.shapes.medium, contentPadding = padding,
+            modifier = Modifier.focusRequester(playFocus).tvFocusIndicator(MaterialTheme.shapes.medium, onAccent = true),
+        ) { Answer("Play now") }
     }
     val cancel: @Composable () -> Unit = {
         Button(
             onClick = onCancel, shape = MaterialTheme.shapes.medium, contentPadding = padding,
+            modifier = Modifier.tvFocusIndicator(MaterialTheme.shapes.medium),
             colors = ButtonDefaults.buttonColors(containerColor = Palette.surface2, contentColor = Palette.text),
             border = BorderStroke(1.dp, Palette.line),
         ) { Answer("Cancel") }
@@ -262,9 +279,11 @@ private fun Answer(label: String) {
     Text(label, maxLines = 1, softWrap = false)
 }
 
-/** Why nothing plays, on a phone or tablet. */
+/** Why nothing plays. A remote starts on trying again, and comes back to [sourcesFocus] from what that opened. */
 @Composable
-internal fun TouchError(message: String, onSources: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PlayerError(
+    message: String, sourcesFocus: FocusRequester, retryFocus: FocusRequester, onSources: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier,
+) {
     Column(
         modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 16.dp).widthIn(max = 380.dp).promptCard().padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -272,8 +291,8 @@ internal fun TouchError(message: String, onSources: () -> Unit, onRetry: () -> U
     ) {
         Text(message, color = Color.White, textAlign = TextAlign.Center)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onSources) { Text("Sources") }
-            OutlinedButton(onClick = onRetry) { Text("Try again") }
+            Button(onClick = onSources, modifier = Modifier.focusRequester(sourcesFocus).tvFocusIndicator(CircleShape, onAccent = true)) { Text("Sources") }
+            OutlinedButton(onClick = onRetry, modifier = Modifier.focusRequester(retryFocus).tvFocusIndicator(CircleShape)) { Text("Try again") }
         }
     }
 }

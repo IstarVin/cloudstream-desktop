@@ -1,5 +1,15 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.border
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.Crossfade
@@ -98,8 +108,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /*
- * The featured titles at the top of a phone's or tablet's Home. A TV has none: it never calls [HomeHero.open], and
- * without that nothing here asks for anything.
+ * The featured titles at the top of Home. Until it calls [HomeHero.open] nothing here asks for anything.
  */
 
 /** A page of the hero: the shelf's title, what its source says about it, and which of its pictures loaded. */
@@ -384,7 +393,8 @@ private const val LogoPatience = 500L
 /**
  * The hero or its placeholder, from the very top of the window, with the [actions] at its top end. [scrolled] is how far
  * the page has moved under the window; [inView] is false once less than half of the hero is left. In a wide pane the
- * [source] pill stands at the end of its foot, given how it looks there.
+ * [source] pill stands at the end of its foot, given how it looks there. A TV has it among the [actions]: they are level
+ * with each other for the remote, which goes from there down to the hero as a whole ([heroFocus]).
  */
 @Composable
 internal fun HomeHeroBlock(
@@ -393,8 +403,11 @@ internal fun HomeHeroBlock(
     inView: Boolean,
     onTitle: (String, String) -> Unit,
     source: @Composable (surface: Modifier) -> Unit,
+    heroFocus: FocusRequester = remember { FocusRequester() },
     actions: @Composable RowScope.() -> Unit,
 ) {
+    val tv = LocalTv.current
+    val actionsFocus = remember { FocusRequester() }
     val window = windowHeight()
     val statusBar = LocalStatusBar.current
     val density = LocalDensity.current
@@ -403,11 +416,11 @@ internal fun HomeHeroBlock(
     val navigation = with(density) { WindowInsets.systemBars.getBottom(this).toDp() } + BarGap + BarHeight
     // The source pill grows with the font: its line and the padding.
     val sourceRow = HeroRowGap + maxOf(PillHeight, with(density) { type.titleMedium.lineHeight.toDp() } + 16.dp)
-    val pillOnIt = LocalCatalogLayout.current.width >= PillOnHeroWidth
+    val pillOnIt = !tv && LocalCatalogLayout.current.width >= PillOnHeroWidth
     val behind = if (pillOnIt) rememberBackdrop() else null
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.underRail().fillMaxWidth()) {
         val width = maxWidth
-        val height = heroHeight(width, window, navigation, sourceRow)
+        val height = if (tv) tvHeroHeight(window) else heroHeight(width, window, navigation, sourceRow)
         // Square corners: rounded ones let the picture's edge show as a bright curve over the melt.
         // At least that tall: very large text makes it taller rather than running under the buttons.
         Box(Modifier.fillMaxWidth().heightIn(min = height).clipToBounds()) {
@@ -415,11 +428,17 @@ internal fun HomeHeroBlock(
                 if (hero.titles.isEmpty()) BackdropPlaceholder(
                     width, height, Modifier.clip(PlaceholderShape).clearAndSetSemantics { contentDescription = "Loading featured titles" },
                 )
-                else HeroPages(hero, width, height, scrolled, inView, onTitle)
+                else HeroPages(hero, width, height, scrolled, inView, onTitle, heroFocus, actionsFocus)
             }
             // The page's heading, for a screen reader alone.
             Box(Modifier.size(1.dp).semantics { heading(); contentDescription = "Home" })
-            Row(Modifier.align(Alignment.TopEnd).offset(y = statusBar - 4.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
+            if (tv) Row(
+                Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = Gutter)
+                    // The hero is around them, so the remote's own search wouldn't find it below.
+                    .focusProperties { down = heroFocus }.focusRequester(actionsFocus),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions,
+            )
+            else Row(Modifier.align(Alignment.TopEnd).offset(y = statusBar - 4.dp), verticalAlignment = Alignment.CenterVertically, content = actions)
             if (pillOnIt) Box(Modifier.align(Alignment.BottomEnd).padding(end = Gutter, bottom = 16.dp)) { source(Modifier.pillGlass(behind)) }
         }
     }
@@ -434,7 +453,10 @@ private fun HeroPages(
     scrolled: () -> Int,
     inView: Boolean,
     onTitle: (String, String) -> Unit,
+    focus: FocusRequester,
+    above: FocusRequester,
 ) {
+    val tv = LocalTv.current
     val titles = hero.titles
     val page = titles.firstOrNull { it.item.url == hero.url } ?: titles.first()
     val wide = LocalCatalogLayout.current.expanded
@@ -498,32 +520,43 @@ private fun HeroPages(
             key(title.item.url) {
                 val alpha by animateFloatAsState(if (title.item.url == page.item.url) 1f else 0f, tween(PageFade), label = "hero words")
                 HeroWords(
-                    title, width, bottom = if (dots) DotsHeight else 16.dp,
+                    title, width, bottom = (if (dots) DotsHeight else 16.dp) + if (tv) OpenHeight + 8.dp else 0.dp,
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(min = height).alpha(alpha)
                         .semantics { hideFromAccessibility() },
                 )
             }
         }
-        // The link is the whole hero, over the words, which are only its looks: a screen reader drops what is covered.
+        val start = LocalRailSpace.current + Gutter
+        // Where the remote is shown to be: a ring around the whole picture would be cut off by the screen's edges.
+        if (tv) OpenPill(focused, Modifier.align(Alignment.BottomStart).padding(start = start, bottom = if (dots) DotsHeight else 16.dp))
+        // The link is the whole hero, over the words, which are only its looks: a screen reader drops what is covered. A
+        // TV's is as tall, which keeps the page at its top, but only as wide as the words, so that down leads to the first card.
         Box(
-            Modifier.matchParentSize()
-                .clickable(role = Role.Button) { onTitle(page.item.provider, page.item.url) }
+            (if (tv) Modifier.align(Alignment.BottomStart).padding(start = LocalRailSpace.current).size(320.dp, height) else Modifier.matchParentSize())
+                .then(if (!tv) Modifier else Modifier.focusProperties { up = above }.tvRemembersFocus("hero").focusRequester(focus)
+                    .onPreviewKeyEvent { heroKey(it, hero, rtl) })
+                .clickable(remember { MutableInteractionSource() }, if (tv) null else LocalIndication.current, role = Role.Button) {
+                    onTitle(page.item.provider, page.item.url)
+                }
                 .semantics { contentDescription = page.details.name },
         )
         if (dots) Row(
             // Each dot's target keeps 4 to either side, which makes the 8 between them.
-            Modifier.align(if (wide) Alignment.BottomStart else Alignment.BottomCenter).padding(horizontal = Gutter - 4.dp),
+            Modifier.align(if (wide) Alignment.BottomStart else Alignment.BottomCenter).padding(start = (if (wide) start else Gutter) - 4.dp, end = Gutter - 4.dp),
         ) {
             titles.forEach { title ->
                 key(title.item.url) {
                     val open = title.item.url == page.item.url
                     val dot by animateDpAsState(if (open) 32.dp else 8.dp, tween(250), label = "hero dot")
                     Box(
-                        Modifier.size(dot + 8.dp, DotsHeight).clickable(role = Role.Button) { hero.pick(title.item.url) }
-                            .semantics {
-                                contentDescription = "Show ${title.details.name}"
-                                selected = open
-                            },
+                        // A remote turns the pages with left and right, so there the dots only tell.
+                        Modifier.size(dot + 8.dp, DotsHeight).then(
+                            if (tv) Modifier.clearAndSetSemantics { } else Modifier.clickable(role = Role.Button) { hero.pick(title.item.url) }
+                                .semantics {
+                                    contentDescription = "Show ${title.details.name}"
+                                    selected = open
+                                },
+                        ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(Modifier.size(dot, 8.dp).background(if (open) Color.White else Color.White.copy(alpha = 0.35f), CircleShape))
@@ -532,6 +565,28 @@ private fun HeroPages(
             }
         }
     }
+}
+
+/** How tall the button on a TV's hero is. */
+private val OpenHeight = 48.dp
+
+/** What OK does on a TV's hero. It is only drawn: the hero itself is what the remote is on. */
+@Composable
+private fun OpenPill(focused: Boolean, modifier: Modifier) {
+    val ring = if (focused) Modifier.border(3.dp, Palette.accent, CircleShape).border(6.dp, Palette.bg, CircleShape) else Modifier
+    Box(
+        modifier.height(OpenHeight).clip(CircleShape).background(if (focused) Palette.accent else PillFill).then(ring).padding(horizontal = 24.dp)
+            .clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
+    ) { Text("View title", style = MaterialTheme.typography.titleSmall, color = if (focused) Palette.accentInk else Palette.text) }
+}
+
+/** Left and right turn a TV's pages; left of the first one is the rail, as from anywhere else. */
+private fun heroKey(event: KeyEvent, hero: HomeHero, rtl: Boolean): Boolean {
+    val by = heroTurn(event.key, first = hero.titles.firstOrNull()?.item?.url == hero.url, rtl)
+    if (by == 0 || hero.titles.size < 2) return false
+    if (event.type == KeyEventType.KeyDown) hero.turn(by)
+    return true
 }
 
 /** The logo or the name, and a line about the title, at the foot of a page. */
@@ -550,11 +605,14 @@ private fun HeroWords(title: HeroTitle, width: Dp, bottom: Dp, modifier: Modifie
     }
     Box(modifier, contentAlignment = Alignment.BottomCenter) {
         val sharp = wide && title.posterOnly && !layout.short
-        val poster = heroPosterWidth(width)
+        val tv = LocalTv.current
+        val poster = if (tv) 120.dp else heroPosterWidth(width)
         val narrow = poster < 160.dp
         Row(
             // Clear of the buttons, and of the source pill.
-            Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter + if (width >= PillOnHeroWidth) pillRoom(width) else 0.dp).padding(top = LocalStatusBar.current + 56.dp, bottom = bottom),
+            Modifier.fillMaxWidth()
+                .padding(start = LocalRailSpace.current + Gutter, end = Gutter + if (!tv && width >= PillOnHeroWidth) pillRoom(width) else 0.dp)
+                .padding(top = LocalStatusBar.current + if (tv) 80.dp else 56.dp, bottom = bottom),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 24.dp),
         ) {
             // A low window has no room for it.
@@ -570,7 +628,7 @@ private fun HeroWords(title: HeroTitle, width: Dp, bottom: Dp, modifier: Modifie
             ) {
                 // The size is the logo's alone, which keeps its room while loading; the name takes what it needs.
                 Box(contentAlignment = align) {
-                    LogoOrName(d, art, Modifier.size(logoSize(width, wide, layout.short)), align) {
+                    LogoOrName(d, art, Modifier.size(if (tv) TvLogo else logoSize(width, wide, layout.short)), align) {
                         if (late || art.logoFailed) TitleName(d.name, maxLines = if (layout.short) 2 else 3, small = sharp && narrow)
                     }
                 }

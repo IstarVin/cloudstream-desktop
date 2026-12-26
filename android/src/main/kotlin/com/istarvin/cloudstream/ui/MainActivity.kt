@@ -12,13 +12,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -26,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
@@ -36,18 +33,14 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,10 +53,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -74,10 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -326,13 +314,15 @@ private fun MainScaffold(
     val tv = LocalTv.current
     val railFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
+    // The focus memory of the screen that is open.
+    val shown = remember { ShownScreen() }
     var onRail by remember { mutableStateOf(false) }
     var anyFocus by remember { mutableStateOf(false) }
     val window = LocalWindowInfo.current
-    InitialTvFocus(railFocus)
     // Back on the rail can change the tab; the remote's focus goes along.
     LaunchedEffect(tab) { if (tv && onRail) railFocus.requestFocus() }
-    // What had the focus can go away under the remote, such as a finished download. Start again in the content.
+    // Nothing has the focus when the app starts, and what had it can go away under the remote, such as a finished download.
+    // Start in the content then: the rail opens over the page while it has the focus.
     LaunchedEffect(tv, anyFocus, window.isWindowFocused) {
         if (!tv || anyFocus || !window.isWindowFocused) return@LaunchedEffect
         // A screen that just opened places it by itself first, and one that still loads may have nothing to focus yet.
@@ -362,13 +352,13 @@ private fun MainScaffold(
     var checks by remember { mutableStateOf(false) }
     // The keyboard covers the bar at the bottom, and the screen then ends above the keyboard.
     val space = when {
-        tv -> BarSpace()
+        tv -> BarSpace(top = 12.dp, bottom = 12.dp)
         WindowInsets.isImeVisible -> BarSpace(top = if (wide) BarGapTop + CompactBarHeight else 0.dp)
         wide -> BarSpace(top = BarGapTop + CompactBarHeight, bottom = barsInset + nowPlaying)
         else -> BarSpace(bottom = barsInset + BarGap + BarHeight + nowPlaying)
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onFocusChanged { anyFocus = it.hasFocus }) {
         Row(
             Modifier.fillMaxSize()
                 .then(if (tv) Modifier else Modifier.nestedScroll(labels).backdropSource(backdrop))
@@ -376,61 +366,23 @@ private fun MainScaffold(
                 .windowInsetsPadding(if (tv) WindowInsets.systemBars else WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
                 // The keyboard's height includes the bar at the bottom, so it comes before that is taken out: the bar is
                 // in the space the screens are told to keep.
-                .imePadding().consumeWindowInsets(WindowInsets.systemBars)
-                .onFocusChanged { anyFocus = it.hasFocus },
+                .imePadding().consumeWindowInsets(WindowInsets.systemBars),
         ) {
-            if (tv) Column(
-                Modifier.width(96.dp).fillMaxHeight()
-                    .background(Palette.surface).onFocusChanged { onRail = it.hasFocus }
-                    // Coming from the content lands on the open tab, whatever is level with it.
-                    .focusProperties { onEnter = { railFocus.requestFocus() } }.focusGroup()
-                    .verticalScroll(rememberScrollState())
-                    .selectableGroup().padding(horizontal = 8.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-                    Icon(Lucide.PlayFilled, null, tint = Palette.brand, modifier = Modifier.size(24.dp))
-                }
-                Spacer(Modifier.height(12.dp))
-                Tabs.forEachIndexed { index, item ->
-                    val selected = index == tab
-                    val description = tabDescription(item, activeDownloads)
-                    val color = if (selected) Palette.accent else Palette.muted
-                    Column(
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.control)
-                            .background(if (selected) Palette.accentSoft else ComposeColor.Transparent)
-                            .then(if (selected) Modifier.focusRequester(railFocus) else Modifier)
-                            .tvFocusIndicator(shape = MaterialTheme.shapes.control)
-                            .selectable(selected, role = Role.Tab, onClick = { choose(item) })
-                            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
-                            .heightIn(min = 52.dp).padding(horizontal = 2.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        TabIcon(item, activeDownloads, color, 24.dp)
-                        BarLabel(item.label, color, if (description != null) Modifier.clearAndSetSemantics { } else Modifier)
-                    }
-                }
-            }
-            if (tv) VerticalDivider(color = Palette.line)
             // Peer tabs crossfade; details move along a shared axis, reversed for Back. A back gesture previews the
             // pop with Android's predictive-back motion (the detail shrinks away) and the same motion commits it.
-            BoxWithConstraints(
-                Modifier.weight(1f).fillMaxHeight()
-                    .then(if (tv) Modifier.padding(horizontal = 24.dp, vertical = 12.dp) else Modifier),
-                contentAlignment = Alignment.TopCenter,
-            ) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                 // A wide window's extra side space. On touch screens the gutter grows instead, except around the settings,
                 // whose own padding doesn't.
                 val side = if (maxWidth >= 900.dp) 20.dp else 0.dp
                 CompositionLocalProvider(
-                    LocalCatalogLayout provides CatalogLayout(expanded = maxWidth >= 720.dp, television = tv, short = short, width = maxWidth),
+                    LocalCatalogLayout provides (maxWidth - if (tv) RailSpace else 0.dp).let { CatalogLayout(expanded = it >= 720.dp, television = tv, short = short, width = it) },
                     LocalSavedTitles provides rememberSavedTitles(context.app.api),
                     // The browser checks stand under the bar, and the screen under them.
                     LocalBarSpace provides if (checks) space.copy(top = 0.dp) else space,
                     LocalStatusBar provides if (checks) 0.dp else statusBar,
                 ) {
-                    Column(Modifier.widthIn(max = 1400.dp).fillMaxSize().padding(horizontal = if (tv) side else 0.dp)) {
-                        BrowserChecks(top = statusBar + space.top, onShown = { checks = it })
+                    Column(Modifier.widthIn(max = 1400.dp).fillMaxSize()) {
+                        Box(if (tv) Modifier.padding(start = RailSpace) else Modifier) { BrowserChecks(top = statusBar + space.top, onShown = { checks = it }) }
                         NavHost(
                             nav, startDestination = HomeRoute, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().focusRequester(contentFocus).focusGroup(),
                             enterTransition = { motion.enter(detail = targetState.isDetail()) },
@@ -442,7 +394,7 @@ private fun MainScaffold(
                         ) {
                             composable<HomeRoute> {
                                 // Home keeps clear of the status bar itself, while it has no hero.
-                                Screen(railFocus, { onRail }, underStatusBar = true) {
+                                Screen(railFocus, shown, { onRail }, underStatusBar = true, underRail = true) {
                                     HomeScreen(
                                         onTitle = toTitle,
                                         onSection = { p, s, row, name -> nav.navigate(SectionRoute(p, s, row, name)) },
@@ -460,16 +412,16 @@ private fun MainScaffold(
                             }
                             composable<SearchRoute> {
                                 val r = it.toRoute<SearchRoute>()
-                                Screen(railFocus, { onRail }) { SearchScreen(initial = r.q, initialSource = r.provider, onTitle = toTitle) }
+                                Screen(railFocus, shown, { onRail }, underRail = true) { SearchScreen(initial = r.q, initialSource = r.provider, onTitle = toTitle) }
                             }
-                            composable<LibraryRoute> { Screen(railFocus, { onRail }) { LibraryScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
-                            composable<DownloadsRoute> { Screen(railFocus, { onRail }) { DownloadsScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
+                            composable<LibraryRoute> { Screen(railFocus, shown, { onRail }) { LibraryScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
+                            composable<DownloadsRoute> { Screen(railFocus, shown, { onRail }) { DownloadsScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
                             composable<SettingsRoute> { settings ->
                                 val vm = viewModel(settingsOwner) { SettingsViewModel(context.app) }
                                 // Two quick taps must not open a page twice, or leave two.
                                 val ready = { settings.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
-                                Screen(railFocus.takeUnless { settings.isDetail() }, { onRail }) {
-                                    Box(Modifier.padding(horizontal = if (tv) 0.dp else side), propagateMinConstraints = true) {
+                                Screen(railFocus.takeUnless { settings.isDetail() }, shown, { onRail }) {
+                                    Box(if (tv) Modifier.padding(start = 28.dp, end = 32.dp) else Modifier.padding(horizontal = side), propagateMinConstraints = true) {
                                         SettingsScreen(
                                             onUnpair = onUnpair, onPickServer = onPickServer, onAddServer = onAddServer,
                                             route = settings.toRoute(),
@@ -481,11 +433,11 @@ private fun MainScaffold(
                             }
                             composable<SectionRoute> {
                                 val r = it.toRoute<SectionRoute>()
-                                Screen(null, { onRail }) { SectionScreen(r.provider, r.section, r.row, r.name, onTitle = toTitle, onBack = { nav.popBackStack() }) }
+                                Screen(null, shown, { onRail }) { SectionScreen(r.provider, r.section, r.row, r.name, onTitle = toTitle, onBack = { nav.popBackStack() }) }
                             }
                             composable<TitleRoute> {
                                 val r = it.toRoute<TitleRoute>()
-                                Screen(null, { onRail }, underStatusBar = true) {
+                                Screen(null, shown, { onRail }, underStatusBar = true, underRail = true) {
                                     // Downloads and Search open over the title, so Back returns to it.
                                     TitleScreen(
                                         r.provider, r.url,
@@ -498,10 +450,13 @@ private fun MainScaffold(
                             }
                         }
                         // The remote for the device this one plays on, like the web UI's now-playing bar.
-                        if (tv) NowPlayingBar(onTitle = toTitle)
+                        if (tv) NowPlayingBar(Modifier.padding(start = RailSpace + 32.dp, end = 32.dp, bottom = 8.dp), onTitle = toTitle)
                     }
                 }
             }
+        }
+        if (tv) TvRail(Tabs, tab, activeDownloads, railFocus, onRail, { onRail = it }, ::choose, Modifier.align(Alignment.CenterStart)) {
+            shown.memory?.let { it.last ?: it.start } ?: contentFocus
         }
         if (!tv) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -518,17 +473,28 @@ private fun MainScaffold(
     }
 }
 
+/** The focus memory of the screen that is open, for the rail to lead back into it. */
+private class ShownScreen(var memory: FocusMemory? = null)
+
 /**
  * One destination. It remembers what a remote was on, so coming back lands there again. On a tab ([rail] given) Back
- * first goes to the rail, which then leads out of the app. It starts below the status bar, unless it draws [underStatusBar].
+ * first goes to the rail, which then leads out of the app. It starts below the status bar, unless it draws [underStatusBar],
+ * and on a TV beside the rail, unless its shelves and pictures pass [underRail].
  */
 @Composable
-private fun Screen(rail: FocusRequester?, onRail: () -> Boolean, underStatusBar: Boolean = false, content: @Composable () -> Unit) {
+private fun Screen(
+    rail: FocusRequester?, shown: ShownScreen, onRail: () -> Boolean, underStatusBar: Boolean = false, underRail: Boolean = false, content: @Composable () -> Unit,
+) {
     val memory = rememberSaveable(saver = FocusMemory.Saver) { FocusMemory() }
     // Opened from the rail, which keeps the focus so the remote can go on to the next tab.
     remember(memory) { memory.also { it.placed = onRail() } }
+    DisposableEffect(memory) {
+        shown.memory = memory
+        onDispose { if (shown.memory === memory) shown.memory = null }
+    }
     if (rail != null) BackHandler(enabled = LocalTv.current && !onRail()) { rail.requestFocus() }
-    CompositionLocalProvider(LocalFocusMemory provides memory) {
-        Box(Modifier.fillMaxSize().padding(top = if (underStatusBar) 0.dp else LocalStatusBar.current), propagateMinConstraints = true) { content() }
+    val rails = if (LocalTv.current) RailSpace else 0.dp
+    CompositionLocalProvider(LocalFocusMemory provides memory, LocalRailSpace provides if (underRail) rails else 0.dp) {
+        Box(Modifier.fillMaxSize().padding(start = if (underRail) 0.dp else rails, top = if (underStatusBar) 0.dp else LocalStatusBar.current), propagateMinConstraints = true) { content() }
     }
 }

@@ -1,5 +1,7 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -67,9 +69,9 @@ internal fun ServerButton(onClick: () -> Unit) {
     val description = "Server: $label. Switch server"
     if (LocalTv.current) TextButton(
         onClick = onClick,
-        shape = MaterialTheme.shapes.control,
-        colors = ButtonDefaults.textButtonColors(contentColor = Palette.text),
-        modifier = Modifier.widthIn(max = 200.dp).tvFocusIndicator().semantics { contentDescription = description },
+        shape = CircleShape,
+        colors = ButtonDefaults.textButtonColors(containerColor = PillFill, contentColor = Palette.text),
+        modifier = Modifier.heightIn(min = PillHeight).widthIn(max = 200.dp).tvFocusIndicator(CircleShape).semantics { contentDescription = description },
     ) {
         Icon(Lucide.Server, null, Modifier.size(20.dp))
         Text(label, Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -128,10 +130,7 @@ private fun ServerRow(server: SavedServer, active: Boolean, onRemove: (() -> Uni
         help = if (server.label == server.address) status else "$status · ${server.address}",
         helpTone = if (state == ServerState.SignedOut || state == ServerState.Unreachable) Tone.Danger else Tone.Plain,
         selected = active,
-        lead = {
-            val icon = if (active) Lucide.CircleCheck else Lucide.Server
-            if (LocalTv.current) Icon(icon, null, tint = if (active) Palette.accent else Palette.muted) else IconBadge(icon)
-        },
+        lead = { IconBadge(if (active) Lucide.CircleCheck else Lucide.Server) },
         control = if (onRemove == null) null else ({
             IconButton(onClick = onRemove, modifier = Modifier.padding(end = 8.dp).tvFocusIndicator()) { Icon(Lucide.Trash2, "Remove ${server.label}", tint = Palette.muted) }
         }),

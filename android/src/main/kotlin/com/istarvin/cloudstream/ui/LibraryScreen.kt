@@ -206,7 +206,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             contentPadding = PaddingValues(start = Gutter - CardInset, end = Gutter - CardInset, top = bar.top, bottom = 24.dp + bar.bottom),
             horizontalArrangement = Arrangement.spacedBy(if (tab == 0) 16.dp else layout.cardSpacing),
             // The same on both tabs, or the tabs themselves would move.
-            verticalArrangement = Arrangement.spacedBy(if (tv) 4.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             full("heading") {
                 ScreenHeading("Library", subtitle = "Your watchlist and the stories you’ve started.", gutter = 0.dp, bottom = 16.dp) { CastButton() }
@@ -219,7 +219,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 }
             }
             if (tab == 0) when (val h = history) {
-                Load.Loading -> if (tv) full("loading") { CatalogLoading(0.dp) } else items(6) { HistoryPlaceholder(Modifier.loadingCell(it)) }
+                Load.Loading -> items(6) { HistoryPlaceholder(Modifier.loadingCell(it)) }
                 is Load.Failed -> full("failed") { LoadError("Couldn't load your history", h.message, { vm.reload() }, busy = vm.loading) }
                 is Load.Ok -> if (watched.isEmpty()) full("empty") {
                     EmptyState(
@@ -248,7 +248,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                     }
                 }
             } else when (val b = bookmarks) {
-                Load.Loading -> if (tv) full("loading") { CatalogLoading(0.dp) } else items(12) { PosterPlaceholder(Modifier.loadingCell(it)) }
+                Load.Loading -> items(12) { PosterPlaceholder(Modifier.loadingCell(it)) }
                 is Load.Failed -> full("failed") { LoadError("Couldn't load your bookmarks", b.message, { vm.reload() }, busy = vm.loading) }
                 is Load.Ok -> {
                     val shown = b.value.filter { list == null || it.list == list }

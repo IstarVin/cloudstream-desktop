@@ -1,5 +1,15 @@
 package com.istarvin.cloudstream
 
+import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.requestFocus
+import com.istarvin.cloudstream.ui.FocusMemory
+import com.istarvin.cloudstream.ui.LocalFocusMemory
+import org.junit.Assert.assertEquals
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -27,7 +37,7 @@ import mockwebserver3.RecordedRequest
 import org.junit.Rule
 import org.junit.Test
 
-/** A title's page on a touch screen: its episode cards, and what "…" keeps behind it. */
+/** A title's page: its episode cards, and what "…" keeps behind it on a touch screen. */
 class TitleLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -46,7 +56,7 @@ class TitleLayoutTest {
         }
     }
 
-    private fun page(test: () -> Unit) {
+    private fun page(tv: Boolean = false, test: () -> Unit) {
         val app = compose.activity.app
         val previous = app.api.server
         try {
@@ -56,12 +66,12 @@ class TitleLayoutTest {
                 app.api.server = ServerConfig.parse(web.url("/").toString(), "token")
                 compose.setContent {
                     AppTheme {
-                        CompositionLocalProvider(LocalTv provides false, LocalCatalogLayout provides CatalogLayout(width = 360.dp)) {
+                        CompositionLocalProvider(LocalTv provides tv, LocalFocusMemory provides remember { FocusMemory() }, LocalCatalogLayout provides CatalogLayout(expanded = tv, television = tv, width = 360.dp)) {
                             Surface(Modifier.fillMaxSize()) { TitleScreen("Source", "title", onTitle = { _, _ -> }, onBack = {}) }
                         }
                     }
                 }
-                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("More actions").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(10_000) { compose.onAllNodes(if (tv) hasText("Play S1E1") else hasContentDescription("More actions")).fetchSemanticsNodes().isNotEmpty() }
                 test()
             }
         } finally {
@@ -91,6 +101,35 @@ class TitleLayoutTest {
             compose.waitUntil(10_000) { player.hits == 2 }
         } finally {
             instrumentation.removeMonitor(player)
+        }
+    }
+
+    /** The key is still down when the options open, and must press nothing in them. */
+    @Test fun holdingOkOnACardOffersTheRest() = page(tv = true) {
+        compose.onNodeWithContentDescription("More actions").assertDoesNotExist()
+        compose.onNode(hasText("Save") and hasClickAction()).assertExists()
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(firstCard)
+        val player = InstrumentationRegistry.getInstrumentation().addMonitor(PlayerActivity::class.java.name, null, true)
+        try {
+            compose.onNode(firstCard).requestFocus().assertIsFocused()
+            // Through the window, as a remote's: it goes on to the dialog, whose first row has the focus by then.
+            fun ok(action: Int, down: Long, repeat: Int = 0) = InstrumentationRegistry.getInstrumentation()
+                .sendKeySync(KeyEvent(down, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_DPAD_CENTER, repeat))
+            val down = SystemClock.uptimeMillis()
+            ok(KeyEvent.ACTION_DOWN, down)
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Mark as watched").fetchSemanticsNodes().isNotEmpty() }
+            val play = compose.onNode(hasText("Play") and hasClickAction())
+            compose.waitUntil(5_000) { runCatching { play.assertIsFocused() }.isSuccess }
+            ok(KeyEvent.ACTION_DOWN, down, repeat = 1)
+            ok(KeyEvent.ACTION_UP, down)
+            compose.waitForIdle()
+            play.assertIsFocused()
+            assertEquals("nothing was pressed", 0, player.hits)
+            ok(KeyEvent.ACTION_DOWN, SystemClock.uptimeMillis())
+            ok(KeyEvent.ACTION_UP, SystemClock.uptimeMillis())
+            compose.waitUntil(10_000) { player.hits == 1 }
+        } finally {
+            InstrumentationRegistry.getInstrumentation().removeMonitor(player)
         }
     }
 

@@ -2,6 +2,11 @@
 
 package com.istarvin.cloudstream.player
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.focus.focusRequester
+import com.istarvin.cloudstream.ui.LocalTv
+import com.istarvin.cloudstream.ui.tvFocusIndicator
 import androidx.annotation.OptIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,8 +72,13 @@ import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.TabularNumbers
 import com.istarvin.cloudstream.ui.formatTime
 
+/** Overscan margins: TVs may cut off what is nearer an edge than this. */
+internal val TvEdgeX = 48.dp
+internal val TvEdgeY = 27.dp
+
 /** From the sides to the title, the time and the ends of the timeline. */
-private val Edge = 16.dp
+internal val playerEdge: Dp
+    @Composable @ReadOnlyComposable get() = if (LocalTv.current) TvEdgeX else 16.dp
 
 /** `12:34 / 45:00`, or with [timeLeft] `12:34 / −32:26`; the position alone while the length is unknown. */
 internal fun timeLabel(position: Long, duration: Long, timeLeft: Boolean): String {
@@ -87,9 +97,12 @@ internal const val LowFontScale = 1.3f
 
 internal fun Density.capFontScale(max: Float) = if (fontScale > max) Density(density, max) else this
 
-/** The controls on a phone or tablet. A TV has its own. */
+/** What only a remote needs of the controls: where its focus goes, and how far Left and Right move the timeline. */
+internal class RemoteControls(val play: FocusRequester, val seekStep: Int)
+
+/** The controls over the video. On a TV nothing in them is for a finger: no lock, and the time is only told. */
 @Composable
-internal fun TouchControls(
+internal fun PlayerControls(
     vm: PlayerViewModel,
     s: Session,
     busy: Boolean,
@@ -106,6 +119,7 @@ internal fun TouchControls(
     onBack: () -> Unit,
     onSheet: (Sheet) -> Unit,
     sheetButtons: Map<Sheet, FocusRequester>,
+    remote: RemoteControls,
     onBarHeight: (Int) -> Unit,
     onLock: () -> Unit,
     onResize: () -> Unit,
@@ -114,6 +128,10 @@ internal fun TouchControls(
 ) {
     val item = s.item
     val video = rememberVideoInfo(vm.player)
+    val tv = LocalTv.current
+    val edge = playerEdge
+    // What the buttons show is as far in as a TV asks for; the buttons themselves reach 12 past it.
+    val edgeY = if (tv) TvEdgeY - 12.dp else 8.dp
     BoxWithConstraints(Modifier.fillMaxSize().drawBehind { drawPlayerScrims() }) {
         val large = largePlayer(maxWidth, maxHeight)
         val low = maxHeight < LowHeight
@@ -130,16 +148,16 @@ internal fun TouchControls(
                 // Back and what concerns the screen. The title is down by the timeline.
                 // The buttons at the ends reach past the words' edges, so that what they show lines up with them.
                 Row(
-                    Modifier.fillMaxWidth().safeDrawingPadding().padding(start = Edge - 12.dp, end = Edge - 16.dp, top = 8.dp, bottom = 8.dp),
+                    Modifier.fillMaxWidth().safeDrawingPadding().padding(start = edge - 12.dp, end = edge - 16.dp, top = edgeY, bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBack) { Icon(Lucide.ArrowLeft, "Back", tint = Color.White) }
+                    IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator(CircleShape)) { Icon(Lucide.ArrowLeft, "Back", tint = Color.White) }
                     Spacer(Modifier.weight(1f))
-                    MoveToDeviceButton(vm, onMoved = onBack, onInteract = onInteract)
+                    if (!tv) MoveToDeviceButton(vm, onMoved = onBack, onInteract = onInteract)
                     TextButton(
                         onClick = { onInteract(); onResize() },
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(CircleShape),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         Icon(picture.icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
@@ -164,6 +182,7 @@ internal fun TouchControls(
                         if (s.status == "ended") "Replay" else if (playing) "Pause" else "Play",
                         if (large) 44.dp else 34.dp,
                         if (large) 72.dp else 64.dp,
+                        Modifier.focusRequester(remote.play),
                         busy = busy,
                     ) {
                         onInteract()
@@ -174,12 +193,12 @@ internal fun TouchControls(
             },
             bottom = {
                 Column(
-                    Modifier.fillMaxWidth().onSizeChanged { onBarHeight(it.height) }.safeDrawingPadding().padding(vertical = 8.dp),
+                    Modifier.fillMaxWidth().onSizeChanged { onBarHeight(it.height) }.safeDrawingPadding().padding(top = 8.dp, bottom = edgeY),
                 ) {
                     if (!cleared) {
                         val density = LocalDensity.current
                         CompositionLocalProvider(LocalDensity provides if (low) density.capFontScale(LowFontScale) else density) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = Edge), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Bottom) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Bottom) {
                                 // The title takes what the time leaves.
                                 Column(Modifier.weight(1f)) {
                                     val title = MaterialTheme.typography.titleLarge.copy(
@@ -188,17 +207,17 @@ internal fun TouchControls(
                                     Text(item?.details?.name.orEmpty(), color = Color.White, style = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     val line = message ?: subLine(s, video.size)
                                     if (line.isNotEmpty()) Text(
-                                        line, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        line, color = Color.White.copy(alpha = 0.75f), style = wordStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = if (message != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
                                     )
                                 }
-                                TimeToggle(position, duration, timeLeft) { onInteract(); onTimeLeft(!timeLeft) }
+                                TimeToggle(position, duration, timeLeft || tv, if (tv) null else ({ onInteract(); onTimeLeft(!timeLeft) }))
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        TouchTimeline(position, duration, buffered, s.skips, onScrub, Modifier.fillMaxWidth().padding(horizontal = Edge))
+                        Timeline(position, duration, buffered, s.skips, onScrub, Modifier.fillMaxWidth().padding(horizontal = edge), remoteStep = if (tv) remote.seekStep else null)
                     }
-                    ActionRow(item, speed, video.hasQualities, sheetButtons, onSheet, onLock, edge = Edge)
+                    ActionRow(item, speed, video.hasQualities, sheetButtons, onSheet, onLock.takeUnless { tv }, edge = edge)
                 }
             },
         )
@@ -250,15 +269,17 @@ private fun CenterButton(
     label: String,
     iconSize: Dp,
     target: Dp,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     /** Shows a spinner in place of the icon. */
     busy: Boolean = false,
     onClick: () -> Unit,
 ) {
     IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(target).drawBehind {
+        onClick = { if (enabled) onClick() },
+        // A remote loses its place on a button that turns disabled, such as "Next" on the last episode.
+        enabled = enabled || LocalTv.current,
+        modifier = modifier.size(target).tvFocusIndicator(CircleShape).drawBehind {
             drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Black.copy(alpha = 0f))))
         },
     ) {
@@ -267,11 +288,15 @@ private fun CenterButton(
     }
 }
 
+/** The words over the video, larger from across a room. */
+@Composable
+internal fun wordStyle() = if (LocalTv.current) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium
+
 /** The time, which a press switches between the length and what is left. It reads the position, so only it follows it. */
 @Composable
-private fun TimeToggle(position: () -> Long, duration: Long, timeLeft: Boolean, onToggle: () -> Unit) {
+private fun TimeToggle(position: () -> Long, duration: Long, timeLeft: Boolean, onToggle: (() -> Unit)?) {
     val time = timeLabel(position(), duration, timeLeft)
-    val press = if (duration <= 0) Modifier else Modifier.clip(RoundedCornerShape(8.dp))
+    val press = if (duration <= 0 || onToggle == null) Modifier else Modifier.clip(RoundedCornerShape(8.dp))
         .clickable(role = Role.Button, onClick = onToggle)
         .semantics {
             contentDescription = if (timeLeft) "Show total duration" else "Show time remaining"
@@ -283,7 +308,7 @@ private fun TimeToggle(position: () -> Long, duration: Long, timeLeft: Boolean, 
     Box(press, contentAlignment = Alignment.BottomEnd) {
         Text(
             time, color = Color.White.copy(alpha = 0.85f),
-            style = MaterialTheme.typography.bodyMedium.merge(TabularNumbers), maxLines = 1, softWrap = false,
+            style = wordStyle().merge(TabularNumbers), maxLines = 1, softWrap = false,
         )
     }
 }

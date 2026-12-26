@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -233,15 +232,14 @@ internal fun AppUpdateContent(
 /** What the updater is doing or found, with a bar while it downloads ([progress]: bytes received and in total). */
 @Composable
 private fun UpdateStatus(title: String, detail: String?, busy: Boolean, icon: ImageVector, tint: Color, progress: Pair<Long, Long>?) {
-    val tv = LocalTv.current
     Row(
         Modifier.fillMaxWidth().clip(LocalRowShape.current).background(cardColor()).rowDivider(lead = true)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = if (tv) 12.dp else 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 14.dp),
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (busy) CircularProgressIndicator(Modifier.padding(if (tv) 0.dp else 6.dp).size(24.dp), strokeWidth = 2.dp)
-        else if (tv) Icon(icon, null, Modifier.size(24.dp), tint = tint) else IconBadge(icon, tint)
+        if (busy) CircularProgressIndicator(Modifier.padding(6.dp).size(24.dp), strokeWidth = 2.dp)
+        else IconBadge(icon, tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = rowTitleStyle())
             if (detail != null) Text(detail, style = rowHelpStyle(), color = Palette.muted)

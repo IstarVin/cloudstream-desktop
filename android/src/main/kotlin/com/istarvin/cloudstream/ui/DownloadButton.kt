@@ -3,11 +3,9 @@ package com.istarvin.cloudstream.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -116,22 +114,16 @@ fun rememberDownloadControl(provider: String, url: String, data: String, ui: Dow
  * once it's done. Tapping pauses, resumes or retries; a finished one opens the Downloads screen.
  */
 @Composable
-fun DownloadButton(provider: String, url: String, data: String, label: String, ui: DownloadUi, modifier: Modifier = Modifier, tonal: Boolean = false) =
-    DownloadButton(rememberDownloadControl(provider, url, data, ui), label, modifier, tonal)
+fun DownloadButton(provider: String, url: String, data: String, label: String, ui: DownloadUi, modifier: Modifier = Modifier) =
+    DownloadButton(rememberDownloadControl(provider, url, data, ui), label, modifier)
 
 @Composable
-fun DownloadButton(control: DownloadControl, label: String, modifier: Modifier = Modifier, tonal: Boolean = false) {
+fun DownloadButton(control: DownloadControl, label: String, modifier: Modifier = Modifier) {
     // A remote loses its place on a control that turns disabled, so the TV keeps it and the press says why.
     val enabled = LocalTv.current || control.enabled
-    val semantics = Modifier.downloadSemantics(control, label)
-    if (tonal) FilledTonalIconButton(
+    IconButton(
         onClick = control.click, enabled = enabled,
-        modifier = modifier.size(52.dp).then(semantics).tvFocusIndicator(MaterialTheme.shapes.control),
-        shape = MaterialTheme.shapes.control,
-    ) { Box(contentAlignment = Alignment.Center) { DownloadIcon(control) } }
-    else IconButton(
-        onClick = control.click, enabled = enabled,
-        modifier = modifier.then(semantics).tvFocusIndicator(),
+        modifier = modifier.downloadSemantics(control, label).tvFocusIndicator(),
         colors = IconButtonDefaults.iconButtonColors(contentColor = Palette.muted),
     ) { Box(contentAlignment = Alignment.Center) { DownloadIcon(control) } }
 }

@@ -31,7 +31,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,32 +84,6 @@ internal fun SourceIcon(provider: ProviderDto?, size: Dp = 40.dp, round: Boolean
     }
 }
 
-/** A TV's way to the sources; touch screens have [SourcePill]. */
-@Composable
-fun SourceSelector(current: ProviderDto?, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        color = Palette.surface2,
-        contentColor = Palette.text,
-        modifier = modifier.heightIn(min = 48.dp).tvFocusIndicator().semantics { contentDescription = "Source: ${current?.name ?: "none chosen"}. Change source" },
-    ) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SourceIcon(current, size = 32.dp)
-            Column(Modifier.weight(1f)) {
-                Text(current?.name ?: "Choose a source", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    current?.let { sourceLanguage(it.lang) + " · Change source" } ?: "Browse installed plugins",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-            Icon(Lucide.ChevronDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
 /** Category chips are independent toggles, just like the web source picker: a field, the list and a way to the plugins. */
 @Composable
 fun ProviderPicker(
@@ -124,7 +97,7 @@ fun ProviderPicker(
 ) {
     val tv = LocalTv.current
     // How far the list's rows stay from the sheet's sides.
-    val edge = if (tv) 12.dp else 8.dp
+    val edge = 8.dp
     var query by rememberSaveable { mutableStateOf("") }
     // Keep persisted selections visible even if the installed sources have changed.
     val filters = remember(providers, categories) {
@@ -243,8 +216,8 @@ fun ProviderPicker(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
-                // Further from the foot on a touch screen, clear of the sheet's round corners.
-                Modifier.fillMaxWidth().padding(start = edge, end = edge, top = 4.dp, bottom = if (tv) 4.dp else 8.dp).clip(MaterialTheme.shapes.medium)
+                // Clear of the sheet's round corners.
+                Modifier.fillMaxWidth().padding(start = edge, end = edge, top = 4.dp, bottom = 8.dp).clip(MaterialTheme.shapes.medium)
                     .tvFocusIndicator(MaterialTheme.shapes.medium).clickable(role = Role.Button, onClick = onManage)
                     .heightIn(min = 48.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -263,7 +236,7 @@ fun ProviderPicker(
 private fun SourceRow(provider: ProviderDto, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Row(
         modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-            .background(if (!selected) Color.Transparent else if (LocalTv.current) Palette.accentSoft else ChosenFill)
+            .background(if (selected) ChosenFill else Color.Transparent)
             .tvFocusIndicator(MaterialTheme.shapes.medium)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),

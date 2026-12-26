@@ -1,5 +1,7 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,7 +29,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,7 +58,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -119,19 +119,19 @@ fun Poster(
     aspect: Float = LocalCatalogLayout.current.posterAspect,
     /** Room for the text lines, so a shelf keeps its height while it scrolls. */
     reserveTextSpace: Boolean = false,
-    /** The bookmark list the title is in, for the mark on its picture. A TV doesn't show it. */
+    /** The bookmark list the title is in, for the mark on its picture. */
     savedIn: String? = null,
     /** What to try in turn, where there is more to show than the [poster]. */
     pictures: List<String> = listOfNotNull(poster),
-    /** How far the [subtitle] may wrap. A shelf on a phone keeps to one line, and its height with it. */
-    subtitleLines: Int = if (LocalTv.current) 2 else 1,
+    /** How far the [subtitle] may wrap. A shelf keeps to one line, and its height with it. */
+    subtitleLines: Int = 1,
     onClick: () -> Unit,
 ) {
-    val tv = LocalTv.current
+    var focused by remember { mutableStateOf(false) }
     val sizing = if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()
     Column(
         modifier.then(sizing).clip(MaterialTheme.shapes.medium)
-            .tvFocusIndicator(shape = MaterialTheme.shapes.medium)
+            .tvFocusIndicator(shape = MaterialTheme.shapes.medium).onFocusChanged { focused = it.isFocused }
             .clickable(role = Role.Button, onClickLabel = "Open $title", onClick = onClick)
             .semantics(mergeDescendants = true) {
                 progress?.takeIf { it.isFinite() }?.let { stateDescription = "${(it.coerceIn(0f, 1f) * 100).toInt()}% watched" }
@@ -140,23 +140,27 @@ fun Poster(
     ) {
         Artwork(
             title, pictures, Modifier.fillMaxWidth().aspectRatio(aspect), headers, progress, badge,
-            bordered = tv, missing = { if (tv) Initials(title) else MissingTitle(title) },
+            bordered = false, missing = { MissingTitle(title) },
         ) {
-            if (!tv && savedIn != null) SavedBadge(completed = savedIn == "completed", Modifier.align(Alignment.TopEnd).padding(6.dp))
+            if (savedIn != null) SavedBadge(completed = savedIn == "completed", Modifier.align(Alignment.TopEnd).padding(6.dp))
         }
         val titleStyle = MaterialTheme.typography.titleSmall
         val subtitleStyle = MaterialTheme.typography.bodySmall
-        // A phone or tablet keeps to a line each.
-        val lines = if (tv) 2 else 1
+        // A line each.
         val reserved = if (reserveTextSpace) with(LocalDensity.current) {
-            titleStyle.lineHeight.toDp() * lines + if (tv && subtitle.isNullOrBlank()) 0.dp else subtitleStyle.lineHeight.toDp()
+            titleStyle.lineHeight.toDp() + subtitleStyle.lineHeight.toDp()
         } else 0.dp
-        Column(Modifier.padding(top = if (tv) 8.dp else 6.dp).heightIn(min = reserved)) {
-            Text(title, style = titleStyle, maxLines = lines, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.padding(top = 6.dp).heightIn(min = reserved)) {
+            Text(title, if (focused) Modifier.runsWhileFocused() else Modifier, style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) Text(subtitle, style = subtitleStyle, color = Palette.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+
+/** On a TV a name too long for its line runs through while the remote is on it. Not with the system's animations off. */
+@Composable
+private fun Modifier.runsWhileFocused(): Modifier =
+    if (LocalTv.current && !rememberReducedMotion()) basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1000) else this
 
 /** The best of [pictures] that loads, filling its box: the next one takes over from one that doesn't. [missing] stands in for them all. */
 @Composable
@@ -393,23 +397,23 @@ fun EmptyState(
 internal val CardInset: Dp
     @Composable @ReadOnlyComposable get() = LocalCatalogLayout.current.cardInset
 
-/** A row of [Poster] cards. */
+/** A row of [Poster] cards. On a TV it leaves the screen at both edges, passing under the rail. */
 @Composable
 internal fun Shelf(modifier: Modifier = Modifier, state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
     LazyRow(
-        modifier, state,
-        contentPadding = PaddingValues(horizontal = Gutter - CardInset),
+        modifier.underRail(), state,
+        contentPadding = PaddingValues(start = LocalRailSpace.current + Gutter - CardInset, end = Gutter - CardInset),
         horizontalArrangement = Arrangement.spacedBy(LocalCatalogLayout.current.cardSpacing),
         content = content,
     )
 }
 
-/** A shelf's name and what sits at its end. Touch screens keep it 10 above the artwork and 24 under the shelf before. */
+/** A shelf's name and what sits at its end, 10 above the artwork and 24 under the shelf before. */
 @Composable
 internal fun ShelfHeading(content: @Composable RowScope.() -> Unit) {
-    val modifier = if (LocalTv.current) Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp).padding(horizontal = Gutter)
-    // The cards' own inset makes up the rest of both distances.
-    else Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 15.dp, bottom = 1.dp).heightIn(min = 32.dp)
+    // The cards' own inset and the line's height make up the rest of both distances.
+    val modifier = Modifier.fillMaxWidth()
+        .padding(start = Gutter, end = Gutter, top = 20.dp - CardInset, bottom = (6.dp - CardInset).coerceAtLeast(0.dp)).heightIn(min = 32.dp)
     Row(modifier, verticalAlignment = Alignment.CenterVertically, content = content)
 }
 
@@ -427,7 +431,8 @@ data class CatalogLayout(
     val width: Dp = 0.dp,
 ) {
     val gutter: Dp get() = when {
-        television -> 20.dp
+        // Some TVs still cut off the picture's edges.
+        television -> 40.dp
         width >= 1440.dp -> 32.dp
         width >= 1024.dp -> 28.dp
         width >= 768.dp -> 24.dp
@@ -436,17 +441,18 @@ data class CatalogLayout(
     /** See [CardInset]. On touch screens two of them are the 10 between artworks. */
     val cardInset: Dp get() = if (television) 8.dp else 5.dp
     // A card's width includes its inset on both sides.
-    val posterWidth: Dp get() = if (television) 176.dp else (if (expanded) 160.dp else 126.dp) + cardInset * 2
-    val landscapeWidth: Dp get() = if (television) 304.dp else (if (expanded) 304.dp else 248.dp) + cardInset * 2
-    val posterAspect: Float get() = if (television) 2f / 3f else 0.675f
+    // A TV is wide but low: between the two, so that a shelf fits under what stands above it.
+    val posterWidth: Dp get() = (if (television) 140.dp else if (expanded) 160.dp else 126.dp) + cardInset * 2
+    val landscapeWidth: Dp get() = (if (television) 272.dp else if (expanded) 304.dp else 248.dp) + cardInset * 2
+    val posterAspect: Float get() = 0.675f
     /** The narrowest a grid's column may be; a phone 360 wide still gets three. */
     val gridMinWidth: Dp get() = when {
         television || expanded -> 156.dp
         width >= 600.dp -> 136.dp
         else -> 112.dp
     }
-    /** Between cards, which already keep their artwork apart by their inset; a remote's ring wants a little more. */
-    val cardSpacing: Dp get() = if (television) 8.dp else 0.dp
+    /** Between cards, which already keep their artwork apart by their inset. */
+    val cardSpacing: Dp get() = 0.dp
 }
 
 val LocalCatalogLayout = staticCompositionLocalOf { CatalogLayout() }
@@ -467,18 +473,4 @@ fun Throwable.userMessage(): String = when (this) {
     // Refused, unknown host, no route, a dropped connection: the server isn't there or went away mid-answer.
     is IOException -> UNREACHABLE
     else -> message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
-}
-
-/** A TV's title page while it loads: the hero and the shape of what follows, not a lone spinner. Touch screens have [TitlePlaceholder]. */
-@Composable
-fun TitleLoading(modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Loading title" }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Palette.surface2))
-        Column(Modifier.padding(Gutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp)).background(Palette.surface2))
-            Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(4.dp)).background(Palette.surface2))
-            Box(Modifier.fillMaxWidth(0.9f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(Palette.surface2))
-            Box(Modifier.fillMaxWidth(0.6f).height(14.dp).clip(RoundedCornerShape(4.dp)).background(Palette.surface2))
-        }
-    }
 }

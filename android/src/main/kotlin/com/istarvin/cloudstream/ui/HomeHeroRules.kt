@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
@@ -47,6 +48,13 @@ internal fun <T : Any> heroOrder(urls: List<String>, found: Map<String, T?>, bef
 internal fun heroStep(urls: List<String>, current: String?, by: Int): String? =
     if (urls.isEmpty()) null else urls[Math.floorMod(urls.indexOf(current).coerceAtLeast(0) + by, urls.size)]
 
+/** Which way a remote's [key] turns the pages: 0 for a key that leaves the hero, such as the one back from its [first] page. */
+internal fun heroTurn(key: Key, first: Boolean, rtl: Boolean): Int = when (key) {
+    if (rtl) Key.DirectionLeft else Key.DirectionRight -> 1
+    if (rtl) Key.DirectionRight else Key.DirectionLeft -> if (first) 0 else -1
+    else -> 0
+}
+
 /** Which way a sideways drag of [moved] pixels turns the pages; 0 when it is shorter than [least]. */
 internal fun heroSwipe(moved: Float, least: Float, rtl: Boolean): Int = when {
     abs(moved) < least -> 0
@@ -61,6 +69,9 @@ internal fun heroMeta(d: Details): List<String> {
     val length = d.duration?.takeIf { d.kind == "movie" && it > 0 }?.let(::runtimeText)
     return listOfNotNull(type.takeIf { it.isNotBlank() }, genre, length, d.year?.toString())
 }
+
+/** How tall a TV's hero is: with the start of what follows still on the screen, and room for the button on it. */
+internal fun tvHeroHeight(window: Dp): Dp = (window * 0.64f).coerceAtLeast(320.dp)
 
 /**
  * How tall the hero is in a pane so [width] of a [window] so tall. On a phone it leaves room under it for the

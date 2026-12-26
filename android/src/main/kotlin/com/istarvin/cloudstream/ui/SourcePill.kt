@@ -52,6 +52,8 @@ internal val PillFieldWidth = 600.dp
 internal val PillOnHeroWidth = 900.dp
 internal val PillHeight = 48.dp
 private val SourceMaxWidth = 240.dp
+/** Larger type needs more. */
+private val TvSourceMaxWidth = 320.dp
 
 private fun fieldWidth(pane: Dp): Dp = (pane * 0.24f).coerceIn(220.dp, 320.dp)
 
@@ -61,6 +63,9 @@ internal fun pillRoom(pane: Dp): Dp = SourceMaxWidth + fieldWidth(pane) + 40.dp
 /** A little lighter than the navigation's, for the foot of the hero is all but black. */
 private val PillGlass = lerp(Palette.glass, Color.White, 0.08f)
 
+/** The same where nothing is blurred behind it, for the buttons that stand beside a TV's pill. */
+internal val PillFill = PillGlass.copy(alpha = GlassAlone)
+
 /** How it looks over the hero, with what the [backdrop] keeps blurred behind it. */
 @Composable
 internal fun Modifier.pillGlass(backdrop: Backdrop?): Modifier = glass(backdrop, PillGlass)
@@ -69,8 +74,9 @@ internal fun Modifier.pillGlass(backdrop: Backdrop?): Modifier = glass(backdrop,
 internal fun Modifier.pillPlain(): Modifier = clip(CircleShape).background(Palette.surface2).litEdge()
 
 /**
- * The source Home shows and the search of it, on touch screens: one pill made like the navigation's. [surface] is its
- * background and edge. A phone fills its width and has a button for the search, which opens the search page.
+ * The source Home shows and the search of it: one pill made like the navigation's. [surface] is its background and edge.
+ * A phone fills its width and has a button for the search, which opens the search page; so has a TV, where typing in a
+ * field takes the whole screen anyway.
  */
 @Composable
 internal fun SourcePill(
@@ -84,7 +90,8 @@ internal fun SourcePill(
     modifier: Modifier = Modifier,
 ) {
     val pane = LocalCatalogLayout.current.width
-    val phone = pane < PillFieldWidth
+    val tv = LocalTv.current
+    val phone = pane < PillFieldWidth && !tv
     // Large text makes it higher.
     Row(
         modifier.then(if (phone) Modifier.fillMaxWidth() else Modifier).heightIn(min = PillHeight).height(IntrinsicSize.Min).then(surface),
@@ -92,10 +99,10 @@ internal fun SourcePill(
     ) {
         Segment(
             "Source: ${current?.name ?: "none chosen"}. Change source", onSource,
-            if (phone) Modifier.weight(1f) else Modifier.widthIn(max = SourceMaxWidth),
+            if (phone) Modifier.weight(1f) else Modifier.widthIn(max = if (tv) TvSourceMaxWidth else SourceMaxWidth).tvRemembersFocus("source"),
         ) {
             Row(
-                Modifier.padding(start = 6.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                Modifier.padding(start = if (tv) 8.dp else 6.dp, end = if (tv) 14.dp else 10.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -109,7 +116,7 @@ internal fun SourcePill(
         }
         if (current != null) {
             Box(Modifier.size(1.dp, 20.dp).background(Color.White.copy(alpha = 0.14f)))
-            if (phone) Segment("Search ${current.name}", { onSearch("") }, Modifier.width(56.dp)) {
+            if (phone || tv) Segment("Search ${current.name}", { onSearch("") }, Modifier.width(56.dp).tvRemembersFocus("search-source")) {
                 Icon(Lucide.Search, null, tint = Palette.text, modifier = Modifier.size(22.dp))
             }
             else PillField(current.name, query, onQuery, onSearch, Modifier.width(fieldWidth(pane)))
@@ -122,11 +129,15 @@ internal fun SourcePill(
 private fun Segment(description: String, onClick: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
     val presses = remember { MutableInteractionSource() }
     val focused by presses.collectIsFocusedAsState()
+    val ring = when {
+        !focused -> Modifier
+        LocalTv.current -> Modifier.border(3.dp, Palette.accent, CircleShape).border(5.dp, Palette.bg, CircleShape)
+        else -> Modifier.border(2.dp, Palette.accent, CircleShape)
+    }
     Box(
         modifier.fillMaxHeight().clickable(presses, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description }
-            .padding(4.dp).clip(CircleShape).indication(presses, ripple())
-            .then(if (focused) Modifier.border(2.dp, Palette.accent, CircleShape) else Modifier),
+            .padding(if (LocalTv.current) 2.dp else 4.dp).clip(CircleShape).indication(presses, ripple()).then(ring),
         contentAlignment = Alignment.Center,
         propagateMinConstraints = false,
     ) { content() }

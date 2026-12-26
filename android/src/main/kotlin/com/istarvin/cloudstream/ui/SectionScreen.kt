@@ -113,7 +113,6 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 6 } }
     LaunchedEffect(nearEnd, pages.size) { if (nearEnd && error == null) more() }
 
-    val tv = LocalTv.current
     val bar = LocalBarSpace.current
     Scaffold(
         modifier = Modifier.padding(top = bar.top),
@@ -143,9 +142,9 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
                     onClick = { onTitle(item.provider, item.url) },
                 )
             }
-            // The first page has posters' places to fill; a TV, and later pages, show that more is coming.
+            // The first page has posters' places to fill; later ones show that more is coming.
             if (loading && error == null) {
-                if (!tv && pages.isEmpty()) items(12) { PosterPlaceholder(Modifier.loadingCell(it)) }
+                if (pages.isEmpty()) items(12) { PosterPlaceholder(Modifier.loadingCell(it)) }
                 else item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
             }
             error?.let { item(span = { GridItemSpan(maxLineSpan) }) { LoadError("Couldn't load this collection", it, { more() }, busy = loading) } }

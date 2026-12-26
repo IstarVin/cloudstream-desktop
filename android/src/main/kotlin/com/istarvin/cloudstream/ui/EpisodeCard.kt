@@ -1,5 +1,9 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,7 +70,9 @@ internal fun episodeCardSize(): DpSize {
         else -> 296.dp to 184.dp
     }
     // The lines of the code, the title, two of the plot and the facts; then what is around them, the button above included.
-    val words = with(LocalDensity.current) { 14.sp.toDp() + 20.sp.toDp() + 17.sp.toDp() * 2 + 16.sp.toDp() }
+    val words = with(LocalDensity.current) {
+        if (LocalTv.current) 17.sp.toDp() + 23.sp.toDp() + 20.sp.toDp() * 3 else 14.sp.toDp() + 20.sp.toDp() + 17.sp.toDp() * 2 + 16.sp.toDp()
+    }
     return DpSize(width, maxOf(height, words + 82.dp))
 }
 
@@ -78,21 +84,29 @@ internal fun EpisodeCards(
     d: Details,
     next: String?,
     downloadUi: DownloadUi?,
+    /** The episode whose card takes the remote's focus. */
+    focus: String?,
+    onFocusTaken: () -> Unit,
     onPlay: (String) -> Unit,
     onWatched: (Episode) -> Unit,
 ) {
     val size = episodeCardSize()
-    LazyRow(state = state, contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyRow(
+        Modifier.underRail(), state, PaddingValues(start = LocalRailSpace.current + Gutter, end = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         items(shown, key = { "${it.index}-${it.value.data}" }) { (index, e) ->
             EpisodeCard(
-                e, index, d, size, isNext = e.data == next, downloadUi = downloadUi,
+                e, index, d, size, isNext = e.data == next, downloadUi = downloadUi, takeFocus = e.data == focus, onFocusTaken = onFocusTaken,
                 onPlay = { onPlay(e.data) }, onWatched = { onWatched(e) },
             )
         }
     }
 }
 
-/** The card plays; the one button on it is beside that, not inside it, and the rest is behind a long press. */
+/**
+ * The card plays; the one button on it is beside that, not inside it, and the rest is behind a long press. On a TV all of
+ * it is: a remote going along the cards would stop twice at each.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeCard(
@@ -102,6 +116,8 @@ private fun EpisodeCard(
     size: DpSize,
     isNext: Boolean,
     downloadUi: DownloadUi?,
+    takeFocus: Boolean,
+    onFocusTaken: () -> Unit,
     onPlay: () -> Unit,
     onWatched: () -> Unit,
 ) {
@@ -121,9 +137,18 @@ private fun EpisodeCard(
     var options by remember { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.medium
     val type = MaterialTheme.typography
+    val tv = LocalTv.current
+    val small = if (tv) type.labelSmall.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal)
+        else type.labelSmall.copy(fontWeight = FontWeight.Normal)
+    val focus = remember { FocusRequester() }
+    if (takeFocus) LaunchedEffect(Unit) {
+        withFrameNanos { }
+        focus.requestFocus()
+        onFocusTaken()
+    }
     Box(Modifier.size(size)) {
         Box(
-            Modifier.fillMaxSize().clip(shape).background(Palette.surface2).border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            Modifier.fillMaxSize().focusRequester(focus).tvRemembersFocus("ep-${e.data}").clip(shape).tvFocusIndicator(shape).background(Palette.surface2).border(1.dp, Color.White.copy(alpha = 0.12f), shape)
                 .combinedClickable(
                     role = Role.Button, onClickLabel = "Play $title", onClick = onPlay,
                     onLongClickLabel = "More options", onLongClick = { options = true },
@@ -148,17 +173,17 @@ private fun EpisodeCard(
             ) {
                 if (code.isNotEmpty() || watched) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (code.isNotEmpty()) Text(
-                        code, style = type.labelSmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold), color = Palette.onImage,
+                        code, style = type.labelSmall.copy(fontSize = if (tv) 13.sp else 11.sp, lineHeight = if (tv) 17.sp else 14.sp, fontWeight = FontWeight.SemiBold), color = Palette.onImage,
                         modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
                     )
                     if (watched) Icon(Lucide.CheckBold, null, Modifier.size(16.dp), tint = Palette.onImage)
                 }
                 Text(
-                    name, style = type.titleSmall.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
+                    name, style = type.titleSmall.copy(fontSize = if (tv) 17.sp else 15.sp, lineHeight = if (tv) 23.sp else 20.sp, fontWeight = FontWeight.Bold),
                     color = Palette.onImage, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (plot != null) Text(
-                    plot, style = type.labelSmall.copy(lineHeight = 17.sp, fontWeight = FontWeight.Normal),
+                    plot, style = if (tv) small else small.copy(lineHeight = 17.sp),
                     color = Palette.onImage.copy(alpha = 0.78f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 if (facts.isNotEmpty()) Text(
@@ -167,7 +192,7 @@ private fun EpisodeCard(
                         if (next != null && meta.isNotEmpty()) append(" · ")
                         append(meta)
                     },
-                    style = type.labelSmall.copy(fontWeight = FontWeight.Normal), color = Palette.onImage.copy(alpha = 0.7f),
+                    style = small, color = Palette.onImage.copy(alpha = if (tv) 0.78f else 0.7f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -184,7 +209,10 @@ private fun EpisodeCard(
         val circle: @Composable (@Composable () -> Unit) -> Unit = { icon ->
             Box(Modifier.size(36.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape), contentAlignment = Alignment.Center) { icon() }
         }
-        if (download != null) IconButton(
+        if (tv) {
+            // Only told: what can be done about it is among the options.
+            if (download?.status != null) Box(corner.clearAndSetSemantics { }, contentAlignment = Alignment.Center) { circle { DownloadIcon(download) } }
+        } else if (download != null) IconButton(
             onClick = download.click, enabled = download.enabled, colors = colors, modifier = corner.downloadSemantics(download, title),
         ) { circle { DownloadIcon(download) } }
         else IconButton(

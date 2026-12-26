@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,20 +26,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -82,7 +78,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.launch
 
-// What floats over a page on phones and tablets: sheets, dialogs and menus. A TV keeps its own dialogs and menus.
+// What floats over a page: sheets, dialogs and menus. A TV has a dialog in place of a sheet ([AdaptiveSheet]).
 
 /**
  * The line just inside the edge of what floats, brighter at the top. Two colours only: the emulator's renderer crashes
@@ -100,7 +96,7 @@ internal val SheetRowShape = RoundedCornerShape(12.dp)
 /** Set inside a floating sheet, where cards have to be a step lighter than on a page to be seen. */
 internal val LocalInSheet = compositionLocalOf { false }
 
-private val SheetShape = RoundedCornerShape(28.dp)
+internal val SheetShape = RoundedCornerShape(28.dp)
 private val SheetMargin = 10.dp
 /** What stays free above a tall sheet, below the status bar, so that some of the page is still seen. */
 private val SheetHeadroom = 32.dp
@@ -180,31 +176,6 @@ internal fun AppDialog(
     tvFocus: FocusRequester? = null,
     content: @Composable () -> Unit,
 ) {
-    if (LocalTv.current) {
-        val way: @Composable (DialogButton) -> Unit = { b ->
-            TextButton(onClick = b.onClick, enabled = b.enabled, modifier = b.modifier.tvFocusIndicator()) { Text(b.label) }
-        }
-        AlertDialog(
-            onDismissRequest = onDismissRequest,
-            title = { Text(title) },
-            text = content,
-            confirmButton = {
-                tvFocus?.let { InitialTvFocus(it) }
-                TextButton(
-                    onClick = answer.onClick, enabled = answer.enabled, modifier = answer.modifier.tvFocusIndicator(),
-                    colors = if (look == AnswerLook.Danger) ButtonDefaults.textButtonColors(contentColor = Palette.danger)
-                    else ButtonDefaults.textButtonColors(),
-                ) { Text(answer.label) }
-            },
-            dismissButton = if (dismiss == null) null else ({
-                Row {
-                    way(dismiss)
-                    if (other != null) way(other)
-                }
-            }),
-        )
-        return
-    }
     // Too short to keep the buttons in view beside a readable part of the text: all of it scrolls.
     val short = windowHeight() < 480.dp
     Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -216,8 +187,9 @@ internal fun AppDialog(
             // Not with the system's animations off.
             if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) entered.snapTo(1f) else entered.animateTo(1f, tween(200))
         }
+        tvFocus?.let { InitialTvFocus(it) }
         Column(
-            Modifier.dialogSize()
+            Modifier.dialogSize().ignoresHeldKey()
                 .graphicsLayer {
                     alpha = entered.value
                     scaleX = 0.96f + 0.04f * entered.value
@@ -252,11 +224,17 @@ private fun Modifier.dialogSize() = layout { measurable, constraints ->
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
+internal val AnswerShape = RoundedCornerShape(16.dp)
+
+/** The words of a filled answer. */
+@Composable
+internal fun answerStyle(): TextStyle = MaterialTheme.typography.labelLarge.copy(fontSize = if (LocalTv.current) 16.sp else 15.sp, lineHeight = 20.sp)
+
 @Composable
 private fun FilledAnswer(button: DialogButton, look: AnswerLook) {
     Button(
-        onClick = button.onClick, enabled = button.enabled, modifier = button.modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(16.dp),
+        onClick = button.onClick, enabled = button.enabled, shape = AnswerShape,
+        modifier = button.modifier.heightIn(min = 48.dp).tvFocusIndicator(AnswerShape, onAccent = look != AnswerLook.Plain),
         colors = ButtonDefaults.buttonColors(
             containerColor = when (look) {
                 AnswerLook.Primary -> Palette.accent
@@ -267,7 +245,7 @@ private fun FilledAnswer(button: DialogButton, look: AnswerLook) {
         ),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
     ) {
-        Text(button.label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, lineHeight = 20.sp), textAlign = TextAlign.Center)
+        Text(button.label, style = answerStyle(), textAlign = TextAlign.Center)
     }
 }
 
@@ -299,6 +277,7 @@ internal fun DialogButtons(modifier: Modifier = Modifier, content: @Composable (
 }
 
 private val MenuShape = RoundedCornerShape(20.dp)
+private val MenuItemShape = RoundedCornerShape(14.dp)
 
 /** A menu at the control that opens it. */
 @Composable
@@ -309,8 +288,7 @@ internal fun AppMenu(
     scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (LocalTv.current) DropdownMenu(expanded, onDismissRequest, modifier, scrollState = scrollState, content = content)
-    else DropdownMenu(
+    DropdownMenu(
         expanded, onDismissRequest,
         // Material pads a menu 8 above and below; 2 of each are taken off again.
         Modifier.widthIn(min = 180.dp).edgeLine(MenuShape).trimVertical(2.dp).then(modifier),
@@ -338,26 +316,22 @@ internal fun AppMenuItem(
     selected: Boolean? = null,
     /** What the mark of the chosen one says. */
     selectedName: String? = null,
-    tvMark: ImageVector = Lucide.CircleCheck,
 ) {
-    val tv = LocalTv.current
-    val size = if (tv) Modifier else Modifier.size(20.dp)
+    val size = Modifier.size(20.dp)
     DropdownMenuItem(
         text = {
             Text(
                 text, color = color,
-                style = if (tv) LocalTextStyle.current
-                else MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.run { if (LocalTv.current) bodyMedium else bodyLarge }.copy(lineHeight = 20.sp, fontWeight = FontWeight.Medium),
             )
         },
         onClick = onClick,
-        modifier = if (tv) modifier.tvFocusIndicator()
-        else Modifier.padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp))
-            .background(if (selected == true) ChosenFill else Color.Transparent).then(modifier),
+        modifier = Modifier.padding(horizontal = 6.dp).clip(MenuItemShape)
+            .background(if (selected == true) ChosenFill else Color.Transparent).then(modifier).tvFocusIndicator(MenuItemShape),
         leadingIcon = if (icon == null) null else ({ Icon(icon, null, size, tint = color.takeOrElse { LocalContentColor.current }) }),
         trailingIcon = if (selected == null) null else ({
-            if (selected) Icon(if (tv) tvMark else Lucide.Check, selectedName, size, tint = Palette.accent)
+            if (selected) Icon(Lucide.Check, selectedName, size, tint = Palette.accent)
         }),
-        contentPadding = if (tv) MenuDefaults.DropdownMenuItemContentPadding else PaddingValues(horizontal = 12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp),
     )
 }

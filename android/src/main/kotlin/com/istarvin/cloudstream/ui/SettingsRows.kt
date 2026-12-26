@@ -7,7 +7,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -81,34 +80,25 @@ import coil3.compose.SubcomposeAsyncImage
 /** What a row says about itself: a plain setting, something waiting for an answer, or a problem or removal. */
 internal enum class Tone { Plain, Accent, Warning, Danger }
 
-// A TV has rows with a small gap between them; a touch screen has one card with a hairline between its rows.
-private val OuterCorner = 12.dp
-private val InnerCorner = 4.dp
+// A group is one card with a hairline between its rows.
 private val CardCorner = 24.dp
 
-/** The gap between joined rows on TV, and between the pages listed beside an open one. */
+/** The gap between the pages listed beside an open one. */
 internal val RowGap = 2.dp
 
-/** The gap between the rows of a group: none within a card. */
-@Composable
-internal fun rowGap() = if (LocalTv.current) RowGap else 0.dp
-
-internal val LocalRowShape = compositionLocalOf<Shape> { RoundedCornerShape(OuterCorner) }
+internal val LocalRowShape = compositionLocalOf<Shape> { RoundedCornerShape(12.dp) }
 
 /** Set for a row of a card that has another below it. */
 private val LocalRowDivided = compositionLocalOf { false }
 
-/** Draws [content] as row [index] of [count] joined ones: rounded on the block's outside only, or nearly so on TV. */
+/** Draws [content] as row [index] of [count] joined ones: rounded on the block's outside only. */
 @Composable
 internal fun JoinedRow(index: Int, count: Int, content: @Composable () -> Unit) {
-    val tv = LocalTv.current
-    val outer = if (tv) OuterCorner else CardCorner
-    val inner = if (tv) InnerCorner else 0.dp
-    val top = if (index == 0) outer else inner
-    val bottom = if (index == count - 1) outer else inner
+    val top = if (index == 0) CardCorner else 0.dp
+    val bottom = if (index == count - 1) CardCorner else 0.dp
     CompositionLocalProvider(
         LocalRowShape provides RoundedCornerShape(top, top, bottom, bottom),
-        LocalRowDivided provides (!tv && index < count - 1),
+        LocalRowDivided provides (index < count - 1),
         content = content,
     )
 }
@@ -150,7 +140,7 @@ internal fun cardColor() = if (LocalInSheet.current) Palette.surface2 else Palet
  * keyboard, where the row itself can be pressed ([own]) and not only a control in it.
  */
 internal fun Modifier.rowFocus(shape: Shape, own: Boolean = true): Modifier = composed {
-    if (LocalTv.current) return@composed tvFocusIndicator(shape)
+    if (LocalTv.current) return@composed tvRowFocus()
     if (!own) return@composed this
     var focused by remember { mutableStateOf(false) }
     onFocusChanged { focused = it.isFocused }.then(if (focused) Modifier.border(2.dp, Palette.accent, shape) else Modifier)
@@ -158,7 +148,7 @@ internal fun Modifier.rowFocus(shape: Shape, own: Boolean = true): Modifier = co
 
 @Composable
 internal fun rowTitleStyle(): TextStyle = MaterialTheme.typography.bodyLarge.let {
-    if (LocalTv.current) it else it.copy(lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+    it.copy(lineHeight = if (LocalTv.current) 24.sp else 20.sp, fontWeight = FontWeight.Medium)
 }
 
 @Composable
@@ -189,7 +179,7 @@ internal fun SettingsGroup(
     val rows = SettingsRows().apply(content).rows
     Column(modifier.fillMaxWidth()) {
         if (label != null) SettingsGroupLabel(label, detail)
-        Column(verticalArrangement = Arrangement.spacedBy(rowGap())) {
+        Column {
             rows.forEachIndexed { i, row -> JoinedRow(i, rows.size, row) }
         }
         if (note != null) SettingsNote(note)
@@ -205,7 +195,7 @@ internal fun SettingsGroupLabel(label: String, detail: String? = null) {
     ) {
         Text(
             label, color = Palette.muted, modifier = Modifier.alignByBaseline(),
-            style = MaterialTheme.typography.run { if (LocalTv.current) titleSmall else bodySmall.copy(fontWeight = FontWeight.SemiBold) },
+            style = MaterialTheme.typography.run { bodySmall.copy(fontWeight = FontWeight.SemiBold) },
         )
         if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted, modifier = Modifier.alignByBaseline())
     }
@@ -226,7 +216,6 @@ private fun RowSurface(
     lead: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val tv = LocalTv.current
     val shape = LocalRowShape.current
     val card = cardColor()
     Row(
@@ -234,9 +223,9 @@ private fun RowSurface(
             .background(if (tone == Tone.Accent) Palette.accentSoft.compositeOver(card) else card)
             .rowDivider(lead)
             .rowFocus(shape, own = interaction != Modifier).then(interaction)
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = if (tv) 12.dp else 14.dp),
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         content = content,
     )
 }
@@ -266,10 +255,7 @@ internal fun SettingRow(
         },
         lead = icon != null || lead != null,
     ) {
-        if (icon != null) {
-            if (LocalTv.current) Icon(icon, null, Modifier.size(24.dp), tint = toneColor(tone, Palette.muted))
-            else IconBadge(icon, if (enabled) toneColor(tone, Palette.accent) else Palette.muted)
-        }
+        if (icon != null) IconBadge(icon, if (enabled) toneColor(tone, Palette.accent) else Palette.muted)
         lead?.invoke()
         RowText(label, help, tone, enabled, Modifier.weight(1f), helpTone)
         trailing?.invoke(this)
@@ -313,20 +299,18 @@ internal fun SplitRow(
     lead: (@Composable () -> Unit)? = null,
     control: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val tv = LocalTv.current
     val shape = LocalRowShape.current
     val card = cardColor()
     val chosen = if (LocalInSheet.current) ChosenFill else Palette.accentSoft
-    val vertical = if (tv) 12.dp else 14.dp
     Row(
         modifier.fillMaxWidth().clip(shape).background(if (selected) chosen.compositeOver(card) else card).rowDivider(lead != null),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             Modifier.weight(1f).then(mainModifier).clip(shape).rowFocus(shape).then(interaction)
-                .heightIn(min = if (tv) 64.dp else 56.dp).padding(start = 16.dp, end = if (control == null) 16.dp else 8.dp, top = vertical, bottom = vertical),
+                .heightIn(min = 56.dp).padding(start = 16.dp, end = if (control == null) 16.dp else 8.dp, top = 14.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             lead?.invoke()
             RowText(label, help, if (selected) Tone.Accent else Tone.Plain, enabled = true, Modifier.weight(1f), helpTone, helpLines)
@@ -448,25 +432,24 @@ internal fun <T> ChoiceSheet(
 ) {
     val current = remember { FocusRequester() }
     AdaptiveSheet(onDismiss, initialFocus = current.takeIf { value in options }) {
-        val tv = LocalTv.current
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = if (tv) 12.dp else 8.dp).padding(top = if (tv) 12.dp else 0.dp, bottom = 12.dp).navigationBarsPadding()) {
+        // A TV's has no handle above the title.
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp).padding(top = if (LocalTv.current) 8.dp else 0.dp, bottom = 12.dp).navigationBarsPadding()) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(12.dp).semantics { heading() })
             Column(Modifier.selectableGroup()) {
                 options.forEach { option ->
                     val selected = option == value
                     Row(
                         Modifier.fillMaxWidth().then(if (selected) Modifier.focusRequester(current) else Modifier)
-                            .clip(if (tv) MaterialTheme.shapes.control else SheetRowShape)
-                            .background(if (selected && !tv) ChosenFill else Color.Transparent).tvFocusIndicator()
+                            .clip(SheetRowShape)
+                            .background(if (selected) ChosenFill else Color.Transparent).tvFocusIndicator(SheetRowShape)
                             .selectable(selected, role = Role.RadioButton) { onPick(option) }
                             .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        if (tv) RadioButton(selected, onClick = null)
                         RowText(text(option), describe(option), Tone.Plain, enabled = true, Modifier.weight(1f))
                         // The room is kept, so that the words wrap the same whichever is chosen.
-                        if (!tv) Box(Modifier.size(20.dp)) { if (selected) Icon(Lucide.Check, null, Modifier.size(20.dp), tint = Palette.accent) }
+                        Box(Modifier.size(20.dp)) { if (selected) Icon(Lucide.Check, null, Modifier.size(20.dp), tint = Palette.accent) }
                     }
                 }
             }
@@ -577,11 +560,11 @@ internal fun ConfirmDialog(
 /** Something the page has to tell before its settings: why they have no effect, or what went wrong. */
 @Composable
 internal fun Notice(title: String, text: String? = null, danger: Boolean = false, actions: (@Composable RowScope.() -> Unit)? = null) {
-    val shape = RoundedCornerShape(if (LocalTv.current) OuterCorner else CardCorner)
+    val shape = RoundedCornerShape(CardCorner)
     Column(
         Modifier.fillMaxWidth().clip(shape)
             .background(if (danger) Palette.danger.copy(alpha = 0.12f).compositeOver(Palette.surface) else Palette.surface2)
-            .then(if (LocalTv.current && actions == null) Modifier.tvFocusIndicator(shape).focusable() else Modifier)
+            .then(if (LocalTv.current && actions == null) Modifier.tvRowFocus().focusable() else Modifier)
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = if (actions == null) 14.dp else 6.dp),
     ) {
         Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -606,17 +589,14 @@ internal fun RetryNotice(title: String, message: String?, busy: Boolean, onRetry
 /** A repository's or plugin's own icon, on a tile that keeps the rows aligned while it loads or if it can't. */
 @Composable
 internal fun IconTile(url: String?, fallback: ImageVector) {
-    val tv = LocalTv.current
     var loaded by remember(url) { mutableStateOf(false) }
     Box(
         // An icon gets the accent's tile, as a row's own does; a picture the plain one.
-        Modifier.size(if (tv) 40.dp else TileSize).clip(if (tv) MaterialTheme.shapes.small else TileShape)
-            .background(if (tv || loaded) Palette.surface2 else Palette.accent.copy(alpha = 0.12f)),
+        Modifier.size(TileSize).clip(TileShape)
+            .background(if (loaded) Palette.surface2 else Palette.accent.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center,
     ) {
-        val blank: @Composable () -> Unit = {
-            Icon(fallback, null, Modifier.size(if (tv) 22.dp else 20.dp), tint = if (tv) Palette.muted else Palette.accent)
-        }
+        val blank: @Composable () -> Unit = { Icon(fallback, null, Modifier.size(20.dp), tint = Palette.accent) }
         val request = imageRequest(url)
         if (request == null) blank() else SubcomposeAsyncImage(
             model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
@@ -630,7 +610,6 @@ internal fun IconTile(url: String?, fallback: ImageVector) {
 internal fun SettingsPlaceholder() {
     Column(
         Modifier.semantics(mergeDescendants = true) { contentDescription = "Loading settings"; liveRegion = LiveRegionMode.Polite },
-        verticalArrangement = Arrangement.spacedBy(rowGap()),
     ) {
         repeat(4) { i ->
             JoinedRow(i, 4) { Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(LocalRowShape.current).background(Palette.surface).rowDivider()) }
@@ -659,8 +638,8 @@ internal fun <T> LazyListScope.longGroup(
     val count = items.size + after.size
     if (label != null) item { SettingsGroupLabel(label, detail) }
     itemsIndexed(items, key = { _, item -> key(item) }) { i, item ->
-        Box(Modifier.animateItem().padding(bottom = rowGap())) { JoinedRow(i, count) { row(item) } }
+        Box(Modifier.animateItem()) { JoinedRow(i, count) { row(item) } }
     }
-    itemsIndexed(after) { i, content -> Box(Modifier.padding(bottom = rowGap())) { JoinedRow(items.size + i, count, content) } }
+    itemsIndexed(after) { i, content -> JoinedRow(items.size + i, count, content) }
     item { Column(Modifier.padding(bottom = GroupGap)) { if (note != null) SettingsNote(note) } }
 }

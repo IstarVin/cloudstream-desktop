@@ -21,17 +21,16 @@ class CardsTest {
         assertEquals(24.dp, gutter(768))
         assertEquals(28.dp, gutter(1024))
         assertEquals(32.dp, gutter(1440))
-        assertEquals(20.dp, CatalogLayout(television = true, width = 1440.dp).gutter)
+        assertEquals(40.dp, CatalogLayout(television = true, width = 884.dp).gutter)
     }
 
     @Test fun artworkHasTheSameWidthInsideEveryInset() {
         fun artwork(layout: CatalogLayout) = listOf(layout.posterWidth, layout.landscapeWidth).map { it - layout.cardInset * 2 }
         assertEquals(listOf(126.dp, 248.dp), artwork(CatalogLayout()))
         assertEquals(listOf(160.dp, 304.dp), artwork(CatalogLayout(expanded = true)))
-        // A TV's sizes include its inset, as they always have.
-        val tv = CatalogLayout(television = true)
-        assertEquals(176.dp, tv.posterWidth)
-        assertEquals(304.dp, tv.landscapeWidth)
+        // A TV's window is no wider than a tablet's, and its inset leaves room for the focus ring.
+        val tv = CatalogLayout(expanded = true, television = true)
+        assertEquals(listOf(140.dp, 272.dp), artwork(tv))
         assertEquals(8.dp, tv.cardInset)
         assertEquals(156.dp, tv.gridMinWidth)
     }

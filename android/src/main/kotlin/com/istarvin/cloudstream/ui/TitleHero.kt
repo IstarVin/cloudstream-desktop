@@ -88,8 +88,8 @@ import desktop.api.Details
 import kotlin.coroutines.coroutineContext
 
 /*
- * The top of a title's page on a touch screen: the backdrop with the name on it, the facts under the actions, the header
- * that takes over once the name has scrolled away, and what stands there while the page loads. A TV's is in TitleScreen.
+ * The top of a title's page: the backdrop with the name on it, the facts under the actions, the header that takes over on
+ * a phone once the name has scrolled away, and what stands there while the page loads.
  */
 
 /** What of a title's pictures has loaded or failed, kept while its page is open: the backdrop is taken down when scrolled away. */
@@ -137,6 +137,9 @@ internal fun LogoOrName(d: Details, art: TitleArt, modifier: Modifier, alignment
 internal fun logoSize(width: Dp, wide: Boolean, short: Boolean) =
     DpSize(if (wide) min(width * 0.6f, 400.dp) else width * 0.6f, if (short) 56.dp else if (wide) 120.dp else 80.dp)
 
+/** The same on a TV, whose hero is low for its width. */
+internal val TvLogo = DpSize(320.dp, 96.dp)
+
 /** A title's name on a backdrop, where there is no logo; [small] where it has little room. */
 @Composable
 internal fun TitleName(name: String, maxLines: Int = 3, small: Boolean = false) {
@@ -180,6 +183,7 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
     val window = windowHeight()
     val reduced = rememberReducedMotion()
     val statusBar = LocalStatusBar.current
+    val tv = LocalTv.current
     val background = imageRequest(d.background, d.posterHeaders)
     val poster = imageRequest(d.poster, d.posterHeaders)
     val at = art.failed
@@ -187,7 +191,7 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
     // A wide window is too wide for a poster: it fills the box out of focus, and stands beside the name in full.
     val posterStandsIn = wide && picture != null && (background == null || at > 0)
     val placed = remember { object { var hero: LayoutCoordinates? = null } }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.underRail().fillMaxWidth()) {
         val width = maxWidth
         val height = if (picture == null) BareBackdrop else backdropHeight(width, window, wide)
         // At least that tall: very large text makes it taller rather than being cut off.
@@ -212,7 +216,8 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
             }
             Row(
                 // Clear of the Back button.
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Gutter).padding(top = statusBar + 56.dp, bottom = 16.dp),
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = LocalRailSpace.current + Gutter, end = Gutter)
+                    .padding(top = statusBar + if (tv) 24.dp else 56.dp, bottom = 16.dp),
                 verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 // Not in a short window, where it would push Play off the screen.
@@ -239,7 +244,7 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
                             },
                         contentAlignment = align,
                     ) {
-                        LogoOrName(d, art, Modifier.size(logoSize(width, wide, layout.short)), align) { TitleName(d.name) }
+                        LogoOrName(d, art, Modifier.size(if (tv) TvLogo else logoSize(width, wide, layout.short)), align) { TitleName(d.name) }
                     }
                     val genres = d.tags.filter { it.isNotBlank() }.take(3).joinToString(" · ") { typeLabel(it) }
                     if (genres.isNotEmpty()) Text(
@@ -335,7 +340,8 @@ internal fun TitlePlaceholder() {
             val width = maxWidth
             BackdropPlaceholder(width, backdropHeight(width, window, wide))
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = Gutter)) {
+        val start = LocalRailSpace.current + Gutter
+        Column(Modifier.fillMaxWidth().padding(start = start, end = Gutter)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box((if (wide) Modifier.width(200.dp) else Modifier.weight(1f)).height(52.dp).loadingFill(CircleShape))
                 Box(Modifier.size(52.dp).loadingFill(CircleShape))
@@ -348,7 +354,7 @@ internal fun TitlePlaceholder() {
         }
         val card = episodeCardSize()
         LazyRow(
-            contentPadding = PaddingValues(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(start = start, end = Gutter), horizontalArrangement = Arrangement.spacedBy(12.dp),
             userScrollEnabled = false,
         ) {
             items(4) { Box(Modifier.size(card).loadingFill(MaterialTheme.shapes.medium)) }
@@ -364,11 +370,11 @@ internal fun BackdropPlaceholder(width: Dp, height: Dp, modifier: Modifier = Mod
         Box(Modifier.matchParentSize().loadingFill(RectangleShape))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 16.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = LocalRailSpace.current + Gutter, end = Gutter, bottom = 16.dp),
             horizontalAlignment = if (layout.expanded) Alignment.Start else Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.size(logoSize(width, layout.expanded, layout.short)).loadingFill(MaterialTheme.shapes.medium))
+            Box(Modifier.size(if (LocalTv.current) TvLogo else logoSize(width, layout.expanded, layout.short)).loadingFill(MaterialTheme.shapes.medium))
             LinePlaceholder(MaterialTheme.typography.bodyMedium.lineHeight, Modifier.width(180.dp))
         }
     }

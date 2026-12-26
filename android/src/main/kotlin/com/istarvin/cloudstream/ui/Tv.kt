@@ -1,5 +1,18 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.background
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import android.content.res.Configuration
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -14,7 +27,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +93,66 @@ fun Modifier.tvFocusIndicator(shape: Shape? = null, onAccent: Boolean = false): 
 }
 
 /**
+ * The ring around a row inside a card: clear of the card's edge, with corners that follow the card's round ones, so that
+ * the first and last rows look like those between them.
+ */
+internal fun Modifier.tvRowFocus(): Modifier = composed {
+    if (!LocalTv.current) return@composed this
+    var focused by remember { mutableStateOf(false) }
+    onFocusChanged { focused = it.isFocused }.drawWithContent {
+        drawContent()
+        if (!focused) return@drawWithContent
+        fun ring(from: Dp, width: Dp, color: Color) {
+            val at = (from + width / 2).toPx()
+            drawRoundRect(
+                color, Offset(at, at), Size(size.width - at * 2, size.height - at * 2),
+                CornerRadius((RowRingCorner - from - width / 2).toPx()), Stroke(width.toPx()),
+            )
+        }
+        ring(4.dp, 3.dp, Palette.accent)
+        ring(7.dp, 2.dp, Palette.bg)
+    }
+}
+
+/** The corner of the cards that [tvRowFocus] is drawn in. */
+private val RowRingCorner = 24.dp
+
+/**
+ * The key that opened a dialog can still be held down in it, as after a long press. Its repeats and its release press
+ * nothing there: only a key that goes down in the dialog does.
+ */
+internal fun Modifier.ignoresHeldKey(): Modifier = composed {
+    val own = remember { object { var down = false } }
+    onPreviewKeyEvent { event ->
+        if (event.key !in PressKeys) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) own.down = true
+        val mine = own.down
+        if (event.type == KeyEventType.KeyUp) own.down = false
+        !mine
+    }
+}
+
+private val PressKeys = setOf(Key.DirectionCenter, Key.Enter, Key.NumPadEnter)
+
+/**
+ * The room the floating rail takes at the start of a TV's screen. Zero where the screen is already kept clear of it: it
+ * is for those whose pictures and shelves pass under the rail, and which keep their words clear of it themselves.
+ */
+internal val LocalRailSpace = staticCompositionLocalOf { 0.dp }
+
+/** Reaches out of a page's own start padding, under the rail. A shelf or picture is that much wider than its place. */
+internal fun Modifier.underRail(): Modifier = composed {
+    val space = LocalRailSpace.current
+    if (space == 0.dp) return@composed this
+    layout { measurable, constraints ->
+        val by = space.roundToPx()
+        val wide = constraints.copy(minWidth = if (constraints.minWidth > 0) constraints.minWidth + by else 0, maxWidth = constraints.maxWidth + by)
+        val placeable = measurable.measure(wide)
+        layout((placeable.width - by).coerceAtLeast(0), placeable.height) { placeable.placeRelative(-by, 0) }
+    }
+}
+
+/**
  * Which item of a screen had the remote's focus. Each screen of the app has one, saved with its place in the back stack,
  * so going back lands on the card that was opened instead of on the navigation rail.
  */
@@ -88,6 +160,10 @@ fun Modifier.tvFocusIndicator(shape: Shape? = null, onAccent: Boolean = false): 
 class FocusMemory(internal var key: String? = null) {
     /** Until an item has taken focus, the screen still has to place it. */
     internal var placed by mutableStateOf(false)
+
+    /** The item that had it last, while it is there, and what to start on before any had it: where the rail leads back to. */
+    internal var last: FocusRequester? = null
+    internal var start: FocusRequester? = null
 
     companion object {
         val Saver: Saver<FocusMemory, String> = Saver(save = { it.key }, restore = { FocusMemory(it) })
@@ -102,9 +178,11 @@ fun Modifier.tvRemembersFocus(key: String): Modifier = composed {
     if (!LocalTv.current || memory == null) return@composed this
     val requester = remember { FocusRequester() }
     if (!memory.placed && memory.key == key) FocusWhenReady(requester, memory)
+    DisposableEffect(memory, requester) { onDispose { if (memory.last === requester) memory.last = null } }
     focusRequester(requester).onFocusChanged {
         if (it.hasFocus) {
             memory.key = key
+            memory.last = requester
             memory.placed = true
         }
     }
@@ -128,7 +206,7 @@ private fun FocusWhenReady(requester: FocusRequester, memory: FocusMemory) {
     }
 }
 
-/** A focus-contained TV picker; a floating bottom sheet on phones and tablets. */
+/** A focus-contained picker in the middle of a TV's screen; a floating bottom sheet on phones and tablets. They look the same. */
 @Composable
 fun AdaptiveSheet(
     onDismissRequest: () -> Unit,
@@ -142,14 +220,14 @@ fun AdaptiveSheet(
             val focus = remember { FocusRequester() }
             val availableHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
             InitialTvFocus(initialFocus ?: focus)
-            Surface(
-                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
-                    .padding(24.dp).widthIn(max = 640.dp).fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
+            Column(
+                Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
+                    .padding(24.dp).widthIn(max = 600.dp).fillMaxWidth().ignoresHeldKey()
+                    .clip(SheetShape).background(Palette.surface).edgeLine(SheetShape)
+                    .heightIn(max = (availableHeight - 48.dp).coerceAtLeast(0.dp))
+                    .focusRequester(focus).focusGroup(),
             ) {
-                Column(Modifier.heightIn(max = (availableHeight - 48.dp).coerceAtLeast(0.dp))
-                    .focusRequester(focus).focusGroup(), content = content)
+                CompositionLocalProvider(LocalInSheet provides true, LocalContentColor provides Palette.text) { content() }
             }
         }
     } else FloatingSheet(onDismissRequest, sheetGesturesEnabled, content)

@@ -1,5 +1,11 @@
 package com.istarvin.cloudstream.player
 
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.istarvin.cloudstream.ui.tvSliderNavigation
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -38,17 +44,19 @@ import com.istarvin.cloudstream.ui.Palette
 import desktop.player.SkipRange
 
 /**
- * The timeline on a touch screen: a bar without a thumb that grows while it is held. It is still Material's slider, for
+ * The timeline: a bar without a thumb that grows while it is held. It is still Material's slider, for
  * its dragging, keys and accessibility; its thumb takes no width, so the bar's ends are the video's ends under a finger.
+ * For a remote Left and Right move it by [remoteStep] seconds, and Up and Down leave it.
  */
 @Composable
-internal fun TouchTimeline(
+internal fun Timeline(
     position: () -> Long,
     duration: Long,
     buffered: () -> Long,
     skips: List<SkipRange>,
     onScrub: (Long, Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    remoteStep: Int? = null,
 ) {
     val max = duration.coerceAtLeast(1L).toFloat()
     val interaction = remember { MutableInteractionSource() }
@@ -65,7 +73,15 @@ internal fun TouchTimeline(
         valueRange = 0f..max,
         enabled = duration > 0,
         interactionSource = interaction,
-        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = "Playback position" }
+        modifier = modifier.tvSliderNavigation().heightIn(min = 48.dp).semantics { contentDescription = "Playback position" }
+            .onPreviewKeyEvent { event ->
+                if (remoteStep == null || duration <= 0 || event.key != Key.DirectionLeft && event.key != Key.DirectionRight) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown) {
+                    val by = remoteStep * 1000L * if (event.key == Key.DirectionLeft) -1 else 1
+                    onScrub(remoteSeekPosition(position(), duration, by), false)
+                } else if (event.type == KeyEventType.KeyUp) onScrub(position(), true)
+                true
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     // Watched on the way in and left for the slider to use.
@@ -86,8 +102,8 @@ internal fun TouchTimeline(
                     Modifier.fillMaxWidth().height(bar)
                         .drawBehind {
                             if (!focused) return@drawBehind
-                            // A 2 wide ring, 3 outside the bar: the keyboard's focus.
-                            val width = 2.dp.toPx()
+                            // A 2 wide ring, 3 outside the bar: the keyboard's focus. A remote's is as wide as its others.
+                            val width = (if (remoteStep == null) 2.dp else 3.dp).toPx()
                             val out = 3.dp.toPx() + width / 2
                             drawRoundRect(
                                 Color.White, Offset(-out, -out), Size(size.width + out * 2, size.height + out * 2),
