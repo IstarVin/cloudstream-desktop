@@ -9,6 +9,9 @@ import desktop.api.Progress
 class Store(private val db: Database) {
     private fun now() = System.currentTimeMillis()
 
+    /** Called after an episode was saved as watched or its mark changed, so that what follows it can be looked up. */
+    @Volatile var onWatched: () -> Unit = {}
+
     fun touchHistory(provider: String, url: String, title: String, poster: String?, type: String?, nsfw: Boolean, background: String? = null) {
         if (nsfw || type == "NSFW") {
             db.update("DELETE FROM history WHERE provider = ? AND url = ?", provider, url)
@@ -43,11 +46,13 @@ class Store(private val db: Database) {
     fun deleteHistory(provider: String, url: String) {
         db.update("DELETE FROM history WHERE provider = ? AND url = ?", provider, url)
         db.update("DELETE FROM progress WHERE provider = ? AND url = ?", provider, url)
+        db.update("DELETE FROM up_next WHERE provider = ? AND url = ?", provider, url)
     }
 
     fun clearHistory() {
         db.update("DELETE FROM progress WHERE EXISTS (SELECT 1 FROM history WHERE history.provider = progress.provider AND history.url = progress.url)")
         db.update("DELETE FROM history")
+        db.update("DELETE FROM up_next")
     }
 
     /** [image] is the episode's own picture; without one, what was saved before stays. */
@@ -61,6 +66,7 @@ class Store(private val db: Database) {
                image=COALESCE(excluded.image, progress.image)""",
             provider, episodeData, url, label, position, duration, if (watched) 1 else 0, now(), image,
         )
+        if (watched) onWatched()
     }
 
     /** Whether both wide pictures are kept, the title's and that of [episodeData]: what was played before they were has neither. */
@@ -82,6 +88,9 @@ class Store(private val db: Database) {
                ON CONFLICT(provider, episode_data) DO UPDATE SET watched=excluded.watched, updated=excluded.updated""",
             provider, episodeData, url, if (watched) 1 else 0, now(),
         )
+        // The mark may be on the very episode that was next, or on one skipped for being watched.
+        db.update("DELETE FROM up_next WHERE provider = ? AND url = ?", provider, url)
+        onWatched()
     }
 
     fun progress(provider: String, episodeData: String): Progress? =
@@ -99,19 +108,58 @@ class Store(private val db: Database) {
             it.getString(1) to Progress(it.getDouble(2), it.getDouble(3), it.getInt(4) == 1, it.getLong(5))
         }.toMap()
 
-    /** Most recent unfinished item per title, newest first. */
+    /**
+     * What to go on with, one entry per title, last watched first: the episode watched last if it isn't finished, else the
+     * one after it, once [setUpNext] has said which that is. A few seconds of an episode opened by mistake don't count.
+     */
     fun continueWatching(limit: Int = 30): List<ContinueEntry> =
         db.query(
-            """SELECT p.provider, p.url, h.title, h.poster, p.episode_data, p.label, p.position, p.duration, p.updated, h.background, p.image
-               FROM progress p JOIN history h ON h.provider = p.provider AND h.url = p.url
-               WHERE p.watched = 0 AND p.position > 30 AND h.nsfw = 0 AND (h.type IS NULL OR h.type != 'NSFW')
-               AND p.updated = (SELECT MAX(updated) FROM progress q WHERE q.provider = p.provider AND q.url = p.url)
+            """SELECT h.provider, h.url, h.title, h.poster, p.updated, h.background, p.watched,
+                      p.episode_data, p.label, p.position, p.duration, p.image,
+                      n.episode_data, n.label, COALESCE(np.position, 0), COALESCE(np.duration, 0), n.image
+               FROM $LAST_WATCHED
+               LEFT JOIN up_next n ON p.watched = 1 AND n.provider = h.provider AND n.url = h.url AND n.after_data = p.episode_data
+               LEFT JOIN progress np ON np.provider = n.provider AND np.episode_data = n.episode_data
+               WHERE $NOT_NSFW AND (p.watched = 0 OR (n.episode_data IS NOT NULL AND COALESCE(np.watched, 0) = 0))
                ORDER BY p.updated DESC LIMIT ?""",
             limit,
         ) {
-            ContinueEntry(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5),
-                it.getString(6), it.getDouble(7), it.getDouble(8), it.getLong(9), it.getString(10), it.getString(11))
+            val next = it.getInt(7) == 1
+            val from = if (next) 13 else 8
+            val position = it.getDouble(from + 2)
+            // The next episode may have been begun before: then it is resumed like any other.
+            val unseen = next && position <= STARTED_AFTER
+            ContinueEntry(
+                it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(from), it.getString(from + 1),
+                if (unseen) 0.0 else position, if (unseen) 0.0 else it.getDouble(from + 3), it.getLong(5), it.getString(6), it.getString(from + 4),
+                upNext = unseen,
+            )
         }
+
+    /**
+     * Titles whose last watched episode is finished and whose next one isn't known, last watched first: never looked up, or
+     * nothing followed when it was. The latter are due again after [recheckMs], and less often the longer ago they were watched.
+     */
+    fun wantingUpNext(recheckMs: Long, now: Long = now()): List<Finished> =
+        db.query(
+            """SELECT h.provider, h.url, p.episode_data
+               FROM $LAST_WATCHED
+               LEFT JOIN up_next n ON n.provider = h.provider AND n.url = h.url AND n.after_data = p.episode_data
+               WHERE $NOT_NSFW AND p.watched = 1
+               AND (n.provider IS NULL OR (n.episode_data IS NULL AND ? - n.checked > MAX(?, (? - p.updated) / 10)))
+               ORDER BY p.updated DESC""",
+            now, recheckMs, now,
+        ) { Finished(it.getString(1), it.getString(2), it.getString(3)) }
+
+    /** Keeps what follows [after]: the episode [data], or nothing (null), which is asked again later unless it is [final]. */
+    fun setUpNext(after: Finished, data: String?, label: String? = null, image: String? = null, final: Boolean = false, now: Long = now()) {
+        db.update(
+            """INSERT INTO up_next(provider, url, after_data, episode_data, label, image, checked) VALUES(?,?,?,?,?,?,?)
+               ON CONFLICT(provider, url) DO UPDATE SET after_data=excluded.after_data, episode_data=excluded.episode_data,
+               label=excluded.label, image=excluded.image, checked=excluded.checked""",
+            after.provider, after.url, after.data, data, label, image, if (final) Long.MAX_VALUE else now,
+        )
+    }
 
     fun bookmarks(showNsfw: Boolean): List<Bookmark> =
         db.query("SELECT provider, url, title, poster, type, list, added FROM bookmarks WHERE (? OR nsfw = 0) ORDER BY added DESC", showNsfw) {
@@ -149,7 +197,23 @@ class Store(private val db: Database) {
 
     /** Success ratio per source for [provider], smoothed so a new source starts at 0.5. */
     fun linkScores(provider: String): Map<String, Double> = linkStats(provider).mapValues { it.value.score }
+
+    private companion object {
+        /** Seconds into an episode from which it counts as started. */
+        const val STARTED_AFTER = 30
+
+        /** Each title in the history (h) with the episode watched last (p), be it finished or not. */
+        const val LAST_WATCHED = """history h JOIN progress p ON p.rowid = (
+                   SELECT q.rowid FROM progress q WHERE q.provider = h.provider AND q.url = h.url
+                   AND (q.watched = 1 OR q.position > $STARTED_AFTER)
+                   ORDER BY q.updated DESC, q.rowid DESC LIMIT 1
+               )"""
+        const val NOT_NSFW = "h.nsfw = 0 AND (h.type IS NULL OR h.type != 'NSFW')"
+    }
 }
+
+/** An episode ([data]) that was watched to its end, the last one of its title. */
+data class Finished(val provider: String, val url: String, val data: String)
 
 data class LinkStat(val successes: Int, val failures: Int) {
     val score get() = (successes + 1.0) / (successes + failures + 2.0)

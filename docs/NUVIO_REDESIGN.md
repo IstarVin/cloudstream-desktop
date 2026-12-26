@@ -37,7 +37,7 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and i
 - **Left out:** glass refraction, the jelly drag of the navigation, the ash effect when something is removed, and Nuvio's extra themes.
 - **Glass:** 70% tint where Nuvio has 55%, with lighter names, so that they stay readable over a bright poster.
 - **Wide windows:** no sidebar, and so no logo beside the pages.
-- **Continue watching:** Nuvio's card look, with our two targets: the button plays, the rest opens the title. No "Up next" entries, because the server only lists what was started.
+- **Continue watching:** Nuvio's card look, with our two targets: the button plays, the rest opens the title. After a finished episode the next one is shown as "Up next", which the server looks up at the source and keeps.
 - **Pictures for wide cards:** the server saves the backdrop and the episode's picture when something is played. Titles played before that keep the poster until they are opened and played again.
 - **Title page in a wide window:** the picture still spans the window, with the text on its left. Nuvio's measurements only cover phones, so this layout is ours.
 - **Behind "…":** the library lists, the download of a film and the source's page. On a phone the circles open to the left and Play makes room; in a wide window they open to the right, so that nothing moves.

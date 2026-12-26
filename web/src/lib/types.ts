@@ -340,6 +340,8 @@ export interface ContinueEntry {
   updated: number;
   background?: string | null;
   episodeImage?: string | null;
+  /** The episode wasn't started: it follows the one watched last, which is finished. */
+  upNext?: boolean;
 }
 
 export interface Bookmark {

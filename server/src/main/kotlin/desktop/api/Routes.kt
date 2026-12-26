@@ -15,6 +15,7 @@ import desktop.links.AudioConverter
 import desktop.links.StreamProxy
 import desktop.player.Playback
 import desktop.player.SkipTimes
+import desktop.player.UpNext
 import desktop.player.Watched
 import desktop.plugins.DevSource
 import desktop.plugins.PluginHost
@@ -88,6 +89,7 @@ class Services(
     /** Looks for the download tools again. */
     val detectDownloadTools: suspend () -> DownloadToolsDto = { downloadTools() },
     val converter: AudioConverter = AudioConverter("ffmpeg", port),
+    val upNext: UpNext = UpNext(scope, catalog, store),
 )
 
 @Serializable
@@ -283,7 +285,11 @@ fun Route.apiRoutes(s: Services) {
             s.store.clearHistory()
             call.respond(mapOf("ok" to true))
         }
-        get("/continue") { call.respond(s.store.continueWatching()) }
+        get("/continue") {
+            // Next episodes still missing are there when it is asked again; a slow source mustn't hold up the rest.
+            s.upNext.refresh()
+            call.respond(s.store.continueWatching())
+        }
         post("/progress") {
             val req = call.receive<ProgressRequest>()
             val position = req.position

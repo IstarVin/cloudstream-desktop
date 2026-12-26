@@ -49,18 +49,18 @@ import desktop.api.ContinueEntry
 import kotlin.math.round
 
 /**
- * Something to carry on with, with everything on the wide picture: a button plays from where it was left, and the rest
- * of the card opens the title. A TV has no button ([onPlay] null), because a remote can't aim at one on a card; the
- * title's page starts on Play instead.
+ * Something to carry on with, with everything on the wide picture: a button plays from where it was left, or the
+ * episode after a finished one, and the rest of the card opens the title. A TV has no button ([onPlay] null), because a
+ * remote can't aim at one on a card; the title's page starts on Play instead.
  */
 @Composable
 internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPlay: (() -> Unit)?, playBusy: Boolean, onClick: () -> Unit) {
     val progress = watchedFraction(entry.position, entry.duration)
     val layout = LocalCatalogLayout.current
     val (number, name) = episodeLine(entry.episodeLabel)
-    val left = shortTimeLeft(entry.position, entry.duration)
+    val status = if (entry.upNext) "Up next" else shortTimeLeft(entry.position, entry.duration)
     // The provider isn't on the picture; a screen reader still says it.
-    val description = listOfNotNull(entry.title, entry.episodeLabel, timeLeft(entry.position, entry.duration), entry.provider).joinToString(", ")
+    val description = listOfNotNull(entry.title, entry.episodeLabel, if (entry.upNext) "Up next" else timeLeft(entry.position, entry.duration), entry.provider).joinToString(", ")
     val shape = MaterialTheme.shapes.medium
     val type = MaterialTheme.typography
     val titleStyle = if (layout.expanded) type.titleMedium.copy(letterSpacing = (-0.16).sp) else entryTitleStyle()
@@ -92,8 +92,8 @@ internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPl
                     Text(entry.title, style = titleStyle, color = Palette.onImage, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     episode?.let { Text(it, style = episodeStyle, color = Palette.onImage.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
-                if (left != null) Text(
-                    left, style = type.labelSmall.merge(TabularNumbers), color = Palette.onImage, maxLines = 1,
+                if (status != null) Text(
+                    status, style = type.labelSmall.merge(TabularNumbers), color = Palette.onImage, maxLines = 1,
                     modifier = Modifier.align(Alignment.TopEnd).padding(7.dp)
                         .background(Palette.bg.copy(alpha = 0.8f), MaterialTheme.shapes.extraSmall)
                         .padding(horizontal = 7.dp, vertical = 3.dp).clearAndSetSemantics { },
@@ -114,7 +114,7 @@ internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPl
             IconButton(
                 onClick = { if (!playBusy) onPlay() },
                 modifier = Modifier.offset(y = playButtonTop(height, block)).size(48.dp)
-                    .semantics { contentDescription = listOfNotNull("Resume ${entry.title}", entry.episodeLabel).joinToString(", ") },
+                    .semantics { contentDescription = listOfNotNull("${if (entry.upNext) "Play" else "Resume"} ${entry.title}", entry.episodeLabel).joinToString(", ") },
             ) {
                 Box(
                     Modifier.size(44.dp).background(Palette.scrim, CircleShape).border(2.dp, Palette.onImage, CircleShape),

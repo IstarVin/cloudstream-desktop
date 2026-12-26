@@ -33,6 +33,7 @@ import desktop.player.MpvUnavailableException
 import desktop.player.NoDisplayException
 import desktop.player.Playback
 import desktop.player.SkipTimes
+import desktop.player.UpNext
 import desktop.plugins.PluginHost
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -158,15 +159,18 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     suspend fun detectTools(): DownloadToolsDto = detecting.withLock {
         DownloadTools.detect(config.downloads).also { downloadTools.set(it); downloads.refresh() }
     }
+    val upNext = UpNext(scope, catalog, store)
+    store.onWatched = upNext::refresh
     val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort, config.devPath,
         clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) }, ::detectTools,
-        converter)
+        converter, upNext)
     scope.launch { detectTools() }
     downloads.start()
     settings.onChange { key -> if (key == Settings.DOWNLOAD_CONCURRENT) downloads.refresh() }
 
     // Plugins build and load in the background; the UI shows progress through /api/status.
     scope.launch { host.start(scope) }
+    scope.launch { host.ready.await(); upNext.refresh() }
     Runtime.getRuntime().addShutdownHook(Thread { mpv.stop() })
     Runtime.getRuntime().addShutdownHook(Thread { downloads.shutdown() })
     Runtime.getRuntime().addShutdownHook(Thread { converter.shutdown() })

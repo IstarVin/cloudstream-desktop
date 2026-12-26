@@ -381,6 +381,12 @@ the history.
 History never records NSFW content. `GET /api/history` and `GET /api/continue` always exclude NSFW entries,
 including older saved entries, regardless of the `show_nsfw` setting.
 
+`GET /api/continue` has one entry per title: the episode watched last or, when that is finished, the first unwatched
+one after it, in the next season too, with `upNext: true` and no position. What follows is looked up at the source in the
+background (`UpNext`) and kept in `up_next`, so the first answer after an upgrade can lack some. A show without a next
+episode is asked again after 12 hours, and less often the longer ago it was watched; an episode with a future air date
+doesn't count yet.
+
 NSFW visibility is chosen per device. Clients send `X-Show-NSFW: 1` or `0` (or `?nsfw=` on EventSource requests), and
 the server filters each response by it. A client that sends neither, such as an older app or a device that never
 changed the switch, gets `ui.show_nsfw` (the `show_nsfw` setting) as its default. The browser extension always sends

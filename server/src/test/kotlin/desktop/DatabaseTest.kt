@@ -156,6 +156,7 @@ class DatabaseTest {
         assertNull(entry.background)
         assertNull(entry.episodeImage)
         assertEquals("poster", entry.wideImages.single(), "the poster stands in until the title is played again")
+        assertTrue(Store(db).wantingUpNext(0).isEmpty(), "nothing is finished yet")
     }
 
     @Test

@@ -16,7 +16,7 @@
   let failed = $state<string[]>([]);
   const picture = $derived(wideImages(entry).find((p) => !failed.includes(p)));
   const episode = $derived(episodeLine(entry.episodeLabel));
-  const left = $derived(timeLeft(entry.position, entry.duration));
+  const status = $derived(entry.upNext ? "Up next" : timeLeft(entry.position, entry.duration));
   const progress = $derived(entry.duration ? entry.position / entry.duration : null);
 </script>
 
@@ -26,7 +26,9 @@
     class="tile-link"
     href={titleHref(entry.provider, entry.url)}
     title={entry.title}
-    aria-label={[entry.title, entry.episodeLabel, left, entry.provider].filter(Boolean).join(", ")}
+    aria-label={[entry.title, entry.episodeLabel, status, entry.provider]
+      .filter(Boolean)
+      .join(", ")}
   >
     <div class="tile-art" class:pictured={picture}>
       {#if picture}
@@ -38,7 +40,7 @@
           onerror={() => failed.push(picture)}
         />
       {/if}
-      {#if left}<span class="left">{left}</span>{/if}
+      {#if status}<span class="status">{status}</span>{/if}
       <div class="words">
         <div class="show">{entry.title}</div>
         {#if episode.number || episode.name}
@@ -57,7 +59,7 @@
   <button
     class="play"
     type="button"
-    aria-label={`Resume ${entry.title}${entry.episodeLabel ? `, ${entry.episodeLabel}` : ""}`}
+    aria-label={`${entry.upNext ? "Play" : "Resume"} ${entry.title}${entry.episodeLabel ? `, ${entry.episodeLabel}` : ""}`}
     onclick={onplay}
     ><Play size={20} fill="currentColor" strokeWidth={1.8} aria-hidden="true" /></button
   >
@@ -69,7 +71,7 @@
     align-self: flex-start;
   }
   /*
-   * A column that may outgrow 16:9, so that large text is never clipped or run into the time left: clipping, unlike
+   * A column that may outgrow 16:9, so that large text is never clipped or run into the status: clipping, unlike
    * hiding, leaves the box as tall as what is in it.
    */
   .tile-art {
@@ -99,7 +101,7 @@
   .tile-art.pictured {
     background: var(--bg);
   }
-  .left {
+  .status {
     position: relative;
     align-self: flex-end;
     margin: 7px 7px 0 0;

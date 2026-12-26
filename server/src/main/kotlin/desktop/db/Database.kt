@@ -129,6 +129,15 @@ class Database(file: File) {
                 "ALTER TABLE history ADD COLUMN background TEXT",
                 "ALTER TABLE progress ADD COLUMN image TEXT",
             ),
+            // What follows the episode finished last, per title, for Continue watching (desktop.player.UpNext). Only the title's
+            // source knows, so its answer is kept; episode_data is null when nothing followed after_data at `checked`.
+            listOf(
+                """CREATE TABLE up_next(
+                        provider TEXT NOT NULL, url TEXT NOT NULL, after_data TEXT NOT NULL,
+                        episode_data TEXT, label TEXT, image TEXT, checked INTEGER NOT NULL,
+                        PRIMARY KEY(provider, url))""",
+                "CREATE INDEX progress_by_title ON progress(provider, url)",
+            ),
         )
 
         /** The schema version of a fully migrated database. */

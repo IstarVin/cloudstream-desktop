@@ -263,6 +263,8 @@ data class ContinueEntry(
     /** As in [HistoryEntry]. */
     val background: String? = null,
     val episodeImage: String? = null,
+    /** The episode wasn't started: it follows the one watched last, which is finished. */
+    val upNext: Boolean = false,
 ) {
     val wideImages: List<String> get() = listOfNotNull(episodeImage, background, poster).distinct()
 }

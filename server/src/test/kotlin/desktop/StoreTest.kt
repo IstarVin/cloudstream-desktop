@@ -1,6 +1,7 @@
 package desktop
 
 import desktop.db.Database
+import desktop.db.Finished
 import desktop.db.Store
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -50,6 +51,52 @@ class StoreTest {
         val entries = store.continueWatching()
         assertEquals(listOf("s1e2"), entries.map { it.episodeData }, "one entry per title; the film is under 30 s")
         assertEquals("S1E2", entries.single().episodeLabel)
+    }
+
+    @Test
+    fun aFinishedEpisodeGivesWayToTheNextOneOnceThatIsKnown() {
+        store.touchHistory("P", "show", "Show", "poster", "TvSeries", false)
+        store.saveProgress("P", "show", "e1", "S1E1", 1390.0, 1400.0, true, "still1")
+        val finished = Finished("P", "show", "e1")
+        assertEquals(listOf(finished), store.wantingUpNext(1000))
+        assertTrue(store.continueWatching().isEmpty())
+
+        store.setUpNext(finished, "e2", "S1E2: Two", "still2")
+        assertTrue(store.wantingUpNext(1000).isEmpty())
+        val next = store.continueWatching().single()
+        assertEquals("e2", next.episodeData)
+        assertEquals("S1E2: Two", next.episodeLabel)
+        assertEquals("still2", next.episodeImage)
+        assertTrue(next.upNext)
+
+        // Opened for a few seconds it is still next; from 30 s on it is resumed.
+        store.saveProgress("P", "show", "e2", "S1E2", 10.0, 1400.0, false)
+        assertEquals(listOf("e2" to true), store.continueWatching().map { it.episodeData to it.upNext })
+        assertEquals(0.0, store.continueWatching().single().duration)
+        store.saveProgress("P", "show", "e2", "S1E2", 300.0, 1400.0, false)
+        assertEquals(listOf("e2" to false), store.continueWatching().map { it.episodeData to it.upNext })
+
+        // Finished as well, what followed the first says nothing any more.
+        store.saveProgress("P", "show", "e2", "S1E2", 1390.0, 1400.0, true)
+        assertTrue(store.continueWatching().isEmpty())
+        assertEquals(listOf(Finished("P", "show", "e2")), store.wantingUpNext(1000))
+    }
+
+    @Test
+    fun aTitleWithNothingNextIsAskedAgainLaterUnlessItCannotGoOn() {
+        for (url in listOf("show", "film")) {
+            store.touchHistory("P", url, url, null, null, false)
+            store.saveProgress("P", url, "$url-1", null, 1000.0, 1000.0, true)
+        }
+        val now = System.currentTimeMillis()
+        store.setUpNext(Finished("P", "show", "show-1"), null, now = now)
+        store.setUpNext(Finished("P", "film", "film-1"), null, final = true)
+        assertTrue(store.wantingUpNext(1000, now + 500).isEmpty())
+        assertEquals(listOf("show"), store.wantingUpNext(1000, now + 5000).map { it.url })
+        // Watched long ago, it is asked less often.
+        db.update("UPDATE progress SET updated = ?", now - 100_000)
+        assertTrue(store.wantingUpNext(1000, now + 5000).isEmpty())
+        assertEquals(listOf("show"), store.wantingUpNext(1000, now + 20_000).map { it.url })
     }
 
     @Test
