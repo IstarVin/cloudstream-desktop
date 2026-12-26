@@ -9,6 +9,7 @@ import {
   downloadStatusText,
   formatBytes,
   formatEta,
+  linkName,
   questionFits,
   queueTitle,
   rowLabel,
@@ -63,6 +64,14 @@ describe("downloads", () => {
     expect(downloadLabel(base)).toBe("S1 E2 · Pilot");
     expect(downloadLabel({ ...base, season: null, episodeName: null })).toBe("E2");
     expect(downloadLabel({ ...base, episode: null, episodeName: null })).toBe("Show");
+  });
+
+  it("names the link without what the page already says", () => {
+    expect(linkName({ ...base, source: "Pickle", quality: "1080p" })).toBe("Pickle 1080p");
+    expect(linkName({ ...base, source: "P", quality: "1080p" })).toBe("1080p");
+    expect(linkName({ ...base, source: "Pickle", quality: "Auto" })).toBe("Pickle");
+    expect(linkName({ ...base, source: "P", quality: "Auto" })).toBe("");
+    expect(linkName({ ...base, source: null, quality: null })).toBe("");
   });
 
   it("describes progress", () => {

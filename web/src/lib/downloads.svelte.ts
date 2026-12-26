@@ -135,6 +135,16 @@ export function rowLabel(d: Download): string {
   return movie ? withDub("Movie", d) : downloadLabel(d);
 }
 
+/**
+ * The link it is saved from, such as "Pickle 1080p". Without what says nothing: a source named like the provider, which
+ * the page already shows, and "Auto", which stands for a quality nobody knows.
+ */
+export function linkName(d: Download): string {
+  const source = d.source === d.provider ? "" : d.source;
+  const quality = d.quality === "Auto" ? "" : d.quality;
+  return [source, quality].filter(Boolean).join(" ");
+}
+
 export function downloadStatusText(d: Download): string {
   switch (d.status) {
     case "pending":

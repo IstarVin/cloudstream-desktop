@@ -1,4 +1,12 @@
+<script module lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
+
+  /** The titles whose episodes are shown, by provider and address. Kept while the app is open, for coming back to it. */
+  const expanded = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { api, titleHref } from "#lib/api";
   import ActionMenu from "#lib/components/ActionMenu.svelte";
   import {
@@ -10,6 +18,7 @@
     downloads,
     downloadStatusText,
     formatBytes,
+    linkName,
     type Question,
     queueTitle,
     rowLabel,
@@ -20,8 +29,11 @@
   import type { Download } from "#lib/types";
   import {
     ArrowUp,
+    ChevronDown,
     CircleAlert,
     Download as DownloadIcon,
+    Film,
+    Info,
     ListChecks,
     Pause,
     Play,
@@ -30,7 +42,12 @@
     X,
   } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { prefersReducedMotion } from "svelte/motion";
+  import { MediaQuery } from "svelte/reactivity";
+  import { slide } from "svelte/transition";
+
+  /** Phones have room for two buttons beside an unfinished download and one beside a finished one; "…" has the others. */
+  const compact = new MediaQuery("max-width: 599px");
 
   onMount(() => {
     // The server looks whether the finished files are still there when it is asked for the list, and the menu's badge can
@@ -108,7 +125,7 @@
     const groups = new Map<string, { items: Download[]; updated: number }>();
     for (const d of downloads.list) {
       if (d.status !== "done") continue;
-      const key = `${d.provider}\n${d.url}`;
+      const key = groupKey(d);
       const group = groups.get(key);
       if (!group) groups.set(key, { items: [d], updated: d.updated });
       else {
@@ -125,25 +142,51 @@
       );
   });
 
-  const linkName = (d: Download) =>
-    d.source ? `${d.source}${d.quality ? ` ${d.quality}` : ""}` : "";
+  /** Joined so that a line breaks between the parts and not inside "3 min left"; a long name may still break. */
+  const joined = (parts: (string | false)[]) =>
+    parts
+      .filter((p) => p !== false && p !== "")
+      .map((p) => (String(p).length > 14 ? p : String(p).replaceAll(" ", "\u00a0")))
+      .join("\u00a0· ");
   /** The status, and the link it is using. */
   function statusLine(d: Download) {
-    return [downloadStatusText(d), d.status === "failed" ? "" : linkName(d)]
-      .filter(Boolean)
-      .join(" · ");
+    const status = downloadStatusText(d);
+    // An error is a sentence: it wraps like one.
+    if (d.status === "failed" || d.error) return status;
+    return joined([...status.split(" · "), linkName(d)]);
   }
   /** A finished row: its size and the source it came from, or that the file is gone. */
-  const savedLine = (d: Download) =>
+  const savedLine = (d: Download, provider = "") =>
     d.missing
       ? downloadStatusText(d)
-      : [d.bytesDone > 0 && formatBytes(d.bytesDone), linkName(d)].filter(Boolean).join(" · ") ||
+      : joined([d.bytesDone > 0 && formatBytes(d.bytesDone), linkName(d), provider]) ||
         "Downloaded";
+  const sizeOf = (items: Download[]) =>
+    items.reduce((sum, d) => sum + (d.missing ? 0 : d.bytesDone), 0);
+  /** Under the name of a title with several downloads. */
+  function groupLine(items: Download[]) {
+    const size = sizeOf(items);
+    const what = items.every((d) => d.episode != null) ? "episodes" : "videos";
+    return joined([`${items.length} ${what}`, size > 0 && formatBytes(size), items[0].provider]);
+  }
+  const groupKey = (d: Download) => `${d.provider}\n${d.url}`;
+  function toggleGroup(key: string) {
+    if (!expanded.delete(key)) expanded.add(key);
+  }
+  const savedSize = $derived(sizeOf(finished.flat()));
   function again(d: Download) {
     void guard(rowKey(d), () =>
       downloads.start({ provider: d.provider, url: d.url, data: d.data }),
     );
   }
+
+  /** What pressing a finished download does (see `mainIcon`). */
+  const mainAction = (d: Download) => (d.missing ? again(d) : play(d));
+  const mainOff = (d: Download) => offline || (!!d.missing && !downloads.available);
+  const mainLabel = (d: Download) =>
+    d.missing ? `Download ${downloadLabel(d)} again` : `Play ${downloadLabel(d)}`;
+  const mainTitle = (d: Download) =>
+    !d.missing ? "Play" : downloads.available ? "Download again" : downloads.unavailableReason;
 
   function rank(d: Download) {
     return ACTIVE.has(d.status) ? (d.status === "pending" ? 1 : 0) : 2;
@@ -189,6 +232,9 @@
   function pick(d: Download, on: boolean) {
     if (on) selected.add(d.id);
     else selected.delete(d.id);
+  }
+  function pickAll(items: Download[], on: boolean) {
+    for (const d of items) pick(d, on);
   }
   function selectAll() {
     for (const d of all) selected.add(d.id);
@@ -294,29 +340,12 @@
   }
 </script>
 
-{#snippet sectionHead(title: string, count?: number)}
+{#snippet sectionHead(title: string, note: string)}
   <div class="section-head">
-    <h2 class="section-title">
-      {title}
-      {#if count != null}<span class="muted">{count}</span>{/if}
-    </h2>
+    <h2 class="section-title">{title} <span class="muted">{note}</span></h2>
     <div class="tools">
-      {#if !selecting && bulkItems.length}
-        <div class="toolbar" role="group" aria-label="All unfinished downloads">
-          {#each bulkItems as item (item.label)}
-            <button
-              class={["btn", { danger: item.danger }]}
-              disabled={item.disabled}
-              onclick={item.onclick}
-            >
-              <item.icon size={18} strokeWidth={1.8} aria-hidden="true" />
-              {item.label}
-            </button>
-          {/each}
-        </div>
-      {/if}
       <button
-        class={["btn select-toggle", { on: selecting }]}
+        class={["select-toggle", { on: selecting }]}
         aria-pressed={selecting}
         onclick={toggleSelecting}
       >
@@ -324,15 +353,99 @@
         {selecting ? "Done selecting" : "Select"}
       </button>
       {#if !selecting && bulkItems.length}
-        <div class="overflow">
-          <ActionMenu label="More actions" items={bulkItems} />
-        </div>
+        <ActionMenu quiet label="Actions for all unfinished downloads" items={bulkItems} />
       {/if}
     </div>
   </div>
 {/snippet}
 
-<div class="page" bind:this={container}>
+{#snippet art(src: string | null | undefined)}
+  {#if src}<img class="art" {src} alt="" loading="lazy" referrerpolicy="no-referrer" />
+  {:else}<span class="art" aria-hidden="true"><Film size={20} strokeWidth={1.8} /></span>{/if}
+{/snippet}
+
+{#snippet picker(d: Download)}
+  <label class="pick">
+    <input
+      type="checkbox"
+      checked={selected.has(d.id)}
+      onchange={(e) => pick(d, e.currentTarget.checked)}
+      aria-label={pickLabel(d)}
+    />
+  </label>
+{/snippet}
+
+<!-- What a finished download does when it is pressed: it plays, or is downloaded again when its file is gone. -->
+{#snippet mainIcon(d: Download)}
+  <span class="play">
+    {#if d.missing}<RotateCw size={16} strokeWidth={1.8} aria-hidden="true" />
+    {:else}<Play size={16} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />{/if}
+  </span>
+{/snippet}
+
+{#snippet savedActions(d: Download)}
+  {#if !selecting}
+    <div class="actions">
+      {#if d.missing}
+        {@render deleteButton(d)}
+      {:else if compact.current}
+        <ActionMenu
+          quiet
+          label="More actions for {pickLabel(d)}"
+          items={[
+            {
+              label: "Save to this device",
+              icon: DownloadIcon,
+              file: api.downloadFileUrl(d.id, true),
+            },
+            {
+              label: "Delete",
+              icon: Trash2,
+              danger: true,
+              disabled: offline,
+              onclick: () => ask(d, "delete"),
+            },
+          ]}
+        />
+      {:else}
+        <a
+          class="icon"
+          href={api.downloadFileUrl(d.id, true)}
+          download
+          data-sveltekit-reload
+          aria-label="Save {downloadLabel(d)} to this device"
+          title="Save to this device"
+          ><DownloadIcon size={18} strokeWidth={1.8} aria-hidden="true" /></a
+        >
+        {@render deleteButton(d)}
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet groupText(items: Download[])}
+  {@const gone = items.filter((d) => d.missing).length}
+  <span class="title">{items[0].title}</span>
+  <span class="status">{groupLine(items)}</span>
+  {#if gone}<span class="status gone">{gone} no longer on the server</span>{/if}
+{/snippet}
+
+{#snippet episodeText(d: Download)}
+  <span class="label strong">{rowLabel(d)}</span>
+  <span class={["status", { gone: d.missing }]}>{savedLine(d)}</span>
+{/snippet}
+
+{#snippet deleteButton(d: Download)}
+  <button
+    class="icon"
+    disabled={offline}
+    onclick={() => ask(d, "delete")}
+    aria-label="Delete {downloadLabel(d)}"
+    title="Delete"><Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /></button
+  >
+{/snippet}
+
+<div class="page downloads" bind:this={container}>
   <div class="page-heading">
     <h1 class="page-title">Downloads</h1>
     <p>Saved on the server. You can close this page.</p>
@@ -359,34 +472,23 @@
   {/if}
 
   {#if queue.length}
-    {@render sectionHead(queueTitle(queue), queue.length)}
-    <ul class="rows">
+    {@render sectionHead(queueTitle(queue), String(queue.length))}
+    <ul class="rows-card">
       {#each queue as d (d.id)}
         {@const fraction = downloadFraction(d)}
         {@const main = primary(d)}
+        {@const canGoFirst = d.status === "pending" && pendingIds[0] !== d.id}
         {@const removable = d.status === "stopped" || d.status === "failed"}
         <li class={["row", d.status, { picked: selecting && selected.has(d.id) }]}>
-          {#if selecting}
-            <label class="pick">
-              <input
-                type="checkbox"
-                checked={selected.has(d.id)}
-                onchange={(e) => pick(d, e.currentTarget.checked)}
-                aria-label={pickLabel(d)}
-              />
-            </label>
-          {/if}
-          {#if d.poster}<img
-              class="art"
-              src={d.poster}
-              alt=""
-              loading="lazy"
-              referrerpolicy="no-referrer"
-            />
-          {:else}<span class="art" aria-hidden="true"></span>{/if}
+          <div class="lead">
+            {@render art(d.poster)}
+            {#if selecting}{@render picker(d)}{/if}
+          </div>
           <div class="text">
-            <a class="title" href={titleHref(d.provider, d.url)}>{d.title}</a>
-            <span class="label">{rowLabel(d)}</span>
+            <a class="names" href={titleHref(d.provider, d.url)}>
+              <span class="title">{d.title}</span>
+              <span class="label">{rowLabel(d)}</span>
+            </a>
             <span class="status">{statusLine(d)}</span>
             {#if removable && !selecting}
               <button
@@ -412,7 +514,7 @@
             {/if}
           </div>
           {#if !selecting}<div class="actions">
-              {#if d.status === "pending" && pendingIds[0] !== d.id}
+              {#if canGoFirst && !compact.current}
                 <button
                   class="icon"
                   disabled={offline}
@@ -432,16 +534,38 @@
                   ><main.Icon size={18} strokeWidth={1.8} aria-hidden="true" /></button
                 >
               {/if}
-              <button
-                class="icon"
-                disabled={offline}
-                onclick={() => (removable ? removeRow(d) : ask(d, "cancel"))}
-                aria-label={removable
-                  ? `Remove ${downloadLabel(d)}`
-                  : `Stop ${downloadLabel(d)} and delete what it has`}
-                title={removable ? "Remove" : "Stop and delete"}
-                ><X size={18} strokeWidth={1.8} aria-hidden="true" /></button
-              >
+              {#if canGoFirst && compact.current}
+                <ActionMenu
+                  quiet
+                  label="More actions for {pickLabel(d)}"
+                  items={[
+                    {
+                      label: "Download next",
+                      icon: ArrowUp,
+                      disabled: offline,
+                      onclick: () => first(d),
+                    },
+                    {
+                      label: "Stop and delete",
+                      icon: X,
+                      danger: true,
+                      disabled: offline,
+                      onclick: () => ask(d, "cancel"),
+                    },
+                  ]}
+                />
+              {:else}
+                <button
+                  class="icon"
+                  disabled={offline}
+                  onclick={() => (removable ? removeRow(d) : ask(d, "cancel"))}
+                  aria-label={removable
+                    ? `Remove ${downloadLabel(d)}`
+                    : `Stop ${downloadLabel(d)} and delete what it has`}
+                  title={removable ? "Remove" : "Stop and delete"}
+                  ><X size={18} strokeWidth={1.8} aria-hidden="true" /></button
+                >
+              {/if}
             </div>{/if}
         </li>
       {/each}
@@ -449,97 +573,128 @@
   {/if}
 
   {#if finished.length}
+    {@const size = savedSize > 0 ? formatBytes(savedSize) : ""}
     {#if queue.length}
-      <h2 class="section-title">Downloaded</h2>
+      <h2 class="section-title">Downloaded <span class="muted">{size}</span></h2>
     {:else}
-      {@render sectionHead("Downloaded")}
+      {@render sectionHead("Downloaded", size)}
     {/if}
-    {#each finished as items (items[0].provider + items[0].url)}
-      {@const head = items[0]}
-      <section class="group" aria-label={head.title}>
-        <div class="group-bar">
-          <a class="group-head" href={titleHref(head.provider, head.url)}>
-            {#if head.poster}<img
-                class="art"
-                src={head.poster}
-                alt=""
-                loading="lazy"
-                referrerpolicy="no-referrer"
-              />
-            {:else}<span class="art" aria-hidden="true"></span>{/if}
-            <span class="group-text">
-              <span class="group-title">{head.title}</span>
-              <span class="muted provider">{head.provider}</span>
-            </span>
-          </a>
-          {#if items.length > 1 && !selecting}
-            <button
-              class="icon delete-all"
-              disabled={offline}
-              onclick={() => askDeleteAll(items, head.title)}
-              aria-label="Delete all {items.length} downloads of {head.title}"
-              title="Delete all"><Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /></button
-            >
-          {/if}
-        </div>
-        <ul class="rows">
-          {#each items as d (d.id)}
-            <li class={["row", "done", { picked: selecting && selected.has(d.id) }]}>
+    <div class="saved">
+      {#each finished as items (groupKey(items[0]))}
+        {@const head = items[0]}
+        {@const single = items.length === 1}
+        {@const key = groupKey(head)}
+        {@const open = expanded.has(key)}
+        {@const picks = items.filter((d) => selected.has(d.id)).length}
+        <section class="rows-card" aria-label={head.title}>
+          {#if single}
+            <div class={["row", { picked: selecting && picks }]}>
               {#if selecting}
-                <label class="pick">
-                  <input
-                    type="checkbox"
-                    checked={selected.has(d.id)}
-                    onchange={(e) => pick(d, e.currentTarget.checked)}
-                    aria-label={pickLabel(d)}
-                  />
-                </label>
+                <div class="lead">{@render art(head.poster)}{@render picker(head)}</div>
+              {:else}
+                <button
+                  class="lead"
+                  disabled={mainOff(head)}
+                  onclick={() => mainAction(head)}
+                  aria-label={mainLabel(head)}
+                  title={mainTitle(head)}>{@render art(head.poster)}{@render mainIcon(head)}</button
+                >
               {/if}
-              <div class="text">
-                <span class="label strong">{rowLabel(d)}</span>
-                <span class="status">{savedLine(d)}</span>
-              </div>
-              {#if !selecting}<div class="actions">
-                  {#if d.missing}
-                    <button
-                      class="icon"
-                      disabled={offline || !downloads.available}
-                      onclick={() => again(d)}
-                      aria-label="Download {downloadLabel(d)} again"
-                      title={downloads.available ? "Download again" : downloads.unavailableReason}
-                      ><RotateCw size={18} strokeWidth={1.8} aria-hidden="true" /></button
-                    >
-                  {:else}
-                    <button
-                      class="icon"
-                      disabled={offline}
-                      onclick={() => play(d)}
-                      aria-label="Play {downloadLabel(d)}"
-                      title="Play"><Play size={18} strokeWidth={1.8} aria-hidden="true" /></button
-                    >
-                    <a
-                      class="icon"
-                      href={api.downloadFileUrl(d.id, true)}
-                      download
-                      data-sveltekit-reload
-                      aria-label="Save {downloadLabel(d)} to this device"
-                      title="Save to this device"
-                      ><DownloadIcon size={18} strokeWidth={1.8} aria-hidden="true" /></a
-                    >
-                  {/if}
-                  <button
-                    class="icon"
-                    disabled={offline}
-                    onclick={() => ask(d, "delete")}
-                    aria-label="Delete {downloadLabel(d)}"
-                    title="Delete"><Trash2 size={18} strokeWidth={1.8} aria-hidden="true" /></button
+              <a class="text names" href={titleHref(head.provider, head.url)}>
+                <span class="title">{head.title}</span>
+                {#if rowLabel(head) !== "Movie"}<span class="label">{rowLabel(head)}</span>{/if}
+                <span class={["status", { gone: head.missing }]}
+                  >{savedLine(head, head.provider)}</span
+                >
+              </a>
+              {@render savedActions(head)}
+            </div>
+          {:else}
+            <div class={["row", { picked: selecting && picks === items.length }]}>
+              {#if selecting}
+                <div class="lead">
+                  {@render art(head.poster)}
+                  <label class="pick">
+                    <input
+                      type="checkbox"
+                      checked={picks === items.length}
+                      indeterminate={picks > 0 && picks < items.length}
+                      onchange={(e) => pickAll(items, e.currentTarget.checked)}
+                      aria-label="All {items.length} downloads of {head.title}"
+                    />
+                  </label>
+                </div>
+              {/if}
+              {#if selecting}
+                <div class="text">{@render groupText(items)}</div>
+                <!-- Pressing the rest of the row picks the title, so here the arrow is a button of its own. -->
+                <button
+                  class="icon arrow"
+                  aria-expanded={open}
+                  onclick={() => toggleGroup(key)}
+                  aria-label="Downloads of {head.title}"
+                  title={open ? "Hide" : "Show"}
+                  ><ChevronDown size={20} strokeWidth={1.8} aria-hidden="true" /></button
+                >
+              {:else}
+                <button class="group-head" aria-expanded={open} onclick={() => toggleGroup(key)}>
+                  <span class="lead">{@render art(head.poster)}</span>
+                  <span class="text">{@render groupText(items)}</span>
+                  <span class="arrow"
+                    ><ChevronDown size={20} strokeWidth={1.8} aria-hidden="true" /></span
                   >
-                </div>{/if}
-            </li>
-          {/each}
-        </ul>
-      </section>
-    {/each}
+                </button>
+                <ActionMenu
+                  quiet
+                  label="More actions for {head.title}"
+                  items={[
+                    {
+                      label: "Open title page",
+                      icon: Info,
+                      onclick: () => void goto(titleHref(head.provider, head.url)),
+                    },
+                    {
+                      label: `Delete all ${items.length}`,
+                      icon: Trash2,
+                      danger: true,
+                      disabled: offline,
+                      onclick: () => askDeleteAll(items, head.title),
+                    },
+                  ]}
+                />
+              {/if}
+            </div>
+            {#if open}
+              <ul
+                class="episodes"
+                transition:slide={{ duration: prefersReducedMotion.current ? 0 : 200 }}
+              >
+                {#each items as d (d.id)}
+                  <li class={["row", "episode", { picked: selecting && selected.has(d.id) }]}>
+                    {#if selecting}
+                      <div class="lead">{@render picker(d)}</div>
+                      <div class="text">{@render episodeText(d)}</div>
+                    {:else}
+                      <button
+                        class="episode-main"
+                        disabled={mainOff(d)}
+                        onclick={() => mainAction(d)}
+                        aria-label="{mainLabel(d)}, {savedLine(d)}"
+                        title={mainTitle(d)}
+                      >
+                        <span class="lead">{@render mainIcon(d)}</span>
+                        <span class="text">{@render episodeText(d)}</span>
+                      </button>
+                    {/if}
+                    {@render savedActions(d)}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          {/if}
+        </section>
+      {/each}
+    </div>
   {/if}
 
   {#if !downloads.loaded && !queue.length && !finished.length}
@@ -550,7 +705,19 @@
         <button class="btn" onclick={() => downloads.reconnect()}>Retry</button>
       </div>
     {:else}
-      <p class="muted loading" role="status">Loading downloads…</p>
+      <div class="saved loading" role="status">
+        <span class="sr-only">Loading downloads…</span>
+        {#each { length: 3 }, i (i)}
+          <div class="rows-card" aria-hidden="true">
+            <div class="row">
+              <span class="lead"><span class="art bone"></span></span>
+              <span class="text"
+                ><span class="bone line"></span><span class="bone line short"></span></span
+              >
+            </div>
+          </div>
+        {/each}
+      </div>
     {/if}
   {:else if !queue.length && !finished.length}
     <div class="empty downloads-empty">
@@ -742,7 +909,7 @@
     align-items: center;
     gap: 10px;
     padding: 12px 14px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-control);
     background: var(--surface-2);
     color: var(--muted);
     font-size: var(--fs-body);
@@ -757,7 +924,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px 16px;
-    margin: 32px 0 16px;
+    /* As high as the buttons in it, which phones hide while selecting: the list must not move then. */
+    min-height: 44px;
+    margin: 24px 0 8px;
   }
   .page-heading + .section-head {
     margin-top: 0;
@@ -765,49 +934,123 @@
   .section-head .section-title {
     margin: 0;
   }
-  .tools,
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-  }
   .tools {
-    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    /* The label or the dots, not the room around them, end where the cards do. */
+    margin: 0 -12px 0 auto;
   }
-  .overflow {
-    display: none;
+  .tools:has(.on) {
+    margin-right: 0;
   }
-  .rows {
+  .select-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius-control);
+    color: var(--muted);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .select-toggle:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .select-toggle.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  /* Titles and buttons stay close enough to be read as one row. */
+  .downloads {
+    --lead: 48px;
+    max-width: calc(880px + 2 * var(--gutter));
+  }
+  ul {
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  .rows-card {
+    /* Where the text of a row starts. */
+    --inset: calc(14px + var(--lead) + 14px);
+  }
+  .saved {
     display: grid;
-    gap: 4px;
+    gap: 12px;
   }
   .row {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 10px 12px;
-    border-radius: var(--radius-sm);
-    background: var(--surface);
+    padding: 12px 8px 12px 14px;
   }
   .row.failed .status {
     color: var(--danger);
   }
+  .status.gone {
+    color: var(--warning);
+  }
   .retry {
     justify-self: start;
+    margin-bottom: -8px;
     font-size: var(--fs-body-sm);
   }
+  /* The first column: artwork, what plays or what picks. */
+  .lead {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: var(--lead);
+    border-radius: var(--radius-sm);
+  }
+  .lead > :global(*) {
+    grid-area: 1 / 1;
+  }
   .art {
-    flex-shrink: 0;
-    width: 44px;
+    display: grid;
+    place-items: center;
+    width: 100%;
     aspect-ratio: 2 / 3;
     object-fit: cover;
     border-radius: var(--radius-sm);
     background: var(--surface-2);
+    color: var(--faint);
+  }
+  .play {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--surface-3);
+    color: var(--text);
+    transition:
+      background-color 150ms,
+      color 150ms;
+  }
+  .art + .play {
+    z-index: 1;
+    width: 32px;
+    height: 32px;
+    background: rgb(0 0 0 / 0.6);
+    color: var(--on-image);
+  }
+  .art[aria-hidden]:has(+ .play) > :global(svg),
+  .art[aria-hidden]:has(+ .pick) > :global(svg) {
+    display: none;
+  }
+  button:hover:not(:disabled) .play {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  button:disabled .play {
+    opacity: 0.5;
   }
   .text {
     flex: 1;
@@ -815,26 +1058,34 @@
     display: grid;
     gap: 3px;
   }
-  .title {
-    /* A 44px target around one line of text. */
-    padding-block: 11px;
-    margin-block: -11px;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .names {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
   }
-  .title:hover {
+  .title,
+  .label {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .title {
+    font-size: var(--fs-body-app);
+    font-weight: 600;
+  }
+  a:hover .title {
     text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .label {
     font-size: var(--fs-body);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .label.strong {
-    font-weight: 600;
+    font-weight: 500;
   }
   .status {
     font-size: var(--fs-body-sm);
@@ -896,24 +1147,120 @@
     background: var(--surface-2);
     color: var(--text);
   }
+  .icon:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .group-head,
+  .episode-main {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    border-radius: var(--radius-sm);
+    text-align: left;
+  }
+  .arrow {
+    display: grid;
+    flex: none;
+    place-items: center;
+    color: var(--muted);
+  }
+  .icon.arrow {
+    /* Above what picks the row. */
+    z-index: 2;
+  }
+  .group-head:hover .arrow {
+    color: var(--text);
+  }
+  .arrow > :global(svg) {
+    transition: transform 200ms ease;
+  }
+  [aria-expanded="true"] .arrow > :global(svg),
+  .arrow[aria-expanded="true"] > :global(svg) {
+    transform: rotate(180deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .arrow > :global(svg) {
+      transition: none;
+    }
+  }
+  .episode {
+    padding-block: 4px;
+  }
+  .episode-main,
+  .episode > .text {
+    padding-block: 8px;
+  }
+  .episode-main:disabled {
+    cursor: default;
+  }
+  /* Between a title and its episodes the list draws no line of its own: every episode does. */
+  .episodes::before {
+    display: none;
+  }
+  .episode::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: var(--inset);
+    height: 1px;
+    background: var(--hairline);
+    pointer-events: none;
+  }
   .row.picked {
-    background: var(--surface-2);
+    background: var(--selected);
   }
   .pick {
+    z-index: 1;
     display: grid;
     place-items: center;
-    flex-shrink: 0;
-    width: 44px;
-    height: 44px;
-    margin: -6px 0 -6px -8px;
     cursor: pointer;
   }
+  /* All of the row picks it, a link in it included. */
+  .pick::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .row:has(.pick) .lead {
+    position: static;
+  }
   .pick input {
-    width: 20px;
-    height: 20px;
+    appearance: none;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
     margin: 0;
-    accent-color: var(--accent);
+    padding: 0;
+    border: 2px solid var(--on-image);
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.55);
     cursor: pointer;
+  }
+  .pick input:is(:checked, :indeterminate) {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+  .pick input::before {
+    content: "";
+    width: 16px;
+    height: 16px;
+  }
+  .pick input:checked::before {
+    background: var(--accent-ink);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .pick input:indeterminate::before {
+    height: 2.5px;
+    width: 12px;
+    border-radius: 2px;
+    background: var(--accent-ink);
+    mask: none;
   }
   .select-bar {
     position: sticky;
@@ -926,7 +1273,7 @@
     margin-top: 16px;
     padding: 10px 12px;
     border: 1px solid var(--line);
-    border-radius: var(--radius);
+    border-radius: var(--radius-card);
     background: var(--surface-2);
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
   }
@@ -949,6 +1296,13 @@
   .bar-actions {
     margin-left: auto;
   }
+  .select-bar .btn {
+    border-color: transparent;
+    background: var(--surface-3);
+  }
+  .select-bar .btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--surface-3) 90%, white);
+  }
   @media (min-width: 900px) {
     .select-bar {
       bottom: 16px;
@@ -957,46 +1311,18 @@
       bottom: calc(var(--bar-h) + 24px);
     }
   }
-  .group {
-    margin-bottom: 24px;
-  }
-  .group-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 8px;
-  }
-  .group-head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-  }
-  .group-head .art {
-    width: 36px;
-  }
-  .group-text {
-    display: grid;
-    min-width: 0;
-  }
-  .group-title {
-    font-weight: 700;
-    font-size: var(--fs-body-lg);
-    overflow-wrap: anywhere;
-  }
-  .provider {
-    font-size: var(--fs-body-sm);
-  }
-  .delete-all {
-    flex-shrink: 0;
-    margin-right: 12px;
-  }
-  .group-head:hover .group-title {
-    text-decoration: underline;
-  }
   .loading {
     margin-top: 24px;
+  }
+  .line {
+    width: min(60%, 260px);
+    height: 14px;
+    border-radius: var(--radius-xs);
+  }
+  .line.short {
+    width: min(40%, 160px);
+    height: 12px;
+    margin-top: 6px;
   }
   .downloads-empty {
     max-width: 460px;
@@ -1017,19 +1343,13 @@
     font-size: var(--fs-body);
     overflow-wrap: anywhere;
   }
-  .btn.danger {
-    color: var(--danger);
-  }
   @media (max-width: 599px) {
     .page-heading {
       margin-bottom: 16px;
     }
-    .toolbar,
+    /* The bar below has "Done". */
     .select-toggle.on {
       display: none;
-    }
-    .overflow {
-      display: block;
     }
     .select-bar {
       display: grid;
@@ -1057,9 +1377,6 @@
       padding: 4px 0;
       font-size: var(--fs-sm);
     }
-    .delete-all {
-      margin-right: 8px;
-    }
   }
   /* The heading, "Select" and "…" stay on one line at 320px. */
   @media (max-width: 359px) {
@@ -1072,14 +1389,8 @@
     .select-toggle :global(svg) {
       display: none;
     }
-  }
-  @media (max-width: 640px) {
-    .row {
-      gap: 10px;
-      padding: 10px 8px;
-    }
-    .art {
-      width: 36px;
+    .downloads {
+      --lead: 40px;
     }
   }
 </style>

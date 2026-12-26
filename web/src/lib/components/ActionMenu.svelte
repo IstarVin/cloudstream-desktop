@@ -6,15 +6,18 @@
   let {
     label,
     items,
+    quiet = false,
   }: {
     label: string;
-    items: {
+    /** Without a frame, for a button inside a row or beside a heading. */
+    quiet?: boolean;
+    items: ({
       label: string;
       icon: Component<{ size?: number; strokeWidth?: number; "aria-hidden"?: "true" }>;
       danger?: boolean;
       disabled?: boolean;
-      onclick: () => void;
-    }[];
+      /** `file` is the address of a file to save. */
+    } & ({ onclick: () => void; file?: undefined } | { file: string; onclick?: undefined }))[];
   } = $props();
 
   const id = $props.id();
@@ -41,7 +44,7 @@
 
 <button
   bind:this={button}
-  class="btn trigger"
+  class={["trigger", { btn: !quiet, quiet }]}
   popovertarget="{id}-menu"
   aria-label={label}
   title={label}><Ellipsis size={20} strokeWidth={1.8} aria-hidden="true" /></button
@@ -55,16 +58,29 @@
   {onfocusout}
 >
   {#each items as item, i (item.label)}
-    <!-- svelte-ignore a11y_autofocus -- opening the menu moves to its first action -->
-    <button
-      class={["popup-item", { danger: item.danger }]}
-      autofocus={i === 0}
-      disabled={item.disabled}
-      onclick={() => {
-        menu?.hidePopover();
-        item.onclick();
-      }}><item.icon size={20} strokeWidth={1.8} aria-hidden="true" /> {item.label}</button
-    >
+    {#if item.file != null}
+      <!-- svelte-ignore a11y_autofocus -- opening the menu moves to its first action -->
+      <a
+        class="popup-item"
+        autofocus={i === 0}
+        href={item.file}
+        download
+        data-sveltekit-reload
+        onclick={() => menu?.hidePopover()}
+        ><item.icon size={20} strokeWidth={1.8} aria-hidden="true" /> {item.label}</a
+      >
+    {:else}
+      <!-- svelte-ignore a11y_autofocus -- opening the menu moves to its first action -->
+      <button
+        class={["popup-item", { danger: item.danger }]}
+        autofocus={i === 0}
+        disabled={item.disabled}
+        onclick={() => {
+          menu?.hidePopover();
+          item.onclick();
+        }}><item.icon size={20} strokeWidth={1.8} aria-hidden="true" /> {item.label}</button
+      >
+    {/if}
   {/each}
 </div>
 
@@ -73,11 +89,22 @@
     width: 44px;
     padding: 0;
   }
+  .quiet {
+    display: grid;
+    place-items: center;
+    height: 44px;
+    border-radius: var(--radius-control);
+    color: var(--muted);
+  }
+  .quiet:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
   .menu {
     max-height: calc(100dvh - 16px);
     overflow-y: auto;
   }
-  .menu button:focus-visible {
+  .popup-item:focus-visible {
     outline-offset: -2px;
   }
   .menu button:disabled {
