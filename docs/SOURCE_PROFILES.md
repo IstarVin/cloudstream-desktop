@@ -1,6 +1,7 @@
 # Source priority profiles
 
-Settings → Source priority and the Sources sheet offer seven named profiles. The active profile is saved on the
+Settings → Source priority and the Sources sheet, in the web UI and in the Android and TV app, offer seven named
+profiles to pick and edit. The active profile is saved on the
 server and applies to every client, auto-play, fallback, subsequent episodes and mpv's source picker. Switching
 profiles reorders the choices without interrupting a playing stream. Desktop uses an explicit active profile;
 Android's Wi-Fi, mobile-data and download assignments do not apply to desktop playback.

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -59,10 +60,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.istarvin.cloudstream.data.ServerSettings
 import desktop.api.Quality
 import desktop.player.SourceProfile
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonPrimitive
 
 private val Quality.label get() = when (this) {
     Quality.Unknown -> "Auto or unknown"
@@ -88,11 +89,21 @@ private sealed interface SourceItem {
 }
 
 @Composable
-internal fun PriorityPage(vm: SettingsViewModel) {
+internal fun PriorityPage(vm: SettingsViewModel) = PriorityPage(vm.profiles) { content -> whenLoaded(vm, content) }
+
+/** The page for the profiles of [profiles]. [groups] draws what it is given once the settings are there. */
+@Composable
+internal fun PriorityPage(
+    profiles: ProfileEditor,
+    /** Sources to offer besides those the profiles name. */
+    knownSources: List<String> = emptyList(),
+    onSaved: () -> Unit = {},
+    groups: LazyListScope.(LazyListScope.(ServerSettings) -> Unit) -> Unit,
+) {
     val tv = LocalTv.current
-    val s = (vm.settings as? Load.Ok)?.value
-    val changes = vm.draft?.let { draft -> s?.let { profileChanges(draft, it.sourceProfiles) } } ?: 0
-    val unsaved = changes > 0 || vm.savingProfile
+    val s = profiles.settings
+    val changes = profiles.draft?.let { draft -> s?.let { profileChanges(draft, it.sourceProfiles) } } ?: 0
+    val unsaved = changes > 0 || profiles.saving
     var adding by rememberSaveable { mutableStateOf<Adding?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var othersOpen by rememberSaveable { mutableStateOf(false) }
@@ -112,20 +123,20 @@ internal fun PriorityPage(vm: SettingsViewModel) {
     /** Edits the profile from the row [key], which stays where it is although what is above it can grow. */
     fun edit(key: String, change: (SourceProfile) -> SourceProfile) {
         list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.let { list.requestScrollToItem(it.index, -it.offset) }
-        vm.editProfile(change)
+        profiles.edit(change)
     }
 
     SettingsPageFrame(
         SettingsPage.Priority.title,
         intro = "Which sources and qualities play first, on every device that uses this server.",
         modifier = Modifier.onFocusChanged { onPage = it.hasFocus },
-        bottomBar = { if (unsaved) SaveBar(changes, vm, Modifier.onFocusChanged { onBar = it.hasFocus }, save) },
+        bottomBar = { if (unsaved) SaveBar(changes, profiles, onSaved, Modifier.onFocusChanged { onBar = it.hasFocus }, save) },
         state = list,
     ) {
-        whenLoaded(vm) { settings ->
+        groups { settings ->
             // The one being edited, even if another device has switched profiles since.
-            val saved = vm.draft?.let { draft -> settings.sourceProfiles.firstOrNull { it.id == draft.id } } ?: settings.activeProfile
-            val shown = vm.draft ?: saved
+            val saved = profiles.draft?.let { draft -> settings.sourceProfiles.firstOrNull { it.id == draft.id } } ?: settings.activeProfile
+            val shown = profiles.draft ?: saved
             block("profile") {
                 SettingsGroup(note = "Auto-play, fallback and the source pickers use this profile. Switching keeps the current stream playing.") {
                     row {
@@ -133,7 +144,7 @@ internal fun PriorityPage(vm: SettingsViewModel) {
                             "Active profile", settings.sourceProfiles.map { it.id }, shown.id,
                             { id -> settings.sourceProfiles.firstOrNull { it.id == id }?.name ?: "Profile $id" },
                             help = if (unsaved) "Save or discard your changes to switch." else null, enabled = !unsaved,
-                        ) { id -> vm.save("source_profile", JsonPrimitive(id)) { it.copy(sourceProfile = id) } }
+                        ) { id -> profiles.select(id) }
                     }
                 }
             }
@@ -164,9 +175,9 @@ internal fun PriorityPage(vm: SettingsViewModel) {
 
             // Which part a source is in and its place there follow what is saved, so that a row never moves away while
             // its number changes.
-            val names = (vm.addedSources + settings.sourceProfiles.flatMap { it.sourcePriorities.keys } + shown.sourcePriorities.keys).distinct()
+            val names = (knownSources + profiles.addedSources + settings.sourceProfiles.flatMap { it.sourcePriorities.keys } + shown.sourcePriorities.keys).distinct()
             val wanted = query.trim()
-            val (own, others) = names.filter { it.contains(wanted, ignoreCase = true) }.partition { it in saved.sourcePriorities || it in vm.addedSources }
+            val (own, others) = names.filter { it.contains(wanted, ignoreCase = true) }.partition { it in saved.sourcePriorities || it in profiles.addedSources }
             val sources = buildList {
                 add(SourceItem.Find)
                 own.sortedWith(compareByDescending<String> { saved.sourcePriorities[it] ?: Int.MAX_VALUE }.thenBy { it.lowercase() })
@@ -191,12 +202,12 @@ internal fun PriorityPage(vm: SettingsViewModel) {
                                 if (at != null) scope.launch { list.animateScrollToItem(at) }
                             },
                         ) {
-                            if (wanted.isNotEmpty() && own.isEmpty() && others.isEmpty()) { vm.addSource(wanted); query = "" }
+                            if (wanted.isNotEmpty() && own.isEmpty() && others.isEmpty()) { profiles.addSource(wanted); query = "" }
                         }
                     SourceItem.None -> SettingRow("Every source counts as $UsualSource", help = "Add the ones you prefer or want to avoid.")
                     is SourceItem.Others -> FoldRow("${item.count} other sources", othersOpen) { othersOpen = !othersOpen }
                     is SourceItem.Add -> ActionRow("Add “${item.name}”", help = "Has to match the name in an episode's list of sources exactly.", icon = Lucide.Plus) {
-                        vm.addSource(item.name)
+                        profiles.addSource(item.name)
                         query = ""
                     }
                     is SourceItem.Source -> {
@@ -236,7 +247,7 @@ internal fun PriorityPage(vm: SettingsViewModel) {
                 val value = shown.keywordPriorities.getValue(keyword)
                 PriorityRow(
                     keyword, value, was = was(value, saved.keywordPriorities[keyword]),
-                    extra = Extra(Lucide.X, "Remove $keyword") { vm.editProfile { it.copy(keywordPriorities = it.keywordPriorities - keyword) } },
+                    extra = Extra(Lucide.X, "Remove $keyword") { profiles.edit { it.copy(keywordPriorities = it.keywordPriorities - keyword) } },
                 ) { n -> edit(key) { it.copy(keywordPriorities = it.keywordPriorities + (keyword to n)) } }
             }
 
@@ -256,17 +267,17 @@ internal fun PriorityPage(vm: SettingsViewModel) {
             }
             block("about") {
                 SettingsGroup(label = "This profile") {
-                    row { TextRow("Name", shown.name, placeholder = "Profile ${shown.id}", maxLength = 80, accept = { true }) { name -> vm.editProfile { it.copy(name = name) } } }
+                    row { TextRow("Name", shown.name, placeholder = "Profile ${shown.id}", maxLength = 80, accept = { true }) { name -> profiles.edit { it.copy(name = name) } } }
                     row {
                         // One row for both, so that a remote stays on it.
-                        val undo = vm.canUndoReset
+                        val undo = profiles.canUndoReset
                         ActionRow(
                             if (undo) "Undo the reset" else "Start over",
                             help = if (undo) "Nothing is saved until you save this profile." else "Puts every priority and hidden-link setting back to normal.",
                             enabled = undo || !shown.isUsual,
                         ) {
                             tableHeight = 0
-                            if (undo) vm.undoReset() else vm.resetProfile()
+                            if (undo) profiles.undoReset() else profiles.reset()
                         }
                     }
                 }
@@ -280,15 +291,15 @@ internal fun PriorityPage(vm: SettingsViewModel) {
             onDismiss = { adding = null },
         ) { name ->
             adding = null
-            val listed = s?.sourceProfiles?.flatMap { it.sourcePriorities.keys }?.firstOrNull { it.equals(name, ignoreCase = true) }
-            vm.addSource(listed ?: name)
+            val listed = (knownSources + s?.sourceProfiles.orEmpty().flatMap { it.sourcePriorities.keys }).firstOrNull { it.equals(name, ignoreCase = true) }
+            profiles.addSource(listed ?: name)
         }
         Adding.Keyword -> TextDialog(
             "Add a keyword", help = "Counts for every link whose name or source contains it.", placeholder = "x265, REMUX…", confirm = "Add", maxLength = 100,
             onDismiss = { adding = null },
         ) { word ->
             adding = null
-            vm.editProfile { p -> if (p.keywordPriorities.keys.any { it.equals(word, ignoreCase = true) }) p else p.copy(keywordPriorities = p.keywordPriorities + (word to 1)) }
+            profiles.edit { p -> if (p.keywordPriorities.keys.any { it.equals(word, ignoreCase = true) }) p else p.copy(keywordPriorities = p.keywordPriorities + (word to 1)) }
         }
         null -> Unit
     }
@@ -462,22 +473,25 @@ private fun PriorityRow(
 }
 
 @Composable
-private fun SaveBar(changes: Int, vm: SettingsViewModel, modifier: Modifier, save: FocusRequester) {
+private fun SaveBar(changes: Int, profiles: ProfileEditor, onSaved: () -> Unit, modifier: Modifier, save: FocusRequester) {
     // A control that turns disabled drops the remote's focus, so on TV they stay and only ignore presses.
-    val enabled = LocalTv.current || !vm.savingProfile
-    Column(modifier.fillMaxWidth().background(Palette.surface).padding(bottom = LocalBarSpace.current.bottom)) {
+    val enabled = LocalTv.current || !profiles.saving
+    Column(
+        modifier.fillMaxWidth().background(Palette.surface).padding(bottom = LocalBarSpace.current.bottom),
+        horizontalAlignment = if (LocalPageChrome.current.alone) Alignment.CenterHorizontally else Alignment.Start,
+    ) {
         HorizontalDivider(color = Palette.line)
         Row(
             Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                if (vm.savingProfile) "Saving…" else "$changes unsaved ${if (changes == 1) "change" else "changes"}",
+                if (profiles.saving) "Saving…" else "$changes unsaved ${if (changes == 1) "change" else "changes"}",
                 Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium,
             )
-            TextButton(onClick = vm::discardProfile, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) { Text("Discard") }
+            TextButton(onClick = profiles::discard, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) { Text("Discard") }
             Button(
-                onClick = vm::saveProfile, enabled = enabled, shape = MaterialTheme.shapes.control,
+                onClick = { profiles.save(onSaved) }, enabled = enabled, shape = MaterialTheme.shapes.control,
                 modifier = Modifier.heightIn(min = 48.dp).focusRequester(save).tvFocusIndicator(onAccent = true),
             ) { Text("Save") }
         }

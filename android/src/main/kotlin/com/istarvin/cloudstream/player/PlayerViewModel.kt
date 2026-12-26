@@ -2,6 +2,7 @@
 
 package com.istarvin.cloudstream.player
 
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import android.app.Application
@@ -34,6 +35,7 @@ import com.istarvin.cloudstream.data.ServerSettings
 import com.istarvin.cloudstream.data.error
 import com.istarvin.cloudstream.data.link
 import com.istarvin.cloudstream.data.subtitle
+import com.istarvin.cloudstream.ui.ProfileEditor
 import com.istarvin.cloudstream.ui.SettingsSaver
 import com.istarvin.cloudstream.ui.episodeTitle
 import desktop.links.LinkRanking
@@ -142,7 +144,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     val session: StateFlow<Session> = _session
 
     /** The server's settings; what the source picker changes in them shows at once. */
-    internal val settingsSaver = SettingsSaver(api::updateSettings)
+    private val settingsSaver = SettingsSaver(api::updateSettings)
+    /** The source picker's. Edits outlive the panel, as the picture can shrink into its small window meanwhile. */
+    internal val profiles = ProfileEditor(settingsSaver, api::settings, viewModelScope, { Toast.makeText(application, it, Toast.LENGTH_LONG).show() })
     private val settings get() = settingsSaver.shown ?: ServerSettings()
     val profile: SourceProfile get() = settings.activeProfile
 
@@ -309,6 +313,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     /** Reads the settings again; the ones from before stay when the server doesn't answer. */
     suspend fun loadSettings() {
         runCatching { settingsSaver.load(api::settings) }
+        profiles.rebase()
     }
 
     fun retryRequest() {

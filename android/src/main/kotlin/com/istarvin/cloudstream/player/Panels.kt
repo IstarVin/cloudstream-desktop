@@ -294,7 +294,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                     }
                 }
                 Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { ProfilePicker(vm.settingsSaver) }
+                    Box(Modifier.weight(1f)) { ProfilePicker(vm.profiles, s.links.map { it.source }) }
                     if (hidden > 0) TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.tvFocusIndicator()) {
                         Text(if (showHidden) "Hide $hidden" else "Show $hidden hidden")
                     }

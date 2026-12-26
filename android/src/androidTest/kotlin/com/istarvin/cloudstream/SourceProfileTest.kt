@@ -2,16 +2,27 @@
 
 package com.istarvin.cloudstream
 
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import com.istarvin.cloudstream.data.ServerConfig
 import com.istarvin.cloudstream.player.PlayerViewModel
 import com.istarvin.cloudstream.player.Session
@@ -19,24 +30,30 @@ import com.istarvin.cloudstream.player.SourcesPanel
 import com.istarvin.cloudstream.ui.AppTheme
 import desktop.api.LinkDto
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** Switching the source profile in the player's source picker. */
+/** Switching and editing the source profile in the player's source picker. */
 class SourceProfileTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val server = MockWebServer()
     private val saved = CopyOnWriteArrayList<String>()
     @Volatile private var active = 1
+    @Volatile private var profiles = """[{"id":1,"name":"Everything"},{"id":2,"name":"No Alpha","sourcePriorities":{"Alpha":-50},"hideNegativeSources":true}]"""
     @Volatile private var refuse = false
     private val app get() = compose.activity.applicationContext as App
     private var previous: ServerConfig? = null
@@ -49,12 +66,11 @@ class SourceProfileTest {
                     if (refuse) return json("""{"error":"No"}""", 500)
                     val body = request.body!!.utf8()
                     saved += body
-                    active = body.filter(Char::isDigit).toInt()
+                    val sent = Json.parseToJsonElement(body).jsonObject
+                    sent["source_profile"]?.let { active = it.jsonPrimitive.int }
+                    sent["source_profiles"]?.let { profiles = it.toString() }
                 }
-                return json(
-                    """{"source_profile":$active,"source_profiles":[{"id":1,"name":"Everything"},""" +
-                        """{"id":2,"name":"No Alpha","sourcePriorities":{"Alpha":-50},"hideNegativeSources":true}]}""",
-                )
+                return json("""{"source_profile":$active,"source_profiles":$profiles}""")
             }
         }
         server.start()
@@ -67,7 +83,7 @@ class SourceProfileTest {
         server.close()
     }
 
-    @Test fun choosingAProfileRanksTheLinksByItAndSavesIt() {
+    private fun openPanel(): PlayerViewModel {
         lateinit var vm: PlayerViewModel
         compose.runOnUiThread {
             vm = ViewModelProvider(compose.activity)[PlayerViewModel::class.java]
@@ -79,6 +95,85 @@ class SourceProfileTest {
             AppTheme { SourcesPanel(vm, session, onDismiss = {}) }
         }
         shows("Everything")
+        return vm
+    }
+
+    @Test fun editingTheProfileRanksTheLinksByItOnceItIsSaved() {
+        val vm = openPanel()
+        press("Edit Everything")
+        shows("Source priority")
+        // The links' own sources can be picked without typing their names.
+        toRow("Raise the priority of Beta")
+        captureTvScreen("tv-source-profile-editor")
+        press("Raise the priority of Beta")
+        shows("1 unsaved change")
+        assertEquals(6 + 1, vm.priority(link("Beta")))
+
+        // Refused, the edits are still there to be sent again.
+        refuse = true
+        click("Save")
+        compose.waitUntil(5_000) { !vm.profiles.saving }
+        shows("1 unsaved change")
+        refuse = false
+        click("Save")
+        gone("Source priority")
+        assertEquals(6 + 2, vm.priority(link("Beta")))
+        assertEquals(1, saved.size)
+        assertEquals(mapOf("Beta" to 2), vm.profile.sourcePriorities)
+        // The other profile is sent as it was.
+        assertEquals(mapOf("Alpha" to -50), vm.profiles.settings!!.sourceProfiles[1].sourcePriorities)
+    }
+
+    @Test fun aRemoteEditsTheProfileAndIsBackOnTheButtonAfterwards() {
+        val vm = openPanel()
+        compose.onNodeWithContentDescription("Edit Everything").performSemanticsAction(SemanticsActions.RequestFocus)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        shows("Source priority")
+        focused(hasText("Active profile"))
+        val beta = hasContentDescription("Lower the priority of Beta") or hasContentDescription("Raise the priority of Beta")
+        var presses = 0
+        while (compose.onAllNodes(isFocused() and beta).fetchSemanticsNodes().isEmpty()) {
+            check(presses++ < 20) { "The remote doesn't get to the source" }
+            key(KeyEvent.KEYCODE_DPAD_DOWN)
+        }
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused(hasContentDescription("Raise the priority of Beta"))
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        shows("1 unsaved change")
+        key(KeyEvent.KEYCODE_BACK)
+        focused(hasText("Save"))
+        captureTvScreen("tv-source-profile-save")
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        gone("Source priority")
+        assertEquals(mapOf("Beta" to 2), vm.profile.sourcePriorities)
+        focused(hasContentDescription("Edit Everything"))
+    }
+
+    @Test fun leavingTheEditorAsksWhatToDoWithTheEdits() {
+        val vm = openPanel()
+        press("Edit Everything")
+        shows("Source priority")
+        key(KeyEvent.KEYCODE_BACK)
+        gone("Source priority")
+
+        press("Edit Everything")
+        shows("Source priority")
+        toRow("Raise the priority of Beta")
+        press("Raise the priority of Beta")
+        shows("1 unsaved change")
+        back("Discard your changes?")
+        click("Keep editing")
+        gone("Discard your changes?")
+        shows("1 unsaved change")
+        back("Discard your changes?")
+        compose.onAllNodesWithText("Discard").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        gone("Source priority")
+        assertNull(vm.profiles.draft)
+        assertEquals(emptyList<String>(), saved.toList())
+    }
+
+    @Test fun choosingAProfileRanksTheLinksByItAndSavesIt() {
+        val vm = openPanel()
         compose.onNodeWithText("Alpha · 1080p").assertExists()
 
         choose("Everything", "No Alpha")
@@ -96,6 +191,30 @@ class SourceProfileTest {
     }
 
     private fun shows(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun gone(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+
+    private fun click(text: String) { compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.OnClick) }
+
+    private fun press(description: String) { compose.onNodeWithContentDescription(description).performSemanticsAction(SemanticsActions.OnClick) }
+
+    private fun toRow(description: String) { compose.onNodeWithTag("settings-content").performScrollToNode(hasAnyDescendant(hasContentDescription(description)) or hasContentDescription(description)) }
+
+    private fun key(code: Int) {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(code)
+        compose.waitForIdle()
+    }
+
+    private fun focused(matcher: SemanticsMatcher) = compose.waitUntil(5_000) { compose.onAllNodes(isFocused() and matcher).fetchSemanticsNodes().isNotEmpty() }
+
+    /** A remote's first Back can go to the save bar. */
+    private fun back(until: String) {
+        repeat(2) {
+            if (compose.onAllNodesWithText(until).fetchSemanticsNodes().isEmpty()) key(KeyEvent.KEYCODE_BACK)
+            compose.waitForIdle()
+        }
+        shows(until)
+    }
 
     private fun choose(from: String, to: String) {
         compose.onNodeWithText(from).performSemanticsAction(SemanticsActions.OnClick)

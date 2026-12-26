@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -316,7 +317,7 @@ private fun SettingsList(
         SettingsPage.Updates -> updatesSummary(app.updater.installedVersion, update)
         SettingsPage.Plugins -> vm.plugins.source?.let { source -> (vm.plugins.plugins as? Load.Ok)?.let { pluginsSummary(it.value, source) } }
         SettingsPage.Autoplay -> settings?.let(::autoplaySummary)
-        SettingsPage.Priority -> settings?.let { prioritySummary(it, vm.draft != null) }
+        SettingsPage.Priority -> settings?.let { prioritySummary(it, vm.profiles.draft != null) }
         SettingsPage.Downloads -> settings?.let { downloadsSummary(it, vm.status?.downloads) }
         SettingsPage.DesktopPlayer -> settings?.let { desktopPlayerSummary(it, vm.status) }
         SettingsPage.Browser -> (vm.browser as? Load.Ok)?.let { browserSummary(it.value) }
@@ -443,7 +444,10 @@ internal fun SettingsPageFrame(
         // A remote only reaches what is on screen, so there the list ends above that bar.
         val below = 32.dp + if (tv) 0.dp else covered
         LazyColumn(
-            Modifier.padding(top = padding.calculateTopPadding(), bottom = if (tv) covered else 0.dp).fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth().testTag("settings-content"),
+            Modifier.padding(top = padding.calculateTopPadding(), bottom = if (tv) covered else 0.dp)
+                // Alone in a wide window it is in the middle; beside the list it starts next to that.
+                .then(if (chrome.alone) Modifier.fillMaxWidth().wrapContentWidth() else Modifier)
+                .fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth().testTag("settings-content"),
             state = state,
             contentPadding = if (chrome.alone) PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = below)
             else PaddingValues(start = if (tv) 8.dp else 24.dp, end = if (tv) 8.dp else 24.dp, top = 12.dp + bar.top, bottom = below),

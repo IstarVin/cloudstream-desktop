@@ -10,12 +10,10 @@ import androidx.lifecycle.viewModelScope
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.data.ServerSettings
-import com.istarvin.cloudstream.data.json
 import desktop.api.AuthStatus
 import desktop.api.BrowserStatusDto
 import desktop.api.PluginDto
 import desktop.api.StatusDto
-import desktop.player.SourceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,7 +23,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.encodeToJsonElement
 
 /** What the settings pages share. It lives as long as the server is in use, so edits survive moving between pages. */
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -57,13 +54,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     var auth by mutableStateOf<AuthStatus?>(null)
         private set
 
-    private val edits = ProfileDraft()
-    /** The source profile with the edits that aren't saved yet; null when there are none. */
-    val draft: SourceProfile? get() = edits.profile
-    val savingProfile: Boolean get() = edits.saving
-    /** Source names added by hand. They are listed first, and aren't a change until their priority is one. */
-    var addedSources by mutableStateOf(emptySet<String>())
-        private set
+    // The answer carries every setting, so it is as good as a refresh.
+    internal val profiles = ProfileEditor(saver, api::settings, viewModelScope, ::tell, onAnswer = { problem = null })
 
     fun tell(message: String) { messageQueue.trySend(message) }
 
@@ -97,7 +89,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private suspend fun loadSettings() {
         problem = try {
             saver.load(api::settings)
-            edits.rebase(storedProfiles)
+            profiles.rebase()
             null
         } catch (e: CancellationException) {
             throw e
@@ -136,7 +128,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         save()
         // The answer carries every setting, so it is as good as a refresh.
         problem = null
-        edits.rebase(storedProfiles)
+        profiles.rebase()
         true
     } catch (e: CancellationException) {
         throw e
@@ -182,45 +174,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** The profiles as the server has them, so edits stay a draft until their save has succeeded. */
-    private val storedProfiles get() = saver.stored?.sourceProfiles.orEmpty()
-
-    fun editProfile(change: (SourceProfile) -> SourceProfile) {
-        edits.edit(saver.shown?.activeProfile ?: return, change)
-    }
-
-    fun addSource(name: String) {
-        addedSources = addedSources + name
-    }
-
-    val canUndoReset: Boolean get() = edits.canUndoReset
-    fun resetProfile() { edits.reset(saver.shown?.activeProfile ?: return) }
-    fun undoReset() { edits.undoReset(saver.shown?.activeProfile ?: return) }
-
-    fun discardProfile() {
-        if (savingProfile) return
-        edits.discard()
-        addedSources = emptySet()
-    }
-
     private val pluginPrefs = mutableMapOf<String, PluginPrefs>()
     /** The settings of plugin [p]. Every visit to its page gets the same, so a change still being saved isn't lost. */
     internal fun pluginPrefs(p: PluginDto) = pluginPrefs.getOrPut(p.id) { PluginPrefs(p, api, viewModelScope, ::tell) }
-
-    fun saveProfile() {
-        val apply = edits.send() ?: return
-        val name = draft?.name
-        viewModelScope.launch {
-            val saved = trySave {
-                saver.savePart("source_profiles", api::settings, { json.encodeToJsonElement(it.sourceProfiles) }) {
-                    it.copy(sourceProfiles = apply(it.sourceProfiles))
-                }
-            }
-            edits.finish(saved, storedProfiles)
-            if (saved) {
-                addedSources = emptySet()
-                tell("$name saved")
-            }
-        }
-    }
 }

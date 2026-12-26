@@ -447,15 +447,18 @@ private fun TrackMenu(label: String, kind: String, icon: ImageVector, tracks: Li
 /** The episode's links and subtitles, streamed as the desktop finds them; picking one switches the remote player to it. */
 @Composable
 private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: String, s: PlayerState, command: (String, PlayerCommand) -> Unit, onDismiss: () -> Unit) {
-    val api = LocalContext.current.app.api
+    val context = LocalContext.current.applicationContext
+    val api = context.app.api
     var links by remember { mutableStateOf(emptyList<LinkDto>()) }
     var subtitles by remember { mutableStateOf(emptyList<SubtitleDto>()) }
     var done by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val saver = remember { SettingsSaver(api::updateSettings) }
+    val profiles = remember { ProfileEditor(saver, api::settings, scope, { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }) }
     // Bumped by the reload button; the server then runs the plugin's loadLinks again.
     var reloads by remember(provider, data) { mutableStateOf(0) }
-    LaunchedEffect(provider, data) { runCatching { saver.load(api::settings) } }
+    LaunchedEffect(provider, data) { runCatching { saver.load(api::settings) }; profiles.rebase() }
     LaunchedEffect(provider, data, reloads) {
         links = emptyList(); subtitles = emptyList(); error = null; done = false
         try {
@@ -492,7 +495,7 @@ private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: Strin
                 Icon(Lucide.X, "Close sources")
             }
         }
-        ProfilePicker(saver, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp))
+        ProfilePicker(profiles, links.map { it.source }, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp))
         if (!done) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         LazyColumn(
