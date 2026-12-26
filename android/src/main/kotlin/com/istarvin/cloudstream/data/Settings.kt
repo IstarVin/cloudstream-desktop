@@ -66,6 +66,8 @@ data class PlayerPrefs(
     val pictureInPicture: Boolean = true,
     /** Keep the audio going when the player is hidden (screen off, app left without PiP); the notification controls it. */
     val backgroundPlay: Boolean = false,
+    /** The player's time counts down to the end instead of naming the length. */
+    val showTimeLeft: Boolean = false,
 )
 
 private val Context.store by preferencesDataStore("prefs")
@@ -89,6 +91,7 @@ class Prefs(private val context: Context) {
         val resizeMode = intPreferencesKey("resize_mode")
         val pip = booleanPreferencesKey("pip")
         val backgroundPlay = booleanPreferencesKey("background_play")
+        val showTimeLeft = booleanPreferencesKey("show_time_left")
         val recentSearches = stringPreferencesKey("recent_searches")
         val castId = stringPreferencesKey("cast_id")
         val castName = stringPreferencesKey("cast_name")
@@ -174,6 +177,7 @@ class Prefs(private val context: Context) {
             resizeMode = this[K.resizeMode] ?: d.resizeMode,
             pictureInPicture = this[K.pip] ?: d.pictureInPicture,
             backgroundPlay = this[K.backgroundPlay] ?: d.backgroundPlay,
+            showTimeLeft = this[K.showTimeLeft] ?: d.showTimeLeft,
         )
     }
 
@@ -192,6 +196,7 @@ class Prefs(private val context: Context) {
             p[K.resizeMode] = n.resizeMode
             p[K.pip] = n.pictureInPicture
             p[K.backgroundPlay] = n.backgroundPlay
+            p[K.showTimeLeft] = n.showTimeLeft
         }
     }
 }

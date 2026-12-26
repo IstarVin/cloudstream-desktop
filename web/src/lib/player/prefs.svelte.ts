@@ -36,7 +36,7 @@ export interface PlayerPrefs {
   muted: boolean;
   /** Keep playing in a picture-in-picture window when the tab is hidden. */
   autoPip: boolean;
-  /** Show total duration instead of time remaining beside the seek bar. */
+  /** Show total duration instead of time remaining after the position. */
   showTotalDuration: boolean;
 }
 
@@ -52,7 +52,7 @@ const defaults: PlayerPrefs = {
   volume: 1,
   muted: false,
   autoPip: false,
-  showTotalDuration: false,
+  showTotalDuration: true,
 };
 
 const KEY = "player-prefs";

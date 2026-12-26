@@ -83,6 +83,7 @@ class PlayerActivity : ComponentActivity() {
                         vm, p, inPip.value,
                         onResizeMode = { mode -> lifecycleScope.launch { app.prefs.updatePlayer { it.copy(resizeMode = mode) } } },
                         onBack = { finish() },
+                        onTimeLeft = { left -> lifecycleScope.launch { app.prefs.updatePlayer { it.copy(showTimeLeft = left) } } },
                     )
                 }
             }

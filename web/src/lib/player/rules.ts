@@ -148,5 +148,12 @@ export function scrubPosition(from: number, fraction: number, duration: number):
   return Math.min(Math.max(from + offset, 0), Math.max(duration, 0));
 }
 
+/** How long the skip button stays over a picture without the controls; it starts again for every range. */
+export const SKIP_PROMPT_MS = 10_000;
+
+/** With the controls it is always there, and it never goes from under the pointer or the focus ([held]). */
+export const skipShown = (ranOut: boolean, controls: boolean, held: boolean) =>
+  controls || held || !ranOut;
+
 export const skipName = (r: SkipRange) =>
   ({ op: "opening", ed: "ending", recap: "recap" })[r.type] ?? "segment";

@@ -175,6 +175,8 @@ class WebPlayer {
   buffered = $state(0);
   paused = $state(true);
   buffering = $state(false);
+  /** Whether this episode has had a picture yet; until then the loading screen stands in for it. */
+  pictured = $state(false);
   rate = $state(1);
 
   skips = $state<SkipRange[]>([]);
@@ -342,6 +344,11 @@ class WebPlayer {
           this.status = "playing";
           this.message = null;
         }
+        if (this.status === "playing") this.pictured = true;
+        break;
+      case "loadeddata":
+        // Not one that arrives late, after its stream was let go of.
+        if (this.status === "loading") this.pictured = true;
         break;
       case "waiting":
         this.buffering = true;
@@ -543,6 +550,7 @@ class WebPlayer {
     this.position = 0;
     this.duration = 0;
     this.buffered = 0;
+    this.pictured = false;
   }
 
   /** Lets go of the current link and of what is known about the others. */
@@ -1226,6 +1234,7 @@ class WebPlayer {
       this.status = "playing";
       this.message = null;
       this.paused = true;
+      this.pictured = true;
     }
     this.position = v.currentTime;
     this.duration = isFinite(v.duration) ? v.duration : 0;

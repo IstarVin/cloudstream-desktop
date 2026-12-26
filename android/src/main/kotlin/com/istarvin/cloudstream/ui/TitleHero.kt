@@ -110,7 +110,7 @@ private fun meltHeight(backdrop: Dp) = min(320.dp, backdrop * 0.75f)
 
 /** True while the system's animations are off. */
 @Composable
-private fun rememberReducedMotion(): Boolean {
+internal fun rememberReducedMotion(): Boolean {
     var reduced by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val motion = coroutineContext[MotionDurationScale]

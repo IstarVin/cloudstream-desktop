@@ -12,8 +12,8 @@ Work happens on the branch `design/nuvio-foundations`.
 | 2 | Navigation | Floating frosted pill on phones, names hide on scroll; top-center pill on wide screens | `FloatingBar.kt`, `MainActivity.kt`, `+layout.svelte` | Done, `a31f773` |
 | 3 | Shelves and cards | Nuvio's poster sizes and spacing; Continue watching text over the image | `Components.kt`, `HomeScreen.kt`, `Poster.svelte`, `HomeShelf.svelte` | Done, `b784b9d` |
 | 4 | Title page | Tall backdrop, centered logo, white Play pill, "…" button that fans out, episode cards | `TitleScreen.kt`, `title/+page.svelte`, `EpisodeBrowser.svelte` | Done, `315b37d` |
-| 5 | Settings, sheets, dialogs | 24-unit cards, icon tiles, floating sheets | `SettingsRows.kt`, `settings/ui/*` | Done |
-| 6 | Player | Bare icons, timeline without a thumb | `PlayerScreen.kt`, `WebPlayer.svelte`, `SeekBar.svelte` | |
+| 5 | Settings, sheets, dialogs | 24-unit cards, icon tiles, floating sheets | `SettingsRows.kt`, `settings/ui/*` | Done, `d6d5125` |
+| 6 | Player | Bare icons, timeline without a thumb | `PlayerScreen.kt`, `WebPlayer.svelte`, `SeekBar.svelte` | Done |
 | 7 | Home hero | Up to 5 rotating titles from the first shelf | Home on both clients | |
 
 Android TV comes after these, once the separate NuvioTV project has been looked at.
@@ -38,27 +38,13 @@ Each step ends with the checks under [Finishing a step](#finishing-a-step) and i
 - **Behind "…":** the library lists, the download of a film and the source's page. On a phone the circles open to the left and Play makes room; in a wide window they open to the right, so that nothing moves.
 - **Episode cards:** for a season of up to 20 episodes where at least one has a picture of its own. Everything else keeps the list, because cards without pictures tell nothing apart.
 - **Answers in a dialog:** filled buttons side by side instead of bare words, with Cancel first and the destructive answer last, as before.
+- **While an episode loads:** the player shows only the way out, the bottom buttons and the title's logo, because the middle buttons would cover the logo.
+- **Player panels:** float like sheets, but stay beside the picture in a wide window.
 - **Now-playing bar on Android:** stays behind the keyboard while typing, which leaves more room for search results. It used to stay above it, and can again if that is missed.
 
 ## Remaining steps
 
 Sizes are Nuvio's, in dp (px on the web), and type is size/line height. They were read from its source and not measured on a screen, so judge the result by eye.
-
-### 6. Player
-
-- **Scrims:** black, 70% over the top 160 and 80% over the bottom 260. The picture between them stays undimmed.
-- **Controls:** white icons without a filled circle, in 48 targets. Play is 34 on a phone up to 44 on a large screen.
-- **Title:** above the timeline instead of at the top; 18 on a phone, 28 at most, with the episode at 14.
-- **Timeline:** no thumb. A 6 high pill that grows to 10 while touched (140ms in, 180ms out), in a 48 touch area. Track white at 30%, buffered 35% of the accent, played in the accent.
-- **Time:** `12:34 / 45:00`; a tap switches to the time left.
-- **Loading:** the backdrop with the logo growing from 1.00 to 1.04 and back over 2s.
-- **Skip button:** bottom left, 16 corners, filled with the accent while the controls are hidden, with a bar that runs out over 10s.
-- **Up next card:** bottom right, at most 292 wide, 16 corners, `#191919` at 89%.
-
-**What to watch for**
-- Keep our gestures, move-to-device, lock and quality controls, and the solid panels, whose text has to stay readable.
-- The timeline needs a visible focus state for the keyboard and the remote, because the thumb showed it.
-- The largest step. Tests nearby: `TvPlayerTest`, `PlayerViewportTest`, `SubtitleRenderingTest`.
 
 ### 7. Home hero
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -58,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -66,10 +72,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
@@ -84,6 +92,11 @@ import kotlinx.coroutines.CancellationException
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.ui.control
 import com.istarvin.cloudstream.ui.ConfirmDialog
+import com.istarvin.cloudstream.ui.ChosenFill
+import com.istarvin.cloudstream.ui.DialogButtons
+import com.istarvin.cloudstream.ui.LocalInSheet
+import com.istarvin.cloudstream.ui.SheetRowShape
+import com.istarvin.cloudstream.ui.edgeLine
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.tvFocusIndicator
@@ -105,19 +118,22 @@ private fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, initia
             .background(Color.Black.copy(alpha = 0.2f))
             .focusProperties { canFocus = false }.clickable(scrim, null, onClick = onDismiss)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
-            .padding(12.dp)) {
+            // A phone or tablet floats it as it floats a sheet; a TV keeps its margins.
+            .padding(if (tv) 12.dp else 10.dp)) {
+            val shape = RoundedCornerShape(if (tv) 16.dp else 28.dp)
             Column(
                 Modifier.align(Alignment.CenterEnd).fillMaxHeight()
                     .width(if (widthFraction <= 0.5f) maxWidth.coerceAtMost(360.dp) else maxWidth * widthFraction)
                     // Solid: the controls behind it would show through its own.
-                    .background(Palette.surface, RoundedCornerShape(16.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+                    .then(
+                        if (tv) Modifier.background(Palette.surface, shape).border(1.dp, Color.White.copy(alpha = 0.1f), shape)
+                        else Modifier.clip(shape).background(Palette.surface).edgeLine(shape),
+                    )
                     .focusProperties { canFocus = false }
                     .clickable(panel, null) {}
                     .focusRequester(focus).focusGroup()
                     .padding(vertical = 8.dp),
-                content = content,
-            )
+            ) { CompositionLocalProvider(LocalInSheet provides !tv) { content() } }
         }
     }
     if (tv) Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) { body() }
@@ -147,12 +163,16 @@ private fun PanelFocus(initial: FocusRequester?, panel: FocusRequester) {
 @Composable
 private fun rememberListAt(index: Int) = rememberLazyListState(initialFirstVisibleItemIndex = (index - 2).coerceAtLeast(0))
 
+/** Where the words in a panel start: headings, labels and rows alike. On touch a row is 8 in with 12 of its own. */
+@Composable
+private fun panelEdge() = if (LocalTv.current) 16.dp else 20.dp
+
 @Composable
 private fun PanelTitle(text: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) {
     // As tall with a button as without, so two titles side by side line up.
     Row(modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Palette.text,
-            modifier = Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp))
+            modifier = Modifier.weight(1f).padding(horizontal = panelEdge(), vertical = 8.dp))
         if (onDismiss != null) IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
             Icon(Icons.Rounded.Close, "Close panel", tint = Palette.text)
         }
@@ -170,12 +190,20 @@ private fun Choice(
     onDownload: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    val tv = LocalTv.current
+    // Lower where the window is, as on a phone on its side, so that more of a list shows.
+    val height = if (tv || with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp) 48.dp else 56.dp
+    val row = modifier.heightIn(min = height)
     // The download button sits beside the row, not inside it, so a remote reaches both.
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            modifier.weight(1f).heightIn(min = 48.dp).tvFocusIndicator().clickable(onClick = onClick)
-                .background(if (selected) Palette.accent.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(8.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.weight(1f).then(
+                if (tv) row.tvFocusIndicator().clickable(onClick = onClick)
+                    .background(if (selected) Palette.accent.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                else row.clip(SheetRowShape).background(if (selected) ChosenFill else Color.Transparent).clickable(onClick = onClick)
+                    .padding(horizontal = 12.dp, vertical = if (height < 56.dp) 6.dp else 10.dp),
+            ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -188,7 +216,7 @@ private fun Choice(
                 }
                 if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
-            if (selected) Icon(Icons.Rounded.Check, "Selected", tint = Palette.accent)
+            if (selected) Icon(Icons.Rounded.Check, "Selected", if (tv) Modifier else Modifier.size(20.dp), tint = Palette.accent)
         }
         if (onDownload != null) IconButton(onClick = onDownload, modifier = Modifier.tvFocusIndicator()) {
             Icon(Icons.Rounded.Download, "Download this link on the server: $title", tint = Palette.muted)
@@ -273,7 +301,8 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                     IconButton(onClick = { if (s.linksDone) { link = s.current?.id; vm.reloadLinks() } }, enabled = tv || s.linksDone, modifier = Modifier.tvFocusIndicator()) {
                         Icon(Icons.Rounded.Refresh, "Reload links", tint = Palette.muted)
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
+                    // On touch it is in the panel's corner instead, as in the other panels.
+                    if (tv) IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
                         Icon(Icons.Rounded.Close, "Close panel", tint = Palette.text)
                     }
                 }
@@ -302,13 +331,13 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                         )
                     }
                     if (!s.linksDone) item {
-                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.padding(horizontal = panelEdge(), vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.padding(end = 12.dp).size(20.dp), strokeWidth = 2.dp)
                             Text("Resolving more links…", color = Palette.muted)
                         }
-                    } else if (links.isEmpty()) item { Text("No playable links. Reload to ask the source again.", color = Palette.muted, modifier = Modifier.padding(16.dp)) }
+                    } else if (links.isEmpty()) item { Text("No playable links. Reload to ask the source again.", color = Palette.muted, modifier = Modifier.padding(horizontal = panelEdge(), vertical = 16.dp)) }
                     if (unplayable.isNotEmpty()) {
-                        item { Text("Can't play here", style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
+                        item { Text("Can't play here", style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = panelEdge(), top = 12.dp)) }
                         items(unplayable, key = { "u" + it.id }) { l ->
                             Choice("${l.source} · ${l.qualityLabel}", detail = streamType(l.type) + if (l.drm) " · DRM (unsupported)" else "", selected = false, dim = true) {}
                         }
@@ -317,25 +346,32 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
             }
             VerticalDivider()
             Column(Modifier.weight(1f)) {
-                PanelTitle("Subtitles")
-                s.subtitleError?.let { Text(it, color = Palette.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                PanelTitle("Subtitles", onDismiss = onDismiss.takeIf { !tv })
+                s.subtitleError?.let { Text(it, color = Palette.muted, modifier = Modifier.padding(horizontal = panelEdge(), vertical = 8.dp)) }
                 LazyColumn(Modifier.weight(1f)) {
                     subtitleChoices(entries, s.linksDone, onPick = { subtitle = it })
                 }
             }
         }
         HorizontalDivider()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
+        fun applyChoices() {
+            val chosen = s.links.firstOrNull { it.id == link }
+            if (chosen != null && chosen.id != s.current?.id) {
+                val pos = vm.player.currentPosition / 1000.0
+                vm.play(chosen, from = pos.takeIf { it > 5 })
+            }
+            applySubtitle(vm, s, subtitle)
+            onDismiss()
+        }
+        if (tv) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) { Text("Cancel") }
-            Button(onClick = {
-                val chosen = s.links.firstOrNull { it.id == link }
-                if (chosen != null && chosen.id != s.current?.id) {
-                    val pos = vm.player.currentPosition / 1000.0
-                    vm.play(chosen, from = pos.takeIf { it > 5 })
-                }
-                applySubtitle(vm, s, subtitle)
-                onDismiss()
-            }, modifier = Modifier.tvFocusIndicator(onAccent = true), shape = MaterialTheme.shapes.control) { Text("Apply") }
+            Button(onClick = ::applyChoices, modifier = Modifier.tvFocusIndicator(onAccent = true), shape = MaterialTheme.shapes.control) { Text("Apply") }
+        } else Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), contentAlignment = Alignment.CenterEnd) {
+            // A dialog's answers, and no wider than a dialog has them.
+            DialogButtons(Modifier.widthIn(max = 420.dp)) {
+                Answer("Cancel", Palette.surface3, Palette.text, onDismiss)
+                Answer("Apply", Palette.accent, Palette.accentInk, ::applyChoices)
+            }
         }
     }
     replacing?.let { (target, l) ->
@@ -343,6 +379,18 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
             "Replace the downloaded file?", "The current file is deleted before this source starts downloading.", "Replace file",
             onDismiss = { replacing = null },
         ) { replacing = null; send(target, l, replace = true) }
+    }
+}
+
+/** A filled button as a dialog's answers are. */
+@Composable
+private fun Answer(label: String, fill: Color, ink: Color, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, lineHeight = 20.sp))
     }
 }
 
@@ -363,7 +411,7 @@ private fun applySubtitle(vm: PlayerViewModel, s: Session, choice: String?) {
 
 @Composable
 private fun SectionHeader(text: String) {
-    Text(text, style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 2.dp))
+    Text(text, style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = panelEdge(), top = 12.dp, bottom = 2.dp))
 }
 
 /** A line of the subtitle list: a section's [header], or a choice; [key] is what picking it selects. */
@@ -421,7 +469,7 @@ private fun LazyListScope.subtitleChoices(entries: List<SubtitleEntry>, linksDon
             modifier = if (e.selected) current else Modifier, onClick = { onPick(e.key) },
         )
     }
-    if (!linksDone) item { Text("More may arrive while links resolve…", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp)) }
+    if (!linksDone) item { Text("More may arrive while links resolve…", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = panelEdge(), vertical = 16.dp)) }
 }
 
 /** Subtitles and audio tracks, picked immediately. */
@@ -441,7 +489,7 @@ fun TracksPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
         Row(Modifier.weight(1f)) {
             Column(Modifier.weight(1f)) {
                 PanelTitle("Subtitles")
-                s.subtitleError?.let { Text(it, color = Palette.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                s.subtitleError?.let { Text(it, color = Palette.muted, modifier = Modifier.padding(horizontal = panelEdge(), vertical = 8.dp)) }
                 LazyColumn(state = rememberListAt(entries.indexOfFirst { it.selected })) {
                     subtitleChoices(entries, s.linksDone, Modifier.focusRequester(current)) { choice ->
                         applySubtitle(vm, s, choice)

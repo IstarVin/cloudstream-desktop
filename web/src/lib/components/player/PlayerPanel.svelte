@@ -36,7 +36,8 @@
   }
 </script>
 
-<div class="panel" role="dialog" aria-label={title} tabindex="-1" {@attach holdFocus}>
+<div class="panel floating" role="dialog" aria-label={title} tabindex="-1" {@attach holdFocus}>
+  <div class="grab"></div>
   <header>
     <h2>{title}</h2>
     <button class="close" onclick={onclose} aria-label="Close"
@@ -50,7 +51,7 @@
         aria-pressed={p.level < 0}
         onclick={() => p.setLevel(-1)}
       >
-        <span>Auto</span>{#if p.level < 0}<Check size={18} aria-hidden="true" />{/if}
+        <span>Auto</span>{#if p.level < 0}<Check size={20} aria-hidden="true" />{/if}
       </button>
       {#each p.levels as l (l.id)}
         <button
@@ -58,7 +59,7 @@
           aria-pressed={p.level === l.id}
           onclick={() => p.setLevel(l.id)}
         >
-          <span>{l.label}</span>{#if p.level === l.id}<Check size={18} aria-hidden="true" />{/if}
+          <span>{l.label}</span>{#if p.level === l.id}<Check size={20} aria-hidden="true" />{/if}
         </button>
       {/each}
     {:else if panel === "tracks"}
@@ -66,14 +67,14 @@
         <h3>Audio</h3>
         {#each p.audioTracks as a (a.id)}
           <button class={["row", { on: a.selected }]} onclick={() => p.setAudio(a.id)}>
-            <span>{a.label}</span>{#if a.selected}<Check size={18} aria-hidden="true" />{/if}
+            <span>{a.label}</span>{#if a.selected}<Check size={20} aria-hidden="true" />{/if}
           </button>
         {/each}
       {/if}
       <h3>Subtitles</h3>
       {#if p.subtitleError}<p class="failed" role="alert">{p.subtitleError}</p>{/if}
       <button class={["row", { on: noSubs }]} onclick={() => p.subtitlesOffNow()}>
-        <span>Off</span>{#if noSubs}<Check size={18} aria-hidden="true" />{/if}
+        <span>Off</span>{#if noSubs}<Check size={20} aria-hidden="true" />{/if}
       </button>
       {#each p.embeddedSubs as e (e.id)}
         <button
@@ -81,7 +82,7 @@
           onclick={() => p.selectEmbedded(e.id)}
         >
           <span>{e.label} <small>in stream</small></span>{#if p.embeddedSub === e.id}<Check
-              size={18}
+              size={20}
               aria-hidden="true"
             />{/if}
         </button>
@@ -92,7 +93,7 @@
             >{s.lang}
             {#if s.format === "ttml"}<small>not supported here</small
               >{:else if !loaded.has(s.id)}<small>loads on select</small>{/if}</span
-          >{#if p.subtitle === s.id}<Check size={18} aria-hidden="true" />{/if}
+          >{#if p.subtitle === s.id}<Check size={20} aria-hidden="true" />{/if}
         </button>
       {/each}
       {#if !subtitles.length && !p.embeddedSubs.length}
@@ -104,7 +105,7 @@
       {#each SPEEDS as s (s)}
         <button class={["row", { on: p.rate === s }]} onclick={() => p.setRate(s)}>
           <span>{s === 1 ? "Normal" : `${s}×`}</span>{#if p.rate === s}<Check
-              size={18}
+              size={20}
               aria-hidden="true"
             />{/if}
         </button>
@@ -130,7 +131,10 @@
                 ><span style:width="{(prog.position / prog.duration) * 100}%"></span></span
               >{/if}
           </span>
-          {#if now}<small class="playing">Playing</small>{/if}
+          {#if now}
+            <small class="playing">Playing</small>
+            <Check size={20} aria-hidden="true" />
+          {/if}
         </button>
       {/each}
     {/if}
@@ -138,46 +142,58 @@
 </div>
 
 <style>
+  /* A sheet floating over the dimmed picture. The dim is a shadow, so a click on it still reaches the player. */
   .panel {
     position: absolute;
-    top: 12px;
-    right: 12px;
-    bottom: 12px;
-    width: min(360px, calc(100% - 24px));
+    left: calc(10px + env(safe-area-inset-left, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + var(--safe-b));
+    width: min(560px, calc(100% - 20px));
+    max-height: 86%;
+    margin: 0 auto;
     display: flex;
     flex-direction: column;
-    background: color-mix(in srgb, var(--surface) 94%, transparent);
-    backdrop-filter: blur(12px);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-dialog);
+    box-shadow: 0 0 0 100vmax var(--scrim);
     z-index: 5;
-    animation: in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: up 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
   .panel:focus,
   .body:focus {
     outline: none;
   }
-  @keyframes in {
+  /* No further than the gap: past the edge, scrolling to the current row would move the whole player. */
+  @keyframes up {
     from {
       opacity: 0;
-      transform: translateX(16px);
+      transform: translateY(10px);
     }
   }
+  .grab {
+    flex: none;
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: rgb(255 255 255 / 0.25);
+    margin: 8px auto 0;
+  }
+  /* The heading, the group labels and the rows' text all start 20px in. */
   header {
     display: flex;
     align-items: center;
-    padding: 8px 8px 4px 16px;
+    gap: 12px;
+    padding: 4px 12px 4px 20px;
   }
   h2 {
     flex: 1;
-    font-size: var(--fs-body-lg);
+    font-size: var(--fs-title);
     margin: 0;
   }
   h3 {
     font-size: var(--fs-body-sm);
     font-weight: 600;
     color: var(--muted);
-    margin: 16px 8px 6px;
+    margin: 16px 12px 6px;
   }
   h3:first-child {
     margin-top: 4px;
@@ -185,6 +201,7 @@
   .close {
     width: 44px;
     height: 44px;
+    flex-shrink: 0;
     display: grid;
     place-items: center;
     border-radius: 50%;
@@ -194,27 +211,33 @@
   }
   .body {
     overflow-y: auto;
-    padding: 4px 8px 12px;
-    flex: 1;
+    padding: 4px 8px 8px;
+    flex: 1 1 auto;
   }
   .row {
     width: 100%;
-    min-height: 44px;
+    min-height: 48px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: var(--radius);
     text-align: left;
     transition: background-color 150ms ease;
+  }
+  .row > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  /* Two lines: what is watched under the name. */
+  .row.ep {
+    min-height: 56px;
   }
   .row:hover {
     background: var(--surface-2);
   }
   .row.on {
-    background: var(--accent-soft);
-    color: var(--text);
+    background: var(--selected);
   }
   .row :global(svg) {
     color: var(--accent);
@@ -228,7 +251,6 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
-    min-width: 0;
   }
   .ep-text small {
     margin: 0;
@@ -252,10 +274,33 @@
   }
   .muted,
   .failed {
-    padding: 4px 10px;
+    padding: 4px 12px;
   }
   .failed {
     color: var(--danger);
+  }
+  /* In a wide window, and in one too low for a sheet, a panel down the side. Panels only open while the player fills it. */
+  @media (min-width: 900px), (min-width: 600px) and (max-height: 479px) {
+    .panel {
+      top: calc(10px + env(safe-area-inset-top, 0px));
+      left: auto;
+      width: 360px;
+      max-height: none;
+      margin: 0;
+      animation-name: side-in;
+    }
+    .grab {
+      display: none;
+    }
+    header {
+      padding-top: 12px;
+    }
+  }
+  @keyframes side-in {
+    from {
+      opacity: 0;
+      transform: translateX(10px);
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .panel {

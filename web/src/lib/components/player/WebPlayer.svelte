@@ -32,12 +32,16 @@
   import { player } from "../../player.svelte";
   import { playerGestures } from "../../player/gestures";
   import { heldRepeat, keptByFocus, type Focus } from "../../player/keys";
+  import { handsBackFocus } from "../../player/prompt-focus";
   import { loadLocal, prefs, saveLocal, type ResizeMode } from "../../player/prefs.svelte";
   import { scrubPosition, skipName } from "../../player/rules";
   import { sources } from "../../sources.svelte";
   import { webPlayer } from "../../web-player.svelte";
+  import PlayerLoading from "./PlayerLoading.svelte";
   import PlayerPanel, { type Panel } from "./PlayerPanel.svelte";
   import SeekBar from "./SeekBar.svelte";
+  import SkipPrompt from "./SkipPrompt.svelte";
+  import UpNextCard from "./UpNextCard.svelte";
 
   // iOS leaves the volume to the hardware buttons: setting it on a video does nothing.
   const volumeControl = (() => {
@@ -64,6 +68,8 @@
   let video = $state<HTMLVideoElement | null>(null);
   let panel = $state<Panel | null>(null);
   let controls = $state(true);
+  /** How high the control bar is: subtitles and prompts stay above it. */
+  let barHeight = $state(0);
   let fullscreen = $state(false);
   const canFullscreen = $derived(
     !!root?.requestFullscreen || !!(video as PhoneVideo | null)?.webkitEnterFullscreen,
@@ -104,12 +110,11 @@
   const subtitleSize = $derived(
     Math.max(12, Math.min(46, Math.min(picture.h, (picture.w * 9) / 16) * 0.046)),
   );
-  const subtitleBottom = $derived(
-    Math.min(
-      Math.max(picture.y + picture.h * 0.06, controls ? 150 : 0),
-      picture.y + picture.h * 0.35,
-    ),
-  );
+  // Above the control bar while it shows, however low the window. The floating window has none.
+  const subtitleBottom = $derived.by(() => {
+    const above = Math.max(picture.y + picture.h * 0.06, controls ? barHeight + 8 : 0);
+    return p.minimized ? Math.min(above, picture.y + picture.h * 0.35) : above;
+  });
   const stageTransform = $derived.by(() => {
     const { w, h } = box;
     const { w: vw, h: vh } = natural;
@@ -126,6 +131,63 @@
   const resize = $derived(RESIZE.find((r) => r.mode === pref.resizeMode) ?? RESIZE[0]);
 
   const busy = $derived(p.status === "resolving" || p.status === "loading" || p.buffering);
+  /** Nothing of this episode has been shown yet. */
+  const loading = $derived(!p.pictured && (p.status === "resolving" || p.status === "loading"));
+  /**
+   * The loading screen has the middle and the timeline's place to itself: there is nothing to play yet. Not when a
+   * stream waits for the viewer to press play, paused or refused by the browser.
+   */
+  const covered = $derived(loading && !p.minimized && !(p.status === "loading" && p.paused));
+  /** What the screen says is under way; the loading screen says it itself. */
+  const statusMessage = $derived(busy && !covered && p.status !== "error" ? p.message : null);
+
+  // ---- making room for the prompts ----------------------------------------------------------------------------
+
+  /** A window too low to stack the prompts over one another (the same height as in the styles). */
+  const low = $derived(box.h < 480 || (box.h < 600 && box.w >= 568));
+  let topHeight = $state(0);
+  let middleHeight = $state(0);
+  let promptsWidth = $state(0);
+  let promptsHeight = $state(0);
+  /** Previous and Next give way to the up next card, and in a low window to any card. */
+  const playAlone = $derived(p.upNext != null || (low && p.noSound));
+  /** In a low window a card stands beside the centre buttons, so they move over. */
+  const aside = $derived(low && controls && (p.upNext != null || p.noSound));
+  /**
+   * Elsewhere they move up when the stack reaches their row, as far as the window has room. In a wide window the stack
+   * stands beside them.
+   */
+  const lift = $derived.by(() => {
+    if (low || !controls || !promptsHeight || box.w >= 940) return 0;
+    const free = box.h - barHeight - topHeight;
+    if (promptsHeight + 12 <= free / 2 - 40) return 0;
+    return Math.max(0, Math.min(promptsHeight + 12, free - middleHeight));
+  });
+
+  let shownPrompts = 0;
+  /** Numbers the prompts as they come: in a low window the newest stands nearest the edge. */
+  function arrived(node: HTMLElement) {
+    node.style.setProperty("--arrived", String(-++shownPrompts));
+  }
+
+  // What is about to be put away hands its focus to the player.
+  $effect.pre(() => {
+    const gone = [
+      covered && ".middle, .position",
+      p.status === "error" && ".middle",
+      // Switched off while links are looked for, which would drop the focus too.
+      p.status === "resolving" && ".middle .play",
+      playAlone && ".middle .mid",
+      // The styles put it away there.
+      low && p.upNext != null && ".no-sound",
+    ]
+      .filter(Boolean)
+      .join();
+    if (!gone) return;
+    untrack(() => {
+      if (document.activeElement?.closest(gone)) root?.focus({ preventScroll: true });
+    });
+  });
   /** The title, as asked for until its details are in. */
   const name = $derived(p.item?.details.name ?? p.request?.target.title ?? "");
   const subtitleLine = $derived(
@@ -158,8 +220,12 @@
   const inUse = () =>
     pressed.size > 0 ||
     seekDrag ||
-    // :hover sticks after a tap, so it only counts for the mouse.
-    (lastPointer === "mouse" && !!root?.querySelector(".chrome :is(button, input, .bottom):hover"));
+    // :hover sticks after a tap, so it only counts for the mouse. A prompt counts as well: it would move from under the
+    // pointer as the controls went.
+    (lastPointer === "mouse" &&
+      !!root?.querySelector(
+        ".chrome :is(button, input, .bottom):hover, .prompts :is(button, .card):hover",
+      ));
 
   function pointerDown(e: PointerEvent) {
     lastPointer = e.pointerType;
@@ -496,7 +562,9 @@
 
   function placeFocus(was: typeof shown, now: typeof shown) {
     if (now === "full") {
-      const play = root?.querySelector<HTMLElement>(".icon.play:not(:disabled)");
+      const play = root?.querySelector<HTMLElement>(
+        ".middle:not([inert]) .icon.play:not(:disabled)",
+      );
       (play ?? root)?.focus({ preventScroll: true });
       return;
     }
@@ -730,6 +798,7 @@
             h: e.currentTarget.videoHeight,
           })}
         onplaying={() => p.onVideoEvent("playing")}
+        onloadeddata={() => p.onVideoEvent("loadeddata")}
         onwaiting={() => p.onVideoEvent("waiting")}
         onpause={() => p.onVideoEvent("pause")}
         onplay={() => p.onVideoEvent("play")}
@@ -757,12 +826,23 @@
 
     {#if !p.minimized}<div class="touch" {@attach gestures}></div>{/if}
 
-    {#if busy && p.status !== "error"}
-      <div class="center-status" aria-live="polite">
+    {#if loading && !p.minimized}
+      <PlayerLoading
+        details={p.item?.details ?? null}
+        {name}
+        episode={p.item ? p.label : (p.request?.target.label ?? null)}
+        message={p.message}
+        quiet={p.paused && p.status !== "resolving"}
+      />
+    {:else if busy && p.status !== "error" && (p.minimized || !controls)}
+      <!-- With the controls, the play button and the title block say this. -->
+      <div class="center-status" aria-hidden="true">
         <div class="spinner big"></div>
         {#if p.message}<span>{p.message}</span>{/if}
       </div>
     {/if}
+    <!-- Said from one place, so that showing and hiding the controls doesn't repeat it. -->
+    <div class="sr-only" role="status">{statusMessage}</div>
 
     {#if p.minimized}
       <button
@@ -809,7 +889,7 @@
       </div>
     {:else}
       {#if p.status === "error"}
-        <div class="card error" role="alert">
+        <div class="card error" role="alert" {@attach handsBackFocus}>
           <p>{p.message ?? "Couldn't play this episode"}</p>
           <div class="row">
             <!-- Without the title's details there is nothing to list sources for. -->
@@ -855,38 +935,47 @@
         </div>
       {/if}
 
-      {#if p.skip}
-        <button class="skip-btn" onclick={() => p.skipNow()}
-          ><FastForward size={16} strokeWidth={1.8} aria-hidden="true" /> Skip {skipName(
-            p.skip,
-          )}</button
-        >
-      {/if}
-
-      {#if p.noSound}
-        <div class="card no-sound" role="status">
-          <b>No sound from this source</b>
-          <small
-            >This browser can't play its audio format, probably Dolby or DTS. Try another source, or
-            play it on the desktop player.</small
-          >
-          <div class="row">
-            <button class="btn primary" onclick={openSources}>Sources</button>
-            <button class="btn" onclick={() => p.dismissNoSound()}>Dismiss</button>
-          </div>
+      <!-- A press on one holds the controls, or they could go and take the button from under the finger. -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="prompts"
+        style:bottom={controls ? `${barHeight + (low ? 8 : 12)}px` : "calc(24px + var(--safe-b))"}
+        onpointerdown={(e) => controls && pressed.add(e.pointerId)}
+        bind:clientWidth={promptsWidth}
+        bind:clientHeight={promptsHeight}
+      >
+        <div class="start">
+          {#if p.skip}
+            {#key p.skip}
+              <div class="slot" {@attach arrived}>
+                <SkipPrompt name={skipName(p.skip)} {controls} onskip={() => p.skipNow()} />
+              </div>
+            {/key}
+          {/if}
+          {#if p.noSound}
+            <div class="card no-sound" role="status" {@attach handsBackFocus} {@attach arrived}>
+              <b>No sound from this source</b>
+              <small
+                >This browser can't play its audio format, probably Dolby or DTS. Try another
+                source, or play it on the desktop player.</small
+              >
+              <div class="row">
+                <button class="btn primary" onclick={openSources}>Sources</button>
+                <button class="btn" onclick={() => p.dismissNoSound()}>Dismiss</button>
+              </div>
+            </div>
+          {/if}
         </div>
-      {/if}
-
-      {#if p.upNext != null}
-        <div class="card up-next">
-          <small>Up next in {p.upNext}</small>
-          <b>{p.item?.episodes[(p.item?.index ?? 0) + 1]?.name ?? "Next episode"}</b>
-          <div class="row">
-            <button class="btn primary" onclick={() => p.next()}>Play now</button>
-            <button class="btn" onclick={() => p.cancelUpNext()}>Cancel</button>
-          </div>
-        </div>
-      {/if}
+        {#if p.upNext != null}
+          <UpNextCard
+            seconds={p.upNext}
+            episode={p.item?.episodes[(p.item?.index ?? 0) + 1]}
+            onplay={() => p.next()}
+            oncancel={() => p.cancelUpNext()}
+            {arrived}
+          />
+        {/if}
+      </div>
 
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
@@ -894,14 +983,10 @@
         inert={!controls}
         onpointerdown={(e) => pressed.add(e.pointerId)}
       >
-        <div class="top">
+        <div class="top" bind:clientHeight={topHeight}>
           <button class="icon" onclick={minimize} aria-label="Minimize player" title="Minimize"
             ><ChevronDown size={26} strokeWidth={1.8} aria-hidden="true" /></button
           >
-          <div class="titles">
-            <div class="title">{name}</div>
-            {#if subtitleLine}<div class="sub">{subtitleLine}</div>{/if}
-          </div>
           <button
             class="action size"
             onclick={cycleResize}
@@ -918,9 +1003,17 @@
           {/if}
         </div>
 
-        <div class="middle">
+        <!-- An error's card stands in their place, with its own way on. -->
+        <div
+          class={["middle", { covered: covered || p.status === "error" }]}
+          inert={covered || p.status === "error"}
+          bind:clientHeight={middleHeight}
+          style:margin-right={aside ? `${promptsWidth + 16}px` : null}
+          style:margin-bottom={lift ? `${lift}px` : null}
+        >
           <button
-            class="icon mid"
+            class={["icon mid", { covered: playAlone }]}
+            inert={playAlone}
             onclick={() => p.prev()}
             disabled={!p.hasPrev}
             aria-label="Previous episode"
@@ -932,6 +1025,9 @@
             disabled={p.status === "resolving" || p.status === "error"}
             aria-label={p.status === "ended" ? "Replay" : p.paused ? "Play" : "Pause"}
           >
+            {#if busy && !covered && p.status !== "error"}
+              <span class="spinner ring" aria-hidden="true"></span>
+            {/if}
             {#if p.status === "ended"}<RotateCcw
                 size={32}
                 strokeWidth={2}
@@ -949,7 +1045,8 @@
               />{/if}
           </button>
           <button
-            class="icon mid"
+            class={["icon mid", { covered: playAlone }]}
+            inert={playAlone}
             onclick={() => p.next()}
             disabled={!p.hasNext}
             aria-label="Next episode"
@@ -962,32 +1059,50 @@
           >
         </div>
 
-        <div class="bottom">
-          <div class="times">
-            <span>{formatTime(p.position)}</span>
-            <button
-              type="button"
-              class="time-toggle"
-              onclick={() => prefs.update({ showTotalDuration: !pref.showTotalDuration })}
-              aria-label={pref.showTotalDuration ? "Show time remaining" : "Show total duration"}
-              title={pref.showTotalDuration ? "Show time remaining" : "Show total duration"}
-            >
-              {pref.showTotalDuration
-                ? formatTime(p.duration)
-                : `−${formatTime(Math.max(0, p.duration - p.position))}`}
-            </button>
+        <div class="bottom" bind:clientHeight={barHeight}>
+          <!-- Put away while loading, but keeping its room so that nothing jumps. -->
+          <div class={["position", { covered }]} inert={covered}>
+            <div class="now">
+              <div class="titles">
+                <div class="title">{name}</div>
+                {#if statusMessage}
+                  <div class="sub" aria-hidden="true">{statusMessage}</div>
+                {:else if subtitleLine}
+                  <div class="sub">{subtitleLine}</div>
+                {/if}
+              </div>
+              <div class="time">
+                <span>{formatTime(p.position)}</span>
+                {#if p.duration > 0}
+                  <span aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    class="time-toggle"
+                    onclick={() => prefs.update({ showTotalDuration: !pref.showTotalDuration })}
+                    aria-label={pref.showTotalDuration
+                      ? "Show time remaining"
+                      : "Show total duration"}
+                    title={pref.showTotalDuration ? "Show time remaining" : "Show total duration"}
+                  >
+                    {pref.showTotalDuration
+                      ? formatTime(p.duration)
+                      : `−${formatTime(Math.max(0, p.duration - p.position))}`}
+                  </button>
+                {/if}
+              </div>
+            </div>
+            <SeekBar
+              position={p.position}
+              duration={p.duration}
+              buffered={p.buffered}
+              skips={p.skips}
+              onseek={(t) => p.seekTo(t)}
+              onscrub={(t) => {
+                seekDrag = t != null;
+                poke();
+              }}
+            />
           </div>
-          <SeekBar
-            position={p.position}
-            duration={p.duration}
-            buffered={p.buffered}
-            skips={p.skips}
-            onseek={(t) => p.seekTo(t)}
-            onscrub={(t) => {
-              seekDrag = t != null;
-              poke();
-            }}
-          />
           <div class="actions">
             <button class="icon" onclick={close} aria-label="Stop and close player" title="Stop"
               ><Square size={20} fill="currentColor" strokeWidth={1.8} aria-hidden="true" /></button
@@ -1170,13 +1285,10 @@
     pointer-events: none;
     opacity: 0;
     transition: opacity 220ms ease;
-    background: linear-gradient(
-      to bottom,
-      rgb(0 0 0 / 0.65),
-      transparent 22%,
-      transparent 62%,
-      rgb(0 0 0 / 0.8)
-    );
+    /* Scrims behind the two bars only; a low window keeps most of its picture clear. */
+    background:
+      linear-gradient(rgb(0 0 0 / 0.7), transparent) top / 100% min(160px, 35%) no-repeat,
+      linear-gradient(transparent, rgb(0 0 0 / 0.8)) bottom / 100% min(260px, 55%) no-repeat;
   }
   .chrome.shown {
     opacity: 1;
@@ -1193,10 +1305,16 @@
     gap: 4px;
     padding: max(10px, env(safe-area-inset-top)) 12px 10px;
   }
-  .titles {
-    flex: 1;
-    min-width: 0;
-    padding: 0 6px;
+  /* The picture's size and the rest of the top row stand at the right. */
+  .size {
+    margin-left: auto;
+  }
+  /* The icons at the ends line up with the title and the time, so their targets reach out past those edges. */
+  .chrome .top > :first-child {
+    margin-left: -5px;
+  }
+  .chrome .top > :last-child {
+    margin-right: -8px;
   }
   .title {
     font-weight: 700;
@@ -1228,10 +1346,47 @@
   .bottom {
     padding: 0 16px max(12px, var(--safe-b));
   }
-  .times {
+  /* They come back once the loading screen has faded out from under them. */
+  .middle,
+  .position {
+    transition: opacity 150ms ease 250ms;
+  }
+  .middle {
+    transition:
+      opacity 150ms ease 250ms,
+      margin 200ms ease;
+  }
+  .chrome .covered {
+    visibility: hidden;
+    opacity: 0;
+    transition: none;
+  }
+  /* The title gives way to the time, never the other way round. */
+  .now {
     display: flex;
-    justify-content: space-between;
-    font-size: var(--fs-body-sm);
+    align-items: flex-end;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+  .titles {
+    flex: 1;
+    min-width: 0;
+  }
+  .now .title {
+    font-size: var(--fs-title);
+    line-height: 22px;
+  }
+  .now .sub {
+    font-size: var(--fs-body);
+    line-height: 20px;
+  }
+  .time {
+    position: relative;
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+    font-size: var(--fs-body);
+    line-height: 20px;
     font-variant-numeric: tabular-nums;
     color: rgb(255 255 255 / 0.85);
   }
@@ -1240,10 +1395,7 @@
     font: inherit;
     font-variant-numeric: inherit;
   }
-  /* A taller target upwards only; the seek bar is right below. */
-  .time-toggle {
-    position: relative;
-  }
+  /* Pressing anywhere on the time does it: a taller target upwards only, the seek bar being below. */
   .time-toggle::after {
     content: "";
     position: absolute;
@@ -1257,6 +1409,8 @@
     align-items: center;
     gap: 2px;
     flex-wrap: wrap;
+    /* As in the top row: 12px is what a button has around its icon. */
+    margin-inline: -12px;
   }
   .spacer {
     flex: 1;
@@ -1291,15 +1445,37 @@
     height: 56px;
   }
   .icon.play {
+    position: relative;
     width: 76px;
     height: 76px;
-    background: rgb(0 0 0 / 0.35);
+  }
+  /* Busy: a ring around the icon, at full strength when the button itself is off. */
+  .spinner.ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-width: 3px;
+  }
+  .icon.play:disabled {
+    opacity: 1;
+  }
+  .icon.play:disabled :global(svg) {
+    opacity: 0.35;
+  }
+  .icon.play :global(svg) {
+    width: 34px;
+    height: 34px;
+  }
+  /* Bare icons in the middle of the picture need a shadow to show over a bright one. */
+  .middle :global(svg) {
+    filter: drop-shadow(0 1px 6px rgb(0 0 0 / 0.6));
   }
   .action {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 12px;
     border-radius: var(--radius-full);
     color: #fff;
@@ -1334,20 +1510,33 @@
     height: 44px;
     border-width: 3px;
   }
-  .card {
-    position: absolute;
-    z-index: 3;
-    background: color-mix(in srgb, var(--surface) 94%, transparent);
+  /* One frame for what is asked over the picture, the up next card included. */
+  .player :global(.card) {
+    background: rgb(25 25 25 / 0.89);
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
-    padding: 16px;
+    padding: 12px;
   }
-  .card .row {
+  .player :global(.card .row) {
     display: flex;
     gap: 8px;
     margin-top: 12px;
   }
+  .player :global(.card .row .btn) {
+    position: relative;
+    flex: 1;
+    min-height: 40px;
+    border-radius: var(--radius);
+  }
+  /* A 48px target around the 40px button. */
+  .player :global(.card .row .btn::after) {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
   .card.error {
+    position: absolute;
+    z-index: 3;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
@@ -1357,26 +1546,85 @@
   .card.error p {
     margin: 0;
   }
-  .card.error .row {
-    justify-content: center;
+  /* Skip and the no sound card at the left, up next at the right; what would touch goes a line higher. */
+  .prompts {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    z-index: 3;
+    display: flex;
+    flex-direction: row-reverse;
+    flex-wrap: wrap-reverse;
+    align-items: flex-start;
+    gap: 8px;
+    pointer-events: none;
+    transition: bottom 200ms ease;
+  }
+  .start {
+    order: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    max-width: 100%;
+    margin-right: auto;
+  }
+  .prompts :global(:is(button, .card)) {
+    pointer-events: auto;
   }
   .no-sound {
-    left: 16px;
-  }
-  .up-next {
-    right: 16px;
-  }
-  .no-sound,
-  .up-next {
-    bottom: 120px;
-    width: min(300px, calc(100% - 32px));
+    width: 292px;
+    max-width: 100%;
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
-  .no-sound small,
-  .up-next small {
+  .no-sound small {
     color: var(--muted);
+  }
+  /* In a stack with the up next card there is only room for what it is about and what to do. */
+  @container (max-width: 599px) {
+    .prompts:has(:global(.up-next)) .no-sound small {
+      display: none;
+    }
+  }
+  .slot:empty {
+    display: none;
+  }
+  /* A low window has no height for a stack: side by side at the end edge, the newest nearest it. */
+  @container (max-height: 479px) or ((max-height: 599px) and (min-width: 568px)) {
+    .prompts {
+      left: auto;
+      /* Room is left for the play button. */
+      max-width: calc(100% - 112px);
+      flex-wrap: nowrap;
+      align-items: flex-end;
+    }
+    .start {
+      display: contents;
+    }
+    .slot,
+    .prompts :global(.card) {
+      order: var(--arrived);
+    }
+    .player .prompts :global(.card) {
+      flex: 0 1 260px;
+      min-width: 0;
+      padding: 8px;
+    }
+    .player .prompts :global(.card .row) {
+      margin-top: 8px;
+    }
+    .player .prompts :global(.card .row .btn) {
+      padding-inline: 8px;
+    }
+    .no-sound small {
+      display: none;
+    }
+    /* The episode it was about is over. */
+    .prompts:has(:global(.up-next)) .no-sound {
+      display: none;
+    }
   }
   .btn.primary {
     background: var(--accent);
@@ -1441,20 +1689,6 @@
   }
   .tap-seek.right {
     right: 12%;
-  }
-  .skip-btn {
-    position: absolute;
-    right: 16px;
-    bottom: 130px;
-    z-index: 3;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 10px 16px;
-    border-radius: var(--radius-full);
-    background: rgb(255 255 255 / 0.92);
-    color: #000;
-    font-weight: 700;
   }
 
   /* Minimised: a floating window above the tab bar, so the app stays usable underneath. */
@@ -1567,6 +1801,22 @@
     background: var(--accent);
   }
 
+  /* A large player, whatever the window around it. */
+  @container (min-width: 900px) {
+    .now .title {
+      font-size: 28px;
+      line-height: 32px;
+    }
+    .icon.play :global(svg) {
+      width: 44px;
+      height: 44px;
+    }
+    .icon.mid :global(svg) {
+      width: 30px;
+      height: 30px;
+    }
+  }
+
   @media (min-width: 900px) {
     .player.mini {
       right: 20px;
@@ -1611,7 +1861,9 @@
   @media (prefers-reduced-motion: reduce) {
     .stage,
     .chrome,
-    .subs {
+    .subs,
+    .prompts,
+    .middle {
       transition: none;
     }
     .icon:active:not(:disabled) {

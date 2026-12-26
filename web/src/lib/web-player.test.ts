@@ -392,6 +392,43 @@ describe("starting", () => {
   });
 });
 
+describe("the first picture", () => {
+  it("is awaited until the video has data, and again for another episode", async () => {
+    const attaching = deferred<void>();
+    holdAttach = attaching.promise;
+    const started = p.start(target);
+    answer([link("a")]);
+    await started;
+    await pass(300);
+    // A late event of an earlier stream says nothing before there is a link.
+    expect([p.status, p.pictured]).toEqual(["loading", false]);
+    p.onVideoEvent("loadeddata");
+    expect(p.pictured).toBe(true);
+    attaching.resolve();
+    await pass(300);
+    p.next();
+    p.onVideoEvent("loadeddata");
+    expect([p.status, p.pictured]).toEqual(["resolving", false]);
+  });
+
+  it("is there without any event when the browser won't start the video", async () => {
+    video.play.mockRejectedValue(new Error("NotAllowedError"));
+    const started = p.start(target);
+    answer([link("a")]);
+    await started;
+    await pass(600);
+    expect([p.status, p.paused, p.pictured]).toEqual(["playing", true, true]);
+  });
+
+  it("stays shown while another link takes over mid-episode", async () => {
+    await watch([link("a"), link("b")], 300);
+    video.fail();
+    expect(p.pictured).toBe(true);
+    await pass(300);
+    expect([playing().link, p.pictured]).toEqual(["b", true]);
+  });
+});
+
 describe("changing links", () => {
   it("keeps the place when the picked source fails before it plays", async () => {
     await watch([link("a"), link("b"), link("c")], 700);

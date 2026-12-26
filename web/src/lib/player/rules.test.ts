@@ -12,6 +12,7 @@ import {
   sameSource,
   scrubPosition,
   shouldRenewLinks,
+  skipShown,
   subtitleMatchesSource,
 } from "./rules";
 
@@ -149,6 +150,18 @@ describe("currentSkip", () => {
     const r = { type: "op" as const, start: 10, end: 100 };
     expect(currentSkip([r], 50)).toBe(r);
     expect(currentSkip([r], 99.5)).toBeNull();
+  });
+});
+
+describe("skipShown", () => {
+  it("leaves the picture once its time has run out, and comes back with the controls", () => {
+    expect(skipShown(false, false, false)).toBe(true);
+    expect(skipShown(true, false, false)).toBe(false);
+    expect(skipShown(true, true, false)).toBe(true);
+  });
+
+  it("stays while the pointer or the focus is on it", () => {
+    expect(skipShown(true, false, true)).toBe(true);
   });
 });
 
