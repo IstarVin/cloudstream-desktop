@@ -97,6 +97,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.ui.control
+import com.istarvin.cloudstream.ui.edgeLine
 import com.istarvin.cloudstream.ui.TabularNumbers
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
@@ -367,6 +368,8 @@ fun PlayerScreen(
                         ?: (SystemSettings.System.getInt(context.contentResolver, SystemSettings.System.SCREEN_BRIGHTNESS, 128) / 255f)
                 } else audio.getStreamVolume(AudioManager.STREAM_MUSIC) / maxVolume
                 level = left to levelValue
+                // The level stands where the title does.
+                controls = false
             }
 
             override fun onVertical(delta: Float) {
@@ -511,7 +514,7 @@ fun PlayerScreen(
             // The position is read in there, and only while it shows: it changes several times a second.
             if (!controls) RemoteFeedback({ if (remoteSeek) position else null }, duration, toggled)
 
-            AnimatedVisibility(controls && !locked, enter = fadeIn(), exit = if (holding) ExitTransition.None else fadeOut()) {
+            AnimatedVisibility(controls && !locked, enter = fadeIn(), exit = if (holding || level != null) ExitTransition.None else fadeOut()) {
                 val resize = {
                     resizeIndex = (resizeIndex + 1) % PICTURE_SIZES.size
                     onResizeMode(resizeIndex)
@@ -661,9 +664,14 @@ private fun Feedback(
             }
         }
         level?.let { (brightness, value) ->
+            // Glass without the blur, which can't reach the video's own surface. The tint is a light one: the pill often
+            // stands half over the picture and half over the black beside it, where a dark one would vanish.
+            val shape = RoundedCornerShape(20.dp)
             Column(
                 Modifier.align(if (brightness) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 40.dp)
-                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(20.dp)).padding(10.dp),
+                    .background(Palette.surface3.copy(alpha = 0.7f), shape).edgeLine(shape)
+                    // As far from the round ends as from the sides. The icon has some of that room within itself.
+                    .padding(start = 10.dp, top = 16.dp, end = 10.dp, bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.width(6.dp).height(120.dp).background(Color.White.copy(alpha = 0.25f), RoundedCornerShape(3.dp)), contentAlignment = Alignment.BottomCenter) {
