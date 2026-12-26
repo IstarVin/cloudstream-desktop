@@ -338,6 +338,7 @@ internal fun ActionRow(
     label: String,
     modifier: Modifier = Modifier,
     help: String? = null,
+    helpTone: Tone = Tone.Plain,
     icon: ImageVector? = null,
     /** In place of [icon], for one as wide as the pictures of the rows around it. */
     lead: (@Composable () -> Unit)? = null,
@@ -347,7 +348,7 @@ internal fun ActionRow(
     onClick: () -> Unit,
 ) {
     SettingRow(
-        label, modifier, help = help, icon = icon, lead = lead, tone = tone, enabled = enabled || busy, onClick = { if (enabled && !busy) onClick() },
+        label, modifier, help = help, helpTone = helpTone, icon = icon, lead = lead, tone = tone, enabled = enabled || busy, onClick = { if (enabled && !busy) onClick() },
         trailing = if (busy) ({ CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }) else null,
     )
 }

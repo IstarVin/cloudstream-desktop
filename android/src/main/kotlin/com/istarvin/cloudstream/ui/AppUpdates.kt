@@ -11,11 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -194,52 +192,56 @@ internal fun AppUpdateContent(
     onInstall: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val failedDownload = (state as? UpdateState.Failed)?.takeIf { it.release != null }
+    // Only what concerns a newer version gets a row of its own. How a check goes is said on its button, so nothing moves under a press.
     val title = when (state) {
-        UpdateState.Idle -> null
-        UpdateState.Checking -> "Checking for updates…"
-        UpdateState.Current -> "You're up to date."
         is UpdateState.Available -> "Version ${state.release.version} is available"
         is UpdateState.Downloading -> "Downloading version ${state.release.version}…"
         is UpdateState.Ready -> "Version ${state.release.version} is ready to install"
-        is UpdateState.Failed -> if (state.release != null) "Couldn't download the update" else "Couldn't check for updates"
+        is UpdateState.Failed -> if (failedDownload != null) "Couldn't download the update" else null
+        UpdateState.Idle, UpdateState.Checking, UpdateState.Current -> null
     }
     SettingsGroup(note = "Updates come from this app's stable releases on GitHub, and download and install here.") {
         row { ValueRow("Installed version", installedVersion) }
         if (title != null) row {
             UpdateStatus(
-                title, (state as? UpdateState.Failed)?.message, busy = state is UpdateState.Checking,
-                icon = when (state) {
-                    UpdateState.Current -> Lucide.CircleCheck
-                    is UpdateState.Failed -> Lucide.CircleAlert
-                    else -> Lucide.CircleArrowUp
-                },
-                tint = when (state) {
-                    UpdateState.Current -> Palette.good
-                    is UpdateState.Failed -> Palette.danger
-                    else -> Palette.accent
-                },
+                title, failedDownload?.message,
+                icon = if (failedDownload != null) Lucide.CircleAlert else Lucide.CircleArrowUp,
+                tint = if (failedDownload != null) Palette.danger else Palette.accent,
                 progress = (state as? UpdateState.Downloading)?.let { it.received to it.total },
             )
         }
         if (state is UpdateState.Ready) row { ActionRow("Install update", icon = Lucide.CircleArrowUp, tone = Tone.Accent, onClick = onInstall) }
         if (state is UpdateState.Available) row { ActionRow("Download update", icon = Lucide.Download, tone = Tone.Accent, onClick = onDownload) }
-        if (state is UpdateState.Failed && state.release != null) row { ActionRow("Retry download", icon = Lucide.Download, tone = Tone.Accent, onClick = onDownload) }
+        if (failedDownload != null) row { ActionRow("Retry download", icon = Lucide.Download, tone = Tone.Accent, onClick = onDownload) }
         if (state is UpdateState.Downloading) row { ActionRow("Cancel download", onClick = onCancel) }
-        else row { ActionRow("Check for updates", busy = state is UpdateState.Checking, onClick = onCheck) }
+        else row {
+            val failedCheck = (state as? UpdateState.Failed)?.takeIf { it.release == null }
+            ActionRow(
+                "Check for updates", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                help = when {
+                    state is UpdateState.Checking -> "Checking…"
+                    state is UpdateState.Current -> "You're up to date."
+                    failedCheck != null -> "Couldn't check for updates\n${failedCheck.message}"
+                    else -> "See if there is a newer version."
+                },
+                helpTone = if (failedCheck != null) Tone.Danger else Tone.Plain,
+                busy = state is UpdateState.Checking, onClick = onCheck,
+            )
+        }
     }
 }
 
-/** What the updater is doing or found, with a bar while it downloads ([progress]: bytes received and in total). */
+/** The newer version and what is happening with it, with a bar while it downloads ([progress]: bytes received and in total). */
 @Composable
-private fun UpdateStatus(title: String, detail: String?, busy: Boolean, icon: ImageVector, tint: Color, progress: Pair<Long, Long>?) {
+private fun UpdateStatus(title: String, detail: String?, icon: ImageVector, tint: Color, progress: Pair<Long, Long>?) {
     Row(
         Modifier.fillMaxWidth().clip(LocalRowShape.current).background(cardColor()).rowDivider(lead = true)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
             .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (busy) CircularProgressIndicator(Modifier.padding(6.dp).size(24.dp), strokeWidth = 2.dp)
-        else IconBadge(icon, tint)
+        IconBadge(icon, tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = rowTitleStyle())
             if (detail != null) Text(detail, style = rowHelpStyle(), color = Palette.muted)

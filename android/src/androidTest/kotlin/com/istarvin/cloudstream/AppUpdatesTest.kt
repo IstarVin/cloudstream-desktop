@@ -2,6 +2,13 @@ package com.istarvin.cloudstream
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,6 +27,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import com.istarvin.cloudstream.ui.AppTheme
@@ -41,6 +49,43 @@ class AppUpdatesTest {
         compose.onNodeWithText("Check for updates").performClick()
         assertEquals(1, checks)
         captureTvScreen("app-updates-current")
+    }
+
+    @Test fun checkingShowsOneSpinnerAndKeepsTheButtonInPlace() {
+        var state by mutableStateOf<UpdateState>(UpdateState.Idle)
+        compose.setContent {
+            AppTheme { CompositionLocalProvider(LocalTv provides true) {
+                Surface(Modifier.fillMaxSize()) { AppUpdateContent("0.1", state, {}, {}, {}, {}) }
+            } }
+        }
+        val button = compose.onNodeWithText("Check for updates")
+        button.requestFocus()
+        button.assertIsFocused()
+        val before = button.getUnclippedBoundsInRoot()
+        // A spinner never lets the test go idle on its own.
+        compose.mainClock.autoAdvance = false
+        state = UpdateState.Checking
+        compose.mainClock.advanceTimeBy(500)
+        compose.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate), useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithText("Checking…").assertExists()
+        assertEquals(before, button.getUnclippedBoundsInRoot())
+        button.assertIsFocused()
+        captureTvScreen("app-updates-checking")
+        state = UpdateState.Current
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("You're up to date.").assertExists()
+        assertEquals(before, button.getUnclippedBoundsInRoot())
+        button.assertIsFocused()
+    }
+
+    @Test fun failedCheckSaysWhyOnItsButton() {
+        var checks = 0
+        compose.setContent {
+            AppTheme { Surface(Modifier.fillMaxSize()) { AppUpdateContent("0.1", UpdateState.Failed("Try again later."), { checks++ }, {}, {}, {}) } }
+        }
+        compose.onNodeWithText("Try again later.", substring = true).performClick()
+        assertEquals(1, checks)
+        captureTvScreen("app-updates-check-failed")
     }
 
     @Test fun downloadingOffersCancellation() {
