@@ -1,20 +1,49 @@
-/* Colors and shapes from DESIGN.md (web/src/app.css is the source). px rather than rem: inside a page's shadow root,
-   rem follows the site's font size. */
+/* Colors and shapes from DESIGN.md (web/src/app.css is the source; the names are the same). px rather than rem: inside a
+   page's shadow root, rem follows the site's font size. */
 :root,
 :host {
-  --bg: #0e0f13;
-  --surface: #16181e;
-  --surface-2: #1e2129;
-  --surface-3: #282c36;
-  --text: #eceef3;
-  --muted: #979cab;
-  --accent: #ff8a4c;
-  --accent-ink: #1d0e05;
-  --accent-soft: rgb(255 138 76 / 14%);
-  --divider: rgb(255 255 255 / 10%);
-  --success: #53d3a3;
-  --error: #ff6170;
-  --radius: 8px;
-  --radius-lg: 12px;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --bg: #0d0d0d;
+  --surface: #1a1a1a;
+  --surface-2: #222222;
+  --surface-3: #303030;
+  --line: rgb(255 255 255 / 0.1);
+  --hairline: rgb(255 255 255 / 0.08);
+  --text: #f5f7f8;
+  --muted: #969ca3;
+  --accent: #f5f5f5;
+  --accent-strong: #e0e0e0;
+  --accent-ink: #111111;
+  --accent-soft: rgb(245 245 245 / 0.15);
+  /* The logo's orange, for the logo alone. */
+  --brand: #ff8a4c;
+  --good: #66bb6a;
+  --danger: #e36a8a;
+  --menu: #222222;
+  /* The page button, over any site: dark enough that its words stay readable on a white page. */
+  --glass: rgb(28 28 30 / 0.7);
+  --on-glass: #c3c8cd;
+  /* The lit line inside the edge of what floats over the page. */
+  --edge: linear-gradient(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.04));
+  --radius: 12px;
+  --radius-control: 16px;
+  --radius-card: 24px;
+  --radius-menu: 20px;
+  --radius-item: 14px;
+  --radius-full: 999px;
+  --fs-sm: 12px;
+  --fs-body-sm: 13px;
+  --fs-body: 14px;
+  --fs-body-app: 15px;
+  --fs-title: 18px;
+  --fs-title-lg: 22px;
+  /* The popup bundles Inter. On a site a shadow root can't load a font, so the page button uses the system's. */
+  --font:
+    "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    sans-serif;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  :host {
+    --glass: rgb(28 28 30 / 0.92);
+  }
 }

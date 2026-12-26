@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, CircleAlert, EyeOff, LoaderCircle, X } from "@lucide/svelte";
+  import { ChevronDown, CircleAlert, CircleCheck, EyeOff, LoaderCircle, X } from "@lucide/svelte";
   import DeviceList from "../../components/DeviceList.svelte";
   import Logo from "../../components/Logo.svelte";
   import { send } from "../../lib/messages";
@@ -73,7 +73,11 @@
 <div class="wrap">
   {#if status}
     <p class={["status", status.ok ? "ok" : "bad"]} role="status">
-      {#if !status.ok}<CircleAlert size={14} aria-hidden="true" />{/if}
+      {#if !status.ok}<CircleAlert
+          size={18}
+          strokeWidth={1.8}
+          aria-hidden="true"
+        />{:else}<CircleCheck size={18} strokeWidth={1.8} aria-hidden="true" />{/if}
       <span>{status.text}</span>
     </p>
   {/if}
@@ -84,7 +88,7 @@
       <DeviceList {devices} {loading} {busy} onpick={play} />
       <div class="sep"></div>
       <button class="item" onclick={hideHere}>
-        <EyeOff size={16} strokeWidth={1.8} aria-hidden="true" /> Hide on this site
+        <EyeOff size={20} strokeWidth={1.8} aria-hidden="true" /> Hide on this site
       </button>
     </div>
   {/if}
@@ -97,9 +101,9 @@
       title="Open this page in Cloudstream ({provider.name})"
     >
       {#if opening}
-        <LoaderCircle class="spin" size={18} aria-hidden="true" />
+        <LoaderCircle class="spin" size={20} strokeWidth={1.8} aria-hidden="true" />
       {:else}
-        <span class="mark"><Logo size={18} /></span>
+        <Logo size={20} />
       {/if}
       <span>Open in Cloudstream</span>
     </button>
@@ -130,129 +134,159 @@
     gap: 8px;
     max-width: calc(100vw - 32px);
     color: var(--text);
-    font: 14px/1.4 var(--font);
+    font: var(--fs-body) / 1.4 var(--font);
     -webkit-font-smoothing: antialiased;
   }
   .wrap :global(*) {
     box-sizing: border-box;
   }
-  button {
-    font: inherit;
-    color: inherit;
-    cursor: pointer;
+  .wrap :global(svg) {
+    flex: none;
   }
+  button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    transition: background-color 150ms;
+  }
+  /* Inside, because the pill would cut it off. */
   button:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: -2px;
   }
+  /* The app's floating navigation: frosted glass with an edge that catches light from above. */
   .pill {
+    position: relative;
     display: flex;
-    align-items: stretch;
-    height: 40px;
-    border: 1px solid var(--divider);
-    border-radius: 999px;
-    background: var(--surface);
-    box-shadow: 0 8px 28px rgb(0 0 0 / 45%);
-    overflow: hidden;
+    height: 48px;
+    padding: 4px;
+    border-radius: var(--radius-full);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(24px) saturate(1.4);
+    backdrop-filter: blur(24px) saturate(1.4);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+  }
+  .pill::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: linear-gradient(rgb(255 255 255 / 0.27), rgb(255 255 255 / 0.04));
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    pointer-events: none;
   }
   .main,
   .more,
   .close {
     display: flex;
     align-items: center;
-    border: 0;
-    background: transparent;
+    justify-content: center;
+    border-radius: var(--radius-full);
   }
   .main {
-    gap: 8px;
-    padding: 0 12px 0 14px;
+    gap: 10px;
+    padding: 0 14px;
     font-weight: 600;
     white-space: nowrap;
   }
-  .mark {
-    display: grid;
-    color: var(--accent);
-  }
-  .more {
-    padding: 0 10px;
-    border-left: 1px solid var(--divider);
-  }
+  .more,
   .close {
-    padding: 0 12px 0 8px;
-    color: var(--muted);
+    width: 40px;
+    padding: 0;
+    color: var(--on-glass);
   }
   .main:hover:not(:disabled),
   .more:hover,
-  .more[aria-expanded="true"] {
-    background: var(--surface-3);
-  }
   .close:hover {
+    background: rgb(255 255 255 / 0.1);
     color: var(--text);
+  }
+  .more[aria-expanded="true"] {
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .main:disabled {
     cursor: progress;
   }
-  :global(.flip) {
+  .more :global(svg) {
+    transition: transform 150ms;
+  }
+  .more :global(.flip) {
     transform: rotate(180deg);
   }
+  .menu,
+  .status {
+    border: 1px solid transparent;
+    background:
+      linear-gradient(var(--menu), var(--menu)) padding-box,
+      var(--edge) border-box,
+      var(--menu);
+    box-shadow: 0 12px 40px rgb(0 0 0 / 0.5);
+  }
   .menu {
-    width: 260px;
+    width: 280px;
+    max-width: 100%;
+    max-height: min(480px, calc(100vh - 96px));
     padding: 6px;
-    border: 1px solid var(--divider);
-    border-radius: var(--radius-lg);
-    background: var(--surface-2);
-    box-shadow: 0 8px 28px rgb(0 0 0 / 45%);
+    border-radius: var(--radius-menu);
+    overflow-y: auto;
   }
   .label {
-    margin: 4px 10px 6px;
+    margin: 0;
+    padding: 8px 12px 6px;
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-body-sm);
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .sep {
     height: 1px;
-    margin: 6px 4px;
-    background: var(--divider);
+    margin: 6px 12px;
+    background: var(--hairline);
   }
   .item {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     width: 100%;
-    padding: 8px 10px;
-    border: 0;
-    border-radius: var(--radius);
-    background: transparent;
-    color: var(--muted);
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius-item);
+    font-size: var(--fs-body-app);
+    font-weight: 500;
     text-align: left;
   }
   .item:hover {
     background: var(--surface-3);
-    color: var(--text);
   }
   .status {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
-    max-width: 320px;
+    gap: 10px;
+    max-width: min(340px, 100%);
     margin: 0;
-    padding: 8px 12px;
-    border: 1px solid var(--divider);
-    border-radius: var(--radius);
-    background: var(--surface-2);
-    box-shadow: 0 8px 28px rgb(0 0 0 / 45%);
-    font-size: 13px;
+    padding: 12px 16px;
+    border-radius: var(--radius-control);
+    line-height: 20px;
+    overflow-wrap: anywhere;
   }
   .status :global(svg) {
-    flex: none;
-    margin-top: 2px;
+    margin-top: 1px;
   }
-  .ok {
-    color: var(--success);
+  .ok :global(svg) {
+    color: var(--good);
   }
-  .bad {
-    color: var(--error);
+  .bad :global(svg) {
+    color: var(--danger);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button,
+    .more :global(svg) {
+      transition: none;
+    }
   }
 </style>

@@ -1,14 +1,12 @@
 <script lang="ts">
   import {
     CircleAlert,
+    CircleCheck,
     ExternalLink,
-    EyeOff,
+    Globe,
     LoaderCircle,
     LogOut,
-    Play,
     RefreshCw,
-    Server,
-    ShieldCheck,
   } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { browser } from "wxt/browser";
@@ -68,12 +66,15 @@
     }
   }
 
-  async function setHidden(hidden: boolean) {
+  async function setHidden(input: HTMLInputElement) {
     if (!tabUrl) return;
+    const hidden = !input.checked;
     await run("hide", async () => {
       await send("hide", { url: tabUrl!, hidden });
       match = await send("match", { url: tabUrl! });
     });
+    // Back to what is saved, if that failed.
+    input.checked = !match?.hidden;
   }
 
   async function loadDevices() {
@@ -196,22 +197,21 @@
 </script>
 
 <header>
-  <span class="mark"><Logo size={22} /></span>
+  <Logo size={28} />
   <div class="who">
     <strong>Cloudstream</strong>
     {#if st?.serverUrl && step !== "server"}
-      <a href={st.serverUrl} target="_blank" rel="noreferrer" title={st.serverUrl}>
-        {st.serverName ?? new URL(st.serverUrl).host}
-      </a>
+      <span title={st.serverUrl}>{st.serverName ?? new URL(st.serverUrl).host}</span>
     {/if}
   </div>
   {#if step === "ready"}
     <button
-      class="btn quiet icon"
+      class="icon"
       title="Open Cloudstream"
+      aria-label="Open Cloudstream"
       onclick={() => browser.tabs.create({ url: st!.serverUrl! })}
     >
-      <ExternalLink size={16} strokeWidth={1.8} aria-label="Open Cloudstream" />
+      <ExternalLink size={20} strokeWidth={1.8} aria-hidden="true" />
     </button>
   {/if}
 </header>
@@ -219,12 +219,14 @@
 <main>
   {#if step === "loading"}
     {#if !error}
-      <p class="center muted"><LoaderCircle class="spin" size={18} aria-hidden="true" /></p>
+      <p class="loading" role="status">
+        <LoaderCircle class="spin" size={20} strokeWidth={1.8} aria-label="Loading" />
+      </p>
     {/if}
   {:else if step === "server"}
     <form onsubmit={connect}>
       <h1>Connect to your server</h1>
-      <p class="muted">The address you open Cloudstream Desktop at.</p>
+      <p class="help">The address you open Cloudstream Desktop at.</p>
       <!-- svelte-ignore a11y_autofocus -->
       <input
         class="field"
@@ -237,149 +239,157 @@
         bind:value={serverInput}
         autofocus
       />
-      <div class="row">
+      <div class="answers">
         {#if editingServer && st?.serverUrl}
-          <button type="button" class="btn quiet" onclick={() => (editingServer = false)}
-            >Cancel</button
-          >
+          <button type="button" class="btn" onclick={() => (editingServer = false)}>Cancel</button>
         {/if}
-        <button class="btn primary grow" disabled={busy !== null || !serverInput.trim()}>
-          {#if busy === "connect"}<LoaderCircle
-              class="spin"
-              size={16}
-              aria-hidden="true"
-            />{:else}<Server size={16} strokeWidth={1.8} aria-hidden="true" />{/if}
-          Connect
-        </button>
+        <button class="btn primary" disabled={busy !== null || !serverInput.trim()}
+          >{busy === "connect" ? "Connecting…" : "Connect"}</button
+        >
       </div>
     </form>
   {:else if step === "access"}
     <section>
       <h1>Allow access to sites</h1>
-      <p class="muted">
+      <p class="help">
         To add Cloudstream actions to provider sites, the extension needs to read the pages you
         visit. It only talks to your server.
       </p>
-      <button class="btn primary" onclick={grantAccess}>
-        <ShieldCheck size={16} strokeWidth={1.8} aria-hidden="true" /> Allow access to all sites
-      </button>
+      <button class="btn primary" onclick={grantAccess}>Allow access to all sites</button>
     </section>
   {:else if step === "signin"}
     <section>
       {#if st?.pending && !st.pending.error}
         <h1>Approve this browser</h1>
-        <p class="muted">Open the approval page, sign in, and confirm this code:</p>
-        <button class="code" title="Copy code" onclick={copyCode}>{st.pending.userCode}</button>
-        <button class="btn primary" onclick={openApproval}>
-          <ExternalLink size={16} strokeWidth={1.8} aria-hidden="true" /> Open approval page
-        </button>
-        <p class="muted small center">
-          <LoaderCircle class="spin" size={12} aria-hidden="true" /> Waiting for approval ·
-          {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}
+        <p class="help">Open the approval page, sign in, and confirm this code.</p>
+        <button
+          class="code"
+          title="Copy code"
+          aria-label="Copy code {st.pending.userCode.split('').join(' ')}"
+          onclick={copyCode}
+          >{st.pending.userCode.slice(0, 3)}
+          {st.pending.userCode.slice(3)}</button
+        >
+        <p class="waiting">
+          Waiting for approval · {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(
+            2,
+            "0",
+          )}
         </p>
-        <button class="btn quiet" onclick={cancelSignIn}>Cancel</button>
+        <div class="answers">
+          <button class="btn" onclick={cancelSignIn}>Cancel</button>
+          <button class="btn primary" onclick={openApproval}>Open approval page</button>
+        </div>
       {:else}
         <h1>Sign in</h1>
-        <p class="muted">
+        <p class="help">
           Approve this browser from a device that's already signed in to your server, as you would a
           TV.
         </p>
         {#if st?.pending?.error}
-          <p class="error"><CircleAlert size={14} aria-hidden="true" /> {st.pending.error}</p>
+          <p class="message bad" role="alert">{st.pending.error}</p>
         {/if}
-        <button class="btn primary" disabled={busy !== null} onclick={signIn}>
-          {#if busy === "signin"}<LoaderCircle class="spin" size={16} aria-hidden="true" />{/if}
-          Sign in
-        </button>
+        <button class="btn primary" disabled={busy !== null} onclick={signIn}
+          >{busy === "signin" ? "Getting a code…" : "Get a sign-in code"}</button
+        >
       {/if}
     </section>
   {:else if step === "ready"}
-    <section class="tab">
-      {#if match?.provider}
-        <p class="eyebrow">On this site</p>
+    {#if match?.provider}
+      <div class="card site">
         <div class="provider">
-          {#if match.provider.iconUrl}
-            <img src={match.provider.iconUrl} alt="" width="28" height="28" />
-          {:else}
-            <span class="ph"><Logo size={16} /></span>
-          {/if}
-          <strong>{match.provider.name}</strong>
+          <span class="row-tile">
+            {#if match.provider.iconUrl}
+              <img src={match.provider.iconUrl} alt="" width="36" height="36" />
+            {:else}
+              <Globe size={20} strokeWidth={1.8} aria-hidden="true" />
+            {/if}
+          </span>
+          <div class="copy">
+            <h1 class="name">{match.provider.name}</h1>
+            <p class="help">{new URL(tabUrl!).host.replace(/^www\./, "")}</p>
+          </div>
         </div>
-        <button class="btn primary" disabled={busy !== null} onclick={openTitle}>
-          {#if busy === "open"}<LoaderCircle
-              class="spin"
-              size={16}
-              aria-hidden="true"
-            />{:else}<ExternalLink size={16} strokeWidth={1.8} aria-hidden="true" />{/if}
-          Open this page in Cloudstream
-        </button>
-        <p class="eyebrow"><Play size={11} fill="currentColor" aria-hidden="true" /> Play on</p>
-        <DeviceList {devices} loading={devicesLoading} busy={playing} onpick={playOn} />
+        <button class="btn primary" disabled={busy !== null} onclick={openTitle}
+          >{busy === "open" ? "Opening…" : "Open in Cloudstream"}</button
+        >
+      </div>
+
+      <section class="group" aria-labelledby="play-on">
+        <h2 id="play-on">Play on</h2>
+        <div class="card">
+          <DeviceList {devices} loading={devicesLoading} busy={playing} rows onpick={playOn} />
+        </div>
         {#if played}
-          <p class={played.ok ? "ok" : "error"}>
-            {#if !played.ok}<CircleAlert size={14} aria-hidden="true" />{/if}
-            {played.text}
+          <p class={["message", played.ok ? "ok" : "bad"]} role="status">
+            {#if played.ok}<CircleCheck size={16} strokeWidth={1.8} aria-hidden="true" />
+            {:else}<CircleAlert size={16} strokeWidth={1.8} aria-hidden="true" />{/if}
+            <span>{played.text}</span>
           </p>
         {/if}
-        <p class="muted small hidden-note">
-          {#if match.hidden}
-            <EyeOff size={12} aria-hidden="true" /> Page button hidden on this site ·
-            <button class="link" disabled={busy !== null} onclick={() => setHidden(false)}
-              >Show again</button
-            >
-          {:else}
-            <button class="link" disabled={busy !== null} onclick={() => setHidden(true)}
-              >Hide the page button on this site</button
-            >
-          {/if}
-        </p>
-      {:else}
-        <p class="muted center">
+      </section>
+
+      <label class="card setting">
+        <span class="copy">
+          <span class="name">Page button</span>
+          <span class="help">Shown in the corner of this site.</span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={!match.hidden}
+          onchange={(e) => setHidden(e.currentTarget)}
+        />
+      </label>
+    {:else}
+      <div class="card none">
+        <h1 class="name">
           {tabUrl
-            ? "This site isn't one of your providers."
-            : "Open a provider's site to use Cloudstream on it."}
-        </p>
-        <p class="muted small center">
-          Right-click a title link on a provider site to open or play it.
-        </p>
-      {/if}
-    </section>
+            ? "This site isn't one of your providers"
+            : "Open a provider's site to use Cloudstream on it"}
+        </h1>
+        <p class="help">Right-click a title link on a provider site to open or play it.</p>
+      </div>
+    {/if}
   {/if}
 
   {#if error}
-    <p class="error"><CircleAlert size={14} aria-hidden="true" /> {error}</p>
+    <p class="message bad" role="alert">
+      <CircleAlert size={16} strokeWidth={1.8} aria-hidden="true" /> <span>{error}</span>
+    </p>
   {/if}
 </main>
 
 {#if st?.serverUrl && step !== "server" && step !== "loading"}
   <footer>
     {#if step === "ready"}
-      <span class="muted small"
+      <span class="count"
         >{st.providerCount}
-        {st.providerCount === 1 ? "site" : "sites"} · updated {ago(st.providersFetchedAt)}</span
+        {st.providerCount === 1 ? "site" : "sites"} · {ago(st.providersFetchedAt)}</span
       >
       <button
-        class="btn quiet icon"
+        class="icon"
         title="Refresh providers"
+        aria-label="Refresh providers"
         disabled={busy !== null}
         onclick={refresh}
       >
         <RefreshCw
           class={busy === "refresh" ? "spin" : ""}
-          size={15}
+          size={18}
           strokeWidth={1.8}
-          aria-label="Refresh providers"
+          aria-hidden="true"
         />
       </button>
     {/if}
-    <span class="grow"></span>
-    <button class="btn quiet small" onclick={editServer}>Change server</button>
+    <span class="space"></span>
+    <button class="quiet" onclick={editServer}>Change server</button>
     {#if st.signedIn}
-      <button class="btn quiet icon" title="Sign out" onclick={signOut}>
-        <LogOut size={15} strokeWidth={1.8} aria-label="Sign out" />
+      <button class="icon" title="Sign out" aria-label="Sign out" onclick={signOut}>
+        <LogOut size={18} strokeWidth={1.8} aria-hidden="true" />
       </button>
     {:else}
-      <button class="btn quiet small" onclick={disconnect}>Forget</button>
+      <button class="quiet" onclick={disconnect}>Forget server</button>
     {/if}
   </footer>
 {/if}
@@ -387,165 +397,224 @@
 <style>
   header {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 10px;
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--divider);
-    background: var(--surface);
-  }
-  .mark {
-    display: grid;
-    color: var(--accent);
+    gap: 12px;
+    min-height: 44px;
+    margin: 12px 8px 0 16px;
   }
   .who {
     display: grid;
     flex: 1;
     min-width: 0;
-    line-height: 1.25;
+    line-height: 20px;
   }
-  .who a {
+  .who strong {
+    font-weight: 600;
+  }
+  .who span {
     overflow: hidden;
     color: var(--muted);
-    font-size: 12px;
-    text-decoration: none;
+    font-size: var(--fs-body-sm);
+    line-height: 18px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .who a:hover {
-    color: var(--text);
-  }
   main {
-    padding: 16px 14px;
-  }
-  form,
-  section {
     display: grid;
-    gap: 10px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    min-height: 0;
+    padding: 8px 16px 12px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface-3) transparent;
   }
-  h1 {
-    margin: 0;
-    font-size: 16px;
-    letter-spacing: -0.01em;
+  .loading {
+    display: grid;
+    place-items: center;
+    min-height: 120px;
+    color: var(--muted);
   }
+  h1,
+  h2,
   p {
     margin: 0;
   }
-  .muted {
+  h1 {
+    font-size: var(--fs-title-lg);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .help {
     color: var(--muted);
+    font-size: var(--fs-body);
+    font-weight: 400;
+    line-height: 20px;
+    overflow-wrap: anywhere;
   }
-  .small {
-    font-size: 12px;
+  /* The steps of setting up: a heading, what it is about, and the way on. */
+  form,
+  main > section:not(.group) {
+    display: grid;
+    gap: 16px;
   }
-  .center {
+  h1 + .help {
+    margin-top: -8px;
+  }
+  .answers {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    text-align: center;
+    flex-wrap: wrap;
+    gap: 10px;
   }
-  .row {
-    display: flex;
-    gap: 8px;
+  .answers .btn {
+    flex: 1 1 auto;
   }
-  .grow {
-    flex: 1;
-  }
-  .icon {
-    min-width: 32px;
-    min-height: 32px;
-    padding: 0;
-  }
-  .btn.small {
-    min-height: 30px;
-    padding: 0 8px;
-    font-size: 12px;
+  .btn {
+    min-height: 48px;
   }
   .code {
-    padding: 12px;
-    border: 1px dashed var(--divider);
+    padding: 16px 12px;
     border-radius: var(--radius);
     background: var(--surface-2);
-    color: var(--text);
-    font:
-      700 24px/1 ui-monospace,
-      monospace;
-    letter-spacing: 0.18em;
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
     text-align: center;
     cursor: copy;
+    transition: background-color 150ms;
   }
-  .eyebrow {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    margin-top: 4px;
+  .code:hover {
+    background: var(--surface-3);
+  }
+  .waiting {
+    margin-top: -4px;
     color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: var(--fs-body-sm);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .site {
+    display: grid;
+    gap: 16px;
+    padding: 16px;
   }
   .provider {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 14px;
   }
-  .provider img,
-  .ph {
+  .row-tile img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .copy {
     display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: var(--radius);
-    background: var(--surface-2);
-    color: var(--accent);
-    object-fit: cover;
+    flex: 1;
+    gap: 2px;
+    min-width: 0;
   }
-  .error,
-  .ok {
+  .name {
+    font-size: var(--fs-body-app);
+    font-weight: 500;
+    letter-spacing: 0;
+    line-height: 20px;
+  }
+  .site .name {
+    font-weight: 600;
+  }
+  .copy .help,
+  .none .help {
+    margin: 0;
+  }
+  h2 {
+    margin-bottom: 8px;
+    padding-inline: 16px;
+    color: var(--muted);
+    font-size: var(--fs-body-sm);
+    font-weight: 600;
+    line-height: 18px;
+  }
+  .setting {
     display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin-top: 10px;
-    font-size: 13px;
-  }
-  .error {
-    color: var(--error);
-  }
-  .error :global(svg) {
-    flex: none;
-    margin-top: 2px;
-  }
-  .ok {
-    color: var(--success);
-  }
-  .hidden-note {
-    display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
-    margin-top: 4px;
-  }
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    font: inherit;
+    gap: 14px;
+    padding: 14px 16px;
     cursor: pointer;
   }
-  .link:hover:not(:disabled) {
-    text-decoration: underline;
+  .none {
+    display: grid;
+    gap: 4px;
+    padding: 16px;
   }
-  .link:disabled {
-    cursor: default;
-    opacity: 0.6;
+  .message {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: var(--fs-body);
+    line-height: 20px;
+  }
+  .message span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .message :global(svg) {
+    margin-top: 2px;
+  }
+  .group .message {
+    margin-top: 10px;
+    padding-inline: 16px;
+  }
+  .bad {
+    color: var(--danger);
+  }
+  .ok {
+    color: var(--good);
   }
   footer {
     display: flex;
+    flex: none;
     align-items: center;
-    gap: 4px;
-    padding: 6px 8px 6px 14px;
-    border-top: 1px solid var(--divider);
-    background: var(--surface);
+    padding: 4px 8px 4px 16px;
+    border-top: 1px solid var(--hairline);
+    color: var(--muted);
+    font-size: var(--fs-body-sm);
+  }
+  .space {
+    flex: 1;
+  }
+  .icon,
+  .quiet {
+    min-height: 40px;
+    border-radius: var(--radius);
+    color: var(--muted);
+    transition:
+      background-color 150ms,
+      color 150ms;
+  }
+  .icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 40px;
+  }
+  .quiet {
+    padding: 0 10px;
+    font-weight: 500;
+  }
+  .icon:hover:not(:disabled),
+  .quiet:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .icon:disabled {
+    cursor: default;
+    opacity: 0.6;
   }
 </style>

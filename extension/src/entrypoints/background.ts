@@ -343,8 +343,8 @@ export default defineBackground(() => {
   async function start() {
     await browser.alarms.create("providers", { periodInMinutes: PROVIDER_REFRESH_MINUTES });
     await browser.alarms.create("devices", { periodInMinutes: DEVICE_REFRESH_MINUTES });
-    await browser.action.setBadgeBackgroundColor({ color: "#FF8A4C" });
-    await browser.action.setBadgeTextColor?.({ color: "#1D0E05" });
+    await browser.action.setBadgeBackgroundColor({ color: "#F5F5F5" });
+    await browser.action.setBadgeTextColor?.({ color: "#111111" });
     await rebuildMenus();
     void pollSignIn();
     await refreshProviders().catch(warn);

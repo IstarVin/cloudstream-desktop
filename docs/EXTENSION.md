@@ -77,8 +77,10 @@ extension/
 
 ## UI / design
 
-- Reuse the web UI's tokens (colours, radius, type) from `DESIGN.md`. Keep the pill small: about 40 px tall, with the provider icon, the label and a chevron.
-- Lucide icons: `Play`, `ExternalLink`, `MonitorPlay` (mpv), `Cast`, `Tv` / `Smartphone` per device type, `LogOut`, `RefreshCw`, `Loader`, `CircleAlert`.
+- Reuse the web UI's tokens (colours, radius, type) from `DESIGN.md`; `src/lib/tokens.css` is a copy with the same names. The accent is white, and orange is for the logo alone, so the toolbar badge is white too.
+- The popup is built like the web UI's settings: cards of rows with icon tiles, a switch for the page button on the current site, and Inter. It is 360 px wide and at most 600 px high (the browsers' limit), with the middle scrolling between header and footer.
+- The page button is the web UI's floating navigation pill, 48 px tall: frosted glass with the logo, the label, a chevron and a close button. Its menu and messages have the web UI's menu surface. It uses the system font, because a shadow root can't load one.
+- Lucide icons: `Play`, `ExternalLink`, `MonitorPlay` (mpv), `Cast`, `Tv` / `Smartphone` / `Monitor` per device type (the same as in the web UI's `device-icons.ts`), `LogOut`, `RefreshCw`, `LoaderCircle`, `CircleAlert`.
 
 ## Tooling and CI
 
