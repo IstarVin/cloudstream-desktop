@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -399,12 +398,9 @@ private fun TypeFilters(type: String?, onType: (String?) -> Unit) {
     ) {
         (listOf("All") + TYPE_GROUPS.keys).forEach { label ->
             val value = label.takeUnless { it == "All" }
-            FilterChip(
-                selected = type == value,
-                onClick = { onType(value) },
-                label = { Text(label) },
-                leadingIcon = if (type == value) ({ Icon(Lucide.Check, null, Modifier.size(16.dp)) }) else null,
-                modifier = Modifier.heightIn(min = 48.dp).then(if (type == value) Modifier.focusRequester(selected) else Modifier).tvFocusIndicator(),
+            PillChip(
+                label, type == value, { onType(value) },
+                if (type == value) Modifier.focusRequester(selected) else Modifier,
             )
         }
     }

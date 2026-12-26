@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -484,4 +486,26 @@ fun Throwable.userMessage(): String = when (this) {
     // Refused, unknown host, no route, a dropped connection: the server isn't there or went away mid-answer.
     is IOException -> UNREACHABLE
     else -> message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
+}
+
+/**
+ * One of a row of filters: a compact borderless pill, the chosen one in accent soft. Material keeps a 48dp touch
+ * target around it; on TV the chip is as large as that, so that the focus ring is around the pill.
+ */
+@Composable
+internal fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val tv = LocalTv.current
+    FilterChip(
+        selected, onClick,
+        { Text(label, Modifier.padding(horizontal = if (tv) 8.dp else 0.dp), style = MaterialTheme.typography.labelMedium) },
+        modifier.then(if (tv) Modifier.heightIn(min = 48.dp) else Modifier).tvFocusIndicator(CircleShape),
+        shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = Palette.surface,
+            labelColor = Palette.muted,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = Palette.text,
+        ),
+        border = null,
+    )
 }

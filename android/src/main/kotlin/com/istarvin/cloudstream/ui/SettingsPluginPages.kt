@@ -17,8 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -293,28 +291,15 @@ private fun FindPlugins(view: PluginView) {
             ),
         )
         val selected = remember { FocusRequester() }
-        val tv = LocalTv.current
         Row(
             Modifier.horizontalScroll(rememberScrollState()).focusProperties { onEnter = { selected.requestFocus() } }.focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PluginFilter.entries.forEach { filter ->
                 val on = view.filter == filter
-                // Material keeps a 48dp touch target around the compact chip. On TV the chip is as large as that, so
-                // that the focus ring is around the pill.
-                FilterChip(
-                    on, { view.filter = filter },
-                    { Text(filter.label, Modifier.padding(horizontal = if (tv) 8.dp else 0.dp), style = MaterialTheme.typography.labelMedium) },
-                    (if (on) Modifier.focusRequester(selected) else Modifier)
-                        .then(if (tv) Modifier.heightIn(min = 48.dp) else Modifier).tvFocusIndicator(CircleShape),
-                    shape = CircleShape,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Palette.surface,
-                        labelColor = Palette.muted,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = Palette.text,
-                    ),
-                    border = null,
+                PillChip(
+                    filter.label, on, { view.filter = filter },
+                    if (on) Modifier.focusRequester(selected) else Modifier,
                 )
             }
         }
