@@ -14,8 +14,13 @@ class SourceFiltersTest {
     private val unknown = source("Unknown source")
     private val sources = listOf(movie, unknown, mixed, anime)
 
-    @Test fun noCategoriesIncludesUnspecifiedSourcesAndSortsByName() {
-        assertEquals(listOf(anime, mixed, movie, unknown), filterSources(sources, emptySet(), ""))
+    @Test fun nothingIsListedUntilATypeOrASearchIsGiven() {
+        assertEquals(emptyList<ProviderDto>(), filterSources(sources, emptySet(), ""))
+        assertEquals(emptyList<ProviderDto>(), filterSources(sources, emptySet(), "  "))
+    }
+
+    @Test fun sourcesAreListedWhenThereIsNoTypeToChoose() {
+        assertEquals(listOf(unknown), filterSources(listOf(unknown), emptySet(), ""))
     }
 
     @Test fun categoriesMatchAnySelectedTypeWithoutDuplicates() {

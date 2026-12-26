@@ -160,7 +160,7 @@ class TvUiTest {
                 ProviderPicker(
                     providers = listOf(ProviderDto("Example source", "Example plugin", "https://example.com", "en",
                         listOf("Movie", "Anime", "TvSeries"), false, true, null)),
-                    selected = "Example source", categories = emptySet(), onCategories = {}, onDismiss = {},
+                    selected = "Example source", categories = setOf("movies"), onCategories = {}, onDismiss = {},
                     onPick = { picked = it }, onManage = {},
                 )
             }
@@ -180,11 +180,33 @@ class TvUiTest {
             TestTheme {
                 ProviderPicker(
                     providers = (10..39).map { ProviderDto("Source $it", "Plugin", "https://example.com", "en", listOf("Movie"), false, true, null) },
-                    selected = "Source 30", categories = emptySet(), onCategories = {}, onDismiss = {}, onPick = {}, onManage = {},
+                    selected = "Source 30", categories = setOf("movies"), onCategories = {}, onDismiss = {}, onPick = {}, onManage = {},
                 )
             }
         }
         compose.onNodeWithText("Source 30").assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test fun sourcePickerWaitsForATypeAndResetEmptiesItAgain() {
+        val categories = mutableStateOf(emptySet<String>())
+        compose.setContent {
+            TestTheme {
+                ProviderPicker(
+                    providers = listOf(ProviderDto("Example source", "Plugin", "https://example.com", "en", listOf("Movie"), false, true, null)),
+                    selected = "Example source", categories = categories.value, onCategories = { categories.value = it },
+                    onDismiss = {}, onPick = {}, onManage = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Example source").assertDoesNotExist()
+        compose.onNodeWithText("Reset filters").assertDoesNotExist()
+        compose.onNodeWithText("Choose a type or search to see sources").assertIsDisplayed()
+        compose.onNodeWithText("Movies").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Example source").assertIsDisplayed()
+        compose.onNodeWithText("Movies").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText("Reset filters").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithText("Example source").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Find a source by name, plugin or language").assertIsFocused()
     }
 
     @Test fun failureKeepsItsMessageBehindDetailsAndItsButtonWhileTrying() {

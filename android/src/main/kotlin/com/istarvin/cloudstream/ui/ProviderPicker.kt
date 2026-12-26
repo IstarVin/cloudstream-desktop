@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,6 +50,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import desktop.api.ProviderDto
 
@@ -105,7 +108,8 @@ fun ProviderPicker(
         ContentTypes.groups.filter { g -> g.id in categories || providers.any { ContentTypes.matches(it.types, g.id) } }
     }
     val shown = remember(providers, categories, query) { filterSources(providers, categories, query) }
-    // A remote starts on the source in use, or the first one the filters leave.
+    val waiting = remember(providers, categories, query) { sourcesWaitForFilter(providers, categories, query) }
+    // A remote starts on the source in use, or the first one the filters leave. While the list waits, on the first type.
     val start = shown.indexOfFirst { it.name == selected }.coerceAtLeast(0)
     val startName = shown.getOrNull(start)?.name
     val startFocus = remember { FocusRequester() }
@@ -124,7 +128,7 @@ fun ProviderPicker(
     AdaptiveSheet(
         onDismissRequest = onDismiss,
         sheetGesturesEnabled = false,
-        initialFocus = startFocus.takeIf { startName != null },
+        initialFocus = startFocus.takeIf { startName != null || waiting },
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 720.dp).semantics { paneTitle = "Choose a source" }) {
             Row(
@@ -161,9 +165,14 @@ fun ProviderPicker(
                     Icon(Lucide.X, "Close source picker", modifier = Modifier.size(20.dp))
                 }
             }
+            // A sheet stands on the bottom edge, so a longer list would push the chips up from under a finger. It keeps the
+            // height that all the sources would give it: the chips and the count, then the rows,
+            // whose two lines grow with the font. Android scales large sizes less, so the scale is that of a size like theirs.
+            val row = 22.dp + with(LocalDensity.current) { 14.sp.toDp() } * (44f / 14f)
+            val reserved = if (tv) 0.dp else 108.dp + row * providers.size
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f, fill = false).fillMaxWidth().selectableGroup(),
+                modifier = Modifier.weight(1f, fill = false).heightIn(min = reserved).fillMaxWidth().selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 contentPadding = PaddingValues(start = edge, end = edge, top = 4.dp, bottom = 8.dp),
             ) {
@@ -177,18 +186,24 @@ fun ProviderPicker(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 filters.forEach { group ->
-                                    val first = group.id == filters.firstOrNull { it.id in categories }?.id
-                                    SourceCategoryChip(group, categories, onCategories, if (first) Modifier.focusRequester(chosen) else Modifier)
+                                    val focus = when (group.id) {
+                                        filters.firstOrNull { it.id in categories }?.id -> Modifier.focusRequester(chosen)
+                                        filters.first().id -> if (waiting) Modifier.focusRequester(startFocus) else Modifier
+                                        else -> Modifier
+                                    }
+                                    SourceCategoryChip(group, categories, onCategories, focus)
                                 }
                             }
                         }
-                        // The reset sits after the count, where a remote finds it on the way down from the chips.
-                        Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // The reset stands at the end of the line. On a TV it sits after the count, where a remote finds it on the
+                        // way down from the chips. The line is as high without it, so that nothing moves when it comes.
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                "${shown.size} ${if (shown.size == 1) "source" else "sources"}${if (hasFilters) " matching" else " available"}",
+                                if (waiting) "Choose a type or search to see sources"
+                                else "${shown.size} ${if (shown.size == 1) "source" else "sources"}${if (hasFilters) " matching" else " available"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Palette.muted,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                modifier = Modifier.weight(1f, fill = !tv).semantics { liveRegion = LiveRegionMode.Polite },
                             )
                             if (hasFilters) TextButton(
                                 shape = MaterialTheme.shapes.control,
@@ -198,7 +213,8 @@ fun ProviderPicker(
                                     query = ""
                                     onCategories(emptySet())
                                 },
-                                modifier = Modifier.tvFocusIndicator(),
+                                // Its words end where the row does.
+                                modifier = (if (tv) Modifier else Modifier.offset(x = 12.dp)).tvFocusIndicator(),
                             ) { Text("Reset filters") }
                         }
                     }
@@ -212,13 +228,13 @@ fun ProviderPicker(
                         onPick(provider.name)
                     }
                 }
-                if (shown.isEmpty()) item(key = "empty") {
+                if (shown.isEmpty() && !waiting) item(key = "empty") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp - edge, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (providers.isEmpty()) "No home sources available" else "No matching sources", style = MaterialTheme.typography.titleMedium)
                         Text(
                             if (providers.isEmpty()) "Turn on a plugin with a home page to start browsing."
                             else if (query.isNotBlank()) "Try another name, plugin or language, or reset your filters."
-                            else "Try another content type, or reset your filters to see every source.",
+                            else "Try another content type, or search by name.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Palette.muted,
                         )

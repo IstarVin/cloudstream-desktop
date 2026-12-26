@@ -26,7 +26,7 @@ object ContentTypes {
 
     fun normalize(filters: Set<String>): Set<String> = filters.intersect(groups.map { it.id }.toSet())
 
-    /** Like the web picker: selected categories form a union; no selection shows every source. */
+    /** Like the web picker: selected categories form a union, and no selection leaves nothing out. */
     fun matchesAny(types: List<String>, filters: Set<String>): Boolean =
         filters.isEmpty() || filters.any { matches(types, it) }
 
@@ -40,7 +40,12 @@ fun sourceLanguage(code: String): String {
     return locale.getDisplayName(Locale.ENGLISH).takeIf { it.isNotBlank() } ?: code
 }
 
+/** Like the web picker, the list waits for a type or a search, unless there is no type to choose. */
+fun sourcesWaitForFilter(providers: List<ProviderDto>, categories: Set<String>, query: String): Boolean =
+    categories.isEmpty() && query.isBlank() && providers.any { p -> ContentTypes.groups.any { ContentTypes.matches(p.types, it.id) } }
+
 fun filterSources(providers: List<ProviderDto>, categories: Set<String>, query: String): List<ProviderDto> {
+    if (sourcesWaitForFilter(providers, categories, query)) return emptyList()
     val q = query.trim().lowercase(Locale.ROOT)
     val collator = Collator.getInstance(Locale.ENGLISH)
     return providers.filter { p ->
