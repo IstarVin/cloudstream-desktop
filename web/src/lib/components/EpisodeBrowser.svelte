@@ -57,7 +57,7 @@
   const uid = $props.id();
   let selectedSeason = $state<number | null>(null);
   let search = $state("");
-  /** The search field is open; it stays behind its button until asked for. */
+  /** On phones the search field stays behind its button until asked for; wider screens always show it. */
   let finding = $state(false);
   let searchInput = $state<HTMLInputElement>();
   let searchButton = $state<HTMLButtonElement>();
@@ -92,8 +92,8 @@
   const cards = $derived(showsCards(inSeason.map(({ episode }) => episode)));
   const canFind = $derived(offersFind(episodes.length));
   const canJump = $derived(!!nextEpisode && offersJump(episodes.length));
-  const searching = $derived(canFind && finding);
-  const query = $derived(searching ? search.trim().toLocaleLowerCase() : "");
+  const searching = $derived(canFind && (finding || !!search));
+  const query = $derived(canFind ? search.trim().toLocaleLowerCase() : "");
   const filtered = $derived(
     inSeason.filter(
       ({ episode, index }) =>
@@ -257,7 +257,9 @@
   function closeSearch() {
     finding = false;
     search = "";
-    searchButton?.focus({ preventScroll: true });
+    // Wide screens have no button to go back to.
+    const target = searchButton?.offsetParent ? searchButton : searchInput;
+    target?.focus({ preventScroll: true });
   }
 
   async function goToPage(value: number, fromBottom = false) {
@@ -361,7 +363,7 @@
     <div class="episode-tools">
       {#if canFind}
         <button
-          class={["tool", { on: searching }]}
+          class={["tool find-toggle", { on: searching }]}
           bind:this={searchButton}
           onclick={() => (searching ? closeSearch() : openSearch())}
           aria-label="Search episodes"
@@ -399,7 +401,7 @@
     {#if audio}<div class="audio">{@render audio(resetFilters)}</div>{/if}
   </div>
 
-  {#if seasonNumbers.length > 1 || searching || filtered.length > PAGE_SIZE}
+  {#if seasonNumbers.length > 1 || canFind || filtered.length > PAGE_SIZE}
     <div class={["toolbar", { searching }]}>
       {#if seasonNumbers.length > 1}
         <label class="season-picker">
@@ -419,7 +421,7 @@
           </select>
         </label>
       {/if}
-      {#if searching}
+      {#if canFind}
         <div class="episode-search">
           <Search size={17} strokeWidth={1.8} aria-hidden="true" />
           <input
@@ -673,10 +675,6 @@
     border: 0;
     background: none;
     font-size: var(--fs-body-sm);
-  }
-  /* The heading's button closes and clears. */
-  .episode-search input::-webkit-search-cancel-button {
-    display: none;
   }
   .episode-search input:focus-visible {
     outline: none;
@@ -965,6 +963,11 @@
   .empty-results :global(svg) {
     margin: 0 auto;
   }
+  @media (min-width: 600px) {
+    .find-toggle {
+      display: none;
+    }
+  }
   @media (max-width: 599px) {
     /* The arrows are gone here; the line would still take its height. */
     .card-arrows {
@@ -993,7 +996,10 @@
       font-size: var(--fs-body-sm);
     }
     /* The field takes the line of the pickers, so that opening it moves nothing. The pages are also below the list. */
-    .toolbar.searching > :not(.episode-search) {
+    .toolbar.searching > :not(.episode-search),
+    .toolbar:not(.searching) > .episode-search,
+    /* The heading's button closes and clears. */
+    .episode-search input::-webkit-search-cancel-button {
       display: none;
     }
     .episode-search {
