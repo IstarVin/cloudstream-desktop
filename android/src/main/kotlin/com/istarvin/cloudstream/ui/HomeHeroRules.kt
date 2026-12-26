@@ -28,6 +28,12 @@ internal const val HeroPause = 8000L
 internal fun heroCandidates(rows: List<HomeRow>): List<SearchItem> =
     rows.firstOrNull { it.items.isNotEmpty() }?.items.orEmpty().distinctBy { it.url }.take(HeroTitles)
 
+/** What can stand on a title's page, the best first: its backdrop, then its poster. */
+internal fun heroPictures(d: Details): List<String> = listOfNotNull(d.background, d.poster).filter { it.isNotBlank() }.distinct()
+
+/** How wide the sharp poster beside the words is in a pane so [width]. From [PillOnHeroWidth] the source pill leaves them little room. */
+internal fun heroPosterWidth(width: Dp): Dp = if (width >= PillOnHeroWidth && width < 1100.dp) 96.dp else 160.dp
+
 /**
  * The pages there are, in the order of [urls]: what has been [found] (null is a title that can't be shown), and for those
  * still being asked about, what stood there [before]. Null while nothing new is ready and more is to come.

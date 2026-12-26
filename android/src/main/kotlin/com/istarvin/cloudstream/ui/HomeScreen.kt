@@ -105,7 +105,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             override suspend fun setBare(source: String, bare: Boolean) { prefs.setHomeWithoutHero(server, source, bare) }
         },
         details = { api.details(it.provider, it.url) },
-        picture = { loadBackdrop(getApplication(), it) },
+        picture = { d, path -> loadHeroPicture(getApplication(), d, path) },
     )
     /** A shelf the hero asked for before it was on screen. */
     private var askedAhead: Int? = null

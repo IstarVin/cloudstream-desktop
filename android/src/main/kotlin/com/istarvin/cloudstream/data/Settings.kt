@@ -144,11 +144,11 @@ class Prefs(private val context: Context) {
         context.store.data.first().let { it[stringPreferencesKey("home_provider@$server")] ?: it[K.homeProvider] }
     suspend fun setHomeProvider(server: String, name: String) = context.store.edit { it[stringPreferencesKey("home_provider@$server")] = name }
 
-    /** The sources on [server] whose titles had no backdrop, for which Home holds no room for its hero. */
+    /** The sources on [server] whose titles had no picture, for which Home holds no room for its hero. "home_without_hero" also had those with posters. */
     suspend fun homeWithoutHero(server: String): Set<String> =
-        context.store.data.first()[stringSetPreferencesKey("home_without_hero@$server")].orEmpty()
+        context.store.data.first()[stringSetPreferencesKey("home_without_pictures@$server")].orEmpty()
     suspend fun setHomeWithoutHero(server: String, source: String, without: Boolean) = context.store.edit {
-        val key = stringSetPreferencesKey("home_without_hero@$server")
+        val key = stringSetPreferencesKey("home_without_pictures@$server")
         it[key] = if (without) it[key].orEmpty() + source else it[key].orEmpty() - source
     }
 

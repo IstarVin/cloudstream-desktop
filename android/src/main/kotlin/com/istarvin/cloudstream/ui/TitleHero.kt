@@ -137,19 +137,23 @@ internal fun LogoOrName(d: Details, art: TitleArt, modifier: Modifier, alignment
 internal fun logoSize(width: Dp, wide: Boolean, short: Boolean) =
     DpSize(if (wide) min(width * 0.6f, 400.dp) else width * 0.6f, if (short) 56.dp else if (wide) 120.dp else 80.dp)
 
-/** A title's name on a backdrop, where there is no logo. */
+/** A title's name on a backdrop, where there is no logo; [small] where it has little room. */
 @Composable
-internal fun TitleName(name: String, maxLines: Int = 3) {
+internal fun TitleName(name: String, maxLines: Int = 3, small: Boolean = false) {
     val layout = LocalCatalogLayout.current
     val large = MaterialTheme.typography.headlineLarge
     Text(
         name,
-        style = (if (layout.short || name.length > 30) large.copy(fontSize = 28.sp, lineHeight = 32.sp) else large)
+        style = (if (small || layout.short || name.length > 30) large.copy(fontSize = 28.sp, lineHeight = 32.sp) else large)
             .copy(lineBreak = LineBreak.Heading),
         color = Palette.onImage, textAlign = if (layout.expanded) TextAlign.Start else TextAlign.Center,
         maxLines = maxLines, overflow = TextOverflow.Ellipsis,
     )
 }
+
+/** A poster that fills a pane too wide for it: blurred where the system can, and dim. */
+internal fun Modifier.outOfFocus(): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) alpha(0.5f).blur(40.dp) else alpha(0.25f)
 
 /** Under the words of a wide backdrop, from the side they start at. */
 internal fun Modifier.sideShade(): Modifier = drawBehind {
@@ -193,11 +197,7 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
             } else {
                 // Half as fast as the page.
                 Box(Modifier.matchParentSize().graphicsLayer { if (!reduced) translationY = scrolled() * 0.5f }) {
-                    val soft = when {
-                        !posterStandsIn -> Modifier
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> Modifier.alpha(0.5f).blur(40.dp)
-                        else -> Modifier.alpha(0.25f)
-                    }
+                    val soft = if (posterStandsIn) Modifier.outOfFocus() else Modifier
                     key(at) {
                         AsyncImage(
                             picture, null, Modifier.fillMaxSize().then(soft), contentScale = ContentScale.Crop,

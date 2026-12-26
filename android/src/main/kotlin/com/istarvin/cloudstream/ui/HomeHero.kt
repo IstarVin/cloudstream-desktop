@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -100,14 +102,17 @@ import kotlinx.coroutines.sync.withPermit
  * without that nothing here asks for anything.
  */
 
-/** A page of the hero: the shelf's title, and what its source says about it. */
-internal data class HeroTitle(val item: SearchItem, val details: Details)
+/** A page of the hero: the shelf's title, what its source says about it, and which of its pictures loaded. */
+internal data class HeroTitle(val item: SearchItem, val details: Details, val picture: String) {
+    /** The poster stands in for a backdrop. */
+    val posterOnly get() = picture != details.background
+}
 
 /** What the device remembers about the hero. */
 internal interface HeroMemory {
     /** The source Home opens with, if one was chosen. */
     suspend fun source(): String?
-    /** The sources whose titles had no backdrop, which get no placeholder. */
+    /** The sources whose titles had no picture, which get no placeholder. */
     suspend fun bare(): Set<String>
     suspend fun setBare(source: String, bare: Boolean)
 }
@@ -121,8 +126,8 @@ internal class HomeHero(
     private val scope: CoroutineScope,
     private val memory: HeroMemory,
     private val details: suspend (SearchItem) -> Details,
-    /** Loads a title's backdrop; false when it can't be shown. */
-    private val picture: suspend (Details) -> Boolean,
+    /** Loads one of a title's pictures; false when it can't be shown. */
+    private val picture: suspend (Details, String) -> Boolean,
     private val patience: Long = HeroPatience,
     private val lead: Long = HeroLead,
 ) {
@@ -238,7 +243,7 @@ internal class HomeHero(
         val from = url
         val next = heroStep(titles.map { it.item.url }, from, 1) ?: return
         val title = titles.firstOrNull { it.item.url == next } ?: return
-        if (picture(title.details) && !byHand && url == from) url = next
+        if (picture(title.details, title.picture) && !byHand && url == from) url = next
     }
 
     private fun load(source: String, room: Boolean = false) {
@@ -271,7 +276,7 @@ internal class HomeHero(
         val urls = candidates.map { it.url }
         val before = titles.associateBy { it.item.url }
         val found = mutableMapOf<String, HeroTitle?>()
-        var withoutBackdrop = 0
+        var withoutPicture = 0
         val few = Semaphore(HeroFetches)
         coroutineScope {
             val all = this
@@ -285,13 +290,9 @@ internal class HomeHero(
                         // A title that fails is left out: nothing is said and nothing is asked again.
                         found[item.url] = try {
                             val d = details(item)
-                            if (d.background.isNullOrBlank()) {
-                                withoutBackdrop++
-                                null
-                            } else {
-                                note(source, bare = false)
-                                HeroTitle(item, d).takeIf { picture(d) }
-                            }
+                            val pictures = heroPictures(d)
+                            if (pictures.isEmpty()) withoutPicture++ else note(source, bare = false)
+                            pictures.firstOrNull { picture(d, it) }?.let { HeroTitle(item, d, it) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -319,7 +320,7 @@ internal class HomeHero(
             }
         }
         if (candidates.isEmpty()) publish(emptyList())
-        else if (withoutBackdrop == candidates.size) note(source, bare = true)
+        else if (withoutPicture == candidates.size) note(source, bare = true)
     }
 
     private fun publish(list: List<HeroTitle>) {
@@ -359,9 +360,8 @@ internal class HomeHero(
     }
 }
 
-/** Loads a title's backdrop ahead of its page, at about the size the hero draws it. */
-internal suspend fun loadBackdrop(context: Context, d: Details): Boolean {
-    val path = d.background?.takeIf { it.isNotBlank() } ?: return false
+/** Loads a title's picture ahead of its page, at about the size the hero draws it. */
+internal suspend fun loadHeroPicture(context: Context, d: Details, path: String): Boolean {
     val url = runCatching { context.app.api.resolve(path) }.getOrNull() ?: return false
     val screen = context.resources.displayMetrics
     val request = ImageRequest.Builder(context).data(url)
@@ -478,14 +478,18 @@ private fun HeroPages(
         Box(Modifier.matchParentSize().background(Palette.surface2).graphicsLayer { if (!reduced) translationY = scrolled() * 0.3f }) {
             transition.Crossfade(Modifier.matchParentSize(), tween(PageFade), contentKey = { it.item.url }) {
                 AsyncImage(
-                    imageRequest(it.details.background, it.details.posterHeaders), null, Modifier.fillMaxSize(),
+                    imageRequest(it.picture, it.details.posterHeaders), null,
+                    // As on the title page: a pane too wide for a poster has it out of focus, and sharp beside the words.
+                    Modifier.fillMaxSize().then(if (wide && it.posterOnly) Modifier.background(Palette.bg).outOfFocus() else Modifier),
                     contentScale = ContentScale.Crop,
                     // A wide one shows about half of the picture's height, and the faces are in the upper one.
                     alignment = BiasAlignment(0f, if (width >= PillOnHeroWidth) -1f else -0.6f),
                 )
             }
         }
-        if (wide) Box(Modifier.matchParentSize().sideShade())
+        // The poster out of focus is dim enough.
+        val shade by animateFloatAsState(if (page.posterOnly) 0f else 1f, tween(PageFade), label = "hero shade")
+        if (wide) Box(Modifier.matchParentSize().graphicsLayer { alpha = shade }.sideShade())
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(meltHeight(height)).drawBehind { drawScrim(Palette.bg, Melt) })
         Box(Modifier.matchParentSize().topShade())
         val dots = titles.size > 1
@@ -494,7 +498,7 @@ private fun HeroPages(
             key(title.item.url) {
                 val alpha by animateFloatAsState(if (title.item.url == page.item.url) 1f else 0f, tween(PageFade), label = "hero words")
                 HeroWords(
-                    title.details, width, bottom = if (dots) DotsHeight else 16.dp,
+                    title, width, bottom = if (dots) DotsHeight else 16.dp,
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(min = height).alpha(alpha)
                         .semantics { hideFromAccessibility() },
                 )
@@ -532,7 +536,8 @@ private fun HeroPages(
 
 /** The logo or the name, and a line about the title, at the foot of a page. */
 @Composable
-private fun HeroWords(d: Details, width: Dp, bottom: Dp, modifier: Modifier) {
+private fun HeroWords(title: HeroTitle, width: Dp, bottom: Dp, modifier: Modifier) {
+    val d = title.details
     val layout = LocalCatalogLayout.current
     val wide = layout.expanded
     val art = remember(d.url, d.logo) { TitleArt() }
@@ -544,22 +549,36 @@ private fun HeroWords(d: Details, width: Dp, bottom: Dp, modifier: Modifier) {
         late = true
     }
     Box(modifier, contentAlignment = Alignment.BottomCenter) {
-        Column(
+        val sharp = wide && title.posterOnly && !layout.short
+        val poster = heroPosterWidth(width)
+        val narrow = poster < 160.dp
+        Row(
             // Clear of the buttons, and of the source pill.
             Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter + if (width >= PillOnHeroWidth) pillRoom(width) else 0.dp).padding(top = LocalStatusBar.current + 56.dp, bottom = bottom),
-            horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(if (narrow) 16.dp else 24.dp),
         ) {
-            // The size is the logo's alone, which keeps its room while loading; the name takes what it needs.
-            Box(contentAlignment = align) {
-                LogoOrName(d, art, Modifier.size(logoSize(width, wide, layout.short)), align) {
-                    if (late || art.logoFailed) TitleName(d.name, maxLines = if (layout.short) 2 else 3)
-                }
-            }
-            Text(
-                heroMeta(d).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = Palette.onImage.copy(alpha = 0.8f),
-                textAlign = if (wide) TextAlign.Start else TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            // A low window has no room for it.
+            if (sharp) AsyncImage(
+                imageRequest(title.picture, d.posterHeaders), null,
+                Modifier.width(poster).aspectRatio(0.675f).clip(MaterialTheme.shapes.medium).background(Palette.surface2),
+                contentScale = ContentScale.Crop,
             )
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // The size is the logo's alone, which keeps its room while loading; the name takes what it needs.
+                Box(contentAlignment = align) {
+                    LogoOrName(d, art, Modifier.size(logoSize(width, wide, layout.short)), align) {
+                        if (late || art.logoFailed) TitleName(d.name, maxLines = if (layout.short) 2 else 3, small = sharp && narrow)
+                    }
+                }
+                Text(
+                    heroMeta(d).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = Palette.onImage.copy(alpha = 0.8f),
+                    textAlign = if (wide) TextAlign.Start else TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

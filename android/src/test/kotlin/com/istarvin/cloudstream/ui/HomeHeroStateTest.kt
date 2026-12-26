@@ -30,6 +30,8 @@ class HomeHeroStateTest {
     private val answers = mutableMapOf<String, CompletableDeferred<Details>>()
     private val asked = mutableListOf<String>()
     private val stopped = mutableListOf<String>()
+    /** Pictures that don't load. */
+    private val broken = mutableSetOf<String>()
 
     @After fun stop() = scope.cancel()
 
@@ -44,15 +46,15 @@ class HomeHeroStateTest {
                 if (!answered) stopped += item.url
             }
         },
-        picture = { true },
+        picture = { _, path -> path !in broken },
         patience = patience,
         lead = lead,
     )
 
     private fun HomeHero.show(source: String, vararg urls: String) = choose(source) { urls.map(::shelfTitle) }
 
-    private fun answer(url: String, background: String? = "/$url.jpg") {
-        answers.getOrPut(url) { CompletableDeferred() }.complete(heroDetails(url, background))
+    private fun answer(url: String, background: String? = "/$url.jpg", poster: String? = null) {
+        answers.getOrPut(url) { CompletableDeferred() }.complete(heroDetails(url, background, poster = poster))
     }
 
     private val HomeHero.pages get() = titles.map { it.item.url }
@@ -123,7 +125,30 @@ class HomeHeroStateTest {
         assertEquals("a", hero.url)
     }
 
-    @Test fun aSourceWithoutBackdropsGetsNoPlaceholderTheNextTime() {
+    @Test fun aPosterStandsInForABackdropThatIsMissingOrBroken() {
+        broken += "/b.jpg"
+        val hero = hero()
+        hero.open()
+        hero.show("A", "a", "b", "c")
+        answer("a", background = null, poster = "/a-poster.jpg")
+        answer("b", poster = "/b-poster.jpg")
+        answer("c", poster = "/c-poster.jpg")
+        assertEquals(listOf("/a-poster.jpg", "/b-poster.jpg", "/c.jpg"), hero.titles.map { it.picture })
+        assertEquals(listOf(true, true, false), hero.titles.map { it.posterOnly })
+        assertEquals(emptySet<String>(), memory.without)
+    }
+
+    @Test fun aTitleWhosePicturesAllFailIsLeftOut() {
+        broken += listOf("/a.jpg", "/a-poster.jpg")
+        val hero = hero()
+        hero.open()
+        hero.show("A", "a", "b")
+        answer("a", poster = "/a-poster.jpg")
+        answer("b")
+        assertEquals(listOf("b"), hero.pages)
+    }
+
+    @Test fun aSourceWithoutPicturesGetsNoPlaceholderTheNextTime() {
         val first = hero()
         first.open()
         first.show("A", "a", "b")
@@ -144,7 +169,7 @@ class HomeHeroStateTest {
         assertEquals(listOf("c"), next.pages)
     }
 
-    @Test fun aFailureSaysNothingAboutBackdrops() {
+    @Test fun aFailureSaysNothingAboutPictures() {
         val hero = hero()
         hero.open()
         hero.show("A", "a", "b")

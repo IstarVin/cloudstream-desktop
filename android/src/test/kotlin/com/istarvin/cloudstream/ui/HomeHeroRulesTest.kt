@@ -12,9 +12,9 @@ internal fun shelfTitle(url: String) = SearchItem("Source", url, url, "Movie", n
 
 internal fun heroDetails(
     url: String, background: String? = "/$url.jpg", type: String = "Movie", kind: String = "movie", tags: List<String> = emptyList(),
-    duration: Int? = null, year: Int? = null,
+    duration: Int? = null, year: Int? = null, poster: String? = null,
 ) = Details(
-    "Source", url, url, type, kind, poster = null, background = background, logo = null, plot = null, year = year, tags = tags,
+    "Source", url, url, type, kind, poster = poster, background = background, logo = null, plot = null, year = year, tags = tags,
     score = null, duration = duration, contentRating = null, showStatus = null, actors = emptyList(), trailers = emptyList(),
     recommendations = emptyList(), seasons = emptyList(), episodes = emptyList(), movieData = null, nsfw = false,
 )
@@ -86,6 +86,17 @@ class HomeHeroRulesTest {
         // A phone on its side, whatever the width.
         assertEquals(240f, heroHeight(900.dp, 400.dp, 0.dp, 0.dp).value, 0.01f)
         assertEquals(220.dp, heroHeight(360.dp, 320.dp, 100.dp, 66.dp))
+    }
+
+    @Test fun aPosterStandsInForAMissingBackdrop() {
+        assertEquals(listOf("b", "p"), heroPictures(heroDetails("a", background = "b", poster = "p")))
+        assertEquals(listOf("p"), heroPictures(heroDetails("a", background = " ", poster = "p")))
+        assertEquals(listOf("p"), heroPictures(heroDetails("a", background = "p", poster = "p")))
+        assertEquals(emptyList<String>(), heroPictures(heroDetails("a", background = null, poster = "")))
+    }
+
+    @Test fun thePosterIsSmallerWhereTheSourcePillLeavesLittleRoom() {
+        assertEquals(listOf(160.dp, 96.dp, 96.dp, 160.dp), listOf(899.dp, 900.dp, 1099.dp, 1100.dp).map(::heroPosterWidth))
     }
 
     @Test fun aWidePaneGivesTheHeroTheSourcePillsRoom() {
