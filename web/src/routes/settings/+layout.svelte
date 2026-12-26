@@ -42,7 +42,9 @@
   }
   .wide {
     display: grid;
-    grid-template-columns: 272px minmax(0, 1fr);
+    /* As wide as a page gets, so that the list and the page are centered together. */
+    grid-template-columns: 272px minmax(0, 720px);
+    justify-content: center;
     gap: 48px;
     align-items: start;
   }
