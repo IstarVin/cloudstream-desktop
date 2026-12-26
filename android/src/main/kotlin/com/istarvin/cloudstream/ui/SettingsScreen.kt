@@ -136,7 +136,9 @@ fun SettingsScreen(
     vm: SettingsViewModel = viewModel(),
 ) {
     val tv = LocalTv.current
-    val routed = remember(route) { SettingsPlace.of(route) }
+    val onDevice = LocalOnDevice.current
+    // A page that isn't listed can still be asked for, from a saved state or a link: the list shows instead.
+    val routed = remember(route, onDevice) { SettingsPlace.of(route)?.takeIf { it.page.listed(onDevice) } }
     // A page opened without leaving this screen: beside the list, or when there is nowhere to go.
     var picked by rememberSaveable(stateSaver = SettingsPlace.Saver) { mutableStateOf(null) }
     val snackbar = remember { SnackbarHostState() }
@@ -159,7 +161,7 @@ fun SettingsScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val beside = tv || maxWidth >= 760.dp
-        val place = picked ?: routed
+        val place = picked?.takeIf { it.page.listed(onDevice) } ?: routed
         fun open(next: SettingsPlace) {
             if (beside || onOpen == null) picked = next else onOpen(SettingsRoute(next.page.id, next.repo, next.plugin))
         }
@@ -303,15 +305,17 @@ private fun SettingsList(
 ) {
     val app = LocalContext.current.app
     val tv = LocalTv.current
+    val onDevice = LocalOnDevice.current
     val server = serverName()
     val servers by app.servers.list.collectAsState()
     val player by vm.player.collectAsState()
     val deviceName by app.cast.name.collectAsState()
     val castHere by app.cast.receiver.collectAsState()
+    val nsfw by app.api.showNsfwChoice.collectAsState()
     val update by app.updater.state.collectAsState()
     val settings = (vm.settings as? Load.Ok)?.value
     fun summary(page: SettingsPage): Summary? = when (page) {
-        SettingsPage.General -> generalSummary(deviceName, castHere)
+        SettingsPage.General -> if (onDevice) onDeviceGeneralSummary(nsfw ?: settings?.showNsfw ?: false) else generalSummary(deviceName, castHere)
         SettingsPage.Player -> player?.let { playerSummary(it, tv) }
         SettingsPage.Subtitles -> player?.let(::subtitleSummary)
         SettingsPage.Updates -> updatesSummary(app.updater.installedVersion, update)
@@ -321,7 +325,8 @@ private fun SettingsList(
         SettingsPage.Downloads -> settings?.let { downloadsSummary(it, vm.status?.downloads) }
         SettingsPage.DesktopPlayer -> settings?.let { desktopPlayerSummary(it, vm.status) }
         SettingsPage.Browser -> (vm.browser as? Load.Ok)?.let { browserSummary(it.value) }
-        SettingsPage.Servers -> serversSummary(server, servers.size, vm.problem != null)
+        // The one in the app is always in the list, and isn't one that was saved.
+        SettingsPage.Servers -> serversSummary(server, servers.count { !it.onDevice }, vm.problem != null, onDevice)
     }
     val pending = vm.problem == null
     val beside = selected != null
@@ -339,19 +344,21 @@ private fun SettingsList(
             )
         }
         SettingsArea.entries.forEachIndexed { index, area ->
-            val pages = SettingsPage.entries.filter { it.area == area }
+            val pages = SettingsPage.entries.filter { it.area == area && it.listed(onDevice) }
             item("label-$area") {
                 Box(Modifier.padding(top = if (index == 0) 0.dp else GroupGap)) {
                     when (area) {
                         SettingsArea.Device -> SettingsGroupLabel("This ${deviceNoun()}")
-                        SettingsArea.Server -> SettingsGroupLabel("Server", if (beside) "Shared by every device" else "$server, shared by every device")
-                        SettingsArea.Account -> SettingsGroupLabel("Account")
+                        SettingsArea.Server ->
+                            if (onDevice) SettingsGroupLabel("Plugins and playback")
+                            else SettingsGroupLabel("Server", if (beside) "Shared by every device" else "$server, shared by every device")
+                        SettingsArea.Account -> SettingsGroupLabel(if (onDevice) "Connection" else "Account")
                     }
                 }
             }
             if (area == SettingsArea.Server && vm.problem != null) item("problem") {
                 Box(Modifier.padding(bottom = 12.dp)) {
-                    RetryNotice("Can't reach $server", vm.problem, vm.retrying) {
+                    RetryNotice(if (onDevice) DEVICE_NOT_ANSWERING else "Can't reach $server", vm.problem, vm.retrying) {
                         // The notice goes when it works, and the remote's focus would leave the settings with it.
                         if (tv) current?.requestFocus()
                         vm.retry()
@@ -393,7 +400,7 @@ private fun PageRow(page: SettingsPage, summary: Summary?, pending: Boolean, mod
     ) {
         IconBadge(page.icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(page.title, style = rowTitleStyle(), color = if (selected == true) Palette.accent else Palette.text)
+            Text(page.titleFor(LocalOnDevice.current), style = rowTitleStyle(), color = if (selected == true) Palette.accent else Palette.text)
             // Takes its line before it is known, so the list doesn't jump when the server answers.
             if (summary != null || pending) Text(
                 summary?.text.orEmpty(), style = rowHelpStyle(), color = toneColor(summary?.tone ?: Tone.Plain),
@@ -473,7 +480,8 @@ internal fun SettingsPageFrame(
 internal fun LazyListScope.whenLoaded(vm: SettingsViewModel, content: LazyListScope.(ServerSettings) -> Unit) {
     val loaded = vm.settings
     if (vm.problem != null) block("problem") {
-        RetryNotice(if (loaded is Load.Ok) "Can't reach the server" else "Couldn't load these settings", vm.problem, vm.retrying, vm::retry)
+        val away = if (LocalOnDevice.current) DEVICE_NOT_ANSWERING else "Can't reach the server"
+        RetryNotice(if (loaded is Load.Ok) away else "Couldn't load these settings", vm.problem, vm.retrying, vm::retry)
     }
     when (loaded) {
         Load.Loading -> block("loading") { SettingsPlaceholder() }

@@ -20,6 +20,8 @@ import com.istarvin.cloudstream.data.Cast
 import com.istarvin.cloudstream.data.Downloads
 import com.istarvin.cloudstream.data.Prefs
 import com.istarvin.cloudstream.data.Servers
+import com.istarvin.cloudstream.data.Setups
+import com.istarvin.cloudstream.data.ThisDevice
 import com.istarvin.cloudstream.player.MediaHub
 import com.istarvin.cloudstream.player.PlayerActivity
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
 
 class App : Application(), SingletonImageLoader.Factory {
     internal val updater by lazy { com.istarvin.cloudstream.update.AppUpdater(this, prefs, scope) }
@@ -45,6 +48,8 @@ class App : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var servers: Servers
         private set
+    lateinit var setups: Setups
+        private set
 
     /** For writes that must outlive the screen that started them (the last progress save of a closing player). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -57,12 +62,17 @@ class App : Application(), SingletonImageLoader.Factory {
         prefs = Prefs(this)
         // One small DataStore read, so every screen starts with the paired server known.
         val (server, castPrefs, showNsfw) = runBlocking { Triple(prefs.server(), prefs.cast(), prefs.showNsfw()) }
-        api = Api(server).also { it.showNsfw = showNsfw }
+        val thisDevice = ThisDevice(this, scope)
+        api = Api(server, thisDevice::address).also { it.showNsfw = showNsfw }
+        if (api.onDevice) thisDevice.use(true)
         cast = Cast(api, prefs, scope, if (isTv()) DeviceKind.TV else DeviceKind.PHONE, castPrefs, deviceName())
         // Android won't open the player from the background, where the socket only stays up for a remote session.
         cast.onPlay = { req -> if (started > 0) PlayerActivity.startCast(this, req) }
         downloads = Downloads(api, scope)
-        servers = Servers(api, prefs, cast, downloads, scope, runBlocking { prefs.servers() })
+        setups = Setups(File(filesDir, "setups"), prefs, api, scope,
+            // NSFW plugins count too, shown here or not.
+            bind = { Api(it, thisDevice::address).also { own -> own.showNsfw = true } }, replacePluginSettings = thisDevice::replacePluginSettings)
+        servers = Servers(api, prefs, cast, downloads, scope, runBlocking { prefs.servers() }, thisDevice, runBlocking { prefs.awayFrom() }, setups)
         media = MediaHub(this)
         media.onRemoteReleased = { if (started == 0) cast.stop() }
         media.start()
@@ -79,6 +89,7 @@ class App : Application(), SingletonImageLoader.Factory {
                 pendingStop?.cancel()
                 downloads.setForeground(true)
                 cast.start()
+                setups.check()
             }
         }
 

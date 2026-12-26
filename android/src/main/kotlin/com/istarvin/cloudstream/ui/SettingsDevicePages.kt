@@ -50,8 +50,10 @@ internal fun GeneralPage(vm: SettingsViewModel) {
     val receiver by app.cast.receiver.collectAsState()
     val connected by app.cast.connected.collectAsState()
     val choice by app.api.showNsfwChoice.collectAsState()
+    val onDevice = LocalOnDevice.current
     SettingsPageFrame(SettingsPage.General.title) {
-        block {
+        // The server in the app has nothing to cast with.
+        if (!onDevice) block {
             SettingsGroup(
                 label = "Casting",
                 note = if (connected) null else "Not connected to the server right now, so your other devices can't see this $device.",
@@ -82,6 +84,7 @@ internal fun GeneralPage(vm: SettingsViewModel) {
 @Composable
 internal fun PlayerPage(vm: SettingsViewModel) {
     val tv = LocalTv.current
+    val onDevice = LocalOnDevice.current
     val stored by vm.player.collectAsState()
     val p = stored ?: return
     fun update(change: (PlayerPrefs) -> PlayerPrefs) = vm.updatePlayer(change)
@@ -120,7 +123,8 @@ internal fun PlayerPage(vm: SettingsViewModel) {
                 row {
                     SwitchRow(
                         "Direct video links", p.directLinks,
-                        help = "Streams straight from the video host when it can. Links that need the server still go through it.",
+                        help = "Streams straight from the video host when it can. " +
+                            if (onDevice) "Other links still go through the app." else "Links that need the server still go through it.",
                     ) { v -> update { it.copy(directLinks = v) } }
                 }
             }

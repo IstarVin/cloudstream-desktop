@@ -7,6 +7,7 @@ import desktop.api.DownloadChanges
 import desktop.api.DownloadDto
 import desktop.api.downloadChanges
 import desktop.auth.Auth
+import desktop.auth.StreamTickets
 import desktop.config.Settings
 import desktop.db.Database
 import desktop.download.Aria2Progress
@@ -222,7 +223,8 @@ class DownloadPartsTest {
         // yt-dlp hands the headers it gets to ffmpeg, on a command line that others on this machine can read.
         val (host, stream) = prepared("https://cdn7.host.co.uk/x/index.m3u8", ExtractorLinkType.M3U8)
         val (path, ticket) = stream.first.removePrefix("http://127.0.0.1:6969").split("?ticket=")
-        assertEquals(Auth.streamTicket(path), ticket)
+        assertEquals(StreamTickets.of(path), ticket)
+        assertTrue(Auth.INTERNAL_TOKEN !in stream.first)
         assertEquals(emptyMap(), stream.second)
         assertEquals("host.co.uk", host, "whichever of its machines answers")
         // A plain file comes straight from its host, which gets to see what the provider said it wants.

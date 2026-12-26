@@ -84,6 +84,7 @@ import desktop.api.PluginSourceDto
 import desktop.api.ProviderDto
 import desktop.api.StatusDto
 import com.istarvin.cloudstream.app
+import com.istarvin.cloudstream.data.SavedServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -135,6 +136,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         load()
         // A change to this device's NSFW choice changes which providers and titles show.
         viewModelScope.launch { api.showNsfwChoice.drop(1).collect { load() } }
+        // A setup was just copied to this device, so what was read before says nothing any more.
+        viewModelScope.launch {
+            application.app.setups.busy.drop(1).collect { busy ->
+                if (busy) return@collect
+                plugins.value = null
+                pluginSource.value = null
+                load()
+            }
+        }
         // Plugins build in the background after the server starts; show the progress and reload when they're in.
         viewModelScope.launch {
             while (true) {
@@ -261,7 +271,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 @Composable
-fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
+fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onPickServer: (SavedServer) -> Unit = {}, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
     val vm: HomeViewModel = viewModel()
     val providers by vm.providers.collectAsState()
     val provider by vm.provider.collectAsState()
@@ -280,6 +290,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     var query by rememberSaveable { mutableStateOf("") }
     var picking by rememberSaveable { mutableStateOf(false) }
     var resuming by remember { mutableStateOf<String?>(null) }
+    val returned = rememberReturnedServer()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshContinue() }
 
@@ -408,6 +419,12 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                 if (!nothing && pillInRow) item(key = "source") {
                     Box(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp)) { Pill(Modifier.pillPlain()) }
                 }
+                if (returned != null) item(key = "switch-back") {
+                    SwitchBack(
+                        returned, { onPickServer(returned) }, { context.app.servers.stayAway() },
+                        Modifier.padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp),
+                    )
+                }
                 status?.takeIf { it.building && !nothing }?.let { s ->
                     item(key = "building") {
                         Column(Modifier.padding(horizontal = Gutter, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -508,7 +525,8 @@ private fun NothingToBrowse(vm: HomeViewModel, onManage: () -> Unit) {
     val source by vm.pluginSource.collectAsState()
     val error by vm.checkError.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
-    val why = homeEmptyState(status, plugins, source)
+    val settingUp by LocalContext.current.app.setups.busy.collectAsState()
+    val why = homeEmptyState(status, plugins, source, settingUp)
     val failed = error
     if (failed != null) {
         LoadError("Couldn't check your plugins", failed, { vm.load() }, busy = refreshing)
@@ -523,7 +541,7 @@ private fun NothingToBrowse(vm: HomeViewModel, onManage: () -> Unit) {
             val progress = status?.takeIf { it.building }?.let { "${it.loaded} of ${it.plugins} ready. " }.orEmpty()
             Text(progress + why.text, style = MaterialTheme.typography.bodyMedium, color = Palette.muted, textAlign = TextAlign.Center)
         }
-    } else EmptyState(Lucide.Layers, why.title, why.text, actionLabel = "Open plugins", onAction = onManage)
+    } else EmptyState(Lucide.Layers, why.title, why.text, actionLabel = if (why == HomeEmpty.NoRepos) "Add a repository" else "Open plugins", onAction = onManage)
 }
 
 /** Focus-driven scrolling on TV must never enter the touch refresh gesture handler. */

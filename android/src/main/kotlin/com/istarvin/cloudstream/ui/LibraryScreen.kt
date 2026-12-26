@@ -285,9 +285,10 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         }
     }
     if (confirmClear) {
+        val others = if (LocalOnDevice.current) "" else ", for all devices that use this server"
         ConfirmDialog(
             "Clear watch history?",
-            "This removes every title from your history and deletes their saved watch progress, for all devices that use this server. Your bookmarks stay.",
+            "This removes every title from your history and deletes their saved watch progress$others. Your bookmarks stay.",
             "Clear history",
             onDismiss = { confirmClear = false },
         ) {

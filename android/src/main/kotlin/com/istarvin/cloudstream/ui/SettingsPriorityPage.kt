@@ -128,7 +128,8 @@ internal fun PriorityPage(
 
     SettingsPageFrame(
         SettingsPage.Priority.title,
-        intro = "Which sources and qualities play first, on every device that uses this server.",
+        intro = if (LocalOnDevice.current) "Which sources and qualities play first."
+        else "Which sources and qualities play first, on every device that uses this server.",
         modifier = Modifier.onFocusChanged { onPage = it.hasFocus },
         bottomBar = { if (unsaved) SaveBar(changes, profiles, onSaved, Modifier.onFocusChanged { onBar = it.hasFocus }, save) },
         state = list,

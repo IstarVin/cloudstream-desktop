@@ -70,11 +70,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (last == null || problem != null || SystemClock.elapsedRealtime() - last > 15_000) refresh()
     }
 
-    /** Reads everything again, keeping what is on screen until the answers are in. */
+    /**
+     * Reads everything again, keeping what is on screen until the answers are in. The server in the app has no browser and
+     * no accounts to ask about.
+     */
     fun refresh() {
         refreshed = SystemClock.elapsedRealtime()
         plugins.refresh()
         viewModelScope.launch { loadSettings() }
+        if (api.onDevice) return
         viewModelScope.launch { loadBrowser() }
         viewModelScope.launch { attempt { api.server?.let { api.authStatus(it) } }?.let { auth = it } }
     }

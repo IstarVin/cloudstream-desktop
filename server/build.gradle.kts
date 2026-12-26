@@ -5,8 +5,10 @@ plugins {
     id("com.gradleup.shadow")
 }
 
+apply(from = rootProject.file("gradle/notices.gradle.kts"))
+
 dependencies {
-    implementation(project(":shared"))
+    implementation(project(":core"))
     implementation(project(":compat:android-shim"))
     implementation(project(":compat:webview-cdp"))
     implementation(libs.cloudstream.library)
@@ -42,6 +44,7 @@ dependencies {
     implementation(libs.jul.to.slf4j)
 
     testImplementation(kotlin("test"))
+    testImplementation(testFixtures(project(":core")))
     testImplementation(libs.ktor.server.test.host)
 }
 
@@ -87,6 +90,8 @@ val webBuild = tasks.register<Exec>("webBuild") {
 tasks.processResources {
     dependsOn(webBuild)
     from(rootProject.file("mpv")) { into("mpv") }
+    // Next to the web UI's own, where its settings link to them.
+    from(tasks.named("licenseTexts")) { into("web/licenses") }
 }
 
 tasks.test {

@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -51,10 +52,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.istarvin.cloudstream.app
+import com.istarvin.cloudstream.data.SavedServer
 import desktop.api.PluginDto
+import desktop.api.PrefTypes
 import desktop.plugins.SettingField
 import desktop.plugins.SettingOption
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** The Plugins page, or one repository's or plugin's page below it. */
 @Composable
@@ -66,6 +70,37 @@ internal fun PluginPages(place: SettingsPlace, vm: SettingsViewModel, actions: S
     }
 }
 
+/** Setting this device up like a saved server, which happens by itself only the first time. */
+private fun LazyListScope.copySetup() = block("copy") {
+    val app = LocalContext.current.app
+    val servers by app.servers.list.collectAsState()
+    val copies by app.setups.all.collectAsState()
+    val busy by app.setups.busy.collectAsState()
+    var withPlugins by rememberSaveable { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<SavedServer?>(null) }
+    val desktops = servers.filterNot { it.onDevice }
+    if (desktops.isEmpty()) return@block
+    SettingsGroup(label = "Copy from a server") {
+        row { SwitchRow("Copy plugin settings too", withPlugins, help = "They can hold logins, and replace the ones here.") { withPlugins = it } }
+        desktops.forEach { server ->
+            row {
+                val at = copies?.get(server.baseUrl)?.at
+                ActionRow("Copy from ${server.label}", help = at?.let { "Last copy ${ago(it)}, for when it can't be reached" }, enabled = !busy, busy = busy) { asking = server }
+            }
+        }
+    }
+    asking?.let { server ->
+        ConfirmDialog(
+            "Copy from ${server.label}?",
+            "Adds its repositories and turns on the same plugins. Source priority, auto-play and skipping here are replaced" + (if (withPlugins) ", and so are plugin settings." else "."),
+            confirm = "Copy", onDismiss = { asking = null },
+        ) {
+            asking = null
+            app.scope.launch { app.setups.copyFrom(server, withPlugins) }
+        }
+    }
+}
+
 @Composable
 private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: SettingsActions) {
     val c = vm.plugins
@@ -73,6 +108,13 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
     var adding by rememberSaveable { mutableStateOf(false) }
     var showingLog by rememberSaveable { mutableStateOf(false) }
     val settings = (vm.settings as? Load.Ok)?.value
+    val onDevice = LocalOnDevice.current
+    val copying by LocalContext.current.app.setups.busy.collectAsState()
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copying) {
+        if (copied && !copying) vm.refresh()
+        copied = copying
+    }
     SettingsPageFrame(SettingsPage.Plugins.title) {
         val source = c.source
         if (source == null) return@SettingsPageFrame noPluginsYet(vm)
@@ -114,6 +156,7 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
             }
         } else pluginList(vm, c.list, view, "No plugins found in the local extensions repo.") { actions.open(place.copy(plugin = it.id)) }
         hiddenPlugins(vm, actions)
+        if (onDevice) copySetup()
         if (source.mode == "repo") block("update") {
             SettingsGroup(label = "Updates") {
                 if (settings != null) row {
@@ -325,6 +368,8 @@ private fun RepositoryPage(place: SettingsPlace, url: String, vm: SettingsViewMo
     val repo = source?.let { from -> repositories(from, c.list).firstOrNull { it.url == url } }
     val view = rememberSaveable(saver = PluginView.Saver) { PluginView() }
     var removing by rememberSaveable { mutableStateOf(false) }
+    // Only a desktop's server is shared with other devices.
+    val others = if (LocalOnDevice.current) "" else ", for every device that uses this server"
     SettingsPageFrame(
         repo?.name ?: if (url == OTHER_REPOSITORY) "Other plugins" else hostOf(url),
         intro = if (url == OTHER_REPOSITORY) "Installed from repositories that are no longer in your list." else url,
@@ -345,10 +390,10 @@ private fun RepositoryPage(place: SettingsPlace, url: String, vm: SettingsViewMo
     if (removing && repo != null) ConfirmDialog(
         "Remove ${repo.name}?",
         when {
-            c.plugins !is Load.Ok || vm.hiddenPlugins > 0 -> "Its plugins go with it, for every device that uses this server."
+            c.plugins !is Load.Ok || vm.hiddenPlugins > 0 -> "Its plugins go with it$others."
             repo.plugins.isEmpty() -> "Nothing is installed from it."
-            repo.plugins.size == 1 -> "Its plugin goes with it, for every device that uses this server."
-            else -> "Its ${repo.plugins.size} plugins go with it, for every device that uses this server."
+            repo.plugins.size == 1 -> "Its plugin goes with it$others."
+            else -> "Its ${repo.plugins.size} plugins go with it$others."
         } + " You can add it again later.",
         confirm = "Remove", onDismiss = { removing = false },
     ) {
@@ -363,12 +408,12 @@ private fun RepositoryPage(place: SettingsPlace, url: String, vm: SettingsViewMo
 private fun PluginPage(id: String, vm: SettingsViewModel) {
     val c = vm.plugins
     val p = c.list.firstOrNull { it.id == id }
-    val prefs = if (p != null && p.loaded && p.settingsSchema.isNotEmpty()) vm.pluginPrefs(p) else null
+    val prefs = if (p != null && p.loaded && (p.settingsSchema.isNotEmpty() || p.settingsFiles.isNotEmpty())) vm.pluginPrefs(p) else null
     // Each version may keep different settings.
     LaunchedEffect(prefs, p?.version) { prefs?.load() }
     SettingsPageFrame(p?.name ?: id.substringBefore('@'), intro = p?.description?.ifBlank { null }) {
         if (c.plugins !is Load.Ok) return@SettingsPageFrame noPluginsYet(vm)
-        if (p == null) return@SettingsPageFrame block("missing") { Notice("This plugin isn't on the server any more.") }
+        if (p == null) return@SettingsPageFrame block("missing") { Notice(if (LocalOnDevice.current) "This plugin isn't installed any more." else "This plugin isn't on the server any more.") }
         val activity = p.activity(c)
         if (activity == null) p.problem()?.let { problem ->
             block("problem") { Notice(problem, p.linkage.drop(1).joinToString("\n").ifEmpty { null }, danger = p.enabled) }
@@ -390,7 +435,6 @@ private fun PluginPage(id: String, vm: SettingsViewModel) {
             }
         }
         if (prefs != null) block("settings") { PluginSettings(p, prefs) }
-        else if (p.loaded && p.settingsFiles.isNotEmpty()) block("files") { SettingsNote("This plugin keeps preferences of its own. You can edit them in the web app, on its Plugins page.") }
         block("about") {
             SettingsGroup(label = "About") {
                 p.version?.let { version -> row { ValueRow("Version", "$version") } }
@@ -409,11 +453,17 @@ private fun PluginSettings(p: PluginDto, prefs: PluginPrefs) {
     when (val stored = prefs.stored) {
         Load.Loading -> SettingsPlaceholder()
         is Load.Failed -> RetryNotice("Couldn't load this plugin's settings", stored.message, prefs.loading, prefs::load)
-        is Load.Ok -> SettingsGroup(label = "Settings") { p.settingsSchema.forEach { field -> row { PluginField(field, prefs) } } }
+        is Load.Ok -> {
+            val fields = prefs.fields
+            if (fields.isEmpty()) return SettingsNote("This plugin hasn't used any settings yet. They show up here once it has.")
+            SettingsGroup(label = "Settings", note = "The names are the plugin's own.".takeIf { p.settingsSchema.isEmpty() }) {
+                fields.forEach { field -> row { PluginField(field, prefs) } }
+            }
+        }
     }
 }
 
-/** A field a plugin declares. Cleared text goes back to the plugin's default. */
+/** A field a plugin declares or keeps. Cleared text goes back to the plugin's default. */
 @Composable
 private fun PluginField(f: SettingField, prefs: PluginPrefs) {
     val value = prefs.value(f)
@@ -425,13 +475,13 @@ private fun PluginField(f: SettingField, prefs: PluginPrefs) {
             ChoiceRow(f.label, f.options, current, { it.label }, help = f.help) { set(it.value) }
         }
         else -> {
-            val number = f.type == "int"
+            val number = f.type == "int" || f.type == "long"
             val secret = f.type == "secret"
             TextRow(
                 f.label, value, help = f.help, shown = if (value.isEmpty()) "Not set" else if (secret) "Saved" else value,
                 placeholder = f.default?.let { "Default: $it" }, maxLength = 2000, secret = secret,
                 keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text, autoCorrectEnabled = false),
-                accept = { it.isEmpty() || !number || it.toIntOrNull() != null },
+                accept = { it.isEmpty() || f.type == "stringSet" || PrefTypes.typed(f.type, it) != null },
             ) { set(it) }
         }
     }

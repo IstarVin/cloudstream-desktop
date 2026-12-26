@@ -317,6 +317,7 @@ private fun Modifier.cornerButton(statusBar: Dp): Modifier = offset(y = statusBa
 @Composable
 private fun TitleFailed(message: String, provider: String, url: String, onRetry: () -> Unit, onSearch: (() -> Unit)?) {
     val offline = message == UNREACHABLE
+    val onDevice = LocalOnDevice.current
     var details by rememberSaveable { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 64.dp).padding(bottom = LocalBarSpace.current.bottom),
@@ -325,16 +326,17 @@ private fun TitleFailed(message: String, provider: String, url: String, onRetry:
     ) {
         Icon(if (offline) Lucide.CloudOff else Lucide.CircleAlert, null, tint = Palette.danger, modifier = Modifier.size(28.dp))
         Text(
-            if (offline) "Can't reach the server" else "Couldn't load this title",
+            if (!offline) "Couldn't load this title" else if (onDevice) DEVICE_NOT_ANSWERING else "Can't reach the server",
             style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
         )
         Text(
-            if (offline) message else "The source didn't answer, or the page is no longer there.",
+            // [message] is about a server somewhere else.
+            if (!offline) "The source didn't answer, or the page is no longer there." else if (onDevice) "Try again in a moment." else message,
             color = Palette.muted, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 440.dp),
         )
         Button(shape = MaterialTheme.shapes.control, onClick = onRetry, modifier = Modifier.tvInitialFocus().tvFocusIndicator(onAccent = true)) { Text("Try again") }
         // Neither says anything while no source can be asked at all.
-        if (offline) return@Column
+        if (offline) return@Column UseThisDevice()
         if (onSearch != null) OutlinedButton(shape = MaterialTheme.shapes.control, onClick = onSearch, modifier = Modifier.tvFocusIndicator()) {
             Text("Search other sources")
         }

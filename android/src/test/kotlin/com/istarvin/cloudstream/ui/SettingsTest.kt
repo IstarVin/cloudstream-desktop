@@ -70,6 +70,24 @@ class SettingsTest {
         assertEquals("Den · 2 servers saved", serversSummary("Den", 2, problem = false).text)
     }
 
+    @Test fun theServerInTheAppListsOnlyThePagesItHas() {
+        assertEquals(SettingsPage.entries, SettingsPage.entries.filter { it.listed(onDevice = false) })
+        assertEquals(
+            SettingsPage.entries - listOf(SettingsPage.Downloads, SettingsPage.DesktopPlayer, SettingsPage.Browser),
+            SettingsPage.entries.filter { it.listed(onDevice = true) },
+        )
+        assertEquals("Servers", SettingsPage.Servers.titleFor(onDevice = true))
+        assertEquals("Servers and sign-in", SettingsPage.Servers.titleFor(onDevice = false))
+        assertEquals("Plugins", SettingsPage.Plugins.titleFor(onDevice = true))
+    }
+
+    @Test fun theListSpeaksOfNoCastingOrServerElsewhereOnTheServerInTheApp() {
+        assertEquals("NSFW providers hidden", onDeviceGeneralSummary(showNsfw = false).text)
+        assertEquals("NSFW providers shown", onDeviceGeneralSummary(showNsfw = true).text)
+        assertEquals(Summary("This device"), serversSummary("This device", 0, problem = false, onDevice = true))
+        assertEquals(Summary(DEVICE_NOT_ANSWERING, Tone.Danger), serversSummary("This device", 1, problem = true, onDevice = true))
+    }
+
     @Test fun backLeavesAPluginThenItsRepositoryThenThePage() {
         val plugin = SettingsPlace(SettingsPage.Plugins, "https://a.test/repo.json", "Dulo@a")
         assertEquals(SettingsPlace(SettingsPage.Plugins, "https://a.test/repo.json"), plugin.parent)

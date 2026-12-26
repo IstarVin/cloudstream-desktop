@@ -37,7 +37,8 @@ FROM debian:trixie-slim
 
 LABEL org.opencontainers.image.title="cloudstream-desktop" \
       org.opencontainers.image.description="Headless Cloudstream server with web UI" \
-      org.opencontainers.image.source="https://github.com/IstarVin/cloudstream-desktop"
+      org.opencontainers.image.source="https://github.com/IstarVin/cloudstream-desktop" \
+      org.opencontainers.image.licenses="GPL-3.0-only"
 
 COPY --from=eclipse-temurin:17-jre /opt/java/openjdk /opt/java/openjdk
 ENV JAVA_HOME=/opt/java/openjdk \
@@ -89,6 +90,8 @@ RUN useradd --uid 1000 --create-home app \
     && chown app:app /config /data /downloads
 
 COPY --from=build /cloudstream-desktop.jar /app/cloudstream-desktop.jar
+# The list of the jar's libraries is in the jar, and the server serves it at /licenses/third-party.txt.
+COPY licenses/ /usr/share/doc/cloudstream-desktop/
 COPY docker/config.toml /app/default-config.toml
 COPY docker/entrypoint.sh /app/entrypoint.sh
 

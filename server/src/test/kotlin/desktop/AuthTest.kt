@@ -3,6 +3,7 @@ package desktop
 import desktop.auth.Auth
 import desktop.auth.AuthFailure
 import desktop.auth.LocalBackend
+import desktop.auth.StreamTickets
 import desktop.auth.WorkerBackend
 import desktop.auth.WorkerClient
 import desktop.auth.authRoutes
@@ -138,10 +139,10 @@ class AuthTest {
         assertEquals(HttpStatusCode.OK, client.get("/proxy/t/x") { header(Auth.INTERNAL_HEADER, Auth.INTERNAL_TOKEN) }.status)
         assertEquals(HttpStatusCode.OK, client.get("/api/subtitle?id=1&internal=${Auth.INTERNAL_TOKEN}").status)
         // ffmpeg's ticket opens the one stream it was made for, and no other address under the same token.
-        val ticket = Auth.streamTicket("/proxy/t/x")
+        val ticket = StreamTickets.of("/proxy/t/x")
         assertEquals(HttpStatusCode.OK, client.get("/proxy/t/x?ticket=$ticket").status)
         // The name a tool sees after it is only for show.
-        assertEquals(ticket, Auth.streamTicket("/proxy/t/x/My film (2020).mkv"))
+        assertEquals(ticket, StreamTickets.of("/proxy/t/x/My film (2020).mkv"))
         assertEquals(HttpStatusCode.OK, client.get("/proxy/t/x/My%20film%20(2020).mkv?ticket=$ticket").status)
         for (other in listOf("/proxy/t/y", "/proxy/other/x", "/api/providers")) assertEquals(HttpStatusCode.Unauthorized, client.get("$other?ticket=$ticket").status, other)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/proxy/t/x?ticket=").status)

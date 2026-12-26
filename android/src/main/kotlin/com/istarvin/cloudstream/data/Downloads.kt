@@ -289,7 +289,7 @@ class Downloads(private val api: Api, private val scope: CoroutineScope) {
     /** Asks the server which tools it has. A failure leaves the last answer, so the next call tries again. */
     suspend fun refreshTools() {
         syncServer()
-        val asked = api.server ?: return
+        val asked = api.server?.takeUnless { it.onDevice } ?: return
         if (!fetchingTools.add(asked)) return
         try {
             val found = api.status().downloads
@@ -317,7 +317,7 @@ class Downloads(private val api: Api, private val scope: CoroutineScope) {
     @OptIn(FlowPreview::class)
     private suspend fun follow() {
         syncServer()
-        if (api.server == null) return
+        if (api.server == null || api.onDevice) return
         // Connecting counts as connected, so the "lost the connection" notice from the last run doesn't flash on return.
         _connected.value = true
         _denied.value = false

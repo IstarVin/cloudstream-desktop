@@ -21,7 +21,7 @@ and watch in mpv, your browser, or the Android app.
 
 One server runs the plugins and keeps your library, history, and watch progress in one place.
 Desktops, phones, tablets, and Android TV all connect to it, so you can stop on one device and
-continue on another.
+continue on another. The Android app can also run plugins itself, when the server is off or you have none.
 
 The server comes with no content of its own. Everything you browse comes from the plugins you turn on.
 
@@ -57,7 +57,8 @@ The server comes with no content of its own. Everything you browse comes from th
 | Android phone or tablet | ExoPlayer on the device | Gestures for seeking, brightness, volume, speed, and zoom |
 | Android TV | ExoPlayer on the TV | Made for a remote: D-pad navigation and media keys |
 
-Every client needs the server to be running and reachable.
+The desktop and web players need the server to be running and reachable. The Android app can do
+[without one](#without-a-server).
 
 ## Quick start
 
@@ -211,6 +212,17 @@ Android 8.0 or newer. Enter the server's address and sign in as above.
 - **TV remote:** Select, Up, or Down shows the player's controls, and Left or Right seeks while they are
   hidden. Select accepts an **Up next** or **Skip** prompt, and Back dismisses it.
 
+#### Without a server
+
+Choose **Use without a server** when you first open the app, or **This device** under **Switch server**. Plugins
+then run on the phone or TV: add a repository, turn on the plugins you want, and browse and watch as usual.
+
+- **When your server can't be reached,** the app offers to use the device instead. It keeps a copy of the server's
+  repositories, enabled plugins, and playback settings, so the first switch sets the device up the same way.
+- **Plugin settings can hold logins,** so they are only copied after you turn on **Copy plugin settings too**.
+- **History and the library are separate.** What you watch on the device doesn't appear on the server.
+- **Not available:** downloads, casting, and playing in mpv.
+
 ### Web app
 
 You can install the web UI so that it opens in its own window:
@@ -345,7 +357,7 @@ Set up the project as described in [From source](#from-source), then run command
 | --- | --- |
 | Web UI with hot reload | `cd web && vp dev` (needs a running server) |
 | Web checks and tests | `cd web && vp check && vpr check && vp test` |
-| Server and shared tests | `./gradlew :shared:test :server:test` (Chromium tests are skipped without Chromium) |
+| Server and shared tests | `./gradlew :shared:test :core:test :server:test` (Chromium tests are skipped without Chromium) |
 | Try one plugin from the command line | `./gradlew :server:run --args="spike Dulo dune"` |
 | Android build, tests, and lint | `./gradlew :android:assembleDebug :android:testDebugUnitTest :android:lintDebug` |
 | Android TV UI tests | `ANDROID_SERIAL=emulator-5556 ./gradlew :android:connectedDebugAndroidTest` |
@@ -369,10 +381,13 @@ test fallback. `-Dcs.debug.webview` logs what the emulated WebViews do.
 
 | Path | Contents |
 | --- | --- |
-| [`server/`](server/) | Ktor server: plugin host, API, mpv control, stream proxy, downloads, SQLite storage |
+| [`server/`](server/) | Ktor server: plugin runtime, mpv control, downloads, casting, sign-in |
+| [`core/`](core/) | What any host of the plugins needs: catalog, links, stream proxy, plugin repos, storage |
 | [`shared/`](shared/) | API models and playback rules used by the server and the Android app |
+| [`core/`](core/) | What runs plugins and streams, used by the server and the app's own server |
 | [`web/`](web/) | SvelteKit web UI, bundled into the server |
 | [`android/`](android/) | Compose app for phones, tablets, and TV |
+| [`android-host/`](android-host/) | The server inside the Android app, for use [without a desktop](docs/ON-DEVICE.md) |
 | [`extension/`](extension/) | Chrome and Firefox extension |
 | [`auth-worker/`](auth-worker/) | Optional Cloudflare Worker for one login across servers |
 | [`compat/`](compat/) | Stand-ins for the Android and WebView APIs that plugins expect |
@@ -395,8 +410,12 @@ rules exist in both Kotlin and TypeScript, so change them together and update th
 
 ## License
 
-[MIT](LICENSE). Dependencies and plugins keep their own licenses; the Cloudstream library that the server
-uses is GPL-3.0.
+The source code is under the [MIT License](LICENSE). The server, the Docker image, and the Android app include the
+Cloudstream library and others under the GPL-3.0, so those builds are distributed under the
+[GPL-3.0](licenses/GPL-3.0.txt) as a whole.
+
+Each build lists its libraries and their licenses: in the Android app under **Settings → App updates**, and in the web app
+under **Settings → General**. Plugins have licenses of their own.
 
 Cloudstream Desktop builds on [Cloudstream](https://github.com/recloudstream/cloudstream) and its plugins,
 Ktor, SvelteKit, mpv, AndroidX Media3, and libass. The apps include the Inter typeface (SIL Open Font

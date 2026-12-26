@@ -185,7 +185,18 @@ private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
         adding = false
         current = config.baseUrl
     }
+    fun useThisDevice() = use(ServerConfig(ServerConfig.THIS_DEVICE, ""))
     fun pick(server: SavedServer) { if (server.baseUrl == current) picking = false else use(server.config) }
+
+    val setupNews by context.app.setups.news.collectAsState()
+    setupNews?.let { news ->
+        // A toast cuts off after two lines, and is gone before a list of names is read.
+        if (news.problem) AppDialog(context.app.setups::said, "Copying the setup", answer = DialogButton("OK", context.app.setups::said)) { Text(news.text) }
+        else LaunchedEffect(news) {
+            Toast.makeText(context, news.text, Toast.LENGTH_LONG).show()
+            context.app.setups.said()
+        }
+    }
 
     val server = current
     if (server == null) {
@@ -193,24 +204,28 @@ private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
         PairScreen(
             message = pairMessage,
             // The one that was refused is already in the address field.
-            saved = saved.filter { it.baseUrl != api.server?.baseUrl },
+            saved = saved.filter { it.baseUrl != api.server?.baseUrl && !it.onDevice },
             onSaved = { use(it.config) },
+            onThisDevice = ::useThisDevice,
             onPaired = ::use,
         )
         return
     }
-    ServerScope(server) {
-        MainScaffold(
-            sharedLink, onSharedLinkHandled,
-            onUnpair = {
-                api.server?.let(servers::forget)
-                current = null
-            },
-            onSwitchServer = { picking = true },
-            onPickServer = ::pick,
-            onAddServer = { adding = true },
-        )
-        DeviceRequestPrompt()
+    val onDevice = server == ServerConfig.THIS_DEVICE
+    CompositionLocalProvider(LocalOnDevice provides onDevice, LocalUseThisDevice provides if (onDevice) null else ::useThisDevice) {
+        ServerScope(server) {
+            MainScaffold(
+                sharedLink, onSharedLinkHandled,
+                onUnpair = {
+                    api.server?.let(servers::forget)
+                    current = null
+                },
+                onSwitchServer = { picking = true },
+                onPickServer = ::pick,
+                onAddServer = { adding = true },
+            )
+            DeviceRequestPrompt()
+        }
     }
     if (picking) ServerSheet(onPick = ::pick, onAdd = { picking = false; adding = true }, onDismiss = { picking = false })
     if (adding) AddServerDialog(onAdded = ::use, onDismiss = { adding = false })
@@ -225,6 +240,9 @@ internal data class Tab(val label: String, val icon: ImageVector, val route: Any
 private fun NavBackStackEntry.isDetail(): Boolean =
     destination.hasRoute<TitleRoute>() || destination.hasRoute<SectionRoute>() ||
         (destination.hasRoute<SettingsRoute>() && toRoute<SettingsRoute>().page != null)
+
+/** The app's own server has no downloads. */
+internal fun tabs(onDevice: Boolean): List<Tab> = if (onDevice) Tabs.filterNot { it.route == DownloadsRoute } else Tabs
 
 private val Tabs = listOf(
     Tab("Home", Lucide.House, HomeRoute),
@@ -261,6 +279,8 @@ private fun MainScaffold(
     onAddServer: () -> Unit,
 ) {
     val nav = rememberNavController()
+    val onDevice = LocalOnDevice.current
+    val tabs = remember(onDevice) { tabs(onDevice) }
     val context = LocalContext.current
     // Every settings page works on the same state, and it outlives the pages: this server's own scope.
     val settingsOwner = checkNotNull(LocalViewModelStoreOwner.current)
@@ -283,7 +303,7 @@ private fun MainScaffold(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(entry) {
         val e = entry ?: return@LaunchedEffect
-        val own = Tabs.indexOfFirst { e.destination.hasRoute(it.route::class) }
+        val own = tabs.indexOfFirst { e.destination.hasRoute(it.route::class) }
         if (own >= 0) tab = own else tab = e.savedStateHandle["tab"] ?: tab.also { e.savedStateHandle["tab"] = it }
     }
     // The Downloads badge needs the live list while the app is on screen (the screen itself shares the same stream).
@@ -313,7 +333,7 @@ private fun MainScaffold(
     }
     /** Choosing the open tab goes back to its first screen. */
     fun choose(target: Tab) {
-        if (target != Tabs[tab]) return open(target)
+        if (target != tabs[tab]) return open(target)
         while (nav.currentBackStackEntry?.let(target::isRoot) == false) {
             // Opened from another tab's shortcut, so its first screen isn't below it.
             if (nav.previousBackStackEntry == null || !nav.popBackStack()) return open(target, restore = false)
@@ -411,6 +431,7 @@ private fun MainScaffold(
                                         // Over Home, so Back returns to it.
                                         onManage = { nav.navigate(SettingsRoute(SettingsPage.Plugins.id)) },
                                         onSwitchServer = onSwitchServer,
+                                        onPickServer = onPickServer,
                                         onSearch = { query, source ->
                                             nav.navigate(SearchRoute(query, source)) {
                                                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -424,8 +445,8 @@ private fun MainScaffold(
                                 val r = it.toRoute<SearchRoute>()
                                 Screen(railFocus, shown, { onRail }, underRail = true) { SearchScreen(initial = r.q, initialSource = r.provider, onTitle = toTitle) }
                             }
-                            composable<LibraryRoute> { Screen(railFocus, shown, { onRail }) { LibraryScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
-                            composable<DownloadsRoute> { Screen(railFocus, shown, { onRail }) { DownloadsScreen(onTitle = toTitle, onBrowse = { open(Tabs.first()) }) } }
+                            composable<LibraryRoute> { Screen(railFocus, shown, { onRail }) { LibraryScreen(onTitle = toTitle, onBrowse = { open(tabs.first()) }) } }
+                            composable<DownloadsRoute> { Screen(railFocus, shown, { onRail }) { DownloadsScreen(onTitle = toTitle, onBrowse = { open(tabs.first()) }) } }
                             composable<SettingsRoute> { settings ->
                                 val vm = viewModel(settingsOwner) { SettingsViewModel(context.app) }
                                 // Two quick taps must not open a page twice, or leave two.
@@ -465,7 +486,7 @@ private fun MainScaffold(
                 }
             }
         }
-        if (tv) TvRail(Tabs, tab, activeDownloads, railFocus, onRail, { onRail = it }, ::choose, Modifier.align(Alignment.CenterStart)) {
+        if (tv) TvRail(tabs, tab, activeDownloads, railFocus, onRail, { onRail = it }, ::choose, Modifier.align(Alignment.CenterStart)) {
             shown.memory?.let { it.last ?: it.start } ?: contentFocus
         }
         if (!tv) Column(
@@ -476,10 +497,10 @@ private fun MainScaffold(
             Box(Modifier.widthIn(max = 760.dp).onSizeChanged { nowPlaying = with(density) { it.height.toDp() } }) {
                 CompositionLocalProvider(LocalPageBackdrop provides backdrop) { NowPlayingBar(onTitle = toTitle) }
             }
-            if (!wide) FloatingBar(Tabs, tab, activeDownloads, labels, backdrop, ::choose, Modifier.padding(bottom = BarGap))
+            if (!wide) FloatingBar(tabs, tab, activeDownloads, labels, backdrop, ::choose, Modifier.padding(bottom = BarGap))
         }
         if (wide) FloatingBar(
-            Tabs, tab, activeDownloads, labels = null, backdrop, ::choose,
+            tabs, tab, activeDownloads, labels = null, backdrop, ::choose,
             Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(top = BarGapTop),
         )
     }

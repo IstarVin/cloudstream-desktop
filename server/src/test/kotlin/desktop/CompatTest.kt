@@ -24,7 +24,7 @@ class CompatTest {
         assertEquals(1.5f, reloaded.getFloat("f", 0f))
         assertEquals(true, reloaded.getBoolean("b", false))
         assertEquals(setOf("a", "b"), reloaded.getStringSet("set", null))
-        assertEquals("fallback", prefs.requestedKeys["missing"])
+        assertEquals("string" to "fallback", prefs.requestedKeys["missing"])
     }
 
     @Test

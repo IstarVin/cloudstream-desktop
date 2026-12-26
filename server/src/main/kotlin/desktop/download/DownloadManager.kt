@@ -886,8 +886,9 @@ class DownloadManager(
         val old = DownloadNames.partialFiles(dir, base)
         val control = old.firstOrNull { it.name.endsWith(".aria2") }
         val video = control?.let { File(dir, it.name.removeSuffix(".aria2")) }?.takeIf { it.isFile }
-        if (video != null && row.linkSignature != null) {
-            val name = stem(row, row.linkSignature) + ARIA2_FILE
+        val signature = row.linkSignature
+        if (video != null && signature != null) {
+            val name = stem(row, signature) + ARIA2_FILE
             if (video.renameTo(File(work, name))) control.renameTo(File(work, "$name.aria2"))
         }
         old.forEach { it.delete() }

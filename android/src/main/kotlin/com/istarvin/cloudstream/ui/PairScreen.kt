@@ -38,13 +38,14 @@ import kotlinx.coroutines.launch
 
 /**
  * A server address followed by device-code sign-in (the TV default) or owner credentials. [saved] servers can be
- * opened without signing in again. With [onCancel] this adds a server to an app that already has one.
+ * opened without signing in again, and [onThisDevice] goes on without any. With [onCancel] this adds a server to an app that already has one.
  */
 @Composable
 fun PairScreen(
     message: String?,
     saved: List<SavedServer> = emptyList(),
     onSaved: (SavedServer) -> Unit = {},
+    onThisDevice: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null,
     onPaired: (ServerConfig) -> Unit,
 ) {
@@ -236,6 +237,11 @@ fun PairScreen(
                             Text(if (server.label == server.address) server.label else "${server.label} · ${server.address}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+                if (base == null && pendingClaim == null && onThisDevice != null) {
+                    Text("No server?", style = MaterialTheme.typography.titleSmall, color = Palette.muted, modifier = Modifier.semantics { heading() })
+                    OutlinedButton(shape = MaterialTheme.shapes.control, onClick = onThisDevice, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvFocusIndicator()) { Text("Use without a server") }
+                    Text("Plugins then run on this ${deviceNoun()}. You can add a server later in the settings.", color = Palette.muted, style = MaterialTheme.typography.bodyMedium)
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = Palette.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }) }

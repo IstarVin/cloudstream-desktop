@@ -1,13 +1,17 @@
 package desktop
 
 import desktop.api.Catalog
+import desktop.api.DesktopServices
+import desktop.api.HostStatus
 import desktop.api.PlayRequest
 import desktop.api.Quality
 import desktop.api.PlayerCommand
-import desktop.api.NotFound
-import desktop.api.PluginFailure
 import desktop.api.Services
 import desktop.api.apiRoutes
+import desktop.api.commonErrors
+import desktop.api.desktopRoutes
+import desktop.api.installJson
+import desktop.api.respondError
 import desktop.api.webRoutes
 import desktop.auth.Auth
 import desktop.cast.DeviceHub
@@ -37,14 +41,11 @@ import desktop.player.UpNext
 import desktop.plugins.PluginHost
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
-import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.install
 import io.ktor.server.request.uri
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
-import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.compression.Compression
 import io.ktor.server.plugins.compression.condition
 import io.ktor.server.plugins.compression.deflate
@@ -53,23 +54,15 @@ import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.plugins.compression.matchContentType
 import io.ktor.server.plugins.compression.minimumSize
 import io.ktor.server.plugins.compression.CompressionConfig
-import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
-import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
 import io.ktor.server.websocket.timeout
-import io.ktor.util.cio.ChannelWriteException
-import io.ktor.utils.io.ClosedByteChannelException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 import java.net.InetAddress
 import kotlin.time.Duration.Companion.seconds
@@ -159,11 +152,18 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     suspend fun detectTools(): DownloadToolsDto = detecting.withLock {
         DownloadTools.detect(config.downloads).also { downloadTools.set(it); downloads.refresh() }
     }
+    fun currentTools() = downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled)
     val upNext = UpNext(scope, catalog, store)
     store.onWatched = upNext::refresh
-    val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort, config.devPath,
-        clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) }, ::detectTools,
-        converter, upNext)
+    val services = DesktopServices(
+        Services(
+            host, catalog, links, proxy, store, settings, clientStreams, skipTimes, upNext,
+            hostStatus = { call -> HostStatus(playback.state.value.mpvRunning, playback.mpvAvailable, auth.isLoopback(call), currentTools()) },
+            nsfwGranted = { call, provider -> cast.nsfwGranted(auth.token(call), provider) },
+            canChange = { call, _ -> auth.isLoopback(call) },
+        ),
+        playback, auth, cast, downloads, ::detectTools, converter, scope,
+    )
     scope.launch { detectTools() }
     downloads.start()
     settings.onChange { key -> if (key == Settings.DOWNLOAD_CONCURRENT) downloads.refresh() }
@@ -186,9 +186,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
         // Before the proxy stops (JVM shutdown hooks run in no set order): downloads going through it would fail.
         monitor.subscribe(ApplicationStopPreparing) { downloads.shutdown() }
         install(Compression, CompressionConfig::configureCompression)
-        install(ContentNegotiation) {
-            json(Json { encodeDefaults = true; ignoreUnknownKeys = true; explicitNulls = false })
-        }
+        installJson()
         install(WebSockets) {
             // Notices a cast receiver that dropped off the network without closing its socket.
             pingPeriod = 15.seconds
@@ -196,30 +194,16 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
         }
         install(Auth.plugin(auth))
         install(StatusPages) {
-            exception<desktop.auth.AuthFailure> { call, e -> call.respond(HttpStatusCode.fromValue(e.status), mapOf("error" to e.message)) }
-            exception<NotFound> { call, e -> call.respond(HttpStatusCode.NotFound, mapOf("error" to e.message)) }
-            exception<ClientStreams.Gone> { call, e -> call.respond(HttpStatusCode.Gone, mapOf("error" to e.message)) }
-            exception<IllegalArgumentException> { call, e -> call.respond(HttpStatusCode.BadRequest, mapOf("error" to e.message)) }
-            exception<BadRequestException> { call, e -> call.respond(HttpStatusCode.BadRequest, mapOf("error" to (e.cause?.message ?: e.message))) }
-            exception<NoDisplayException> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
-            exception<MpvUnavailableException> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
-            exception<ChromiumUnavailableException> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
-            exception<AudioConverter.Unavailable> { call, e -> call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to e.message)) }
-            exception<PluginFailure> { call, e -> call.respond(HttpStatusCode.BadGateway, mapOf("error" to e.message)) }
-            exception<TimeoutCancellationException> { call, _ -> call.respond(HttpStatusCode.GatewayTimeout, mapOf("error" to "The provider took too long")) }
-            suspend fun failed(call: ApplicationCall, e: Throwable) {
-                log.warn("Request {} failed", call.request.local.uri, e)
-                call.respond(HttpStatusCode.InternalServerError, mapOf("error" to (e.message ?: e.javaClass.simpleName)))
-            }
-            // The client left while it was being answered (a closed tab with an event stream, a player that skips), or the
-            // server is stopping: nothing went wrong, and nobody is there to hear about it.
-            exception<ChannelWriteException> { _, _ -> }
-            exception<ClosedByteChannelException> { _, _ -> }
-            exception<CancellationException> { call, e -> if (call.isActive) failed(call, e) }
-            exception<Throwable> { call, e -> failed(call, e) }
+            commonErrors()
+            exception<desktop.auth.AuthFailure> { call, e -> call.respondError(HttpStatusCode.fromValue(e.status), e.message) }
+            exception<NoDisplayException> { call, e -> call.respondError(HttpStatusCode.ServiceUnavailable, e.message) }
+            exception<MpvUnavailableException> { call, e -> call.respondError(HttpStatusCode.ServiceUnavailable, e.message) }
+            exception<ChromiumUnavailableException> { call, e -> call.respondError(HttpStatusCode.ServiceUnavailable, e.message) }
+            exception<AudioConverter.Unavailable> { call, e -> call.respondError(HttpStatusCode.ServiceUnavailable, e.message) }
         }
         routing {
-            apiRoutes(services)
+            apiRoutes(services.shared)
+            desktopRoutes(services)
             webRoutes()
         }
     }.start(wait = true)

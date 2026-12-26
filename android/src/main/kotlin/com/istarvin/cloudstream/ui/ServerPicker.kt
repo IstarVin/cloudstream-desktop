@@ -59,7 +59,7 @@ internal fun ServerScope(server: String, content: @Composable () -> Unit) {
     }
 }
 
-/** Home's shortcut to the server picker; there is nothing to switch to until a second server is saved. */
+/** Home's shortcut to the server picker; there is nothing to switch to until a server besides the one in the app is saved. */
 @Composable
 internal fun ServerButton(onClick: () -> Unit) {
     val app = LocalContext.current.app
@@ -100,7 +100,7 @@ internal fun ServerList(onPick: (SavedServer) -> Unit, onAdd: () -> Unit, label:
             row {
                 key(server.baseUrl) {
                     val active = server.baseUrl == app.api.server?.baseUrl
-                    ServerRow(server, active, onRemove = if (onForget == null || active) null else ({ forgetting = server })) { onPick(server) }
+                    ServerRow(server, active, onRemove = if (onForget == null || active || server.onDevice) null else ({ forgetting = server })) { onPick(server) }
                 }
             }
         }
@@ -119,7 +119,9 @@ private fun ServerRow(server: SavedServer, active: Boolean, onRemove: (() -> Uni
     val app = LocalContext.current.app
     var state by remember(server.token) { mutableStateOf<ServerState?>(null) }
     LaunchedEffect(server.token) { state = app.servers.check(server) }
-    val status = when (state) {
+    val address = server.address.takeIf { it != server.label }
+    // The one in the app is always there; there is nothing to check.
+    val status = if (server.onDevice) "In use".takeIf { active } else when (state) {
         null -> "Checking…"
         ServerState.Online -> if (active) "In use" else "Online"
         ServerState.SignedOut -> "Needs sign-in"
@@ -127,10 +129,10 @@ private fun ServerRow(server: SavedServer, active: Boolean, onRemove: (() -> Uni
     }
     SplitRow(
         server.label, interaction = Modifier.selectable(active, role = Role.RadioButton, onClick = onClick),
-        help = if (server.label == server.address) status else "$status · ${server.address}",
+        help = listOfNotNull(status, address).joinToString(" · "),
         helpTone = if (state == ServerState.SignedOut || state == ServerState.Unreachable) Tone.Danger else Tone.Plain,
         selected = active,
-        lead = { IconBadge(if (active) Lucide.CircleCheck else Lucide.Server) },
+        lead = { IconBadge(if (active) Lucide.CircleCheck else if (!server.onDevice) Lucide.Server else if (LocalTv.current) Lucide.Tv else Lucide.Smartphone) },
         control = if (onRemove == null) null else ({
             IconButton(onClick = onRemove, modifier = Modifier.padding(end = 8.dp).tvFocusIndicator()) { Icon(Lucide.Trash2, "Remove ${server.label}", tint = Palette.muted) }
         }),

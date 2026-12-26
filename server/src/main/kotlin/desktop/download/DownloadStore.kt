@@ -1,92 +1,48 @@
 package desktop.download
 
 import desktop.db.Database
-import java.sql.ResultSet
-
-/** One row of the `downloads` table. */
-data class DownloadRow(
-    val id: Long = 0,
-    val provider: String,
-    val url: String,
-    val data: String,
-    val title: String,
-    val poster: String? = null,
-    val type: String? = null,
-    val nsfw: Boolean = false,
-    val season: Int? = null,
-    val episode: Int? = null,
-    val episodeName: String? = null,
-    val mode: String = MODE_AUTO,
-    val pinnedSource: String? = null,
-    val pinnedName: String? = null,
-    val pinnedQuality: Int? = null,
-    val status: String = PENDING,
-    val linkIndex: Int? = null,
-    val linkSource: String? = null,
-    val linkQuality: Int? = null,
-    val linkSignature: String? = null,
-    val filePath: String? = null,
-    val bytesDone: Long = 0,
-    val bytesTotal: Long = 0,
-    val error: String? = null,
-    /** The folder (relative to the downloads root), fixed when the download first started: its unfinished files are there. */
-    val folder: String? = null,
-    /** The finished file's name (no extension). On an unfinished row, what an earlier server called its files; see [DownloadNames.partialFiles]. */
-    val fileBase: String? = null,
-    /** "Dubbed"/"Subbed" for anime, as the episode's list showed it; kept so the offline list can still filter by it. */
-    val dub: String? = null,
-    val position: Int = 0,
-    val created: Long = 0,
-    val updated: Long = 0,
-) {
-    companion object {
-        const val MODE_AUTO = "auto"
-        const val MODE_MIRROR = "mirror"
-        const val PENDING = "pending"
-        const val RESOLVING = "resolving"
-        const val DOWNLOADING = "downloading"
-        const val PAUSED = "paused"
-        const val DONE = "done"
-        const val FAILED = "failed"
-        const val STOPPED = "stopped"
-        val ACTIVE = setOf(RESOLVING, DOWNLOADING)
-    }
-}
+import desktop.db.Row
 
 class DownloadStore(private val db: Database) {
     private fun now() = System.currentTimeMillis()
 
-    private fun row(rs: ResultSet) = DownloadRow(
-        id = rs.getLong("id"),
-        provider = rs.getString("provider"),
-        url = rs.getString("url"),
-        data = rs.getString("episode_data"),
-        title = rs.getString("title"),
-        poster = rs.getString("poster"),
-        type = rs.getString("type"),
-        nsfw = rs.getInt("nsfw") != 0,
-        season = rs.getObject("season")?.let { (it as Number).toInt() },
-        episode = rs.getObject("episode")?.let { (it as Number).toInt() },
-        episodeName = rs.getString("episode_name"),
-        mode = rs.getString("mode"),
-        pinnedSource = rs.getString("pinned_source"),
-        pinnedName = rs.getString("pinned_name"),
-        pinnedQuality = rs.getObject("pinned_quality")?.let { (it as Number).toInt() },
-        status = rs.getString("status"),
-        linkIndex = rs.getObject("link_index")?.let { (it as Number).toInt() },
-        linkSource = rs.getString("link_source"),
-        linkQuality = rs.getObject("link_quality")?.let { (it as Number).toInt() },
-        linkSignature = rs.getString("link_signature"),
-        filePath = rs.getString("file_path"),
-        bytesDone = rs.getLong("bytes_done"),
-        bytesTotal = rs.getLong("bytes_total"),
-        error = rs.getString("error"),
-        folder = rs.getString("folder"),
-        fileBase = rs.getString("file_base"),
-        dub = rs.getString("dub"),
-        position = rs.getInt("position"),
-        created = rs.getLong("created"),
-        updated = rs.getLong("updated"),
+    private fun Row.text(name: String): String = getString(column(name))
+    private fun Row.textOrNull(name: String): String? = getStringOrNull(column(name))
+    private fun Row.int(name: String): Int = getInt(column(name))
+    private fun Row.intOrNull(name: String): Int? = column(name).let { if (isNull(it)) null else getInt(it) }
+    private fun Row.long(name: String): Long = getLong(column(name))
+
+    private fun row(rs: Row) = DownloadRow(
+        id = rs.long("id"),
+        provider = rs.text("provider"),
+        url = rs.text("url"),
+        data = rs.text("episode_data"),
+        title = rs.text("title"),
+        poster = rs.textOrNull("poster"),
+        type = rs.textOrNull("type"),
+        nsfw = rs.int("nsfw") != 0,
+        season = rs.intOrNull("season"),
+        episode = rs.intOrNull("episode"),
+        episodeName = rs.textOrNull("episode_name"),
+        mode = rs.text("mode"),
+        pinnedSource = rs.textOrNull("pinned_source"),
+        pinnedName = rs.textOrNull("pinned_name"),
+        pinnedQuality = rs.intOrNull("pinned_quality"),
+        status = rs.text("status"),
+        linkIndex = rs.intOrNull("link_index"),
+        linkSource = rs.textOrNull("link_source"),
+        linkQuality = rs.intOrNull("link_quality"),
+        linkSignature = rs.textOrNull("link_signature"),
+        filePath = rs.textOrNull("file_path"),
+        bytesDone = rs.long("bytes_done"),
+        bytesTotal = rs.long("bytes_total"),
+        error = rs.textOrNull("error"),
+        folder = rs.textOrNull("folder"),
+        fileBase = rs.textOrNull("file_base"),
+        dub = rs.textOrNull("dub"),
+        position = rs.int("position"),
+        created = rs.long("created"),
+        updated = rs.long("updated"),
     )
 
     fun all(): List<DownloadRow> = db.query("SELECT * FROM downloads ORDER BY position, id", row = ::row)

@@ -7,6 +7,7 @@ kotlin = "2.4.21"
 # AGP 9.5 needs Gradle 9.6+.
 agp = "9.5.0"
 shadow = "9.6.1"
+animalsniffer = "2.0.1"
 
 # The server.
 ktor = "3.5.2"
@@ -36,6 +37,12 @@ androidx-activity = "1.13.0"
 androidx-lifecycle = "2.11.0"
 androidx-navigation = "2.10.2"
 androidx-datastore = "1.3.0"
+androidx-sqlite = "2.7.1"
+desugar-jdk-libs = "2.1.5"
+# Every Android API the oldest supported version has, for the check of `:core`.
+android-api-min = "8.0.0_r2"
+# D8 for the plugin the device tests install.
+r8 = "9.6.3"
 androidx-test-runner = "1.7.0"
 androidx-test-junit = "1.3.0"
 compose-bom = "2026.09.00"
@@ -45,7 +52,6 @@ ass = "0.5.1"
 okhttp = "5.5.1"
 coil = "3.6.3"
 camerax = "1.6.2"
-mlkit-barcode = "17.3.0"
 zxing = "3.5.3"
 junit = "4.13.2"
 
@@ -63,7 +69,9 @@ ktor-serialization-json = { module = "io.ktor:ktor-serialization-kotlinx-json", 
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite-jdbc" }
 logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 jul-to-slf4j = { module = "org.slf4j:jul-to-slf4j", version.ref = "jul-to-slf4j" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "jul-to-slf4j" }
 dex2jar = { module = "de.femtopedia.dex2jar:dex-translator", version.ref = "dex2jar" }
+cloudstream-library-android = { module = "com.github.recloudstream.cloudstream:library-android", version.ref = "cloudstream" }
 cloudstream-library = { module = "com.github.recloudstream.cloudstream:library-jvm", version.ref = "cloudstream" }
 
 # Plugin runtime
@@ -88,6 +96,10 @@ androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
 androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "androidx-navigation" }
 androidx-datastore = { module = "androidx.datastore:datastore-preferences", version.ref = "androidx-datastore" }
+androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "androidx-sqlite" }
+# Java calls newer than the oldest supported Android; NewPipeExtractor needs the `nio` flavour.
+desugar-jdk-libs-nio = { module = "com.android.tools:desugar_jdk_libs_nio", version.ref = "desugar-jdk-libs" }
+coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
@@ -108,11 +120,12 @@ coil-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "
 camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
 camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
-mlkit-barcode = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkit-barcode" }
 # QR encoding (server log claim link, TV sign-in screen)
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 # Tests
+android-api-min = { module = "net.sf.androidscents.signature:android-api-level-26", version.ref = "android-api-min" }
+r8 = { module = "com.android.tools:r8", version.ref = "r8" }
 junit = { module = "junit:junit", version.ref = "junit" }
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
@@ -123,5 +136,7 @@ androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "andro
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+android-library = { id = "com.android.library", version.ref = "agp" }
 android-application = { id = "com.android.application", version.ref = "agp" }
+animalsniffer = { id = "ru.vyarus.animalsniffer", version.ref = "animalsniffer" }
 shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }

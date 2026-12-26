@@ -225,7 +225,9 @@ class PluginsController(private val api: Api, private val scope: CoroutineScope,
                 if (!worked) failed += name
             }
             if (waiting.isEmpty()) return failed
-            check(System.currentTimeMillis() < deadline) { "The server is taking longer than expected. Open this page again to check on it." }
+            check(System.currentTimeMillis() < deadline) {
+                "${if (api.onDevice) "This" else "The server"} is taking longer than expected. Open this page again to check on it."
+            }
             delay(750)
         }
     }
@@ -319,7 +321,26 @@ class PluginsController(private val api: Api, private val scope: CoroutineScope,
     }
 }
 
-/** The settings a plugin declares, saved through its preference files one change at a time. */
+private val LoginKey = Regex("pass|token|secret|cookie|api_?key", RegexOption.IGNORE_CASE)
+
+/**
+ * The rows for a plugin that declares no settings: all it keeps, by the names it uses itself. A plugin written for the phone
+ * app has a settings screen of its own, which can't be shown. What sounds like a login isn't written out.
+ */
+internal fun ownFields(saved: PluginSettingsDto): List<SettingField> = saved.files.flatMap { (file, entries) ->
+    entries.filter { it.key.isNotBlank() }.map { SettingField(file = file, key = it.key, type = if (it.type == "string" && LoginKey.containsMatchIn(it.key)) "secret" else it.type, label = it.key, default = it.default?.ifEmpty { null }) }
+}
+
+/** [entry] in place of the one with its key, or added. */
+internal fun PluginSettingsDto.with(file: String, entry: PrefEntry): PluginSettingsDto {
+    val old = files[file].orEmpty()
+    return PluginSettingsDto(files + (file to if (old.any { it.key == entry.key }) old.map { if (it.key == entry.key) entry else it } else old + entry))
+}
+
+/** Only what has a value; the rest are keys the plugin has asked for. */
+private fun PluginSettingsDto.saved() = PluginSettingsDto(files.mapValues { (_, list) -> list.filter { it.key.isNotBlank() && !it.value.isNullOrEmpty() } })
+
+/** The settings a plugin declares, or else keeps, saved through its preference files one change at a time. */
 @Stable
 internal class PluginPrefs(private val plugin: PluginDto, private val api: Api, private val scope: CoroutineScope, private val tell: (String) -> Unit) {
     var stored by mutableStateOf<Load<PluginSettingsDto>>(Load.Loading)
@@ -347,6 +368,10 @@ internal class PluginPrefs(private val plugin: PluginDto, private val api: Api, 
         }
     }
 
+    /** The rows to show. A plugin's own keys are only known once they have been read. */
+    val fields: List<SettingField>
+        get() = plugin.settingsSchema.ifEmpty { (stored as? Load.Ok)?.let { ownFields(it.value) }.orEmpty() }
+
     private fun fileOf(files: PluginSettingsDto, f: SettingField) = f.file ?: files.files.keys.firstOrNull() ?: plugin.name
 
     /** What is saved for [f], or its default; empty when it has neither. */
@@ -361,13 +386,13 @@ internal class PluginPrefs(private val plugin: PluginDto, private val api: Api, 
             turn.withLock {
                 val before = (stored as? Load.Ok)?.value ?: return@withLock
                 val file = fileOf(before, f)
-                val type = if (f.type == "boolean" || f.type == "int") f.type else "string"
-                val entries = before.files[file].orEmpty().filterNot { it.key == f.key } +
-                    listOfNotNull(PrefEntry(f.key, type, value).takeIf { value.isNotEmpty() })
-                val next = PluginSettingsDto((before.files + (file to entries)).mapValues { (_, list) -> list.filter { it.key.isNotBlank() && !it.value.isNullOrEmpty() } })
+                // The kinds only a declared setting has are kept as text.
+                val type = if (f.type == "secret" || f.type == "choice") "string" else f.type
+                val next = before.with(file, PrefEntry(f.key, type, value.ifEmpty { null }, f.default))
+                // Those without a value stay on the screen, as rows to fill in.
                 stored = Load.Ok(next)
                 stored = try {
-                    Load.Ok(api.savePluginSettings(plugin.id, next))
+                    Load.Ok(api.savePluginSettings(plugin.id, next.saved()))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

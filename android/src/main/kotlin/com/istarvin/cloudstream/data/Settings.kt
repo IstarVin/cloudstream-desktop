@@ -73,10 +73,13 @@ data class PlayerPrefs(
 
 private val Context.store by preferencesDataStore("prefs")
 
-class Prefs(private val context: Context) {
+class Prefs(private val context: Context) : SetupChoices {
     private object K {
         val server = stringPreferencesKey("server")
         val servers = stringPreferencesKey("servers")
+        val awayFrom = stringPreferencesKey("away_from")
+        val copyPluginSettings = stringSetPreferencesKey("copy_plugin_settings_of")
+        val setupApplied = booleanPreferencesKey("setup_applied")
         val homeProvider = stringPreferencesKey("home_provider")
         val homeType = stringPreferencesKey("home_type")
         val homeCategories = stringSetPreferencesKey("home_categories")
@@ -126,7 +129,7 @@ class Prefs(private val context: Context) {
 
     suspend fun server(): ServerConfig? =
         context.store.data.first()[K.server]?.let {
-            runCatching { json.decodeFromString<ServerConfig>(it).let { config -> config.copy(token = SessionVault.open(config.token)) } }.getOrNull()
+            runCatching { json.decodeFromString<ServerConfig>(it).let { config -> if (config.onDevice) config else config.copy(token = SessionVault.open(config.token)) } }.getOrNull()
         }
 
     /** Every server signed in to, the one in use included (versions before the list only stored that one). */
@@ -140,10 +143,23 @@ class Prefs(private val context: Context) {
     /** Saves the server in use together with the whole list, so the two can't disagree. */
     suspend fun setServers(active: ServerConfig?, all: List<SavedServer>) {
         context.store.edit { p ->
-            if (active == null) p.remove(K.server) else p[K.server] = json.encodeToString(active.copy(token = SessionVault.seal(active.token)))
-            p[K.servers] = json.encodeToString(all.map { it.copy(token = SessionVault.seal(it.token)) })
+            if (active == null) p.remove(K.server) else p[K.server] = json.encodeToString(if (active.onDevice) active else active.copy(token = SessionVault.seal(active.token)))
+            p[K.servers] = json.encodeToString(all.filterNot { it.onDevice }.map { it.copy(token = SessionVault.seal(it.token)) })
         }
     }
+
+    /** The desktop that was left for "This device" because it couldn't be reached, by address. */
+    suspend fun awayFrom(): String? = context.store.data.first()[K.awayFrom]
+    suspend fun setAwayFrom(server: String?) = context.store.edit { p -> if (server == null) p.remove(K.awayFrom) else p[K.awayFrom] = server }
+
+    fun pluginSettingsCopied(server: String): Flow<Boolean> = context.store.data.map { server in it[K.copyPluginSettings].orEmpty() }
+    override suspend fun copiesPluginSettings(server: String): Boolean = pluginSettingsCopied(server).first()
+    override suspend fun setCopiesPluginSettings(server: String, on: Boolean) {
+        context.store.edit { all -> all[K.copyPluginSettings].orEmpty().let { all[K.copyPluginSettings] = if (on) it + server else it - server } }
+    }
+
+    override suspend fun setupApplied(): Boolean = context.store.data.first()[K.setupApplied] ?: false
+    override suspend fun setSetupApplied() { context.store.edit { it[K.setupApplied] = true } }
 
     /** The source Home opens with on [server]. Each server has its own plugins; the shared key predates that. */
     suspend fun homeProvider(server: String): String? =

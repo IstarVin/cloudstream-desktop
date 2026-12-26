@@ -43,7 +43,8 @@ import kotlinx.coroutines.launch
 /**
  * Checks the desktop's background browser couldn't pass (usually Cloudflare's Turnstile), as the web UI shows them.
  * Solving opens a Chromium window on the desktop; the request that hit the check waits for it, and later ones reuse
- * the cookies. [top] is the room to leave above them, and [onShown] says whether there are any.
+ * the cookies. [top] is the room to leave above them, and [onShown] says whether there are any. The server in the app
+ * has no such browser, and is never asked.
  */
 @Composable
 fun BrowserChecks(top: Dp = 0.dp, onShown: (Boolean) -> Unit = {}) {
@@ -51,8 +52,9 @@ fun BrowserChecks(top: Dp = 0.dp, onShown: (Boolean) -> Unit = {}) {
     val api = context.app.api
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<BrowserStatusDto?>(null) }
+    val onDevice = LocalOnDevice.current
     LaunchedEffect(Unit) {
-        while (true) {
+        while (!onDevice) {
             runCatching { api.browser() }.onSuccess { status = it }
             delay(if (status?.checks?.any { it.solving } == true) 1500 else 5000)
         }

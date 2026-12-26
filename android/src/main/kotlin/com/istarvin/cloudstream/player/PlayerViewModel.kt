@@ -124,6 +124,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val prefs = application.app.prefs
     private val appScope = application.app.scope
     private val openedOn = api.server
+    private val serverAway = if (openedOn?.onDevice == true) "This device's server isn't answering, trying again…" else "Can't reach the server, trying again…"
     /** The server this title plays from, with its current session; progress must never land on one switched to since. */
     private val progressServer get() = api.server?.takeIf { it.baseUrl == openedOn?.baseUrl } ?: openedOn
     val engine = Engine(application, api.http)
@@ -434,9 +435,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         val said = _session.value.message
         val there = serverReached {
             linksAway = true
-            _session.update { if (it.status == "resolving") it.copy(message = SERVER_AWAY) else it }
+            _session.update { if (it.status == "resolving") it.copy(message = serverAway) else it }
         }
-        _session.update { if (it.status == "resolving" && it.message == SERVER_AWAY) it.copy(message = said) else it }
+        _session.update { if (it.status == "resolving" && it.message == serverAway) it.copy(message = said) else it }
         return there
     }
 
@@ -620,7 +621,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
             // Without the server no link can play, so this one isn't to blame.
-            val there = serverReached { _session.update { it.copy(status = "loading", message = SERVER_AWAY) } }
+            val there = serverReached { _session.update { it.copy(status = "loading", message = serverAway) } }
             if (there) leaveLink(failed, reason) else load(failed, byHand = pickedByHand)
         }
     }
@@ -1319,7 +1320,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         private const val CONNECTION_RETRY_MS = 3_000L
         /** The first wait for a server that doesn't answer, and the longest. */
         private val SERVER_RETRY_MS = 2_000L..15_000L
-        private const val SERVER_AWAY = "Can't reach the server, trying again…"
         /** A link the server doesn't know although its list is this new is a bad link, not a forgotten one. */
         private const val FORGOTTEN_AFTER_MS = 5_000L
     }

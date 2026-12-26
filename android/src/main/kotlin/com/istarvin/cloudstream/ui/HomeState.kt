@@ -14,9 +14,9 @@ internal enum class HomeEmpty(val title: String, val text: String) {
     NoHome("Nothing to browse", "The plugins that are on have no home page. Search still works with them."),
 }
 
-/** Anything not fetched yet counts as still loading. */
-internal fun homeEmptyState(status: StatusDto?, plugins: List<PluginDto>?, source: PluginSourceDto?): HomeEmpty {
-    if (status == null || plugins == null || source == null || status.building) return HomeEmpty.Loading
+/** Anything not fetched yet counts as still loading, and so does a desktop's setup being put in place ([settingUp]). */
+internal fun homeEmptyState(status: StatusDto?, plugins: List<PluginDto>?, source: PluginSourceDto?, settingUp: Boolean = false): HomeEmpty {
+    if (settingUp || status == null || plugins == null || source == null || status.building) return HomeEmpty.Loading
     val enabled = plugins.filter { it.enabled }
     // At startup an enabled plugin is "missing", with no reason yet, until it has been loaded.
     if (enabled.any { it.status == "missing" && it.error.isNullOrEmpty() }) return HomeEmpty.Loading

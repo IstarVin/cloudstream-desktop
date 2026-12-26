@@ -15,7 +15,11 @@ import kotlin.math.roundToInt
 internal enum class SettingsArea { Device, Server, Account }
 
 /** The settings pages, in list order. Pages the web UI has too go by the same [id] there. */
-internal enum class SettingsPage(val id: String, val title: String, val area: SettingsArea, val icon: ImageVector) {
+internal enum class SettingsPage(
+    val id: String, val title: String, val area: SettingsArea, val icon: ImageVector,
+    /** Sets up something the server in the app doesn't have. */
+    private val desktopOnly: Boolean = false,
+) {
     General("general", "General", SettingsArea.Device, Lucide.AppWindow),
     Player("player", "Player", SettingsArea.Device, Lucide.CirclePlay),
     Subtitles("subtitles", "Subtitles", SettingsArea.Device, Lucide.Captions),
@@ -23,15 +27,24 @@ internal enum class SettingsPage(val id: String, val title: String, val area: Se
     Plugins("plugins", "Plugins", SettingsArea.Server, Lucide.Puzzle),
     Autoplay("autoplay", "Auto-play and skipping", SettingsArea.Server, Lucide.SkipForward),
     Priority("priority", "Source priority", SettingsArea.Server, Lucide.ListOrdered),
-    Downloads("downloads", "Downloads", SettingsArea.Server, Lucide.Download),
-    DesktopPlayer("desktop-player", "Desktop player", SettingsArea.Server, Lucide.MonitorPlay),
-    Browser("browser", "Server browser", SettingsArea.Server, Lucide.Globe),
+    Downloads("downloads", "Downloads", SettingsArea.Server, Lucide.Download, desktopOnly = true),
+    DesktopPlayer("desktop-player", "Desktop player", SettingsArea.Server, Lucide.MonitorPlay, desktopOnly = true),
+    Browser("browser", "Server browser", SettingsArea.Server, Lucide.Globe, desktopOnly = true),
     Servers("servers", "Servers and sign-in", SettingsArea.Account, Lucide.Server);
+
+    /** Whether there is such a page; [onDevice] is for the app's own server. */
+    fun listed(onDevice: Boolean) = !onDevice || !desktopOnly
+
+    /** Nobody signs in to the server in the app. */
+    fun titleFor(onDevice: Boolean) = if (onDevice && this == Servers) "Servers" else title
 
     companion object {
         fun of(id: String?): SettingsPage? = entries.firstOrNull { it.id == id }
     }
 }
+
+/** What the settings say instead of naming a server that can't be reached, when that is the one in the app. */
+internal const val DEVICE_NOT_ANSWERING = "This device's server isn't answering"
 
 /** What a page is set to right now, shown under its name in the list. */
 internal data class Summary(val text: String, val tone: Tone = Tone.Plain)
@@ -40,6 +53,9 @@ private fun join(vararg parts: String?) = parts.filterNot { it.isNullOrEmpty() }
 private fun count(n: Int, one: String, many: String = "${one}s") = "$n ${if (n == 1) one else many}"
 
 internal fun generalSummary(deviceName: String, castHere: Boolean) = Summary(join(deviceName, if (castHere) null else "Casting off"))
+
+/** General on the server in the app, where there is no casting to name the device for. */
+internal fun onDeviceGeneralSummary(showNsfw: Boolean) = Summary(if (showNsfw) "NSFW providers shown" else "NSFW providers hidden")
 
 /** "2×", "1.5×". */
 internal fun speedLabel(speed: Float) = (if (speed % 1f == 0f) "${speed.toInt()}" else "$speed") + "×"
@@ -138,8 +154,8 @@ internal fun browserSummary(b: BrowserStatusDto): Summary {
     )
 }
 
-internal fun serversSummary(name: String, saved: Int, problem: Boolean) = when {
-    problem -> Summary("Can't reach $name", Tone.Danger)
+internal fun serversSummary(name: String, saved: Int, problem: Boolean, onDevice: Boolean = false) = when {
+    problem -> Summary(if (onDevice) DEVICE_NOT_ANSWERING else "Can't reach $name", Tone.Danger)
     saved > 1 -> Summary("$name · ${count(saved, "server")} saved")
     else -> Summary(name)
 }

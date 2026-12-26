@@ -32,6 +32,8 @@ import java.util.Date
  */
 @Composable
 fun DeviceRequestPrompt() {
+    // Nothing signs in to the server in the app.
+    if (LocalOnDevice.current) return
     val context = LocalContext.current
     val api = context.app.api
     val scope = rememberCoroutineScope()

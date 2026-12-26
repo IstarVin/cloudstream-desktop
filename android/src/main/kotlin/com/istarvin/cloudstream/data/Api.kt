@@ -83,8 +83,13 @@ val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputVa
 @Serializable
 data class ServerConfig(val baseUrl: String, val token: String) {
     val url: HttpUrl get() = baseUrl.toHttpUrl()
+    /** The server in the app itself ([ThisDevice]), which has no downloads, casting, browser checks or sign-in. */
+    val onDevice: Boolean get() = baseUrl == THIS_DEVICE
 
     companion object {
+        /** Stands for the server in the app, wherever it listens. `.invalid` is reserved, so no real server has this name. */
+        const val THIS_DEVICE = "http://this-device.invalid"
+
         /** Normalize a server address; credentials never come from URLs. */
         fun parse(text: String, token: String? = null): ServerConfig? {
             val raw = text.trim().let { if ("://" in it) it else "http://$it" }
@@ -103,11 +108,13 @@ class ApiException(val code: Int, message: String) : IOException(message)
 data class SseEvent(val event: String, val data: String)
 
 /**
- * The desktop server's `/api`, over the same OkHttp client that loads posters, subtitles and video, so every request
+ * The `/api` of the server in use, the desktop's or the one in the app, over the same OkHttp client that loads posters, subtitles and video, so every request
  * to the server carries this device's session token.
  */
-class Api(initial: ServerConfig?) {
+class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOException("There is no server on this device") }) {
     @Volatile var server: ServerConfig? = initial
+    /** Whether the app runs on its own server now. */
+    val onDevice: Boolean get() = server?.onDevice == true
 
     private val _showNsfw = MutableStateFlow<Boolean?>(null)
     /**
@@ -139,9 +146,10 @@ class Api(initial: ServerConfig?) {
                 req.newBuilder().apply { sessionHeaders(s).forEach { (name, value) -> header(name, value) } }.build()
             } else req
             val res = chain.proceed(authed)
-            if (res.code == 401 && s != null && authed !== req) _unauthorized.tryEmit(s)
+            if (res.code == 401 && s != null && !s.onDevice && authed !== req) _unauthorized.tryEmit(s)
             res
         }
+        .addInterceptor(toThisDevice(thisDevice))
         .build()
 
     /**
@@ -166,7 +174,7 @@ class Api(initial: ServerConfig?) {
         }.build()
 
     private val authHttp = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .connectTimeout(10, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()
+        .connectTimeout(10, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).addInterceptor(toThisDevice(thisDevice)).build()
 
     private suspend fun call(request: Request, client: OkHttpClient = http): String = suspendCancellableCoroutine { cont ->
         val call = client.newCall(request)
@@ -349,6 +357,9 @@ class Api(initial: ServerConfig?) {
     fun downloadEvents(): Flow<SseEvent> = sse("/api/downloads/events", mapOf("delta" to 1))
 
     suspend fun settings(): ServerSettings = json.decodeFromString(call(Request.Builder().url(url("/api/settings")).build()))
+
+    /** The same with every key the server has, also those this app doesn't know. */
+    suspend fun settingsJson(): JsonObject = get("/api/settings")
 
     /** Saves some settings (`/api/settings` takes partial updates) and returns them all. */
     suspend fun updateSettings(values: JsonObject): ServerSettings =
