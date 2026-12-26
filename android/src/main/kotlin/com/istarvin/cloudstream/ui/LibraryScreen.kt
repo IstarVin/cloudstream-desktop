@@ -66,12 +66,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -364,7 +366,10 @@ private fun HistoryRow(entry: HistoryEntry, takeFocus: Boolean, onFocusTaken: ()
         arrival.requestFocus()
         onFocusTaken()
     }
-    val meta = historyMeta(entry)
+    val (number, name) = episodeLine(entry.episodeLabel)
+    val episode = episodeText(number, name, Palette.text)
+    val small = MaterialTheme.typography.bodySmall
+    val noteStyle = (if (LocalCatalogLayout.current.television) small else small.copy(fontSize = 12.sp)).merge(TabularNumbers)
     val progress = watchedFraction(entry.position, entry.duration)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -379,9 +384,12 @@ private fun HistoryRow(entry: HistoryEntry, takeFocus: Boolean, onFocusTaken: ()
         ) {
             Artwork(entry.title, entry.wideImages, Modifier.width(historyPictureWidth()).aspectRatio(16f / 9f), progress = progress)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(historyNote(entry), style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(entry.title, style = entryTitleStyle(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                episode?.let { Text(it, style = small, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Text(
+                    historyNote(entry), style = noteStyle, color = Palette.muted, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { contentDescription = spokenHistoryNote(entry) },
+                )
             }
         }
         IconButton(onClick = onRemove, modifier = Modifier.tvFocusIndicator(CircleShape)) {

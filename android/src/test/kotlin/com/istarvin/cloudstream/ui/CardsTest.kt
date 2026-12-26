@@ -46,9 +46,9 @@ class CardsTest {
 
     @Test fun playButtonStaysAboveTheWords() {
         // Few lines on a tall picture: in the middle.
-        assertEquals(61.5.dp, playButtonTop(171.dp, 62.dp))
-        // Three lines on a phone's: moved up until the 44 drawn ends where they begin.
-        assertEquals(31.5.dp, playButtonTop(139.5.dp, 62.dp))
+        assertEquals(61.5.dp, playButtonTop(171.dp, 53.dp))
+        // Two lines on a phone's: moved up until the 44 drawn ends where they begin.
+        assertEquals(40.5.dp, playButtonTop(139.5.dp, 53.dp))
         // Very large text can't push it off the picture.
         assertEquals(0.dp, playButtonTop(139.5.dp, 120.dp))
     }
