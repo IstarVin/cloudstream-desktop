@@ -23,6 +23,7 @@ object Lucide {
     val Check by icon("check", "M20 6 9 17l-5-5")
     val CheckBold by icon("check", "M20 6 9 17l-5-5", stroke = 3f)
     val ChevronDown by icon("chevron-down", "m6 9 6 6 6-6")
+    val ChevronLeft by icon("chevron-left", "m15 18-6-6 6-6", mirrored = true)
     val ChevronRight by icon("chevron-right", "m9 18 6-6-6-6", mirrored = true)
     val ChevronUp by icon("chevron-up", "m18 15-6-6-6 6")
     val CircleAlert by icon("circle-alert", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0z", "M12 8L12 12", "M12 16L12.01 16")

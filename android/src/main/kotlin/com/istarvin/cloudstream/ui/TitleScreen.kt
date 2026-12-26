@@ -3,12 +3,22 @@ package com.istarvin.cloudstream.ui
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.net.toUri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
@@ -117,13 +127,11 @@ import java.util.Date
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.sp
@@ -184,7 +192,6 @@ private const val EpisodesPerPage = 20
 private val TextInset = 12.dp
 
 private val PlotEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-private val ChevronEasing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 @Composable
 fun TitleScreen(
@@ -477,25 +484,31 @@ private fun TitleContent(
             Part.Facts -> TitleFacts(d)
             Part.Cards -> EpisodeCards(shown, cardRow, d, next?.data, downloadUi, focusEpisode, { focusEpisode = null }, onPlay, onWatched)
             Part.Plot -> Overview(plot, d.provider + d.url)
-            Part.EpisodesHeader -> Column {
-                EpisodesHeader(
-                    d, dubs, dub, seasons, season, filter, episodes, downloadUi,
-                    cards = cards,
-                    canJump = next != null && episodes.size > 12,
-                    onDub = onDub,
-                    onSeason = { season = it },
-                    onFilter = ::find,
-                    onJump = {
-                        next?.let { n ->
-                            filter = ""
-                            if (seasons.size > 1) season = n.season
-                            jumpTo = n.data
-                        }
-                    },
-                )
-                if (pageCount > 1) EpisodePagination(currentPage, pageCount, ::changePage)
+            Part.EpisodesHeader -> EpisodesHeader(
+                d, dubs, dub, seasons, season, filter, episodes, inSeason, matches = shown.size, page = currentPage, downloadUi,
+                cards = cards,
+                wide = !narrow,
+                // Nothing to jump to while the next episode is still the first one.
+                canJump = episodes.size > 12 && episodes.indexOf(next) > 0,
+                onDub = onDub,
+                onSeason = { season = it },
+                onFilter = ::find,
+                onPage = ::changePage,
+                onJump = {
+                    next?.let { n ->
+                        filter = ""
+                        if (seasons.size > 1) season = n.season
+                        jumpTo = n.data
+                    }
+                },
+            )
+            Part.EpisodesPagination -> Row(
+                Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Page ${currentPage + 1} of $pageCount", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                EpisodeRange(currentPage, shown.size, ::changePage)
             }
-            Part.EpisodesPagination -> EpisodePagination(currentPage, pageCount, ::changePage)
             Part.EpisodesEmpty -> EmptyState(
                 Lucide.Search,
                 if (filter.isNotBlank()) "No matching episodes" else "No episodes available",
@@ -570,7 +583,10 @@ private fun TitleContent(
     }
 }
 
-/** The plot as the web title page shows it: a few lines fading out, opened by the text itself or the toggle under it. */
+/** Room for the chevron under an open plot, whose last line it would otherwise cover. */
+private val ChevronRoom = 28.dp
+
+/** The plot as the web title page shows it: a few lines fading out under a chevron, opened and closed by pressing it. */
 @Composable
 private fun Overview(plot: String, identity: String) {
     var expanded by rememberSaveable(identity) { mutableStateOf(false) }
@@ -579,26 +595,40 @@ private fun Overview(plot: String, identity: String) {
     val previewLines = 3
     val overflowing = (text?.lineCount ?: 0) > previewLines
     val open by animateFloatAsState(if (expanded) 1f else 0f, tween(360, easing = PlotEasing), label = "plot")
-    val turn by animateFloatAsState(if (expanded) 180f else 0f, tween(220, easing = ChevronEasing), label = "chevron")
     val body = MaterialTheme.typography.bodyMedium
-    Column(Modifier.padding(horizontal = Gutter).padding(top = 12.dp, bottom = 8.dp).widthIn(max = 640.dp)) {
+    // On TV the focus ring stands around the whole plot, clear of its words.
+    val inset = if (tv) TextInset else 0.dp
+    Box(
+        Modifier.padding(horizontal = Gutter).padding(top = 12.dp - inset / 2, bottom = 8.dp).offset(x = -inset).widthIn(max = 640.dp + inset * 2)
+            .then(
+                if (!overflowing) Modifier else Modifier
+                    .tvFocusIndicator()
+                    .clip(if (tv) MaterialTheme.shapes.control else MaterialTheme.shapes.small)
+                    .clickable(onClickLabel = if (expanded) "Collapse description" else "Expand description", role = Role.Button) { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+            )
+            .padding(horizontal = inset, vertical = inset / 2),
+    ) {
         Text(
             plot,
             style = if (tv) body.copy(fontSize = 15.sp, lineHeight = 24.sp) else body.copy(lineHeight = 22.sp),
             color = Palette.muted,
             onTextLayout = { text = it },
             modifier = Modifier
-                // The toggle below is what the remote and the screen reader use.
-                .then(if (overflowing) Modifier.pointerInput(identity) { detectTapGestures { expanded = !expanded } } else Modifier)
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val room = if (overflowing) (ChevronRoom.toPx() * open).roundToInt() else 0
+                    layout(placeable.width, placeable.height + room) { placeable.place(0, 0) }
+                }
                 // Its own layer, so the fade takes away the text and not the page behind it.
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
                     val result = text
                     if (result != null && result.lineCount > previewLines && open < 1f) {
-                        val line = result.getLineBottom(0) - result.getLineTop(0)
-                        val top = size.height - line * (1f - open)
-                        drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), top, top + line), blendMode = BlendMode.DstIn)
+                        val fade = (result.getLineBottom(0) - result.getLineTop(0)) * 1.5f
+                        val top = size.height - fade * (1f - open)
+                        drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), top, top + fade), blendMode = BlendMode.DstIn)
                     }
                 }
                 .clipToBounds()
@@ -611,17 +641,22 @@ private fun Overview(plot: String, identity: String) {
                     layout(placeable.width, height) { placeable.place(0, 0) }
                 },
         )
-        if (overflowing) TextButton(
-            onClick = { expanded = !expanded },
-            shape = MaterialTheme.shapes.control,
-            colors = ButtonDefaults.textButtonColors(contentColor = Palette.text),
-            contentPadding = PaddingValues(horizontal = TextInset),
-            modifier = Modifier.padding(top = 2.dp).offset(x = -TextInset).heightIn(min = 48.dp)
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }.tvFocusIndicator(),
-        ) {
-            Text(if (expanded) "Show less" else "Show more", fontWeight = FontWeight.SemiBold)
-            Icon(Lucide.ChevronDown, null, Modifier.padding(start = 6.dp).size(18.dp).graphicsLayer { rotationZ = turn })
+        if (overflowing) PlotChevron({ open }, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** Lucide's chevron-down, which flattens into a line and bends up as [open] goes from 0 to 1, at an even stroke. */
+@Composable
+private fun PlotChevron(open: () -> Float, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(24.dp)) {
+        val unit = size.width / 24f
+        val bend = 3f * (1f - 2f * open())
+        val path = Path().apply {
+            moveTo(6f * unit, (12f - bend) * unit)
+            lineTo(12f * unit, (12f + bend) * unit)
+            lineTo(18f * unit, (12f - bend) * unit)
         }
+        drawPath(path, Palette.muted, style = Stroke(2f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -639,6 +674,14 @@ internal fun ResumeLine(progress: Progress, modifier: Modifier = Modifier) {
     }
 }
 
+/** What a season calls itself. */
+private fun seasonName(d: Details, season: Int?): String =
+    d.seasons.firstOrNull { it.season == season }?.let { it.name ?: "Season ${it.displaySeason ?: season}" } ?: season?.let { "Season $it" } ?: "Other"
+
+/**
+ * The heading with the count under it and the buttons beside it, then one line with the season, the search and the range
+ * of episodes. A phone keeps the search behind a button, and its field takes that line, so that the list doesn't move.
+ */
 @Composable
 private fun EpisodesHeader(
     d: Details,
@@ -648,21 +691,26 @@ private fun EpisodesHeader(
     season: Int?,
     filter: String,
     episodes: List<Episode>,
+    inSeason: List<Episode>,
+    /** How many episodes of the season the search leaves; all of them without one. */
+    matches: Int,
+    page: Int,
     downloadUi: DownloadUi?,
     cards: Boolean,
+    wide: Boolean,
     canJump: Boolean,
     onDub: (String) -> Unit,
     onSeason: (Int?) -> Unit,
     onFilter: (String) -> Unit,
+    onPage: (Int) -> Unit,
     onJump: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val tv = LocalTv.current
-    val total = episodes.size
-    val watched = episodes.count { it.progress?.watched == true }
+    val canFind = episodes.size > 20
     var opened by rememberSaveable(d.provider, d.url) { mutableStateOf(false) }
-    val searching = total > 20 && (opened || filter.isNotEmpty())
+    val searching = canFind && !wide && (opened || filter.isNotEmpty())
     val field = remember { FocusRequester() }
     // Set by the search button, so that a phone goes straight to typing.
     var typing by remember { mutableStateOf(false) }
@@ -673,89 +721,153 @@ private fun EpisodesHeader(
             typing = false
         }
     }
-    val chips = dubs.size > 1 || seasons.size > 1
-    Column(Modifier.padding(horizontal = Gutter).padding(top = 24.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val tools: @Composable () -> Unit = {
-            if (total > 20) HeaderButton(Lucide.Search, "Find", "Find an episode", tint = if (searching) Palette.accent else Palette.muted) {
-                if (searching) {
-                    opened = false
-                    onFilter("")
-                    focus.clearFocus()
-                    keyboard?.hide()
-                } else {
-                    opened = true
-                    typing = !tv
-                }
-            }
-            if (downloadUi != null) DownloadSeason(d, episodes.filter { seasons.size <= 1 || it.season == season }, seasons.size > 1, downloadUi)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SectionTitle("Episodes")
-                val hint = when {
-                    // The only way to them there: a remote reaches no button on a card, and the list has its own beside it.
-                    tv -> "hold OK for options".takeIf { cards }
-                    else -> "hold one for options".takeIf { watched == 0 }
-                }
-                Text(
-                    listOfNotNull(
-                        "$total ${if (total == 1) "episode" else "episodes"}",
-                        "$watched watched".takeIf { watched > 0 },
-                        hint.takeIf { total > 0 },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, color = Palette.muted,
-                )
-            }
-            // Above the episodes' own buttons. A remote gets these below, where it passes on its way down.
-            if (!tv) Row(Modifier.offset(x = CardInset)) { tools() }
-        }
-        if (chips || canJump || (tv && (total > 20 || downloadUi != null))) Row(
-            // Without chips the actions start the row: their icons line up with the text above.
-            if (chips) Modifier else Modifier.offset(x = -TextInset),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (tv) 8.dp else 0.dp),
+    fun jump() {
+        if (!tv) focus.clearFocus()
+        keyboard?.hide()
+        opened = false
+        onJump()
+    }
+
+    val versions: @Composable () -> Unit = {
+        val selected = remember { FocusRequester() }
+        Row(
+            Modifier.focusProperties { onEnter = { selected.requestFocus() } }.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (chips) {
-                val selected = remember { FocusRequester() }
-                Row(
-                    Modifier.weight(1f).focusProperties { onEnter = { selected.requestFocus() } }.focusGroup()
-                        .horizontalScroll(rememberScrollState()).padding(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (dubs.size > 1) dubs.forEach { x ->
-                        val entry = if (x == dub && seasons.size <= 1) Modifier.focusRequester(selected) else Modifier
-                        FilterChip(x == dub, { onDub(x) }, label = { Text(x) }, modifier = entry.heightIn(min = 48.dp).tvFocusIndicator())
+            dubs.forEach { x ->
+                val entry = if (x == dub) Modifier.focusRequester(selected) else Modifier
+                FilterChip(x == dub, { onDub(x) }, label = { Text(x) }, modifier = entry.heightIn(min = 48.dp).tvFocusIndicator())
+            }
+        }
+    }
+    val search: @Composable (Modifier) -> Unit = { modifier ->
+        val hint = if (seasons.size > 1) "Search ${seasonName(d, season)}" else "Find by name or number"
+        RemoteTextField(
+            filter, onFilter,
+            placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Lucide.Search, null, tint = Palette.muted) },
+            // A phone's button beside the heading closes and clears, and a remote can't reach a button in the field.
+            trailingIcon = if (tv || !wide || filter.isEmpty()) null else ({
+                IconButton(onClick = { onFilter("") }) { Icon(Lucide.X, "Clear episode search") }
+            }),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide() }),
+            modifier = modifier.focusRequester(field).semantics { contentDescription = "Find an episode" },
+        )
+    }
+
+    Column(Modifier.padding(horizontal = Gutter).padding(top = 24.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(if (tv) Modifier.padding(end = 16.dp) else Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionTitle("Episodes")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    val watched = inSeason.count { it.progress?.watched == true }
+                    val hint = when {
+                        // The only way to them there: a remote reaches no button on a card, and the list has its own beside it.
+                        tv -> "hold OK for options".takeIf { cards }
+                        else -> "hold one for options".takeIf { episodes.none { it.progress?.watched == true } }
                     }
-                    if (dubs.size > 1 && seasons.size > 1) Spacer(Modifier.width(8.dp))
-                    if (seasons.size > 1) seasons.forEach { s ->
-                        val name = d.seasons.firstOrNull { it.season == s }?.let { it.name ?: "Season ${it.displaySeason ?: s}" } ?: s?.let { "Season $it" } ?: "Other"
-                        val entry = if (season == s) Modifier.focusRequester(selected) else Modifier
-                        FilterChip(season == s, { onSeason(s) }, label = { Text(name) }, modifier = entry.heightIn(min = 48.dp).tvFocusIndicator())
+                    val finding = filter.isNotBlank()
+                    Text(
+                        if (finding) "$matches matching ${if (matches == 1) "episode" else "episodes"}"
+                        else listOfNotNull(
+                            if (watched > 0) "$watched of ${inSeason.size} watched" else "${inSeason.size} ${if (inSeason.size == 1) "episode" else "episodes"}",
+                            hint.takeIf { inSeason.isNotEmpty() },
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+                        modifier = if (finding) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+                    )
+                    // Its touch target is taller than its line. A remote gets it as a button, beside the others.
+                    if (canJump && !tv) Row(
+                        Modifier.clip(MaterialTheme.shapes.extraSmall).clickable(role = Role.Button) { jump() },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("Jump to next", style = MaterialTheme.typography.bodySmall, color = Palette.accent, fontWeight = FontWeight.SemiBold)
+                        Icon(Lucide.ArrowRight, null, Modifier.size(14.dp), tint = Palette.accent)
                     }
                 }
             }
-            if (tv) tools()
-            if (canJump) HeaderButton(Lucide.ArrowRight, "Jump to next", words = true) {
-                if (!tv) focus.clearFocus()
-                keyboard?.hide()
-                onJump()
+            // On TV they follow the heading rather than stand at the far edge, where a remote going down would miss them.
+            Row(
+                if (tv) Modifier.weight(1f).horizontalScroll(rememberScrollState()) else if (wide) Modifier else Modifier.offset(x = CardInset),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 0.dp),
+            ) {
+                if (tv && dubs.size > 1) versions()
+                if (tv && canJump) HeaderButton(Lucide.ArrowRight, "Jump to next", words = true, onClick = ::jump)
+                if (canFind && !wide) HeaderButton(if (searching) Lucide.X else Lucide.Search, if (searching) "Close episode search" else "Find an episode") {
+                    if (searching) {
+                        opened = false
+                        onFilter("")
+                        focus.clearFocus()
+                        keyboard?.hide()
+                    } else {
+                        opened = true
+                        typing = true
+                    }
+                }
+                if (downloadUi != null) DownloadSeason(d, inSeason, seasons.size > 1, words = wide, downloadUi)
+                if (wide && !tv && dubs.size > 1) versions()
             }
         }
-        if (searching) {
-            RemoteTextField(
-                filter, onFilter,
-                label = { Text("Find an episode") },
-                leadingIcon = { Icon(Lucide.Search, null) },
-                trailingIcon = {
-                    if (filter.isNotEmpty()) IconButton(onClick = { onFilter("") }, modifier = Modifier.tvFocusIndicator()) {
-                        Icon(Lucide.X, "Clear episode search")
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide() }),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().focusRequester(field),
+        if (!wide && dubs.size > 1) versions()
+        val pages = matches > EpisodesPerPage
+        val fieldHeight = with(LocalDensity.current) { MaterialTheme.typography.bodyLarge.lineHeight.toDp() }.plus(32.dp).coerceAtLeast(56.dp)
+        if (searching) search(Modifier.fillMaxWidth())
+        else if (seasons.size > 1 || canFind || pages) Row(
+            // As tall as the field, which stands in its place on a phone: a line of text between Material's paddings of 16.
+            Modifier.fillMaxWidth().heightIn(min = if (canFind) fieldHeight else 48.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp),
+        ) {
+            if (seasons.size > 1) Box(if (wide) Modifier.widthIn(max = 260.dp) else Modifier.weight(1f)) {
+                SeasonPicker(seasons.map { it to seasonName(d, it) }, season, onSeason)
+            }
+            if (wide) Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                if (canFind) search(Modifier.weight(1f, fill = false).widthIn(max = 360.dp).fillMaxWidth())
+                if (canFind && tv && filter.isNotEmpty()) HeaderButton(Lucide.X, "Clear", words = true) {
+                    // The button goes with the search, and the focus would go with it.
+                    field.requestFocus()
+                    onFilter("")
+                }
+            }
+            if (pages) EpisodeRange(page, matches, onPage)
+        }
+    }
+}
+
+/** The season on screen, and the others behind it. */
+@Composable
+private fun SeasonPicker(seasons: List<Pair<Int?, String>>, season: Int?, onSeason: (Int?) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.heightIn(min = 48.dp).tvFocusIndicator().clip(MaterialTheme.shapes.control)
+                .background(Palette.surface2).border(1.dp, Palette.line, MaterialTheme.shapes.control)
+                .clickable(onClickLabel = "Choose season", role = Role.DropdownList) { choosing = true }
+                .padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                seasons.firstOrNull { it.first == season }?.second.orEmpty(),
+                Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            Icon(Lucide.ChevronDown, null, Modifier.size(18.dp), tint = Palette.muted)
+        }
+        ChoiceMenu(choosing, { choosing = false }, seasons.map { it.second }, seasons.indexOfFirst { it.first == season }, "Current season") { onSeason(seasons[it].first) }
+    }
+}
+
+/** A menu of [choices] that opens at the one that is [chosen]. */
+@Composable
+private fun ChoiceMenu(expanded: Boolean, onDismiss: () -> Unit, choices: List<String>, chosen: Int, chosenName: String, onChoose: (Int) -> Unit) {
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    LaunchedEffect(expanded, chosen) {
+        if (expanded) scroll.scrollTo(with(density) { (48.dp * chosen.coerceAtLeast(0)).roundToPx() })
+    }
+    AppMenu(expanded, onDismiss, Modifier.heightIn(max = 320.dp), scrollState = scroll) {
+        choices.forEachIndexed { i, name ->
+            AppMenuItem(name, onClick = { onDismiss(); onChoose(i) }, selected = i == chosen, selectedName = chosenName)
         }
     }
 }
@@ -777,52 +889,40 @@ private fun HeaderButton(
     } else IconButton(onClick = onClick) { Icon(icon, description, tint = tint) }
 }
 
+/** Which of [total] episodes are on screen. One control: the arrows step through the ranges that the middle picks from. */
 @Composable
-private fun EpisodePagination(page: Int, pageCount: Int, onPage: (Int) -> Unit) {
-    var choosingPage by remember(pageCount) { mutableStateOf(false) }
-    val menuScroll = rememberScrollState()
-    val density = LocalDensity.current
-    LaunchedEffect(choosingPage, page) {
-        if (choosingPage) menuScroll.scrollTo(with(density) { (48.dp * page).roundToPx() })
+private fun EpisodeRange(page: Int, total: Int, onPage: (Int) -> Unit) {
+    val tv = LocalTv.current
+    val ranges = (0 until total step EpisodesPerPage).map { "${it + 1}–${minOf(it + EpisodesPerPage, total)}" }
+    var choosing by remember(ranges.size) { mutableStateOf(false) }
+
+    @Composable
+    fun Step(icon: ImageVector, name: String, to: Int) {
+        val on = to in ranges.indices
+        // Off, it still holds the remote's focus, which would otherwise jump away at the last page.
+        IconButton(onClick = { if (on) onPage(to) }, enabled = tv || on, modifier = Modifier.tvFocusIndicator(CircleShape)) {
+            Icon(icon, name, Modifier.size(20.dp), tint = if (on) Palette.text else Palette.muted.copy(alpha = 0.5f))
+        }
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp),
+        Modifier.clip(MaterialTheme.shapes.control).background(Palette.surface).border(1.dp, Palette.line, MaterialTheme.shapes.control),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        val tv = LocalTv.current
-        fun tone(on: Boolean) = if (on) Palette.accent else Palette.muted.copy(alpha = 0.5f)
-        TextButton(onClick = { if (page > 0) onPage(page - 1) }, enabled = tv || page > 0, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) {
-            Text("Previous", color = tone(page > 0))
-        }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            TextButton(
-                onClick = { choosingPage = true },
-                modifier = (Modifier.heightIn(min = 48.dp).semantics { stateDescription = "Page ${page + 1} of $pageCount" }).tvFocusIndicator(),
-                contentPadding = PaddingValues(horizontal = TextInset),
+        Step(Lucide.ChevronLeft, "Previous episodes", page - 1)
+        Box {
+            Row(
+                Modifier.heightIn(min = 48.dp).tvFocusIndicator().clip(MaterialTheme.shapes.control)
+                    .clickable(onClickLabel = "Choose episodes", role = Role.DropdownList) { choosing = true }
+                    .semantics { stateDescription = "Page ${page + 1} of ${ranges.size}" }
+                    .padding(horizontal = if (tv) 12.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("Page ${page + 1} of $pageCount", maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Icon(Lucide.ChevronDown, "Choose page", Modifier.padding(start = 4.dp).size(18.dp))
+                Text(ranges.getOrElse(page) { "" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Icon(Lucide.ChevronDown, null, Modifier.size(16.dp), tint = Palette.muted)
             }
-            AppMenu(
-                expanded = choosingPage,
-                onDismissRequest = { choosingPage = false },
-                modifier = Modifier.heightIn(max = 320.dp).widthIn(min = 180.dp),
-                scrollState = menuScroll,
-            ) {
-                repeat(pageCount) { target ->
-                    AppMenuItem(
-                        "Page ${target + 1}",
-                        onClick = { choosingPage = false; onPage(target) },
-                        modifier = Modifier.semantics { stateDescription = if (target == page) "Current page" else "" },
-                        selected = target == page, selectedName = "Current page",
-                    )
-                }
-            }
+            ChoiceMenu(choosing, { choosing = false }, ranges, page, "Current episodes", onPage)
         }
-        TextButton(onClick = { if (page < pageCount - 1) onPage(page + 1) }, enabled = tv || page < pageCount - 1, modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()) {
-            Text("Next", color = tone(page < pageCount - 1))
-        }
+        Step(Lucide.ChevronRight, "Next episodes", page + 1)
     }
 }
 
@@ -969,7 +1069,7 @@ internal fun BulkResult.summary(): String? = when {
  * It stays enabled when there is nothing to queue; pressing it then says why.
  */
 @Composable
-private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons: Boolean, ui: DownloadUi) {
+private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons: Boolean, words: Boolean, ui: DownloadUi) {
     val downloads = LocalContext.current.app.downloads
     val index by downloads.index.collectAsState()
     val tools by downloads.tools.collectAsState()
@@ -1000,7 +1100,7 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
     // The same button says how far it is, so a remote keeps its place on it.
     HeaderButton(
         Lucide.Download, progress?.let { "Queuing ${it.done} of ${it.wanted}" } ?: label,
-        words = progress != null || LocalTv.current,
+        words = progress != null || words,
     ) {
         when {
             progress != null -> {}
