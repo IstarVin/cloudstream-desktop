@@ -47,6 +47,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Its own app, named in src/debug/res, so it installs beside a release (signed with another key).
+            applicationIdSuffix = ".debug"
+        }
         release {
             // AGP 9.3+ DSL: R8 code + resource optimization with the default Android keep rules.
             // App-specific keep rules go in src/main/keepRules/*.keep.
