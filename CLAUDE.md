@@ -27,6 +27,7 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v   # release tooling te
 - `./gradlew :server:processResources` runs `vp install` + `vp build` (the `webBuild` task), which writes the SPA into `server/src/main/resources/web/` (gitignored). `vp` must be on PATH for any server build that processes resources.
 - `:android` and `:android-host` are included in `settings.gradle.kts` only when an Android SDK is found, so server-only checkouts build without them.
 - Debug flags for the server JVM: `-Dcs.debug.failSources="Dulo Pickle,…"` (force source failures to exercise fallback), `-Dcs.debug.webview` (trace emulated WebView CDP events).
+- The builds are GPL-3.0 as a whole (the source is MIT). `gradle/notices.gradle.kts` puts `licenses/` and a generated list of the libraries into the APK and the server jar; it fails on a library whose license it can't find. Don't add proprietary libraries.
 - Releases (Android `android-v*` tags, server `server-v*` tags, extension `extension-v*` tags, independent versions, notes in `release-notes/`) go through the `cloudstream-release` skill / `scripts/release.py`; don't tag by hand.
 
 ## Architecture

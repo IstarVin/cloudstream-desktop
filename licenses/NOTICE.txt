@@ -1,0 +1,17 @@
+Cloudstream Desktop, its web UI and its Android app
+Copyright (c) 2026 Alvin Deleverio
+
+The source code is under the MIT License (MIT.txt).
+
+The builds include libraries under the GNU General Public License: the
+Cloudstream library, NewPipeExtractor, NiceHttp and fuzzywuzzy. The Android app,
+the server jar and the Docker image are therefore distributed as a whole under
+the GNU General Public License, version 3 (GPL-3.0.txt). They come with
+ABSOLUTELY NO WARRANTY.
+
+You can get the source of every release, and change and share it under the same
+terms, at https://github.com/IstarVin/cloudstream-desktop. Each release has a tag
+there with the exact source it was built from.
+
+third-party.txt lists the libraries in this build with their licenses and
+notices, and web.txt, on the server, those of the web UI. Plugins aren't part of it and have licenses of their own.

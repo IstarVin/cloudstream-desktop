@@ -5,6 +5,8 @@ plugins {
     id("com.gradleup.shadow")
 }
 
+apply(from = rootProject.file("gradle/notices.gradle.kts"))
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":compat:android-shim"))
@@ -88,6 +90,8 @@ val webBuild = tasks.register<Exec>("webBuild") {
 tasks.processResources {
     dependsOn(webBuild)
     from(rootProject.file("mpv")) { into("mpv") }
+    // Next to the web UI's own, where its settings link to them.
+    from(tasks.named("licenseTexts")) { into("web/licenses") }
 }
 
 tasks.test {

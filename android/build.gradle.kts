@@ -76,11 +76,17 @@ android {
     }
 }
 
-/** Puts the Android release notes in the app, for the changelog under Settings > App updates. */
-abstract class BundleReleaseNotes : DefaultTask() {
+apply(from = rootProject.file("gradle/notices.gradle.kts"))
+
+/** Puts the Android release notes in the app, for the changelog under Settings > App updates, and the licenses it is under. */
+abstract class BundleTexts : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val notes: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val licenses: ConfigurableFileCollection
 
     @get:OutputDirectory
     abstract val output: DirectoryProperty
@@ -91,18 +97,20 @@ abstract class BundleReleaseNotes : DefaultTask() {
     @TaskAction
     fun bundle() {
         files.sync {
-            from(notes)
-            into(output.dir("release-notes"))
+            into(output)
+            from(notes) { into("release-notes") }
+            from(licenses) { into("licenses") }
         }
     }
 }
 
-val bundleReleaseNotes = tasks.register<BundleReleaseNotes>("bundleReleaseNotes") {
+val bundleTexts = tasks.register<BundleTexts>("bundleTexts") {
+    licenses.from(tasks.named("licenseTexts"))
     notes.from(rootProject.fileTree("release-notes") { include("android-v*.md") })
 }
 
 androidComponents {
-    onVariants { it.sources.assets?.addGeneratedSourceDirectory(bundleReleaseNotes, BundleReleaseNotes::output) }
+    onVariants { it.sources.assets?.addGeneratedSourceDirectory(bundleTexts, BundleTexts::output) }
 }
 
 kotlin {

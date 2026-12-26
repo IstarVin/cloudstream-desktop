@@ -5,6 +5,7 @@
   import { useSettings } from "#lib/settings/store.svelte";
   import { useQueryClient } from "@tanstack/svelte-query";
   import Group from "../ui/Group.svelte";
+  import LinkRow from "../ui/LinkRow.svelte";
   import SettingsPage from "../ui/SettingsPage.svelte";
   import SwitchRow from "../ui/SwitchRow.svelte";
   import TextRow from "../ui/TextRow.svelte";
@@ -40,5 +41,11 @@
         void client.invalidateQueries();
       }}
     />
+  </Group>
+  <!-- The build puts these files there. -->
+  <Group label="Licenses">
+    <LinkRow external href="/licenses/NOTICE.txt" label="License" />
+    <LinkRow external href="/licenses/third-party.txt" label="Libraries on the server" />
+    <LinkRow external href="/licenses/web.txt" label="Libraries in this web app" />
   </Group>
 </SettingsPage>

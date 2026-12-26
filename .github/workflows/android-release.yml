@@ -87,7 +87,7 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           # AGP exposes this module's unit tests on the debug variant.
-          ./gradlew --console=plain :android:assembleRelease :android:testDebugUnitTest :shared:test :android:lintRelease \
+          ./gradlew --console=plain :android:assembleRelease :android:testDebugUnitTest :shared:test :core:animalsnifferMain :core:test :android:lintRelease \
             "-PandroidVersionName=$VERSION_NAME" "-PandroidVersionCode=$GITHUB_RUN_NUMBER"
 
       - name: Prepare release assets

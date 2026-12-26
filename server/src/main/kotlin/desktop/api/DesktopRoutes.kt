@@ -13,6 +13,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.defaultForFilePath
+import io.ktor.http.withCharset
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.http.content.LocalFileContent
@@ -213,7 +214,7 @@ fun Route.webRoutes() {
             ?.takeIf { it.protocol != "file" || java.io.File(it.toURI()).isFile }
         if (res != null) {
             if (path.startsWith("_app/immutable/")) call.response.cacheControl(CacheControl.MaxAge(31536000))
-            return@get call.respondWeb(webAsset(path, res), ContentType.defaultForFilePath(path))
+            return@get call.respondWeb(webAsset(path, res), ContentType.defaultForFilePath(path).let { if (it.match(ContentType.Text.Plain)) it.withCharset(Charsets.UTF_8) else it })
         }
         val index = loader.getResource("web/index.html")
             ?: return@get call.respondText("The web UI isn't built. Run `vp build` in web/ (or ./gradlew :server:run).", status = HttpStatusCode.NotFound)

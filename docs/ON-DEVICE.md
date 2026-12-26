@@ -249,16 +249,26 @@ The debug build is its own app, so testing on a phone leaves the installed one a
 
 ## Licensing
 
-Our source stays MIT. The Cloudstream library and NewPipeExtractor are GPL-3.0, so a build that includes them has to be
+Our source stays MIT. The Cloudstream library, NewPipeExtractor and NiceHttp are GPL-3.0, so a build that includes them has to be
 distributed under GPL-3.0 as a whole. That is already so for the server jar and the Docker image, and will be for the APK.
 This is our reading, not legal advice.
 
-Before the first APK with this in it:
+Done:
 
-- Put the GPL-3.0 text and the third-party notices in the APK (in the settings), the server jar and the Docker image.
-- Say in the README and the release notes that the source is MIT and the builds are GPL-3.0.
+- The texts are in `licenses/`. The build adds `third-party.txt`, a list of every library with its license and notices
+  (`gradle/notices.gradle.kts`), and fails on a library that doesn't say what it is under. The app shows them under App updates; the
+  server jar has them in `web/licenses`, linked from the web UI's settings; the Docker image has them in `/usr/share/doc`.
+- The README says that the source is MIT and the builds are GPL-3.0.
+- ML Kit, which read QR codes, is proprietary and can't be in such a build. ZXing took its place.
+
+For every release:
+
+- Say in the notes of the first one that the builds are GPL-3.0.
 - Keep each release's tag on the exact source it was built from.
 - Copy nothing from `recloudstream/cloudstream` into this repo.
+
+One open question: `fuzzywuzzy`, which plugins expect, says "GPL 2" without saying whether later versions count. If they don't, it
+doesn't go with GPL-3.0. The official app has the same combination.
 
 ## Risks
 

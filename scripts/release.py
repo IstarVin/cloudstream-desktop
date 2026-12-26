@@ -14,7 +14,7 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-
 
 # Paths whose changes ship in each component. They are aids for choosing what to release, not proof: a commit
 # can still matter outside them (the skill reviews diffs), and docs/notes/agent files never count.
-BUILD_FILES = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/", "gradlew"]
+BUILD_FILES = ["build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/", "gradlew", "licenses/"]
 COMPONENT_PATHS = {
     "android": ["android/", "android-host/", "core/", "compat/android-shim/", "shared/", "testdata/", ".github/workflows/android-release.yml", *BUILD_FILES],
     "server": ["server/", "core/", "web/", "compat/", "mpv/", "docker/", "shared/", "testdata/", "packaging/", "Dockerfile",

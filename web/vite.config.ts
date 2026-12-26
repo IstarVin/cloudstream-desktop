@@ -43,6 +43,13 @@ export default defineConfig({
     },
   },
   plugins: lazyPlugins(() => [
+    {
+      // What the pages' bundle includes, with the licenses; the settings link to it. The service worker's build, which writes
+      // to the same folder later, would leave only its own.
+      name: "bundle-licenses",
+      configEnvironment: (name: string) =>
+        name === "client" ? { build: { license: { fileName: "licenses/web.txt" } } } : undefined,
+    },
     sveltekit({
       compilerOptions: {
         // Force runes mode for the project, except for libraries. Can be removed in svelte 6.

@@ -164,6 +164,7 @@ internal fun UpdatesPage() {
                 if (new) Tone.Accent else Tone.Plain, open,
             ) { opened = opened + (version.version to !open) }
         }
+        block("licenses") { LicensesGroup() }
     }
 }
 
