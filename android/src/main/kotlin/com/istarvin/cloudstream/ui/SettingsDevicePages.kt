@@ -23,14 +23,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -145,23 +149,25 @@ internal fun SubtitlesPage(vm: SettingsViewModel) {
     }
 }
 
-/** A stand-in for the video, with a line where subtitles sit. */
+/** From light to dark behind the text, so that an outline and a box both show. The web's Subtitles page has the same picture. */
+private val PreviewPicture = Brush.linearGradient(listOf(Color(0xFFC3CCDA), Color(0xFF2C313D)))
+
+/** A stand-in for the video, with a line where subtitles sit, drawn like the caption style in `PlayerScreen`. */
 @Composable
 private fun SubtitlePreview(scale: Float, box: Boolean) {
+    val style = TextStyle(
+        color = Color.White, fontFamily = FontFamily.Default, fontSize = (16 * scale).sp, lineHeight = (24 * scale).sp,
+        textAlign = TextAlign.Center, background = if (box) Color(0, 0, 0, 170) else Color.Unspecified,
+    )
+    val outline = with(LocalDensity.current) { Stroke(2.dp.toPx(), join = StrokeJoin.Round) }
     Box(
         Modifier.widthIn(max = if (LocalTv.current) 420.dp else 560.dp).fillMaxWidth().aspectRatio(16f / 7f).clip(MaterialTheme.shapes.medium)
-            .background(Color.Black).padding(16.dp).clearAndSetSemantics { },
+            .background(PreviewPicture).padding(16.dp).clearAndSetSemantics { },
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Text(
-            "This is how subtitles will look.",
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = (16 * scale).sp, lineHeight = (24 * scale).sp,
-                shadow = if (box) null else Shadow(Color.Black, Offset(1f, 2f), 3f),
-            ),
-            color = Color.White, textAlign = TextAlign.Center,
-            modifier = if (box) Modifier.background(Palette.surface2).padding(horizontal = 6.dp, vertical = 2.dp) else Modifier,
-        )
+        val line = "This is how subtitles will look."
+        if (!box) Text(line, style = style.copy(color = Color.Black, drawStyle = outline))
+        Text(line, style = style)
     }
 }
 

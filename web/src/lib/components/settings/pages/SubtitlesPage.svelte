@@ -62,8 +62,8 @@
     padding: 5%;
     overflow: hidden;
     border-radius: var(--radius);
-    /* A mid-tone picture, where the difference between an outline and a box shows. */
-    background: linear-gradient(165deg, #6b7488, #2c313d 70%);
+    /* From light to dark behind the text, so that an outline and a box both show. Android's has the same picture. */
+    background: linear-gradient(107deg, #c3ccda, #2c313d);
     container-type: inline-size;
   }
   /* Matches WebPlayer's `.subs`. */
