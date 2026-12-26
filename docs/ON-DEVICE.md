@@ -1,7 +1,7 @@
 # "This device": the Android app without the desktop server
 
-Status: step 0 (a proof on the emulator), step 1 (`:core`), step 2 (`:android-host`), step 3 (the app) and step 4 (copying the setup) are done. Of
-step 1's checks, playing in mpv and in the current Android app are still to do. The plan was checked against the code on 2026-12-27.
+Status: steps 0 to 4 are done, and step 5 as far as emulators go. Left: a real phone and a real TV, then the release. The plan was checked
+against the code on 2026-12-27.
 Branch `feat/on-device-server`. The throwaway test app is on `spike/android-local-runtime` and is not for merging.
 
 ## Goal
@@ -238,12 +238,28 @@ through on the phone emulator, with a stand-in desktop in both modes.)
 
 ## Step 5: test and release
 
-| Where | What |
-|---|---|
-| Emulator: Android 8, 10, current | Install, load, links, Cloudflare, TLS to current sites |
-| Real phone (ARM) | Playback of HLS, DASH, MKV with subtitles and an interceptor-only source (AnimeX); screen off; the app closed by the system while paused |
-| TV, a slow one if possible | Startup, memory, Cloudflare on its WebView, the remote |
-| Desktop | Everything in step 1's list once more |
+| Where | What | State |
+|---|---|---|
+| Emulator: Android 8, 10, 14 | Install, load, links, TLS to current sites | Done 2026-12-27, see below |
+| Desktop | Everything in step 1's list once more | Done: the new jar in the web UI, in mpv and with the released app 0.1.3 |
+| Real phone (ARM) | Playback of HLS, DASH, MKV with subtitles and an interceptor-only source (AnimeX); screen off; the app closed by the system while paused; reading a QR code with the camera | To do |
+| TV, a slow one if possible | Startup, memory, Cloudflare on its WebView, the remote | Remote and app tests done on the emulator (Android 14); the rest to do |
+
+`RealSitesTest` in `:android-host` takes a plugin repo and goes from every provider's home page to the first bytes of a stream. With the 37
+plugins of our extensions repo, on 2026-12-27:
+
+| | Reached a stream, of 36 providers | Memory at the end | Whole run |
+|---|---|---|---|
+| Android 14 (WebView 113) | 21 | 275 MB | 159 s |
+| Android 10 (WebView 74) | 19 | 209 MB | 139 s |
+| Android 8 (WebView 69) | 19 | 212 MB | 152 s |
+| Desktop, the same walk | 21 | | |
+
+- The providers that failed are nearly the same everywhere, desktop included: the sites were down, gave no links or want a setting.
+- GoPlay, NTVStream and PPVst only worked on Android 14. They drive a WebView of their own, and the older images have an old one; a real
+  device updates it. NTVStream and PPVst don't load on the desktop at all, which has no `Looper`.
+- No TLS failure on Android 8, so Conscrypt isn't needed.
+- The emulators have x86 images, so nothing here ran on ARM.
 
 The debug build is its own app, so testing on a phone leaves the installed one alone.
 
@@ -279,8 +295,8 @@ doesn't go with GPL-3.0. The official app has the same combination.
 | A plugin crashes the app, where it only failed a request on the desktop | The guard interceptor, a catch around every plugin call. A plugin the app closed on while loading is left out at the next start, and after two in a row until it is turned off and on |
 | The system ends the WebView's process while the library's own `WebViewResolver` waits for a page, and the app goes with it | Known and not solved: the library doesn't handle it, and its class can't be replaced in the APK the way the desktop does. Our `CloudflareKiller` handles it. See how often it happens on a TV box in step 5 |
 | Slow boxes with little memory | Measure in step 2. Loading a plugin when it's first used is the fallback |
-| Old TLS on Android 8 and 9 | The official app adds Conscrypt for this. Add it only if the Android 8 test needs it |
-| The APK grows | At most 19 MB. R8 stays off, because plugins find these classes by name |
+| Old TLS on Android 8 and 9 | The official app adds Conscrypt for this. The test on Android 8 didn't need it |
+| The APK grows | It didn't: 48 MB, from 56, since ML Kit is gone. R8 stays off, because plugins find these classes by name |
 
 ## Later
 
