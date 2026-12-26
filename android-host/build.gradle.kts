@@ -48,7 +48,8 @@ abstract class PackTestPlugin @Inject constructor(private val exec: ExecOperatio
         exec.javaexec {
             classpath = d8
             mainClass.set("com.android.tools.r8.D8")
-            args("--release", "--min-api", "26", "--lib", androidJar.get().asFile.path, "--output", dex.path)
+            // As the Cloudstream build does; the desktop server can convert it, too.
+            args("--release", "--min-api", "21", "--lib", androidJar.get().asFile.path, "--output", dex.path)
             args(plugin.files.map { it.path })
         }
         ZipOutputStream(output.file("TestPlugin.cs3").get().asFile.also { it.parentFile.mkdirs() }.outputStream()).use { zip ->

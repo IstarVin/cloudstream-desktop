@@ -156,6 +156,8 @@ internal fun UpdatesPage() {
                 onCancel = updater::cancelDownload,
             )
         }
+        // Above the notes, which get longer with every release.
+        block("licenses") { LicensesGroup() }
         if (notes.isNotEmpty()) longGroup(notes, { "notes:${it.version}" }, label = "What's new") { version ->
             val open = opened[version.version] ?: (version == notes.first())
             val new = newer.any { it.version == version.version }
@@ -164,7 +166,6 @@ internal fun UpdatesPage() {
                 if (new) Tone.Accent else Tone.Plain, open,
             ) { opened = opened + (version.version to !open) }
         }
-        block("licenses") { LicensesGroup() }
     }
 }
 
