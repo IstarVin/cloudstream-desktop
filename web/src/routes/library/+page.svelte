@@ -10,7 +10,7 @@
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import Poster from "#lib/components/Poster.svelte";
   import TileSkeleton from "#lib/components/TileSkeleton.svelte";
-  import { timeLeft, watchedAgo, wideImages } from "#lib/history-format";
+  import { episodeLine, timeLeft, watchedAgo, wideImages } from "#lib/history-format";
   import { entryKey, HistoryRemovals } from "#lib/history-removal.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { BOOKMARK_LISTS, type HistoryEntry } from "#lib/types";
@@ -70,6 +70,13 @@
   onDestroy(() => removals.flush());
 
   const watched = $derived((history.data ?? []).filter((h) => !removals.hides(h)));
+
+  /** The time left, when it was watched and where. It wraps between these rather than inside one. */
+  const historyNote = (h: HistoryEntry) =>
+    [timeLeft(h.position, h.duration), watchedAgo(h.lastWatched), h.provider]
+      .filter((part) => part != null)
+      .map((part) => part.replaceAll(" ", "\u00a0"))
+      .join("\u00a0· ");
 
   async function forget(entry: HistoryEntry, index: number) {
     removals.add(entry);
@@ -155,6 +162,7 @@
       </div>
       <div class="history-grid" bind:this={historyGrid}>
         {#each watched as h, i (entryKey(h))}
+          {@const episode = episodeLine(h.episodeLabel)}
           <div class="cell">
             <Poster
               provider={h.provider}
@@ -162,8 +170,9 @@
               name={h.title}
               poster={wideImages(h)}
               badge={false}
-              meta={[h.episodeLabel, timeLeft(h.position, h.duration)].filter(Boolean).join(" · ")}
-              note={`${h.provider} · ${watchedAgo(h.lastWatched)}`}
+              lead={episode.number ?? ""}
+              meta={episode.name ?? ""}
+              note={historyNote(h)}
               progress={h.duration ? (h.position ?? 0) / h.duration : null}
               horizontal
               row

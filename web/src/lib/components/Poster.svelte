@@ -8,6 +8,7 @@
     url,
     name,
     poster,
+    lead = "",
     meta = "",
     note = "",
     horizontal = false,
@@ -21,6 +22,8 @@
     name: string;
     /** Several are tried in turn, where the best one may not load. */
     poster: string | string[] | null;
+    /** Starts the line of `meta`, in the text's own colour. */
+    lead?: string;
     meta?: string;
     /** A second line under `meta`. */
     note?: string;
@@ -35,6 +38,7 @@
 
   let failed = $state<string[]>([]);
   const picture = $derived([poster ?? []].flat().find((p) => p && !failed.includes(p)));
+  const details = $derived([showProvider ? provider : "", meta].filter(Boolean).join(" · "));
   const savedList = useSavedList(
     () => ({ provider, url }),
     () => badge,
@@ -76,9 +80,14 @@
     </div>
     <div class="tile-text">
       <div class="tile-name">{name}</div>
-      <div class="tile-meta">
-        {[showProvider ? provider : "", meta].filter(Boolean).join(" · ")}
-      </div>
+      <!-- An empty line keeps cards level, but would part a title from its note. -->
+      {#if lead || details || !note}
+        <div class="tile-meta">
+          {#if lead}<b>{lead}</b>{/if}
+          {lead && details ? "·" : ""}
+          {details}
+        </div>
+      {/if}
       {#if note}<div class="tile-meta note">{note}</div>{/if}
     </div>
   </a>

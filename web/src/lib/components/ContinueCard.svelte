@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { splitEpisodeLabel, titleHref } from "../api";
-  import { shortTimeLeft, wideImages } from "../history-format";
+  import { titleHref } from "../api";
+  import { episodeLine, timeLeft, wideImages } from "../history-format";
   import type { ContinueEntry } from "../types";
   import { Play } from "@lucide/svelte";
 
@@ -15,8 +15,8 @@
 
   let failed = $state<string[]>([]);
   const picture = $derived(wideImages(entry).find((p) => !failed.includes(p)));
-  const episode = $derived(splitEpisodeLabel(entry.episodeLabel));
-  const left = $derived(shortTimeLeft(entry.position, entry.duration));
+  const episode = $derived(episodeLine(entry.episodeLabel));
+  const left = $derived(timeLeft(entry.position, entry.duration));
   const progress = $derived(entry.duration ? entry.position / entry.duration : null);
 </script>
 
@@ -40,9 +40,14 @@
       {/if}
       {#if left}<span class="left">{left}</span>{/if}
       <div class="words">
-        {#if episode.number}<div class="number">{episode.number}</div>{/if}
         <div class="show">{entry.title}</div>
-        {#if episode.name}<div class="episode">{episode.name}</div>{/if}
+        {#if episode.number || episode.name}
+          <div class="episode">
+            {#if episode.number}<b>{episode.number}</b>{/if}
+            {episode.number && episode.name ? "·" : ""}
+            {episode.name}
+          </div>
+        {/if}
       </div>
       {#if progress != null}
         <div class="progress"><div style="width: {Math.min(100, progress * 100)}%"></div></div>
@@ -101,9 +106,10 @@
     padding: 3px 7px;
     border-radius: var(--radius-xs);
     background: color-mix(in srgb, var(--bg) 80%, transparent);
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    line-height: 14px;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 16px;
   }
   .words {
     position: relative;
@@ -111,12 +117,7 @@
     flex-direction: column;
     gap: 2px;
     margin-top: auto;
-    padding: 4px 10px 11px;
-  }
-  .number {
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    line-height: 14px;
+    padding: 4px 12px 13px;
   }
   .show,
   .episode {
@@ -125,21 +126,30 @@
     text-overflow: ellipsis;
   }
   .show {
-    font-size: var(--fs-body);
+    font-size: var(--fs-body-app);
     font-weight: 600;
-    line-height: 18px;
+    line-height: 20px;
+    letter-spacing: -0.01em;
   }
   .episode {
     color: color-mix(in srgb, var(--text) 72%, transparent);
-    font-size: var(--fs-xs);
+    font-size: var(--fs-body-sm);
+    line-height: 18px;
+  }
+  .episode b {
+    color: var(--text);
     font-weight: 500;
-    line-height: 14px;
+  }
+  @media (min-width: 900px) {
+    .show {
+      font-size: var(--fs-body-lg);
+    }
   }
   .progress {
     position: absolute;
-    left: 9px;
-    right: 9px;
-    bottom: 4px;
+    left: 12px;
+    right: 12px;
+    bottom: 5px;
     height: 3px;
     overflow: hidden;
     border-radius: var(--radius-full);
@@ -150,11 +160,11 @@
     border-radius: inherit;
     background: var(--accent);
   }
-  /* Beside the link rather than inside it. Centred, but moved up so that three lines of text stay clear below it. */
+  /* Beside the link rather than inside it. Centred, but moved up so that two lines of text stay clear below it. */
   .play {
     position: absolute;
     left: calc(50% - 22px);
-    top: max(0px, min(50% - 22px, 100% - 109px));
+    top: max(0px, min(50% - 22px, 100% - 105px));
     display: grid;
     place-items: center;
     width: 44px;

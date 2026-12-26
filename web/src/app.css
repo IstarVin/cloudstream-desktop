@@ -799,7 +799,17 @@ h3 {
 .section-title {
   font-size: var(--fs-title);
   font-weight: 600;
+  letter-spacing: -0.025em;
   margin: 32px 0 16px;
+}
+
+/* The count beside a heading. */
+.section-title .muted {
+  margin-left: 4px;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .empty {
@@ -975,6 +985,33 @@ h3 {
   text-overflow: ellipsis;
 }
 
+.tile-meta b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* A card read for its text, as in the history: a larger title that isn't cut short, and what it was apart from when. */
+.tile.row .tile-name {
+  display: -webkit-box;
+  margin-top: 8px;
+  font-size: var(--fs-body-app);
+  letter-spacing: -0.01em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.tile.row .tile-meta {
+  margin-top: 2px;
+}
+
+.tile.row .note {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 /* On phones, a compact row with the artwork beside the text. */
 @media (max-width: 599px) {
   .tile.row {
@@ -1000,8 +1037,8 @@ h3 {
   .tile.row .tile-name {
     margin-top: 0;
   }
-  .tile.row .tile-meta:not(.note) {
-    /* Not cut short: the time left comes last. */
+  .tile.row .note {
+    /* Not cut short: there is little room beside the artwork. */
     height: auto;
     min-height: 18px;
     white-space: normal;
