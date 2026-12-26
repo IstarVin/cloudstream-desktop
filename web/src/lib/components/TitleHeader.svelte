@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Where the navigation is at the bottom: a solid header with the logo or name, once those on the backdrop have
+   * Where the navigation is at the bottom: a glass header with the logo or name, once those on the backdrop have
    * scrolled under it. The page's heading says the same, so screen readers don't get this one.
    */
   let {
@@ -53,7 +53,10 @@
     height: calc(56px + env(safe-area-inset-top, 0px));
     /* Clear of the button in each corner. */
     padding: env(safe-area-inset-top, 0px) 64px 0;
-    background: var(--bg);
+    /* Glass, so that the page's glow goes on under it. */
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(24px);
     opacity: 0;
     visibility: hidden;
     transform: translateY(-8px);

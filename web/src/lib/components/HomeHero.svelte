@@ -22,6 +22,7 @@
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { fade } from "svelte/transition";
+  import Glow from "./Glow.svelte";
   import HeroScrims from "./HeroScrims.svelte";
   import LogoOrName from "./LogoOrName.svelte";
 
@@ -229,6 +230,7 @@
   <!-- Measure the small viewport and the room the navigation takes, which only the stylesheet knows. -->
   <div class="probe screen" bind:clientHeight={screenHeight}></div>
   <div class="probe bar" bind:clientHeight={bottomBar}></div>
+  <Glow picture={open?.picture} recedes />
   <div
     class={["title-hero home-hero", { "poster-only": open?.posterOnly }]}
     style:--hero-h="{height}px"

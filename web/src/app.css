@@ -195,10 +195,14 @@ html {
   scroll-padding: calc(var(--nav-top) + 8px) 0 calc(var(--nav-h) + var(--safe-b) + 8px);
 }
 
+/* The page's colour is on the root alone: on the body it would cover the glow, which is behind everything. */
+html {
+  background: var(--bg);
+}
+
 html,
 body {
   margin: 0;
-  background: var(--bg);
   color: var(--text);
   font-family: var(--font);
   font-size: var(--fs-body-app);
@@ -1126,12 +1130,23 @@ h3 {
 }
 
 /*
- * A hero's picture, on the title page and on Home. It ends a pixel above the melt, so that no line of it shows where the
- * page begins.
+ * A hero's picture, on the title page and on Home. It melts into the page at its foot: a mask rather than the page's
+ * colour over it, because the glow is behind it. In small steps, or its start shows as a line.
  */
 .hero-art {
+  --melt: min(320px, 75%);
+  mask-image: linear-gradient(
+    to top,
+    transparent,
+    rgb(0 0 0 / 0.16) calc(var(--melt) * 0.16),
+    rgb(0 0 0 / 0.38) calc(var(--melt) * 0.32),
+    rgb(0 0 0 / 0.66) calc(var(--melt) * 0.5),
+    rgb(0 0 0 / 0.86) calc(var(--melt) * 0.68),
+    rgb(0 0 0 / 0.96) calc(var(--melt) * 0.84),
+    #000 var(--melt)
+  );
   position: absolute;
-  inset: 0 0 1px;
+  inset: 0;
   overflow: hidden;
   pointer-events: none;
 }

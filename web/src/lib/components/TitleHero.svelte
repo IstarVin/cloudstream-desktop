@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Glow from "./Glow.svelte";
   import HeroScrims from "./HeroScrims.svelte";
   import LogoOrName from "./LogoOrName.svelte";
   import { typeLabel } from "../type-label";
@@ -6,7 +7,7 @@
 
   /**
    * The title page's backdrop: the title's widest picture melting into the page, with its logo or name and its genres
-   * at the bottom.
+   * at the bottom. The same picture, blurred, gives the whole page its colour.
    */
   let {
     details,
@@ -19,6 +20,8 @@
 
   /** Pictures that didn't load, so that the next one stands in. */
   let failed = $state<string[]>([]);
+  /** The picture that has arrived, for the glow. */
+  let loaded = $state<string>();
 
   const picture = $derived(
     [details.background, details.poster].find((p) => p && !failed.includes(p)),
@@ -28,6 +31,7 @@
   const genres = $derived(details.tags.slice(0, 3).map(typeLabel).join(" · "));
 </script>
 
+<Glow picture={loaded} />
 <div class={["title-hero", { bare: !picture, "poster-only": posterOnly }]}>
   <div class="art hero-art">
     {#if picture}
@@ -37,6 +41,7 @@
             src={picture}
             alt=""
             referrerpolicy="no-referrer"
+            onload={() => (loaded = picture)}
             onerror={() => failed.push(picture)}
           />
         </div>
@@ -62,6 +67,7 @@
     --hero-h: 240px;
   }
   .bare .art {
+    mask-image: none;
     background: linear-gradient(var(--surface-2), var(--bg));
   }
   .content {

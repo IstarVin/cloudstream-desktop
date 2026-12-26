@@ -98,8 +98,9 @@
       rgb(0 0 0 / 0.05)
     );
   }
+  /* The page shows through where the picture has melted, with its glow. */
   .tile-art.pictured {
-    background: var(--bg);
+    background: none;
   }
   .status {
     position: relative;
