@@ -1,390 +1,402 @@
+<div align="center">
+
+<img src="packaging/cloudstream-desktop.svg" width="88" alt="">
+
 # Cloudstream Desktop
 
-Run Cloudstream plugins on your own server, browse from any device, and watch in mpv,
-your browser, or the Android app. One server hosts the plugins and keeps your library
-and watch progress together across desktop, phone, tablet, and Android TV.
+Run Cloudstream plugins on your own server, browse from any device,<br>
+and watch in mpv, your browser, or the Android app.
 
 [![CI](https://github.com/IstarVin/cloudstream-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/IstarVin/cloudstream-desktop/actions/workflows/ci.yml)
 [![Docker](https://github.com/IstarVin/cloudstream-desktop/actions/workflows/docker.yml/badge.svg)](https://github.com/IstarVin/cloudstream-desktop/actions/workflows/docker.yml)
+[![Server release](https://img.shields.io/github/v/release/IstarVin/cloudstream-desktop?filter=server-v*&label=server)](https://github.com/IstarVin/cloudstream-desktop/releases)
+[![Android release](https://img.shields.io/github/v/release/IstarVin/cloudstream-desktop?filter=android-v*&label=android)](https://github.com/IstarVin/cloudstream-desktop/releases)
+[![License: MIT](https://img.shields.io/github/license/IstarVin/cloudstream-desktop)](LICENSE)
 
-[Quick start](#quick-start) · [Configuration](#configuration) ·
-[Development](#development) · [Troubleshooting](#troubleshooting) ·
-[Releases](https://github.com/IstarVin/cloudstream-desktop/releases)
+[Quick start](#quick-start) · [Connect your devices](#connect-your-devices) ·
+[Configuration](#configuration) · [Troubleshooting](#troubleshooting) ·
+[Development](#development)
+
+</div>
+
+One server runs the plugins and keeps your library, history, and watch progress in one place.
+Desktops, phones, tablets, and Android TV all connect to it, so you can stop on one device and
+continue on another.
+
+The server comes with no content of its own. Everything you browse comes from the plugins you turn on.
 
 ## Features
 
-- **Browse and search across providers.** Explore provider home feeds, search multiple
-  providers with results arriving as they load, and open title pages with seasons,
-  subbed/dubbed episodes, cast, trailers, and recommendations when supplied by the provider.
-- **Watch where you want.** Play on the desktop with mpv, directly in a browser, or in
-  the native Android app. Install the web UI as a PWA for its own app window and launcher icon.
-- **Keep your place.** Resume playback, pick up from Continue watching, track watched
-  episodes, and organize titles into Watching, Planned, Completed, and Dropped lists.
-  A title opens in the subbed or dubbed version you watched last.
-  History, library, and progress are stored on the server in SQLite.
-- **Choose better sources.** Seven named priority profiles rank sources and video quality.
-  Auto-play selects a suitable link while others keep resolving; automatic fallback tries
-  another source after a failure. Pick a source manually or hide failed and negative-priority links.
-- **Download on the server.** Download an episode or movie, or one particular source, to the server's disk,
-  as Cloudstream does: a separate download profile ranks the links, and a failed link hands over to the next.
-  yt-dlp fetches HLS streams and aria2c fetches files; subtitles in your language are saved next to the video.
-  Downloads queue, pause, resume across restarts, and show on the **Downloads** page. After an outage or a
-  full disk they go on by themselves.
-- **Control playback across devices.** Send playback to the desktop, an open browser tab,
-  or another connected Android phone/TV. Use the now-playing remote or continue an episode
-  on another device from the player's cast button.
-- **Subtitles and episode controls.** Styled ASS subtitles, audio/subtitle selection,
-  automatic next-episode playback, and AniSkip opening/ending prompts or automatic skips
-  where timing data is available. The mpv script adds on-screen pickers and optional uosc integration.
-- **Manage Cloudstream plugins.** Load a published repository, update
-  plugins automatically (or by hand, with rollback), and edit plugin settings. For extension development, build a local
-  checkout and hot-reload its plugin jars.
-- **Browser extension.** On a provider's own site, open the page or right-click a title link to open it in
-  Cloudstream, or start it on mpv, a TV or a phone. See [`extension/`](extension/).
-- **Browser support for providers.** Optional Chromium handles plugins that need a real
-  browser or Cloudflare checks, with headless, Xvfb, and visible-window modes plus a Solve banner
-  for checks that need interaction.
+**Browse and keep track**
+- Provider home pages, and search across providers with results arriving as they load.
+- Continue watching, which moves on to the next episode when you finish one.
+- Watching, Planned, Completed, and Dropped lists, with history and watched episodes.
+- Titles open in the subbed or dubbed version you watched last.
 
-## Choose a player
+**Play**
+- Auto-play picks a good source while others are still loading, and moves on to another if one fails.
+- Seven editable [source profiles](docs/SOURCE_PROFILES.md) rank links by source, quality, and keywords.
+- Styled ASS subtitles, audio and subtitle selection, and automatic next episode.
+- Prompts or automatic skips for anime openings and endings, where AniSkip has timings.
 
-| Client | Playback | Highlights |
+**Use every screen**
+- Send playback to mpv on the server, an open browser tab, or an Android phone or TV, and control it from there.
+- Download episodes and movies [on the server](#downloads), with a queue that survives restarts.
+- Open or play a title straight from a provider's own site with the [browser extension](extension/README.md).
+
+**Run plugins**
+- Install from published Cloudstream repositories, with automatic updates and rollback.
+- Handle Cloudflare checks and sites that need a real browser through Chromium.
+
+### Players
+
+| Client | Plays with | Good to know |
 | --- | --- | --- |
-| Desktop | mpv on the server machine | On-screen source/subtitle pickers, AniSkip chapters, optional uosc menus |
-| Web / installed PWA | In the browser, or control another connected player | HLS/DASH playback, styled subtitles, desktop and phone layouts |
-| Android phone / tablet | Media3 ExoPlayer on the device | libass subtitles; gestures for seeking, brightness, volume, speed, and zoom |
-| Android TV | Media3 ExoPlayer on the TV | D-pad navigation, focus outlines, remote-friendly pickers, and media-key controls |
+| Desktop | mpv on the server's computer | On-screen source and subtitle pickers, optional [uosc](https://github.com/tomasklaen/uosc) menus |
+| Web or installed web app | The browser | HLS and DASH; supported formats depend on the browser |
+| Android phone or tablet | ExoPlayer on the device | Gestures for seeking, brightness, volume, speed, and zoom |
+| Android TV | ExoPlayer on the TV | Made for a remote: D-pad navigation and media keys |
 
-All clients need the server running and reachable. Browser playback depends on the
-browser's supported codecs. Casting connects Cloudstream clients while they are open;
-receiving can be configured in **Settings → General → Casting**.
+Every client needs the server to be running and reachable.
 
 ## Quick start
 
-### Run from source
+1. Install the server, [with Docker](#docker) or [from source](#from-source).
+2. [Sign in](#first-sign-in) with the link in the server's log.
+3. [Turn on some plugins](#turn-on-plugins).
 
-You need **Git**, a **JDK 17+**, and the web toolchain. CI and Docker use **Node.js 26**
-and **pnpm 12.16.1**; the project installs Vite+ locally. Install **mpv 0.39+** for
-desktop playback; Chromium or Google Chrome is optional for providers that need it.
-The repository includes the Gradle wrapper, so a separate Gradle install is unnecessary.
+| | Docker | From source |
+| --- | --- | --- |
+| Best for | A NAS or home server | The computer you watch on |
+| Plays in mpv | No, use a browser or Android | Yes |
+| Includes the browser and download tools | Yes | No, install them yourself |
+
+### Docker
+
+Published images are for amd64.
+
+```bash
+mkdir -p ~/Downloads/Cloudstream
+docker run -d --name cloudstream --restart unless-stopped \
+  -p 6969:6969 \
+  -e TZ=Asia/Manila \
+  -v cs-config:/config -v cs-data:/data \
+  -v ~/Downloads/Cloudstream:/downloads \
+  ghcr.io/istarvin/cloudstream-desktop:latest
+docker logs cloudstream    # shows the sign-in link
+```
+
+- **Set `TZ` to your own timezone.** Cloudflare compares it with your IP address's location, and the
+  default (UTC) makes some sites reject the server's browser.
+- **The downloads folder must be writable for uid 1000.** If the log warns that it isn't, run
+  `sudo chown 1000 ~/Downloads/Cloudstream`.
+
+`latest` follows the main branch. To stay on a release, use its version as the tag, such as
+`ghcr.io/istarvin/cloudstream-desktop:0.1.0`.
+
+<details>
+<summary><b>Docker Compose, other architectures, and build options</b></summary>
+
+[`docker-compose.yml`](docker-compose.yml) builds the image from a checkout, which also works on
+architectures without a published image:
+
+```bash
+git clone https://github.com/IstarVin/cloudstream-desktop.git
+cd cloudstream-desktop
+cp .env.example .env    # set TZ and the server's name
+docker compose up -d --build
+docker compose logs -f cloudstream
+```
+
+Downloads go to a Docker volume. To get at the files directly, point the `/downloads` entry in
+`docker-compose.yml` at a host folder.
+
+Compose passes on only the variables listed under `environment:` in that file. Add
+`CLOUDSTREAM_ALLOWED_HOSTS` or `JAVA_OPTS` there if you need them.
+
+The image uses Google Chrome on amd64 and Debian's Chromium elsewhere. For Chromium on amd64 too,
+build with `docker build --build-arg BROWSER=chromium -t cloudstream-desktop .`
+
+</details>
+
+### From source
+
+The mpv integration and the installer are made for Linux. You need:
+
+- **Git**, **JDK 17 or newer**, **Node.js 26**, and **pnpm 12.16.1**
+- **mpv 0.39 or newer** to play on this computer
+
+Optional, for more features:
+
+- **Chromium or Google Chrome** for providers that need a browser
+- **yt-dlp**, **aria2c**, and **ffmpeg** for downloads; ffmpeg also converts Dolby and DTS sound for browsers
 
 ```bash
 git clone https://github.com/IstarVin/cloudstream-desktop.git
 cd cloudstream-desktop
 npm install -g pnpm@12.16.1
-cd web
-pnpm install --frozen-lockfile
-cd ..
-export PATH="$PWD/web/node_modules/.bin:$PATH"
+(cd web && pnpm install --frozen-lockfile)
+export PATH="$PWD/web/node_modules/.bin:$PATH"    # provides vp, which the build uses
 ./gradlew :server:run
 ```
 
-Run subsequent Gradle commands from the repository root with that PATH set. The build
-installs web dependencies and bundles the UI. Open **http://127.0.0.1:6969**, choose your
-providers, and browse or search for a title. Select an episode or movie, choose a player,
-and let auto-play pick a source or select one manually from **Sources**.
+The server runs at **http://127.0.0.1:6969** until you stop it.
 
-To check that the server is reachable:
-
-```bash
-curl --fail http://127.0.0.1:6969/api/auth/status
-```
-
-This returns JSON describing authorization and setup status without requiring a session. Loopback access also requires sign-in.
-
-The first start writes `~/.config/cloudstream-desktop/config.toml`. Plugin loading
-uses a local extensions checkout when the configured path exists, otherwise the published
-repository. Change the source in **Settings → Plugins** on the desktop:
-
-| Source | Configuration | Behavior |
-| --- | --- | --- |
-| Published repository | `plugins.source = "repo"`, `plugins.repo_urls` | Accepts one or more Cloudstream `repo.json` or `plugins.json` URLs (the earlier wins on a duplicate plugin); loads JVM jars or converts `.cs3` files with dex2jar; verifies supplied hashes |
-| Local extensions checkout | `plugins.source = "dev"`, `plugins.dev_path` | Builds with Gradle and hot-reloads plugin jars; needs the extensions repo's Android SDK configuration (`local.properties`) |
-
-Plugin compatibility depends on the extension; conversion does not guarantee every
-Android plugin will run on the desktop JVM. Settings shows plugin status and load errors.
-
-On Linux with systemd, install a user service and desktop launcher:
+To install it as a systemd user service with a desktop launcher instead, run this in the same terminal:
 
 ```bash
 packaging/install.sh
 ```
 
-Re-run the installer to update. Use `packaging/install.sh --uninstall` to remove the
-installation while keeping data and settings.
+`packaging/install.sh --uninstall` removes it again and keeps your data and settings.
 
-### Run with Docker
+### First sign-in
 
-The headless image includes Google Chrome (for plugins behind Cloudflare and similar checks)
-and serves the web UI and Android clients. It has no mpv; play in a browser or on an Android
-device. Published images are amd64 and are rebuilt weekly to keep the browser current. Build
-with `--build-arg BROWSER=chromium` to use Debian's Chromium instead.
+Every device signs in, including a browser on the server's own computer. While nobody is signed in
+and no password is set, the server prints a one-time link in [its log](#troubleshooting) when it starts:
 
-```bash
-docker run -d --name cloudstream -p 6969:6969 --env-file .env \
-  -v cs-config:/config -v cs-data:/data -v ~/Downloads/Cloudstream:/downloads \
-  ghcr.io/istarvin/cloudstream-desktop:latest
+```text
+http://127.0.0.1:6969/#claim=…
 ```
 
-The image includes yt-dlp, aria2c and ffmpeg for downloads, which are saved in `/downloads`. The image sets `CLOUDSTREAM_DOWNLOAD_DIR=/downloads`, which is the
-default for `downloads.path` (so an existing `/config` volume uses it too), and the container warns at
-start when that folder isn't writable. For a host folder, make it writable for uid 1000
-(`chown 1000 ~/Downloads/Cloudstream`).
+Open it within an hour. From another device, use the link with the server's LAN address if one is
+shown; otherwise replace `127.0.0.1` with that address. In a terminal, the server may also show a QR
+code for your phone. Restart the server if you need a new link.
 
-Set `TZ` in `.env` to your own timezone (for example, `Asia/Manila`). Cloudflare compares the
-browser's timezone with your IP's location, and a container defaults to UTC, which makes
-sites such as OnlyKDrama and GoPlay reject the background Chromium. Compose reads `TZ`
-from your shell (`TZ=Asia/Manila docker compose up -d --build`), or edit `docker-compose.yml`.
-`LANGUAGE` (default `en_US:en`) sets the browser's language, and `JAVA_OPTS` replaces the
-default `-Xmx1g` heap limit.
-In a container the host name is the container id, so to open the UI by a name such as `nas.lan` or a
-Tailscale name, list it in `CLOUDSTREAM_ALLOWED_HOSTS` (IP addresses and `localhost` always work).
+### Turn on plugins
 
-Or build the image locally with `docker compose up -d --build`.
+Plugins start turned off. Open **Settings → Plugins**, choose a repository, and turn on the plugins you
+want. You can add other repositories there by their `repo.json` or `plugins.json` URL.
 
-The `latest` image tracks the default branch. Versioned server releases publish
-`ghcr.io/istarvin/cloudstream-desktop:<version>`; see the release notes for the tag
-and image digest. With Compose, use `docker compose logs -f cloudstream` for logs
-to inspect startup and runtime errors.
+Then pick a source on Home, or search for a title and play it.
 
-Settings live in `/config/cloudstream-desktop/config.toml`, seeded from
-[`docker/config.toml`](docker/config.toml). Restart the container after editing the file.
-The named volumes preserve configuration and data across container replacement.
+Plugins are written for Android, and not every one works on a desktop JVM. **Settings → Plugins** shows
+the status of each and any error from loading it.
 
-### Authentication and connecting clients
+### Updating
 
-Every client signs in, including a browser on the server's own computer. Nothing needs to be
-set up first: the server handles sign-in itself.
+Back up your [data](#data-locations) first if you may want to go back: a new version can upgrade the
+database, and older servers can't open it afterwards.
 
-**First sign-in.** While nobody is signed in and no password is set, the server prints a
-one-time link in its log (the terminal running it, or `docker logs` for Docker):
+- **Docker:** run `docker pull ghcr.io/istarvin/cloudstream-desktop:latest` and `docker rm -f cloudstream`,
+  then the `docker run` command again. The volumes keep your data.
+- **Compose:** `git pull && docker compose up -d --build`
+- **From source:** `git pull`, then `packaging/install.sh` or `./gradlew :server:run` again, with `PATH` set as above.
 
-```
-Open this link within an hour to sign in … http://127.0.0.1:6969/#claim=…
-```
+## Connect your devices
 
-Open it in a browser (from another machine, replace `127.0.0.1` with the server's address).
-The link works once; restart the server for a new one.
+### Sign in another device
 
-**More devices.** On Android, enter your server address; on the web, open the server's URL.
-The new device shows a six-character code and an address. On any device that's already signed
-in, open that address (or **Sign in another device** under web **Settings → Devices and sign-in**
-or Android **Settings → Servers and sign-in**), check the device name and where the request came
-from, and approve. The waiting device signs in automatically. Android TV defaults to this.
+1. Open the server's address on the new device, such as `http://192.168.1.10:6969`. It shows a six-character code.
+2. On a device that is already signed in, approve the request when it appears. You can also open
+   **Sign in another device** in **Settings → Devices and sign-in** (**Servers and sign-in** on Android) and enter the code.
 
-**Several servers on one device.** The Android app keeps every server you sign in to. Add one under
-**Settings → Servers and sign-in → Add a server**; once there are two, the server button on Home switches
-between them without signing in again. Each keeps its own library, history and sources.
+Check the device's name and address before you approve. The new device then signs in by itself and stays
+signed in for 30 days. You can sign out any device from the web settings.
 
-**Password (optional).** Set one in web **Settings → Devices and sign-in** to sign in directly,
-without another device. Password entry is offered only over HTTPS or on the server's own
-computer; on a plain-HTTP LAN, approve with a code instead so the password never crosses the
-network. Saving a password signs out every other device.
+A password is optional. Set one under **Settings → Devices and sign-in** to sign in without another
+device. It is accepted only over HTTPS or on the server's own computer, and saving it signs out every
+other device.
 
-Each device has a separate 30-day session, and web **Settings → Devices and sign-in** can sign out one
-device or all of them. Set `CLOUDSTREAM_PUBLIC_ORIGIN` when an HTTPS reverse proxy terminates
-TLS. Use HTTPS for a publicly reachable server; HTTP is suitable only on a trusted LAN.
-Browsers must reach the server by an IP address, `localhost`, the machine's host name or the public
-origin's host; to use another name (a reverse proxy or Tailscale name), list it in
-`CLOUDSTREAM_ALLOWED_HOSTS` (comma-separated, `*.example.com` allows subdomains). A reverse proxy
-should forward the original `Host` (nginx: `proxy_set_header Host $host;`); otherwise list the
-upstream name it sends.
+### Android and Android TV
 
-**Several servers, one account (optional).** To share one login and one global sign-out across
-servers, deploy the [authentication Worker](auth-worker/README.md) and set
-`CLOUDSTREAM_AUTH_URL` and `CLOUDSTREAM_AUTH_SECRET` (see [.env.example](.env.example)).
-Switching between local and Worker sign-in signs every device out.
+Download the APK from the newest **Android** entry on the
+[releases page](https://github.com/IstarVin/cloudstream-desktop/releases) and open it on a device with
+Android 8.0 or newer. Enter the server's address and sign in as above.
 
-Read the [authentication contract](docs/authentication.md) for session storage, the API, and
-Worker outage behavior.
+- **Updates:** **Settings → App updates** downloads new versions, checks them, and asks you to install.
+- **Several servers:** **Settings → Servers and sign-in → Add a server**. A button on Home then switches
+  between them. Each server keeps its own library and history.
+- **TV remote:** Select, Up, or Down shows the player's controls, and Left or Right seeks while they are
+  hidden. Select accepts an **Up next** or **Skip** prompt, and Back dismisses it.
 
-### Build the Android client
+### Web app
 
-Build the Android app locally with an Android SDK configured through `ANDROID_HOME`
-or `local.properties`:
+You can install the web UI so that it opens in its own window:
 
-```bash
-./gradlew :android:assembleDebug
-# APK: android/build/outputs/apk/debug/android-debug.apk
-```
+- **Chrome or Edge on a computer:** the install icon in the address bar
+- **Chrome on Android:** **Install app** or **Add to Home screen** in the menu
+- **Safari on iPhone or iPad:** **Share → Add to Home Screen**
 
-The app supports **Android 8.0+**. The Android module is included in the Gradle build
-only when an SDK is found, so server-only development does not require one.
-Signed release APKs are published through the Android release workflow; see
-[GitHub Releases](https://github.com/istarvin/cloudstream-desktop/releases) for published builds.
+Browsers allow this only over HTTPS or on `localhost`. A plain `http://192.168.…` address works for
+browsing and playing, but can't be installed.
 
-In the Android app, open **Settings → App updates → Check for updates**. Available
-stable Android releases download inside the app with progress and a cancel action.
-After verifying the APK checksum, the app prompts you to install it. Android may
-first ask you to allow Cloudstream to install apps; installation still requires
-your confirmation. Updates must have a higher version code and use a compatible
-signing key.
+### Browser extension
 
-On TV, use the D-pad and Select to navigate. During playback, Select/Up/Down reveals
-controls; Left/Right seeks when controls are hidden. Back closes a picker, hides
-controls, then returns to the title. Select answers an **Up next** or **Skip** prompt, and
-Back dismisses it. Media keys support play/pause, seeking, and previous/next episode.
+The extension for Chrome and Firefox adds **Open in Cloudstream** and **Play on** to provider sites.
+Get it from the newest **Browser extension** entry on the
+[releases page](https://github.com/IstarVin/cloudstream-desktop/releases) and follow its
+[install steps](extension/README.md#install).
 
-### Install the web app
+### Access from outside your home
 
-Serve a production build (`./gradlew :server:run` builds it), then open the UI:
+Put the server behind HTTPS. Plain HTTP is suitable only on a network you trust.
 
-- **Chrome / Edge on desktop:** use the address-bar install icon or the browser menu's install option.
-- **Chrome on Android:** choose **Install app / Add to Home screen** from the browser menu.
-- **Safari on iPhone / iPad:** choose **Share → Add to Home Screen**, with **Open as Web App** enabled when offered.
+- Set `CLOUDSTREAM_PUBLIC_ORIGIN` to the public address, such as `https://cloudstream.example.com`.
+- Have the reverse proxy forward WebSocket upgrades and the original host
+  (nginx: `proxy_set_header Host $host;`).
+- Browsers can reach the server by IP address, `localhost`, its host name, or the public address. List any
+  other name, such as a Tailscale name, in `CLOUDSTREAM_ALLOWED_HOSTS`.
 
-PWA installation requires a secure origin. `http://localhost:6969` and
-`http://127.0.0.1:6969` work on the server's own computer. On another device, use HTTPS
-with a trusted certificate, for example through a reverse proxy; a plain HTTP LAN
-address does not qualify.
-
-The PWA still needs a reachable server. Its service worker caches a connection-help
-page with a retry button, rather than library data, session tokens, or streams.
-Updates activate after existing app windows and tabs close to avoid interrupting playback.
+To share one login between several servers, you can deploy the optional
+[authentication Worker](auth-worker/README.md). The [authentication contract](docs/authentication.md)
+describes sessions, limits, and the sign-in API.
 
 ## Configuration
 
-The first launch creates the config file. Edit it and restart the server to change
-startup settings. See the full [desktop defaults](server/src/main/resources/default-config.toml)
-and [Docker defaults](docker/config.toml).
+Most options are in **Settings**. The rest are in `config.toml`, which the first start creates; restart the
+server after editing it. Settings marked `(UI)` in the file are only defaults: once you change one in
+Settings, that value wins.
 
-| Setting | Desktop default | Purpose |
+These are the options people change most. The full lists, with comments, are the
+[desktop defaults](server/src/main/resources/default-config.toml) and the
+[Docker defaults](docker/config.toml).
+
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `bind` | `"0.0.0.0:6969"` | Listen on all interfaces; set `"127.0.0.1:6969"` for access only from this computer |
-| `mpv.enabled` | `true` | Start mpv on the server; Docker defaults to `false` |
-| `mpv.path` | `"mpv"` | Executable name or full path |
-| `chromium.path` | `"chromium"` | Browser executable for providers that need it |
-| `chromium.mode` | `"headless"` | `headless`, `xvfb` (requires Xvfb), or `headed` (requires a display) |
-| `chromium.idle_minutes` | `10` | Stop Chromium after this many unused minutes |
-| `chromium.auto_click` | `true` | Click the "Verify you are human" checkbox of a Cloudflare check that stays unsolved for a few seconds |
-| `network.max_requests_per_host` | `2` | Limit concurrent plugin requests to each host |
-| `downloads.enabled` | `true` | Allow downloads on the server (needs `yt-dlp` and `aria2c`; `ffmpeg` to remux HLS) |
-| `downloads.path` | `$CLOUDSTREAM_DOWNLOAD_DIR`, else XDG download folder + `/Cloudstream` | Where downloads are saved |
-| `downloads.yt_dlp_path`, `downloads.aria2c_path`, `downloads.ffmpeg_path` | `"yt-dlp"`, `"aria2c"`, `"ffmpeg"` | Executable names or full paths. `ffmpeg` (with `ffprobe` beside it) also converts sound for browsers |
+| `bind` | `"0.0.0.0:6969"` | Address and port. Use `"127.0.0.1:6969"` to allow only this computer |
+| `mpv.enabled` | `true` (Docker: `false`) | Whether the server may start mpv |
+| `mpv.path` | `"mpv"` | Program name or full path |
+| `chromium.path` | `"chromium"` | Browser for providers that need one |
+| `chromium.mode` | `"headless"` | `headless`, `xvfb` (needs Xvfb), or `headed` (a visible window) |
+| `chromium.auto_click` | `true` | Tick a Cloudflare checkbox that doesn't pass by itself |
+| `network.max_requests_per_host` | `2` | Parallel plugin requests to one site |
+| `downloads.enabled` | `true` | Allow downloads on the server |
+| `downloads.path` | Your downloads folder + `/Cloudstream` (Docker: `/downloads`) | Where downloads are saved |
+| `downloads.yt_dlp_path`, `downloads.aria2c_path`, `downloads.ffmpeg_path` | `"yt-dlp"`, `"aria2c"`, `"ffmpeg"` | Program names or full paths. `ffprobe` must be beside `ffmpeg` |
 
-Settings marked `(UI)` in the config can also be changed in **Settings**. Values saved
-through the UI are stored in SQLite and take precedence over config file defaults,
-including after a restart. Plugin source and repository changes require loopback access
-from the server computer.
+The plugin source (published repositories or a local checkout) and extra mpv options can be changed only
+from the server's own computer.
+
+### Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `CLOUDSTREAM_SERVER_NAME` | Name shown when you approve a device; the default is the host name |
+| `CLOUDSTREAM_PUBLIC_ORIGIN` | Public HTTPS address behind a reverse proxy |
+| `CLOUDSTREAM_ALLOWED_HOSTS` | More host names browsers may use, separated by commas; `*.example.com` allows subdomains |
+| `CLOUDSTREAM_DOWNLOAD_DIR` | Default downloads folder when `downloads.path` isn't set |
+| `CLOUDSTREAM_AUTH_URL`, `CLOUDSTREAM_AUTH_SECRET` | Sign in through the authentication Worker. Changing this signs every device out |
+| `TZ` | Docker: timezone, which should match your location |
+| `LANGUAGE` | Docker: the browser's language, `en_US:en` by default |
+| `JAVA_OPTS` | Docker: replaces the default memory limit, `-Xmx1g` |
 
 ### Data locations
 
-| Content | Desktop path | Container path |
+| Content | Desktop | Docker |
 | --- | --- | --- |
 | Configuration | `~/.config/cloudstream-desktop/config.toml` | `/config/cloudstream-desktop/config.toml` |
-| Database, plugins, browser profile, hashed sessions | `~/.local/share/cloudstream-desktop/` | `/data/cloudstream-desktop/` |
-| Downloads | `~/Downloads/Cloudstream/` (`downloads.path`) | `/downloads/` |
+| Database, plugins, browser profile, sessions | `~/.local/share/cloudstream-desktop/` | `/data/cloudstream-desktop/` |
+| Downloads | `~/Downloads/Cloudstream/` | `/downloads/` |
 
-Desktop paths respect `XDG_CONFIG_HOME` and `XDG_DATA_HOME` when set. The SQLite database
-is `cloudstream.db` in the data directory. Stop the server before copying configuration
-and data for a consistent backup; keep both Docker volumes when replacing a container.
+Desktop paths follow `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and your XDG downloads folder. Stop the server
+before you copy the configuration and data for a backup.
 
-## Playback preferences
+### Source priority
 
-Use **Settings → Source priority** or the **Sources** sheet to select and edit one of
-seven profiles. Source scores and quality scores combine to rank links across clients.
-With auto-play enabled, a playable link with priority **10 or higher** starts immediately
-while the rest keep loading. Otherwise, playback starts with the best link when resolution
-finishes. Profiles can hide failed or negative-priority links, and failed links are not
-retried automatically within the same playback session.
+A link's priority is its source score plus its quality score, with extra points for keywords you choose.
+With auto-play on, a link that reaches **10** starts at once; otherwise the best one starts when all have
+loaded. Edit the profiles in **Settings → Source priority** or in the **Sources** sheet. See
+[Source profiles](docs/SOURCE_PROFILES.md) for the details.
 
-Downloads rank links with their own profile, chosen in **Settings → Downloads** (Cloudstream's
-Download profile type), and only download plain video files and HLS without DRM. Use the download
-button on a link in the **Sources** sheet to download that link instead. Live streams can't be downloaded.
+### Downloads
 
-When the network, the host or the disk is the trouble, a download waits in the queue and tries again
-after 1, 3, 10, 30 and 60 minutes. It fails only when none of these tries gets further than the ones before.
-Unfinished files are in a hidden `.cs-<number>` folder beside the finished ones, so a media library that
-watches the downloads folder finds complete videos only.
-
-See [Source profiles](docs/SOURCE_PROFILES.md) for scoring and configuration details.
-**Settings → Auto-play and skipping** also controls next-episode auto-play and AniSkip behavior;
-stream proxying is under **Settings → Desktop player**.
-Android includes the server's browser settings, Cloudflare Solve banner, and dev-mode Rebuild.
-
-## Development
-
-| Task | Command |
-| --- | --- |
-| Server and shared tests | `./gradlew :shared:test :server:test` (Chromium tests skip when it is unavailable) |
-| Android build and lint | `./gradlew :android:assembleDebug :android:lintDebug` |
-| Android unit tests | `./gradlew :android:testDebugUnitTest` |
-| Android TV UI tests | `ANDROID_SERIAL=emulator-5556 ./gradlew :android:connectedDebugAndroidTest` |
-| Web UI with hot reload | `cd web && vp dev` (proxies `/api` to a running server) |
-| Web checks and tests | `cd web && vp check && vpr check && vp test` |
-| Browser extension | `cd extension && pnpm install && pnpm dev` (or `pnpm dev:firefox`); checks: `pnpm format:check && pnpm lint && pnpm check && pnpm test` |
-| Release tooling tests | `python3 -m unittest discover -s scripts -p 'test_*.py' -v` |
-| Plugin CLI smoke check | `./gradlew :server:run --args="spike Dulo dune"` |
-
-TV UI tests use television configuration on a phone emulator or TV image. Select a
-disposable emulator with `ANDROID_SERIAL` so they do not run on a personal device.
-
-In dev mode, plugins hot-reload when `<Module>/build/<Module>.jar` changes in the
-extensions checkout. **Settings → Plugins → Rebuild** runs
-`gradlew -I desktop-jars.init.gradle :Name:compilePluginJar`, including for modules
-that are not marked `isCrossPlatform`.
-
-For debugging, run the server with `-Dcs.debug.failSources="Dulo Pickle,…"` to exercise
-source fallback, or `-Dcs.debug.webview` to log CDP events and request decisions to stderr.
-
-See [Releases](docs/RELEASING.md) for independent Android/server/extension versioning, the
-release helper and skill, signing secrets, tags, and publishing workflows.
-
-## Project layout
-
-| Path | Purpose |
-| --- | --- |
-| [`server/`](server/) | Ktor server, plugin host, API, mpv manager, stream proxy, and SQLite storage |
-| [`shared/`](shared/) | API models and shared playback rules: ranking, source profiles, subtitles, and skips |
-| [`web/`](web/) | SvelteKit SPA on Vite+, bundled into the server |
-| [`android/`](android/) | Compose app with Media3 ExoPlayer and libass |
-| [`extension/`](extension/) | Chrome/Firefox extension (WXT + Svelte) for opening and playing titles from provider sites |
-| [`compat/android-shim/`](compat/android-shim/) | Desktop implementations of the Android and Cloudstream interfaces plugins need |
-| [`compat/webview-cdp/`](compat/webview-cdp/) | WebView and Cloudflare compatibility through Chromium over CDP; precedes `library-jvm` on the classpath |
-| [`mpv/`](mpv/) | Player script, on-screen controls, optional uosc integration, and default keybindings |
-| [`testdata/`](testdata/) | Test cases shared by the Kotlin and web implementations (link ranking, source priority, next-up episode) |
-| [`packaging/`](packaging/) | systemd user service, desktop entry, and installer |
-| [`.github/workflows/`](.github/workflows/) | CI checks, Android APK and browser-extension releases, and Docker publishing |
-
-For architecture and design context, see the [project plan](docs/PLAN.md) and
-[design system](DESIGN.md).
+- Downloads are saved on the server, with subtitles in your language beside the video.
+- They rank links with their own profile, chosen in **Settings → Downloads**. To download one particular
+  link, use its button in the **Sources** sheet.
+- Plain video files and HLS without DRM can be downloaded. Live streams can't.
+- After a network, site, or disk problem, a download tries again after 1, 3, 10, 30, and 60 minutes. It
+  fails only when none of those tries gets any further.
+- Unfinished files stay in hidden `.cs-<number>` folders, so a media library sees only complete videos.
 
 ## Troubleshooting
 
-| Symptom | What to check |
+| Problem | What to try |
 | --- | --- |
-| Gradle cannot find `vp` | Install web dependencies and add `web/node_modules/.bin` to PATH as shown in Quick start; keep that environment for the installer too |
-| Gradle cannot find the `android` project | Configure a valid SDK with `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or `sdk.dir` in root `local.properties`, then run Gradle again |
-| A phone or TV cannot connect | Use the server's LAN address, check the bind address and firewall for TCP 6969, and sign in on the device |
-| A browser asks to sign in and no device is signed in yet | Open the one-time link from the server log (`docker logs` for Docker); restart the server if it expired |
-| A config edit has no effect | Restart for startup settings; for UI settings, change the saved value in Settings because it overrides the file |
-| A provider fails to load or resolve links | Check plugin status and load errors in Settings; confirm Chromium is installed if that provider needs a browser, and use the Solve banner when offered |
-| Cloudflare sites fail in Docker (Solve banner, "Timed out") | Set `TZ` to your timezone on the container; the default UTC is flagged as a bot when it doesn't match your IP |
-| Browser playback fails for a source | Try another source or play in mpv or Android; browser codec support varies |
-| No sound in the browser | Browsers can't decode Dolby or DTS. The server converts it to stereo AAC while streaming when `ffmpeg` and `ffprobe` are installed; without them, pick another source or play in mpv |
-| The browser offers no PWA install option | Use localhost on the server computer or HTTPS with a trusted certificate on another device |
+| Nobody is signed in, and the sign-in link has expired | Restart the server and open the new link from its log |
+| A phone or TV can't connect | Use the server's LAN address. Check `bind`, and that the firewall allows TCP 6969 |
+| A browser is refused when you use a host name | Add the name to `CLOUDSTREAM_ALLOWED_HOSTS` |
+| Home is empty | Turn on a plugin in **Settings → Plugins** |
+| A plugin doesn't load | Read its error in **Settings → Plugins**. If the log says `No Android SDK found`, set `android.sdk_path` in `config.toml` |
+| A provider finds no links | Check that Chromium is installed, and use the **Solve** banner when it appears |
+| Cloudflare sites fail in Docker | Set `TZ` to your own timezone |
+| A video doesn't play in the browser | Try another source, or play it in mpv or on Android. Browsers support fewer formats |
+| There is no sound in the browser | Install `ffmpeg` and `ffprobe` on the server; browsers can't play Dolby or DTS |
+| Downloads fail in Docker | Make the mounted folder writable for uid 1000 |
+| A change in `config.toml` has no effect | Restart the server. If the setting is marked `(UI)`, change it in Settings |
+| The browser doesn't offer to install the web app | Use HTTPS, or `localhost` on the server's computer |
+| Gradle can't find `vp` | Install the web dependencies and set `PATH` as shown in [From source](#from-source) |
+| Gradle can't find the `android` project | Set `ANDROID_HOME`, or `sdk.dir` in `local.properties` |
 
-For a Linux user-service installation, follow logs with
-`journalctl --user -u cloudstream-desktop -f`. Source runs log to the terminal;
-a container started with the `docker run` command above logs with
-`docker logs -f cloudstream`; under Compose use `docker compose logs -f cloudstream`.
+To check that the server responds, run `curl --fail http://127.0.0.1:6969/api/auth/status`.
 
-## Contributing and support
+Where to find the logs:
 
-Report bugs and request features through [GitHub Issues](https://github.com/IstarVin/cloudstream-desktop/issues).
-Include the client, server setup, reproduction steps, and relevant logs. Remove session
-tokens and other credentials before sharing logs or configuration.
+- **Docker:** `docker logs -f cloudstream`
+- **Compose:** `docker compose logs -f cloudstream`
+- **systemd:** `journalctl --user -u cloudstream-desktop -f`
 
-For code changes, follow the source setup above, keep changes focused, and run the
-relevant checks from the Development table before opening a pull request. Changes to
-source ranking must update the Kotlin and web implementations together and keep the
-shared cases in `testdata/` passing. See [source profiles](docs/SOURCE_PROFILES.md)
-for the scoring rules and [release documentation](docs/RELEASING.md) for publishing.
+## Development
 
-## License and acknowledgments
+Set up the project as described in [From source](#from-source), then run commands from the repository root.
 
-This repository does not currently include a license file. No project license is
-declared here; dependencies and third-party plugins retain their own licenses.
+| Task | Command |
+| --- | --- |
+| Web UI with hot reload | `cd web && vp dev` (needs a running server) |
+| Web checks and tests | `cd web && vp check && vpr check && vp test` |
+| Server and shared tests | `./gradlew :shared:test :server:test` (Chromium tests are skipped without Chromium) |
+| Try one plugin from the command line | `./gradlew :server:run --args="spike Dulo dune"` |
+| Android build, tests, and lint | `./gradlew :android:assembleDebug :android:testDebugUnitTest :android:lintDebug` |
+| Android TV UI tests | `ANDROID_SERIAL=emulator-5556 ./gradlew :android:connectedDebugAndroidTest` |
+| Browser extension with hot reload | `cd extension && pnpm install && pnpm dev` (or `pnpm dev:firefox`) |
+| Browser extension checks | `cd extension && pnpm format:check && pnpm lint && pnpm check && pnpm test` |
+| Authentication Worker checks | `cd auth-worker && pnpm install && pnpm check && pnpm test` |
+| Release tooling tests | `python3 -m unittest discover -s scripts -p 'test_*.py' -v` |
 
-Cloudstream Desktop builds on Cloudstream's plugin ecosystem, Ktor, SvelteKit,
-mpv, Android Media3, and libass. The web and Android apps bundle the
-Inter typeface under the SIL Open Font License and Lucide icons under the ISC License.
+**Android** is part of the Gradle build only when an SDK is found, so you can work on the server without
+one. The debug APK is written to `android/build/outputs/apk/debug/android-debug.apk`. Run the TV tests on a
+disposable emulator, not on your own device.
+
+**Plugins:** to work on your own, set `plugins.dev_path` in `config.toml` to your extensions checkout and
+`plugins.source` to `"dev"`. The checkout needs an Android SDK in its `local.properties`.
+**Settings → Plugins → Rebuild** builds it, and the server reloads a plugin when its jar changes.
+
+**Debug flags** for the server's JVM: `-Dcs.debug.failSources="Dulo Pickle,…"` makes those sources fail, to
+test fallback. `-Dcs.debug.webview` logs what the emulated WebViews do.
+
+### Project layout
+
+| Path | Contents |
+| --- | --- |
+| [`server/`](server/) | Ktor server: plugin host, API, mpv control, stream proxy, downloads, SQLite storage |
+| [`shared/`](shared/) | API models and playback rules used by the server and the Android app |
+| [`web/`](web/) | SvelteKit web UI, bundled into the server |
+| [`android/`](android/) | Compose app for phones, tablets, and TV |
+| [`extension/`](extension/) | Chrome and Firefox extension |
+| [`auth-worker/`](auth-worker/) | Optional Cloudflare Worker for one login across servers |
+| [`compat/`](compat/) | Stand-ins for the Android and WebView APIs that plugins expect |
+| [`mpv/`](mpv/) | mpv script and key bindings |
+| [`testdata/`](testdata/) | Test cases shared by the Kotlin and web code |
+| [`packaging/`](packaging/), [`docker/`](docker/) | Linux installer and service; container setup |
+| [`scripts/`](scripts/), [`release-notes/`](release-notes/) | Release tooling and notes |
+
+More documentation: [project plan](docs/PLAN.md), [design system](DESIGN.md),
+[extension design](docs/EXTENSION.md), and [releases](docs/RELEASING.md).
+
+## Contributing
+
+Report bugs and suggest features in [GitHub Issues](https://github.com/IstarVin/cloudstream-desktop/issues).
+Include the client, how the server runs, the steps to reproduce the problem, and the relevant log lines.
+Remove sign-in links, tokens, and passwords first.
+
+For a pull request, keep the change focused and run the matching checks from the table above. The ranking
+rules exist in both Kotlin and TypeScript, so change them together and update the shared cases in `testdata/`.
+
+## License
+
+[MIT](LICENSE). Dependencies and plugins keep their own licenses; the Cloudstream library that the server
+uses is GPL-3.0.
+
+Cloudstream Desktop builds on [Cloudstream](https://github.com/recloudstream/cloudstream) and its plugins,
+Ktor, SvelteKit, mpv, AndroidX Media3, and libass. The apps include the Inter typeface (SIL Open Font
+License) and Lucide icons (ISC License).
