@@ -934,6 +934,9 @@ private fun EpisodeRange(page: Int, total: Int, onPage: (Int) -> Unit) {
 
 private val EpisodeRowShape = RoundedCornerShape(14.dp)
 
+/** How far inside its fill an episode's content sits. The fill reaches past the gutter, so the content still lines up with the headings. */
+private val EpisodeRowInset = 12.dp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeRow(
@@ -972,12 +975,14 @@ private fun EpisodeRow(
             else Icon(Lucide.Check, "Mark $title watched", tint = Palette.muted)
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Gutter - CardInset, vertical = 4.dp)) {
-        val thumbnailWidth = if (maxWidth < 360.dp || fontScale > 1.2f) 88.dp else 112.dp
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Gutter - EpisodeRowInset, vertical = 4.dp)) {
+        val thumbnailWidth = if (maxWidth < 374.dp || fontScale > 1.2f) 88.dp else 112.dp
         // The row plays; what else it offers sits beside that, not inside it, so a remote can reach each. The next one is lit
         // rather than filled with a surface colour, which would cover the glow and show as a dark band.
         Row(
-            Modifier.fillMaxWidth().clip(EpisodeRowShape).background(if (isNext) ChosenFill else Color.Transparent),
+            Modifier.fillMaxWidth().clip(EpisodeRowShape).background(if (isNext) ChosenFill else Color.Transparent)
+                // The fill goes further out than the buttons, which stay under the one beside the heading.
+                .padding(end = EpisodeRowInset - CardInset),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -995,7 +1000,7 @@ private fun EpisodeRow(
                             download?.takeIf { it.enabled }?.let { c -> CustomAccessibilityAction(c.action) { c.click(); true } },
                         )
                     }
-                    .padding(start = CardInset, top = 12.dp, bottom = 12.dp),
+                    .padding(start = EpisodeRowInset, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 // Only the episode's own cover: the show's picture on every row tells none of them apart.
