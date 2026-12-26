@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,7 +34,7 @@ internal fun TitleCast(actors: List<Actor>) {
             items(actors) { a ->
                 Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(80.dp).clip(CircleShape).background(Palette.surface2), contentAlignment = Alignment.Center) {
-                        FirstPicture(listOfNotNull(a.image)) { Icon(Icons.Rounded.Person, null, Modifier.size(36.dp), tint = Palette.muted) }
+                        FirstPicture(listOfNotNull(a.image)) { Icon(Lucide.User, null, Modifier.size(36.dp), tint = Palette.muted) }
                     }
                     Text(
                         a.name, style = MaterialTheme.typography.titleSmall.copy(lineHeight = 18.sp), textAlign = TextAlign.Center,

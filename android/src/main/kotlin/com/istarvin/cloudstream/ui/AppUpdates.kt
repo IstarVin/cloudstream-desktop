@@ -15,11 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -215,9 +210,9 @@ internal fun AppUpdateContent(
             UpdateStatus(
                 title, (state as? UpdateState.Failed)?.message, busy = state is UpdateState.Checking,
                 icon = when (state) {
-                    UpdateState.Current -> Icons.Rounded.CheckCircleOutline
-                    is UpdateState.Failed -> Icons.Rounded.ErrorOutline
-                    else -> Icons.Rounded.SystemUpdate
+                    UpdateState.Current -> Lucide.CircleCheck
+                    is UpdateState.Failed -> Lucide.CircleAlert
+                    else -> Lucide.CircleArrowUp
                 },
                 tint = when (state) {
                     UpdateState.Current -> Palette.good
@@ -227,9 +222,9 @@ internal fun AppUpdateContent(
                 progress = (state as? UpdateState.Downloading)?.let { it.received to it.total },
             )
         }
-        if (state is UpdateState.Ready) row { ActionRow("Install update", icon = Icons.Rounded.SystemUpdate, tone = Tone.Accent, onClick = onInstall) }
-        if (state is UpdateState.Available) row { ActionRow("Download update", icon = Icons.Rounded.Download, tone = Tone.Accent, onClick = onDownload) }
-        if (state is UpdateState.Failed && state.release != null) row { ActionRow("Retry download", icon = Icons.Rounded.Download, tone = Tone.Accent, onClick = onDownload) }
+        if (state is UpdateState.Ready) row { ActionRow("Install update", icon = Lucide.CircleArrowUp, tone = Tone.Accent, onClick = onInstall) }
+        if (state is UpdateState.Available) row { ActionRow("Download update", icon = Lucide.Download, tone = Tone.Accent, onClick = onDownload) }
+        if (state is UpdateState.Failed && state.release != null) row { ActionRow("Retry download", icon = Lucide.Download, tone = Tone.Accent, onClick = onDownload) }
         if (state is UpdateState.Downloading) row { ActionRow("Cancel download", onClick = onCancel) }
         else row { ActionRow("Check for updates", busy = state is UpdateState.Checking, onClick = onCheck) }
     }

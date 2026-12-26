@@ -11,7 +11,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,12 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -381,7 +374,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                     ScreenHeading("Home", subtitle = "Your next watch starts here.".takeUnless { compact }, bottom = 12.dp.takeIf { compact }) {
                         if (tv) {
                             IconButton(onClick = { vm.load() }, modifier = Modifier.tvFocusIndicator()) {
-                                Icon(Icons.Rounded.Refresh, "Refresh home")
+                                Icon(Lucide.RefreshCw, "Refresh home")
                             }
                         }
                         if (!tv && !nothing && !pillInRow) Pill(Modifier.pillPlain())
@@ -445,7 +438,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                         is Load.Ok -> if (s.value.isEmpty()) {
                             item(key = "empty") {
                                 EmptyState(
-                                    Icons.Rounded.VideoLibrary, "No collections available", "Try another source to find something to watch.",
+                                    Lucide.Layers, "No collections available", "Try another source to find something to watch.",
                                     actionLabel = "Change source", onAction = { picking = true },
                                 )
                             }
@@ -495,7 +488,7 @@ private fun SearchSourceButton(source: String, modifier: Modifier, onClick: () -
         contentColor = Palette.muted,
         modifier = modifier.size(58.dp).tvFocusIndicator(MaterialTheme.shapes.medium),
     ) {
-        Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, "Search $source") }
+        Box(contentAlignment = Alignment.Center) { Icon(Lucide.Search, "Search $source") }
     }
 }
 
@@ -523,7 +516,7 @@ private fun NothingToBrowse(vm: HomeViewModel, onManage: () -> Unit) {
             val progress = status?.takeIf { it.building }?.let { "${it.loaded} of ${it.plugins} ready. " }.orEmpty()
             Text(progress + why.text, style = MaterialTheme.typography.bodyMedium, color = Palette.muted, textAlign = TextAlign.Center)
         }
-    } else EmptyState(Icons.Rounded.Extension, why.title, why.text, actionLabel = "Open plugins", onAction = onManage)
+    } else EmptyState(Lucide.Layers, why.title, why.text, actionLabel = "Open plugins", onAction = onManage)
 }
 
 /** Focus-driven scrolling on TV must never enter the touch refresh gesture handler. */
@@ -603,7 +596,7 @@ private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (S
                                     .semantics { contentDescription = "See all ${row.name}" },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = Palette.muted, modifier = Modifier.size(20.dp))
+                                Icon(Lucide.ChevronRight, contentDescription = null, tint = Palette.muted, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -657,7 +650,7 @@ private fun SeeAllCard(row: String, width: Dp, aspect: Float, modifier: Modifier
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = Palette.muted)
+            Icon(Lucide.ArrowRight, null, tint = Palette.muted)
             Text("See all", style = MaterialTheme.typography.titleSmall)
         }
         // The two title lines the posters reserve, so the focus ring is the same height.

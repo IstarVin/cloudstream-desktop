@@ -19,9 +19,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -154,7 +151,7 @@ private fun EpisodeCard(
                         code, style = type.labelSmall.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold), color = Palette.onImage,
                         modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
                     )
-                    if (watched) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(16.dp), tint = Palette.onImage)
+                    if (watched) Icon(Lucide.CheckBold, null, Modifier.size(16.dp), tint = Palette.onImage)
                 }
                 Text(
                     name, style = type.titleSmall.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
@@ -194,8 +191,8 @@ private fun EpisodeCard(
             onClick = onWatched, colors = colors, modifier = corner.semantics { stateDescription = if (watched) "Watched" else "Not watched" },
         ) {
             circle {
-                if (watched) Icon(Icons.Rounded.CheckCircle, "Mark $title unwatched")
-                else Icon(Icons.Rounded.CheckCircleOutline, "Mark $title watched")
+                if (watched) Icon(Lucide.CircleCheck, "Mark $title unwatched")
+                else Icon(Lucide.Check, "Mark $title watched")
             }
         }
     }

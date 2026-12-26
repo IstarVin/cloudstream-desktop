@@ -11,11 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -108,13 +103,13 @@ internal fun PriorityPage(vm: SettingsViewModel) {
                 note = "Sources that aren't listed count as 1. A name has to match the source's label exactly.",
                 after = listOfNotNull(
                     if (folded > 0) ({ ActionRow("Show $folded more sources") { showAll = true } }) else null,
-                    { ActionRow("Add a source", icon = Icons.Rounded.Add) { adding = Adding.Source } },
+                    { ActionRow("Add a source", icon = Lucide.Plus) { adding = Adding.Source } },
                 ),
             ) { name ->
                 val value = shown.sourcePriorities[name]
                 PriorityRow(
                     name, value ?: 1, plain = value == null, note = changed(value, saved.sourcePriorities[name]),
-                    extra = if (value == null) null else Extra(Icons.Rounded.Replay, "Put $name back to 1") {
+                    extra = if (value == null) null else Extra(Lucide.RotateCcw, "Put $name back to 1") {
                         vm.editProfile { it.copy(sourcePriorities = it.sourcePriorities - name) }
                     },
                     reserve = true,
@@ -136,12 +131,12 @@ internal fun PriorityPage(vm: SettingsViewModel) {
                 keywords, { "keyword:$it" }, label = "Keywords",
                 note = "Added when a link's name or source contains the word, to tell links from one source apart. For example, x265 at 5 and REMUX at −5.",
                 after = if (keywords.size >= SourceProfile.MAX_KEYWORDS) emptyList()
-                else listOf({ ActionRow("Add a keyword", icon = Icons.Rounded.Add) { adding = Adding.Keyword } }),
+                else listOf({ ActionRow("Add a keyword", icon = Lucide.Plus) { adding = Adding.Keyword } }),
             ) { keyword ->
                 val value = shown.keywordPriorities.getValue(keyword)
                 PriorityRow(
                     keyword, value, note = changed(value, saved.keywordPriorities[keyword]),
-                    extra = Extra(Icons.Rounded.Close, "Remove $keyword") { vm.editProfile { it.copy(keywordPriorities = it.keywordPriorities - keyword) } },
+                    extra = Extra(Lucide.X, "Remove $keyword") { vm.editProfile { it.copy(keywordPriorities = it.keywordPriorities - keyword) } },
                 ) { n -> vm.editProfile { it.copy(keywordPriorities = it.keywordPriorities + (keyword to n)) } }
             }
 
@@ -218,7 +213,7 @@ private fun PriorityRow(
     val controls: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onChange((value - 1).coerceAtLeast(-1000)) }, enabled = value > -1000, modifier = Modifier.tvFocusIndicator()) {
-                Icon(Icons.Rounded.Remove, "Lower the priority of $label")
+                Icon(Lucide.Minus, "Lower the priority of $label")
             }
             Text(
                 "$value".replace('-', '−'), Modifier.widthIn(min = 32.dp), textAlign = TextAlign.Center,
@@ -226,7 +221,7 @@ private fun PriorityRow(
                 color = if (value < 0) Palette.danger else if (plain) Palette.muted else Palette.text,
             )
             IconButton(onClick = { onChange((value + 1).coerceAtMost(1000)) }, enabled = value < 1000, modifier = Modifier.tvFocusIndicator()) {
-                Icon(Icons.Rounded.Add, "Raise the priority of $label")
+                Icon(Lucide.Plus, "Raise the priority of $label")
             }
             if (extra != null) IconButton(onClick = extra.onClick, modifier = Modifier.tvFocusIndicator()) {
                 Icon(extra.icon, extra.label, Modifier.size(20.dp), tint = Palette.muted)

@@ -33,8 +33,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -311,7 +309,7 @@ internal fun TitleFacts(d: Details) {
         }
         d.score?.let { score ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(Icons.Rounded.Star, "Rating", tint = Palette.warning, modifier = Modifier.size(16.dp))
+                Icon(Lucide.StarFilled, "Rating", tint = Palette.warning, modifier = Modifier.size(16.dp))
                 Text("%.1f".format(score), style = MaterialTheme.typography.labelLarge)
             }
         }

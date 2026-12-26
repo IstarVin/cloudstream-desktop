@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,7 +38,7 @@ internal fun ReleaseNotesRow(notes: ReleaseNotes, detail: String?, detailTone: T
             SettingRow(
                 "Version ${notes.version}", Modifier.semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
                 help = detail, helpTone = detailTone, onClick = onToggle,
-            ) { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = Palette.muted) }
+            ) { Icon(if (open) Lucide.ChevronUp else Lucide.ChevronDown, null, Modifier.size(20.dp), tint = Palette.muted) }
         }
         if (open) ReleaseNotesText(notes.text, Modifier.padding(start = 16.dp - notesInset(), end = 16.dp - notesInset(), bottom = 12.dp))
     }

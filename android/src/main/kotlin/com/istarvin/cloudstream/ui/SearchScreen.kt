@@ -27,11 +27,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -261,11 +256,11 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
                     placeholder = { Text(source?.let { "Search $it" } ?: "Search every provider", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     // A remote can't reach buttons inside the field: there the keyboard's search key does it.
                     leadingIcon = {
-                        if (tv) Icon(Icons.Rounded.Search, null, tint = Palette.muted)
-                        else IconButton(onClick = { run(query) }, enabled = query.isNotBlank()) { Icon(Icons.Rounded.Search, "Search") }
+                        if (tv) Icon(Lucide.Search, null, tint = Palette.muted)
+                        else IconButton(onClick = { run(query) }, enabled = query.isNotBlank()) { Icon(Lucide.Search, "Search") }
                     },
                     trailingIcon = if (tv || query.isEmpty()) null else ({
-                        IconButton(onClick = { edit("") }) { Icon(Icons.Rounded.Clear, "Clear search text") }
+                        IconButton(onClick = { edit("") }) { Icon(Lucide.X, "Clear search text") }
                     }),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -306,7 +301,7 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
         if (searching && visible.isEmpty()) item(key = "loading") { CatalogLoading() }
         if (!searching && !searched) {
             if (recents.isEmpty()) item(key = "idle") {
-                EmptyState(Icons.Rounded.Search, "What are you in the mood for?", "Search for a movie, series, or anime to get started.")
+                EmptyState(Lucide.Search, "What are you in the mood for?", "Search for a movie, series, or anime to get started.")
             } else {
                 item(key = "recents") {
                     Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -321,7 +316,7 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        Icon(Icons.Rounded.History, null, tint = Palette.muted)
+                        Icon(Lucide.History, null, tint = Palette.muted)
                         Text(r, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -347,10 +342,10 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
         }
         if (!searching && searched && visible.isEmpty()) {
             if (results.isNotEmpty()) item(key = "filtered") {
-                EmptyState(Icons.Rounded.Search, "No matching titles", "Try another content type or show all results.", actionLabel = "Show all results", onAction = { keepFocus(); type = null })
+                EmptyState(Lucide.Search, "No matching titles", "Try another content type or show all results.", actionLabel = "Show all results", onAction = { keepFocus(); type = null })
             } else if (broken == null) item(key = "none") {
                 EmptyState(
-                    Icons.Rounded.Search, "No titles match “${vm.lastQuery}”",
+                    Lucide.Search, "No titles match “${vm.lastQuery}”",
                     if (errors.isEmpty()) "Check the spelling or try fewer words." else "Some sources didn't answer. Try them again, or try other words.",
                 )
             }
@@ -408,7 +403,7 @@ private fun TypeFilters(type: String?, onType: (String?) -> Unit) {
                 selected = type == value,
                 onClick = { onType(value) },
                 label = { Text(label) },
-                leadingIcon = if (type == value) ({ Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }) else null,
+                leadingIcon = if (type == value) ({ Icon(Lucide.Check, null, Modifier.size(16.dp)) }) else null,
                 modifier = Modifier.heightIn(min = 48.dp).then(if (type == value) Modifier.focusRequester(selected) else Modifier).tvFocusIndicator(),
             )
         }

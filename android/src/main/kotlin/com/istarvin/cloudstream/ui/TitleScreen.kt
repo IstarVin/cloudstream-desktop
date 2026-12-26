@@ -11,9 +11,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.withFrameNanos
@@ -58,18 +55,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -328,7 +313,7 @@ private fun BackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
         onClick = onBack,
         modifier = modifier.padding(8.dp),
         colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Palette.bg.copy(alpha = 0.8f), contentColor = Palette.onImage),
-    ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+    ) { Icon(Lucide.ArrowLeft, "Back") }
 }
 
 /** Where a touch screen's Back and cast buttons stay, below a status bar so tall: level with the middle of the header. */
@@ -343,7 +328,7 @@ private fun TitleFailed(message: String, provider: String, url: String, onRetry:
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
-        Icon(if (offline) Icons.Rounded.CloudOff else Icons.Rounded.ErrorOutline, null, tint = Palette.danger, modifier = Modifier.size(28.dp))
+        Icon(if (offline) Lucide.CloudOff else Lucide.CircleAlert, null, tint = Palette.danger, modifier = Modifier.size(28.dp))
         Text(
             if (offline) "Can't reach the server" else "Couldn't load this title",
             style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() },
@@ -535,7 +520,7 @@ private fun TitleContent(
             }
             Part.EpisodesPagination -> EpisodePagination(currentPage, pageCount, ::changePage)
             Part.EpisodesEmpty -> EmptyState(
-                Icons.Rounded.Search,
+                Lucide.Search,
                 if (filter.isNotBlank()) "No matching episodes" else "No episodes available",
                 if (filter.isNotBlank()) "Try another episode number or name." else "This source hasn't listed any episodes for this selection yet.",
                 actionLabel = if (filter.isNotBlank()) "Clear search" else null,
@@ -680,7 +665,7 @@ private fun Overview(plot: String, identity: String) {
                 .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }.tvFocusIndicator(),
         ) {
             Text(if (expanded) "Show less" else "Show more", fontWeight = FontWeight.SemiBold)
-            Icon(Icons.Rounded.ExpandMore, null, Modifier.padding(start = 6.dp).size(18.dp).graphicsLayer { rotationZ = turn })
+            Icon(Lucide.ChevronDown, null, Modifier.padding(start = 6.dp).size(18.dp).graphicsLayer { rotationZ = turn })
         }
     }
 }
@@ -728,7 +713,7 @@ private fun Hero(d: Details) {
             ) {
                 d.score?.let { score ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.Star, "Rating", tint = Palette.muted, modifier = Modifier.size(16.dp))
+                        Icon(Lucide.StarFilled, "Rating", tint = Palette.muted, modifier = Modifier.size(16.dp))
                         Text("%.1f".format(score), style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -774,14 +759,14 @@ private fun Actions(
                 play != null -> {
                     hasMain = true
                     Button(shape = MaterialTheme.shapes.control, onClick = { onPlay(play.data) }, modifier = main) {
-                        Icon(Icons.Rounded.PlayArrow, null)
+                        Icon(Lucide.PlayFilled, null)
                         Text(play.label, Modifier.padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 nothing -> if (onSearch != null) {
                     hasMain = true
                     Button(shape = MaterialTheme.shapes.control, onClick = onSearch, modifier = main) {
-                        Icon(Icons.Rounded.Search, null)
+                        Icon(Lucide.Search, null)
                         Text("Search other sources", Modifier.padding(start = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -849,7 +834,7 @@ private fun EpisodesHeader(
         // A touch screen's heading stands like a shelf's.
         if (tv) HorizontalDivider(Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         val tools: @Composable () -> Unit = {
-            if (total > 20) HeaderButton(Icons.Rounded.Search, "Find", "Find an episode", tint = if (searching) Palette.accent else Palette.muted) {
+            if (total > 20) HeaderButton(Lucide.Search, "Find", "Find an episode", tint = if (searching) Palette.accent else Palette.muted) {
                 if (searching) {
                     opened = false
                     onFilter("")
@@ -899,7 +884,7 @@ private fun EpisodesHeader(
                 }
             }
             if (tv) tools()
-            if (canJump) HeaderButton(Icons.Rounded.ArrowDownward, "Jump to next", words = true) {
+            if (canJump) HeaderButton(Lucide.ArrowRight, "Jump to next", words = true) {
                 if (!tv) focus.clearFocus()
                 keyboard?.hide()
                 onJump()
@@ -909,10 +894,10 @@ private fun EpisodesHeader(
             RemoteTextField(
                 filter, onFilter,
                 label = { Text("Find an episode") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                leadingIcon = { Icon(Lucide.Search, null) },
                 trailingIcon = {
                     if (filter.isNotEmpty()) IconButton(onClick = { onFilter("") }, modifier = Modifier.tvFocusIndicator()) {
-                        Icon(Icons.Rounded.Close, "Clear episode search")
+                        Icon(Lucide.X, "Clear episode search")
                     }
                 },
                 singleLine = true,
@@ -967,7 +952,7 @@ private fun EpisodePagination(page: Int, pageCount: Int, onPage: (Int) -> Unit) 
                 contentPadding = PaddingValues(horizontal = TextInset),
             ) {
                 Text("Page ${page + 1} of $pageCount", maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Icon(Icons.Rounded.ExpandMore, "Choose page", Modifier.padding(start = 4.dp).size(18.dp))
+                Icon(Lucide.ChevronDown, "Choose page", Modifier.padding(start = 4.dp).size(18.dp))
             }
             AppMenu(
                 expanded = choosingPage,
@@ -1025,8 +1010,8 @@ private fun EpisodeRow(
     }
     val watchedButton: @Composable () -> Unit = {
         IconButton(onClick = onWatched, modifier = Modifier.semantics { stateDescription = if (watched) "Watched" else "Not watched" }.tvFocusIndicator()) {
-            if (watched) Icon(Icons.Rounded.CheckCircle, "Mark $title unwatched", tint = Palette.good)
-            else Icon(Icons.Rounded.CheckCircleOutline, "Mark $title watched", tint = Palette.muted)
+            if (watched) Icon(Lucide.CircleCheck, "Mark $title unwatched", tint = Palette.good)
+            else Icon(Lucide.Check, "Mark $title watched", tint = Palette.muted)
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Gutter - CardInset, vertical = 4.dp)) {
@@ -1058,17 +1043,17 @@ private fun EpisodeRow(
                 if (cover != null) Box(Modifier.width(thumbnailWidth).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small).background(Palette.surface)) {
                     AsyncImage(imageRequest(cover, d.posterHeaders), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     Box(Modifier.align(Alignment.Center).size(28.dp).background(Palette.scrim, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = Palette.onImage, modifier = Modifier.size(20.dp))
+                        Icon(Lucide.PlayFilled, null, tint = Palette.onImage, modifier = Modifier.size(20.dp))
                     }
                     if (tick) {
-                        Icon(Icons.Rounded.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(4.dp).background(Palette.scrim, CircleShape).size(18.dp), tint = Palette.good)
+                        Icon(Lucide.CircleCheck, null, Modifier.align(Alignment.TopEnd).padding(4.dp).background(Palette.scrim, CircleShape).size(18.dp), tint = Palette.good)
                     }
                     if (played != null) ProgressLine(played, Color.Black.copy(alpha = 0.5f), Modifier.align(Alignment.BottomStart))
                 }
                 Column(Modifier.weight(1f).padding(start = if (cover != null) 12.dp else 0.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (watched) Palette.muted else Palette.text)
-                        if (tick && cover == null) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(16.dp), tint = Palette.good)
+                        if (tick && cover == null) Icon(Lucide.CircleCheck, null, Modifier.size(16.dp), tint = Palette.good)
                     }
                     // One line with the rest, so the row keeps its height when "Up next" moves on.
                     if (next != null || meta.isNotEmpty()) Text(
@@ -1100,11 +1085,11 @@ internal fun EpisodeOptions(title: String, watched: Boolean, download: DownloadC
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
             SettingsGroup {
-                row { ActionRow("Play", icon = Icons.Rounded.PlayArrow) { onDismiss(); onPlay() } }
-                row { ActionRow(watchedAction(watched), icon = if (watched) Icons.Rounded.CheckCircleOutline else Icons.Rounded.CheckCircle) { onDismiss(); onWatched() } }
+                row { ActionRow("Play", icon = Lucide.PlayFilled) { onDismiss(); onPlay() } }
+                row { ActionRow(watchedAction(watched), icon = if (watched) Lucide.CircleCheck else Lucide.Check) { onDismiss(); onWatched() } }
                 if (download != null) row {
                     ActionRow(
-                        download.action, icon = Icons.Rounded.Download, help = if (download.enabled) null else download.description, enabled = download.enabled,
+                        download.action, icon = Lucide.Download, help = if (download.enabled) null else download.description, enabled = download.enabled,
                     ) { onDismiss(); download.click() }
                 }
             }
@@ -1164,7 +1149,7 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
     val label = if (multipleSeasons) "Download season" else "Download all"
     // The same button says how far it is, so a remote keeps its place on it.
     HeaderButton(
-        Icons.Rounded.Download, progress?.let { "Queuing ${it.done} of ${it.wanted}" } ?: label,
+        Lucide.Download, progress?.let { "Queuing ${it.done} of ${it.wanted}" } ?: label,
         words = progress != null || LocalTv.current,
     ) {
         when {
@@ -1200,7 +1185,7 @@ private fun BookmarkMenu(current: String?, onPick: (String?) -> Unit, modifier: 
                 .tvFocusIndicator(MaterialTheme.shapes.control),
             contentPadding = PaddingValues(horizontal = 16.dp),
         ) {
-            if (current != null) Icon(Icons.Rounded.Bookmark, null, tint = Palette.accent) else Icon(Icons.Rounded.BookmarkBorder, null)
+            if (current != null) Icon(Lucide.BookmarkFilled, null, tint = Palette.accent) else Icon(Lucide.Bookmark, null)
             Text(if (current != null) "Saved" else "Save", Modifier.padding(start = 8.dp), maxLines = 1)
         }
         AppMenu(open, { open = false }) { BookmarkItems(current) { open = false; onPick(it) } }

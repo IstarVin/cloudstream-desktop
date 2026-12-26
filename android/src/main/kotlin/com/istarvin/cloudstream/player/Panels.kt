@@ -35,11 +35,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -99,6 +94,7 @@ import com.istarvin.cloudstream.ui.SheetRowShape
 import com.istarvin.cloudstream.ui.edgeLine
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
+import com.istarvin.cloudstream.ui.Lucide
 import com.istarvin.cloudstream.ui.tvFocusIndicator
 import com.istarvin.cloudstream.ui.episodeTitle
 import com.istarvin.cloudstream.ui.userMessage
@@ -174,7 +170,7 @@ private fun PanelTitle(text: String, modifier: Modifier = Modifier, onDismiss: (
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Palette.text,
             modifier = Modifier.weight(1f).padding(horizontal = panelEdge(), vertical = 8.dp))
         if (onDismiss != null) IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
-            Icon(Icons.Rounded.Close, "Close panel", tint = Palette.text)
+            Icon(Lucide.X, "Close panel", tint = Palette.text)
         }
     }
 }
@@ -216,10 +212,10 @@ private fun Choice(
                 }
                 if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
-            if (selected) Icon(Icons.Rounded.Check, "Selected", if (tv) Modifier else Modifier.size(20.dp), tint = Palette.accent)
+            if (selected) Icon(Lucide.Check, "Selected", if (tv) Modifier else Modifier.size(20.dp), tint = Palette.accent)
         }
         if (onDownload != null) IconButton(onClick = onDownload, modifier = Modifier.tvFocusIndicator()) {
-            Icon(Icons.Rounded.Download, "Download this link on the server: $title", tint = Palette.muted)
+            Icon(Lucide.Download, "Download this link on the server: $title", tint = Palette.muted)
         }
     }
 }
@@ -299,11 +295,11 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                     }
                     // A remote keeps its place while the links reload.
                     IconButton(onClick = { if (s.linksDone) { link = s.current?.id; vm.reloadLinks() } }, enabled = tv || s.linksDone, modifier = Modifier.tvFocusIndicator()) {
-                        Icon(Icons.Rounded.Refresh, "Reload links", tint = Palette.muted)
+                        Icon(Lucide.RefreshCw, "Reload links", tint = Palette.muted)
                     }
                     // On touch it is in the panel's corner instead, as in the other panels.
                     if (tv) IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
-                        Icon(Icons.Rounded.Close, "Close panel", tint = Palette.text)
+                        Icon(Lucide.X, "Close panel", tint = Palette.text)
                     }
                 }
                 LazyColumn(Modifier.weight(1f), state = rememberListAt(links.indexOfFirst { it.id == link })) {

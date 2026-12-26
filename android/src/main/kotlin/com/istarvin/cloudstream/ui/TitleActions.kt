@@ -18,13 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
@@ -104,7 +97,7 @@ internal fun TitleActions(
     val extras = listOfNotNull<@Composable () -> Unit>(
         { LibraryCircle(d.bookmarked) { onOpen(false); onBookmark(it) } },
         if (downloadUi != null && movie != null) ({ DownloadCircle(rememberDownloadControl(d.provider, d.url, movie, downloadUi), d.name) }) else null,
-        onOpenPage?.let { { CircleButton(it) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open source page") } } },
+        onOpenPage?.let { { CircleButton(it) { Icon(Lucide.ExternalLink, "Open source page") } } },
     )
     val shown by animateFloatAsState(if (open) 1f else 0f, tween(240), label = "actions")
     Column(Modifier.padding(horizontal = Gutter), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -124,8 +117,8 @@ internal fun TitleActions(
                 val play = mainPlay(d, episodes, next)
                 when {
                     torrent -> Text("Torrents aren't supported.", color = Palette.muted, modifier = main)
-                    play != null -> MainAction(play.label, Icons.Rounded.PlayArrow, narrowed, wide, main) { onPlay(play.data) }
-                    nothing && onSearch != null -> MainAction("Search other sources", Icons.Rounded.Search, narrowed, wide, main, onSearch)
+                    play != null -> MainAction(play.label, Lucide.PlayFilled, narrowed, wide, main) { onPlay(play.data) }
+                    nothing && onSearch != null -> MainAction("Search other sources", Lucide.Search, narrowed, wide, main, onSearch)
                     nothing -> Spacer(main)
                     else -> Text("No playable video available.", color = Palette.muted, style = MaterialTheme.typography.bodySmall, modifier = main)
                 }
@@ -204,7 +197,7 @@ private fun MoreButton(open: Boolean, turned: () -> Float, saved: String?, onCli
     val name = if (!marked) "More actions" else if (saved == "completed") "More actions, completed" else "More actions, in your library"
     Box {
         CircleButton(onClick, Modifier.semantics { contentDescription = name; stateDescription = if (open) "Shown" else "Hidden" }) {
-            Icon(Icons.Rounded.MoreHoriz, null, Modifier.graphicsLayer { rotationZ = turned() * 90f })
+            Icon(Lucide.Ellipsis, null, Modifier.graphicsLayer { rotationZ = turned() * 90f })
         }
         if (marked) SavedBadge(completed = saved == "completed", Modifier.align(Alignment.TopEnd).clearAndSetSemantics { })
     }
@@ -221,7 +214,7 @@ private fun LibraryCircle(current: String?, onPick: (String?) -> Unit) {
                 contentDescription = if (current != null) "Saved" else "Save"
                 stateDescription = list?.let { "Saved to $it" } ?: "Not in your library"
             },
-        ) { Icon(if (current != null) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) }
+        ) { Icon(if (current != null) Lucide.BookmarkFilled else Lucide.Bookmark, null) }
         AppMenu(choosing, { choosing = false }) { BookmarkItems(current) { choosing = false; onPick(it) } }
     }
 }

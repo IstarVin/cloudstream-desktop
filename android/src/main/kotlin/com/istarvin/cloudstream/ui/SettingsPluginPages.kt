@@ -17,13 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowCircleUp
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,7 +79,7 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
                 row {
                     ActionRow(
                         "Update ${updates.size} ${if (updates.size == 1) "plugin" else "plugins"}", help = updates.joinToString(", ") { it.name },
-                        icon = Icons.Rounded.ArrowCircleUp, tone = Tone.Accent, enabled = !c.locked, busy = c.working == PluginsController.ALL,
+                        icon = Lucide.CircleArrowUp, tone = Tone.Accent, enabled = !c.locked, busy = c.working == PluginsController.ALL,
                     ) { c.update() }
                 }
             }
@@ -98,7 +91,7 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
                 repos, { "repo:${it.url}" }, label = "Repositories", detail = "${repos.size}".takeIf { repos.isNotEmpty() },
                 note = "Plugins bring the providers you browse and watch from. Open a repository to turn its plugins on or off.",
                 after = listOf({
-                    ActionRow(if (repos.isEmpty()) "Add your first repository" else "Add a repository", lead = { IconTile(null, Icons.Rounded.Add) }, enabled = !c.locked) {
+                    ActionRow(if (repos.isEmpty()) "Add your first repository" else "Add a repository", lead = { IconTile(null, Lucide.Plus) }, enabled = !c.locked) {
                         c.addError = null
                         adding = true
                     }
@@ -112,7 +105,7 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
                         Load.Loading -> "Loading…"
                     },
                     helpTone = if (repo.error == null) Tone.Plain else Tone.Danger,
-                    lead = { IconTile(repo.iconUrl, Icons.Rounded.Layers) },
+                    lead = { IconTile(repo.iconUrl, Lucide.Layers) },
                 ) { actions.open(place.copy(repo = repo.url)) }
             }
         } else pluginList(vm, c.list, view, "No plugins found in the local extensions repo.") { actions.open(place.copy(plugin = it.id)) }
@@ -236,9 +229,9 @@ private fun FindPlugins(view: PluginView) {
             view.query, { view.query = it },
             Modifier.fillMaxWidth().semantics { contentDescription = "Find a plugin or provider" },
             placeholder = { Text("Find a plugin or provider") },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            leadingIcon = { Icon(Lucide.Search, null) },
             trailingIcon = if (view.query.isEmpty()) null else ({
-                IconButton(onClick = { view.query = "" }, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.Close, "Clear") }
+                IconButton(onClick = { view.query = "" }, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.X, "Clear") }
             }),
             singleLine = true,
         )
@@ -284,7 +277,7 @@ private fun PluginRow(p: PluginDto, c: PluginsController, onOpen: () -> Unit) {
         helpTone = if (problem != null && p.enabled) Tone.Danger else if (p.hasUpdate() && activity == null) Tone.Warning else Tone.Plain,
         helpLines = 2,
         mainModifier = Modifier.tvRemembersFocus("plugin:${p.id}"),
-        lead = { IconTile(p.iconUrl, Icons.Rounded.Extension) },
+        lead = { IconTile(p.iconUrl, Lucide.Puzzle) },
     ) { PluginSwitch(p, c) }
 }
 
@@ -363,7 +356,7 @@ private fun PluginPage(id: String, vm: SettingsViewModel) {
                 val next = p.available
                 if (next != null && (p.hasUpdate() || (p.missing && p.enabled))) row {
                     ActionRow(
-                        if (p.missing) "Install version $next" else "Update to version $next", tone = Tone.Accent, icon = Icons.Rounded.ArrowCircleUp,
+                        if (p.missing) "Install version $next" else "Update to version $next", tone = Tone.Accent, icon = Lucide.CircleArrowUp,
                         help = p.version?.takeIf { !p.missing }?.let { "You have version $it." }, enabled = !c.locked, busy = c.working == id,
                     ) { c.update(p) }
                 }

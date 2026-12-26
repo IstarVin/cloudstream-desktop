@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -133,7 +131,7 @@ internal fun ContinueWatchingCard(entry: ContinueEntry, modifier: Modifier, onPl
                     contentAlignment = Alignment.Center,
                 ) {
                     if (playBusy) CircularProgressIndicator(Modifier.size(22.dp), color = Palette.onImage, strokeWidth = 2.dp)
-                    else Icon(Icons.Rounded.PlayArrow, null, tint = Palette.onImage)
+                    else Icon(Lucide.PlayFilled, null, tint = Palette.onImage)
                 }
             }
         }

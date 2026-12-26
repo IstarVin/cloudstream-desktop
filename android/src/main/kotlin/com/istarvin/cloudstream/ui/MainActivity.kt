@@ -40,13 +40,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -246,11 +239,11 @@ private fun NavBackStackEntry.isDetail(): Boolean =
         (destination.hasRoute<SettingsRoute>() && toRoute<SettingsRoute>().page != null)
 
 private val Tabs = listOf(
-    Tab("Home", Icons.Rounded.Home, HomeRoute),
-    Tab("Search", Icons.Rounded.Search, SearchRoute()),
-    Tab("Library", Icons.Rounded.VideoLibrary, LibraryRoute),
-    Tab("Downloads", Icons.Rounded.Download, DownloadsRoute),
-    Tab("Settings", Icons.Rounded.Settings, SettingsRoute()),
+    Tab("Home", Lucide.House, HomeRoute),
+    Tab("Search", Lucide.Search, SearchRoute()),
+    Tab("Library", Lucide.Library, LibraryRoute),
+    Tab("Downloads", Lucide.Download, DownloadsRoute),
+    Tab("Settings", Lucide.Settings2, SettingsRoute()),
 )
 
 /** The Downloads tab's icon, with the number of downloads still going on a badge (none at 0). */
@@ -396,7 +389,7 @@ private fun MainScaffold(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = Palette.brand, modifier = Modifier.size(24.dp))
+                    Icon(Lucide.PlayFilled, null, tint = Palette.brand, modifier = Modifier.size(24.dp))
                 }
                 Spacer(Modifier.height(12.dp))
                 Tabs.forEachIndexed { index, item ->

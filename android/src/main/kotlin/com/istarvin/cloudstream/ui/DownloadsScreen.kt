@@ -1,7 +1,5 @@
 package com.istarvin.cloudstream.ui
 
-import androidx.compose.material.icons.rounded.Checklist
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -40,16 +38,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -434,11 +422,11 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
 
     // Only what applies to something in the queue right now.
     val bulkActions = listOfNotNull(
-        pausable.takeIf { it.isNotEmpty() }?.let { MenuAction("Pause all", Icons.Rounded.Pause) { bulk(BulkAction.Pause, it) } },
-        resumable.takeIf { it.isNotEmpty() }?.let { MenuAction("Resume all", Icons.Rounded.PlayArrow) { bulk(BulkAction.Resume, it) } },
-        retryable.takeIf { it.isNotEmpty() }?.let { MenuAction("Retry failed", Icons.Rounded.Refresh) { bulk(BulkAction.Retry, it) } },
-        clearable.takeIf { it.isNotEmpty() }?.let { MenuAction("Clear failed", Icons.Rounded.Delete) { clearFailed() } },
-        stoppable.takeIf { it.isNotEmpty() }?.let { MenuAction("Stop all", Icons.Rounded.Close, danger = true) { askingAll = AskAll(BulkAction.Stop) } },
+        pausable.takeIf { it.isNotEmpty() }?.let { MenuAction("Pause all", Lucide.Pause) { bulk(BulkAction.Pause, it) } },
+        resumable.takeIf { it.isNotEmpty() }?.let { MenuAction("Resume all", Lucide.Play) { bulk(BulkAction.Resume, it) } },
+        retryable.takeIf { it.isNotEmpty() }?.let { MenuAction("Retry failed", Lucide.RotateCw) { bulk(BulkAction.Retry, it) } },
+        clearable.takeIf { it.isNotEmpty() }?.let { MenuAction("Clear failed", Lucide.Trash2) { clearFailed() } },
+        stoppable.takeIf { it.isNotEmpty() }?.let { MenuAction("Stop all", Lucide.X, danger = true) { askingAll = AskAll(BulkAction.Stop) } },
     )
     val tools: @Composable (List<MenuAction>) -> Unit = { actions ->
         OutlinedButton(
@@ -446,7 +434,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             modifier = Modifier.heightIn(min = 48.dp).focusRequester(selectToggle).tvFocusIndicator(),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
         ) {
-            Icon(Icons.Rounded.Checklist, null, Modifier.size(18.dp))
+            Icon(Lucide.ListChecks, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Select")
         }
@@ -495,7 +483,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 }
                 else if (queue.isEmpty() && finished.isEmpty()) item {
                     EmptyState(
-                        Icons.Rounded.Download, "Nothing downloaded yet",
+                        Lucide.Download, "Nothing downloaded yet",
                         "Use the download button on an episode, a movie or a source to save it on the server. Links are picked with your download profile in Settings.",
                         actionLabel = "Browse titles", onAction = onBrowse,
                     )
@@ -576,7 +564,7 @@ private class MenuAction(val label: String, val icon: ImageVector, val danger: B
 private fun MoreActions(actions: List<MenuAction>) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.Rounded.MoreVert, "More actions") }
+        IconButton(onClick = { open = true }, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.Ellipsis, "More actions") }
         AppMenu(open, { open = false }) {
             val first = remember { FocusRequester() }
             InitialTvFocus(first)
@@ -646,12 +634,12 @@ private fun SelectionBar(
                 TextButton(onClick = onDone, modifier = Modifier.tvFocusIndicator()) { Text("Done") }
             }
             if (count > 0) Row(Modifier.fillMaxWidth()) {
-                if (pausable > 0) Action(Icons.Rounded.Pause, "Pause", onClick = onPause)
-                if (resumable > 0) Action(Icons.Rounded.PlayArrow, "Resume", onClick = onResume)
-                if (retryable > 0) Action(Icons.Rounded.Refresh, "Retry", onClick = onRetry)
-                if (clearable > 0) Action(Icons.Rounded.Delete, "Remove", onClick = onRemove)
-                if (stoppable > 0) Action(Icons.Rounded.Close, "Stop", danger = true, onClick = onStop)
-                if (deletable > 0) Action(Icons.Rounded.Delete, "Delete", danger = true, onClick = onDelete)
+                if (pausable > 0) Action(Lucide.Pause, "Pause", onClick = onPause)
+                if (resumable > 0) Action(Lucide.Play, "Resume", onClick = onResume)
+                if (retryable > 0) Action(Lucide.RotateCw, "Retry", onClick = onRetry)
+                if (clearable > 0) Action(Lucide.Trash2, "Remove", onClick = onRemove)
+                if (stoppable > 0) Action(Lucide.X, "Stop", danger = true, onClick = onStop)
+                if (deletable > 0) Action(Lucide.Trash2, "Delete", danger = true, onClick = onDelete)
             }
         }
     }
@@ -665,7 +653,7 @@ private fun Notice(text: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
+        Icon(Lucide.CircleAlert, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
 }
@@ -741,15 +729,15 @@ private fun QueueRow(
                 modifier = Modifier.padding(start = 56.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Retry download: $label" }.tvFocusIndicator(),
                 shape = MaterialTheme.shapes.control,
             ) {
-                Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                Icon(Lucide.RotateCw, null, Modifier.size(18.dp))
                 Text("Retry download", Modifier.padding(start = 8.dp))
             }
         }
         if (!selecting) Row(Modifier.padding(horizontal = 4.dp)) {
-            if (canMoveFirst) RowAction(Icons.Rounded.ArrowUpward, "Download $label next", onClick = onFirst)
-            if (d.status in ActiveDownloadStatuses) RowAction(Icons.Rounded.Pause, "Pause $label") { onAction("pause") }
-            else if (d.status == "paused") RowAction(Icons.Rounded.PlayArrow, "Resume $label") { onAction("resume") }
-            RowAction(Icons.Rounded.Close, if (halted) "Remove $label" else "Stop $label and delete what it has", onClick = onStop)
+            if (canMoveFirst) RowAction(Lucide.ArrowUp, "Download $label next", onClick = onFirst)
+            if (d.status in ActiveDownloadStatuses) RowAction(Lucide.Pause, "Pause $label") { onAction("pause") }
+            else if (d.status == "paused") RowAction(Lucide.Play, "Resume $label") { onAction("resume") }
+            RowAction(Lucide.X, if (halted) "Remove $label" else "Stop $label and delete what it has", onClick = onStop)
         }
     }
 }
@@ -776,7 +764,7 @@ private fun GroupHead(head: DownloadDto, onOpen: () -> Unit, onDeleteAll: (() ->
                 Text(head.provider, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (onDeleteAll != null) Box(Modifier.padding(horizontal = 4.dp)) { RowAction(Icons.Rounded.Delete, "Delete all downloads of ${head.title}", onDeleteAll) }
+        if (onDeleteAll != null) Box(Modifier.padding(horizontal = 4.dp)) { RowAction(Lucide.Trash2, "Delete all downloads of ${head.title}", onDeleteAll) }
     }
 }
 
@@ -803,9 +791,9 @@ private fun FinishedRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (selecting) Checkbox(picked, onCheckedChange = null, modifier = Modifier.semantics { contentDescription = d.pickLabel() })
-                else if (d.missing) Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
+                else if (d.missing) Icon(Lucide.CircleAlert, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
                 else if (playing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Palette.accent, trackColor = Palette.surface3)
-                else Icon(Icons.Rounded.PlayArrow, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
+                else Icon(Lucide.Play, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp)) {
                     Text(rowLabel(d), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(if (d.missing) d.statusText() else d.savedLine(), style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -817,14 +805,14 @@ private fun FinishedRow(
                 modifier = Modifier.padding(start = 32.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Download $label again" }.tvFocusIndicator(),
                 shape = MaterialTheme.shapes.control,
             ) {
-                Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                Icon(Lucide.Download, null, Modifier.size(18.dp))
                 Text("Download again", Modifier.padding(start = 8.dp))
             }
         }
         // The system downloader is a phone affordance; on TV the file stays on the server's machine.
         if (!selecting) Row(Modifier.padding(horizontal = 4.dp)) {
-            if (!d.missing && !LocalTv.current) RowAction(Icons.Rounded.SaveAlt, "Save $label to this device", onSave)
-            RowAction(Icons.Rounded.Delete, "Delete $label", onDelete)
+            if (!d.missing && !LocalTv.current) RowAction(Lucide.Download, "Save $label to this device", onSave)
+            RowAction(Lucide.Trash2, "Delete $label", onDelete)
         }
     }
 }

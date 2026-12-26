@@ -2,11 +2,6 @@ package com.istarvin.cloudstream.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -151,10 +146,10 @@ internal fun DownloadIcon(control: DownloadControl) {
     val status = control.status
     val fraction = control.fraction
     when {
-        status == null -> Icon(Icons.Rounded.Download, null)
-        status == "done" -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.accent)
-        status == "failed" -> Icon(Icons.Rounded.ErrorOutline, null, tint = Palette.danger)
-        status == "paused" -> Icon(Icons.Rounded.Pause, null)
+        status == null -> Icon(Lucide.Download, null)
+        status == "done" -> Icon(Lucide.CircleCheck, null, tint = Palette.accent)
+        status == "failed" -> Icon(Lucide.CircleAlert, null, tint = Palette.danger)
+        status == "paused" -> Icon(Lucide.Pause, null)
         status == "downloading" && fraction != null ->
             CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
         else -> CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)

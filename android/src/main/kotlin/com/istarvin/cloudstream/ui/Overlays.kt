@@ -26,9 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -341,7 +338,7 @@ internal fun AppMenuItem(
     selected: Boolean? = null,
     /** What the mark of the chosen one says. */
     selectedName: String? = null,
-    tvMark: ImageVector = Icons.Rounded.CheckCircle,
+    tvMark: ImageVector = Lucide.CircleCheck,
 ) {
     val tv = LocalTv.current
     val size = if (tv) Modifier else Modifier.size(20.dp)
@@ -359,7 +356,7 @@ internal fun AppMenuItem(
             .background(if (selected == true) ChosenFill else Color.Transparent).then(modifier),
         leadingIcon = if (icon == null) null else ({ Icon(icon, null, size, tint = color.takeOrElse { LocalContentColor.current }) }),
         trailingIcon = if (selected == null) null else ({
-            if (selected) Icon(if (tv) tvMark else Icons.Rounded.Check, selectedName, size, tint = Palette.accent)
+            if (selected) Icon(if (tv) tvMark else Lucide.Check, selectedName, size, tint = Palette.accent)
         }),
         contentPadding = if (tv) MenuDefaults.DropdownMenuItemContentPadding else PaddingValues(horizontal = 12.dp),
     )

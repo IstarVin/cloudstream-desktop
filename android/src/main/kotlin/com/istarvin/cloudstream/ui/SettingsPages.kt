@@ -1,17 +1,5 @@
 package com.istarvin.cloudstream.ui
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FormatListNumbered
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.data.ServerSettings
@@ -28,17 +16,17 @@ internal enum class SettingsArea { Device, Server, Account }
 
 /** The settings pages, in list order. Pages the web UI has too go by the same [id] there. */
 internal enum class SettingsPage(val id: String, val title: String, val area: SettingsArea, val icon: ImageVector) {
-    General("general", "General", SettingsArea.Device, Icons.Rounded.Tune),
-    Player("player", "Player", SettingsArea.Device, Icons.Rounded.PlayCircleOutline),
-    Subtitles("subtitles", "Subtitles", SettingsArea.Device, Icons.Rounded.ClosedCaption),
-    Updates("updates", "App updates", SettingsArea.Device, Icons.Rounded.SystemUpdate),
-    Plugins("plugins", "Plugins", SettingsArea.Server, Icons.Rounded.Extension),
-    Autoplay("autoplay", "Auto-play and skipping", SettingsArea.Server, Icons.Rounded.FastForward),
-    Priority("priority", "Source priority", SettingsArea.Server, Icons.Rounded.FormatListNumbered),
-    Downloads("downloads", "Downloads", SettingsArea.Server, Icons.Rounded.Download),
-    DesktopPlayer("desktop-player", "Desktop player", SettingsArea.Server, Icons.Rounded.DesktopWindows),
-    Browser("browser", "Server browser", SettingsArea.Server, Icons.Rounded.Language),
-    Servers("servers", "Servers and sign-in", SettingsArea.Account, Icons.Rounded.Dns);
+    General("general", "General", SettingsArea.Device, Lucide.AppWindow),
+    Player("player", "Player", SettingsArea.Device, Lucide.CirclePlay),
+    Subtitles("subtitles", "Subtitles", SettingsArea.Device, Lucide.Captions),
+    Updates("updates", "App updates", SettingsArea.Device, Lucide.CircleArrowUp),
+    Plugins("plugins", "Plugins", SettingsArea.Server, Lucide.Puzzle),
+    Autoplay("autoplay", "Auto-play and skipping", SettingsArea.Server, Lucide.SkipForward),
+    Priority("priority", "Source priority", SettingsArea.Server, Lucide.ListOrdered),
+    Downloads("downloads", "Downloads", SettingsArea.Server, Lucide.Download),
+    DesktopPlayer("desktop-player", "Desktop player", SettingsArea.Server, Lucide.MonitorPlay),
+    Browser("browser", "Server browser", SettingsArea.Server, Lucide.Globe),
+    Servers("servers", "Servers and sign-in", SettingsArea.Account, Lucide.Server);
 
     companion object {
         fun of(id: String?): SettingsPage? = entries.firstOrNull { it.id == id }

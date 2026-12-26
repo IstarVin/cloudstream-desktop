@@ -8,11 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -76,9 +71,9 @@ internal fun ServerButton(onClick: () -> Unit) {
         colors = ButtonDefaults.textButtonColors(contentColor = Palette.text),
         modifier = Modifier.widthIn(max = 200.dp).tvFocusIndicator().semantics { contentDescription = description },
     ) {
-        Icon(Icons.Rounded.Dns, null, Modifier.size(20.dp))
+        Icon(Lucide.Server, null, Modifier.size(20.dp))
         Text(label, Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    } else IconButton(onClick = onClick) { Icon(Icons.Rounded.Dns, description) }
+    } else IconButton(onClick = onClick) { Icon(Lucide.Server, description) }
 }
 
 @Composable
@@ -107,7 +102,7 @@ internal fun ServerList(onPick: (SavedServer) -> Unit, onAdd: () -> Unit, label:
                 }
             }
         }
-        row { ActionRow("Add a server", icon = Icons.Rounded.Add, onClick = onAdd) }
+        row { ActionRow("Add a server", icon = Lucide.Plus, onClick = onAdd) }
     }
     forgetting?.let { server ->
         ConfirmDialog(
@@ -134,11 +129,11 @@ private fun ServerRow(server: SavedServer, active: Boolean, onRemove: (() -> Uni
         helpTone = if (state == ServerState.SignedOut || state == ServerState.Unreachable) Tone.Danger else Tone.Plain,
         selected = active,
         lead = {
-            val icon = if (active) Icons.Rounded.CheckCircle else Icons.Rounded.Dns
+            val icon = if (active) Lucide.CircleCheck else Lucide.Server
             if (LocalTv.current) Icon(icon, null, tint = if (active) Palette.accent else Palette.muted) else IconBadge(icon)
         },
         control = if (onRemove == null) null else ({
-            IconButton(onClick = onRemove, modifier = Modifier.padding(end = 8.dp).tvFocusIndicator()) { Icon(Icons.Rounded.Delete, "Remove ${server.label}", tint = Palette.muted) }
+            IconButton(onClick = onRemove, modifier = Modifier.padding(end = 8.dp).tvFocusIndicator()) { Icon(Lucide.Trash2, "Remove ${server.label}", tint = Palette.muted) }
         }),
     )
 }

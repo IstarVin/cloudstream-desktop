@@ -9,9 +9,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
@@ -123,7 +120,7 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
         topBar = {
             TopAppBar(
                 title = { Text(row.ifBlank { name }) },
-                navigationIcon = { IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.ArrowLeft, "Back") } },
                 actions = { CastButton() },
                 colors = TopAppBarDefaults.topAppBarColors(actionIconContentColor = Palette.text),
             )
@@ -153,7 +150,7 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
             }
             error?.let { item(span = { GridItemSpan(maxLineSpan) }) { LoadError("Couldn't load this collection", it, { more() }, busy = loading) } }
             if (!loading && error == null && pages.isNotEmpty() && items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                EmptyState(Icons.Rounded.VideoLibrary, "No titles available", "This collection is empty right now. Go back to browse another collection.", actionLabel = "Back to browsing", onAction = onBack)
+                EmptyState(Lucide.Layers, "No titles available", "This collection is empty right now. Go back to browse another collection.", actionLabel = "Back to browsing", onAction = onBack)
             }
         }
     }

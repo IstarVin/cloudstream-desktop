@@ -25,9 +25,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -403,7 +400,7 @@ private fun PageRow(page: SettingsPage, summary: Summary?, pending: Boolean, mod
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (selected == null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Palette.muted)
+        if (selected == null) Icon(Lucide.ChevronRight, null, Modifier.size(20.dp), tint = Palette.muted)
     }
 }
 
@@ -426,7 +423,7 @@ internal fun SettingsPageFrame(
         topBar = {
             if (chrome.alone) TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
-                navigationIcon = { IconButton(onClick = chrome.onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = chrome.onBack) { Icon(Lucide.ArrowLeft, "Back") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.bg, scrolledContainerColor = Palette.surface),
                 scrollBehavior = scroll,
             )
@@ -449,7 +446,7 @@ internal fun SettingsPageFrame(
             if (!chrome.alone) item("title") {
                 Row(Modifier.padding(bottom = if (intro == null) 8.dp else 0.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     // A remote has its own Back button.
-                    if (chrome.nested && !tv) IconButton(onClick = chrome.onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                    if (chrome.nested && !tv) IconButton(onClick = chrome.onBack) { Icon(Lucide.ArrowLeft, "Back") }
                     Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = if (chrome.nested && !tv) 4.dp else 0.dp).semantics { heading() })
                 }
             }

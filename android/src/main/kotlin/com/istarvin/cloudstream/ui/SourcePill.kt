@@ -22,11 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -109,13 +104,13 @@ internal fun SourcePill(
                     current?.name ?: "Choose a source", style = MaterialTheme.typography.titleMedium, color = Palette.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = phone),
                 )
-                Icon(Icons.Rounded.ExpandMore, null, tint = Palette.onGlass, modifier = Modifier.size(20.dp))
+                Icon(Lucide.ChevronDown, null, tint = Palette.onGlass, modifier = Modifier.size(20.dp))
             }
         }
         if (current != null) {
             Box(Modifier.size(1.dp, 20.dp).background(Color.White.copy(alpha = 0.14f)))
             if (phone) Segment("Search ${current.name}", { onSearch("") }, Modifier.width(56.dp)) {
-                Icon(Icons.Rounded.Search, null, tint = Palette.text, modifier = Modifier.size(22.dp))
+                Icon(Lucide.Search, null, tint = Palette.text, modifier = Modifier.size(22.dp))
             }
             else PillField(current.name, query, onQuery, onSearch, Modifier.width(fieldWidth(pane)))
         }
@@ -159,13 +154,13 @@ private fun PillField(source: String, query: String, onQuery: (String) -> Unit, 
                     .padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Search, null, tint = Palette.onGlass, modifier = Modifier.size(20.dp))
+                Icon(Lucide.Search, null, tint = Palette.onGlass, modifier = Modifier.size(20.dp))
                 Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) Text("Search $source", style = MaterialTheme.typography.bodyLarge, color = Palette.onGlass, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     text()
                 }
-                if (query.isNotEmpty()) FieldButton(Icons.Rounded.Close, "Clear search", Color.Transparent, Palette.onGlass) { onQuery("") }
-                if (query.isNotBlank()) FieldButton(Icons.AutoMirrored.Rounded.ArrowForward, "Submit search", Palette.accent, Palette.accentInk, search)
+                if (query.isNotEmpty()) FieldButton(Lucide.X, "Clear search", Color.Transparent, Palette.onGlass) { onQuery("") }
+                if (query.isNotBlank()) FieldButton(Lucide.ArrowRight, "Submit search", Palette.accent, Palette.accentInk, search)
             }
         },
     )

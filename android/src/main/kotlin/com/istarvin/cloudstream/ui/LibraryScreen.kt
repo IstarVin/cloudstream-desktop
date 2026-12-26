@@ -29,11 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -197,7 +192,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             shape = MaterialTheme.shapes.control, onClick = { confirmClear = true },
             colors = ButtonDefaults.textButtonColors(contentColor = Palette.muted), modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
         ) {
-            Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(18.dp))
+            Icon(Lucide.Trash2, null, Modifier.size(18.dp))
             Text("Clear all", Modifier.padding(start = 8.dp))
         }
     }
@@ -228,7 +223,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 is Load.Failed -> full("failed") { LoadError("Couldn't load your history", h.message, { vm.reload() }, busy = vm.loading) }
                 is Load.Ok -> if (watched.isEmpty()) full("empty") {
                     EmptyState(
-                        Icons.Rounded.History, "Your story starts here", "Titles you watch will appear here, so you can pick up where you left off.",
+                        Lucide.History, "Your story starts here", "Titles you watch will appear here, so you can pick up where you left off.",
                         actionLabel = "Find something to watch", onAction = onBrowse,
                     )
                 } else {
@@ -260,7 +255,7 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                     if (b.value.isNotEmpty()) full("lists") { Box(Modifier.padding(top = 8.dp)) { BookmarkFilters(b.value, list) { list = it } } }
                     if (shown.isEmpty()) full("empty") {
                         EmptyState(
-                            Icons.Rounded.BookmarkBorder, "Keep your next watch close", "Choose Save on a title to keep it here.",
+                            Lucide.Bookmark, "Keep your next watch close", "Choose Save on a title to keep it here.",
                             actionLabel = "Browse titles", onAction = onBrowse,
                         )
                     }
@@ -331,8 +326,8 @@ private fun LibraryTabs(tab: Int, selected: FocusRequester, onTab: (Int) -> Unit
         Modifier.clip(CircleShape).background(Palette.surface2).padding(3.dp)
             .focusProperties { onEnter = { selected.requestFocus() } }.focusGroup().selectableGroup(),
     ) {
-        tab(0, Icons.Rounded.History, "History")
-        tab(1, Icons.Rounded.BookmarkBorder, "Bookmarks")
+        tab(0, Lucide.History, "History")
+        tab(1, Lucide.Bookmark, "Bookmarks")
     }
 }
 
@@ -393,7 +388,7 @@ private fun HistoryRow(entry: HistoryEntry, takeFocus: Boolean, onFocusTaken: ()
             }
         }
         IconButton(onClick = onRemove, modifier = Modifier.tvFocusIndicator(CircleShape)) {
-            Icon(Icons.Rounded.Close, "Remove ${entry.title} from history", Modifier.size(20.dp), tint = Palette.muted)
+            Icon(Lucide.X, "Remove ${entry.title} from history", Modifier.size(20.dp), tint = Palette.muted)
         }
     }
 }

@@ -26,14 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
+import com.istarvin.cloudstream.ui.Lucide
 import com.istarvin.cloudstream.ui.MoveToDeviceButton
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.TabularNumbers
@@ -107,7 +100,7 @@ internal fun TouchControls(
     buffered: () -> Long,
     playing: Boolean,
     speed: Float,
-    resizeLabel: String,
+    picture: PictureSize,
     timeLeft: Boolean,
     onTimeLeft: (Boolean) -> Unit,
     onBack: () -> Unit,
@@ -141,7 +134,7 @@ internal fun TouchControls(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
+                    IconButton(onClick = onBack) { Icon(Lucide.ArrowLeft, "Back", tint = Color.White) }
                     Spacer(Modifier.weight(1f))
                     MoveToDeviceButton(vm, onMoved = onBack, onInteract = onInteract)
                     TextButton(
@@ -149,9 +142,9 @@ internal fun TouchControls(
                         modifier = Modifier.heightIn(min = 48.dp),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Icon(Icons.Rounded.AspectRatio, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(picture.icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(resizeLabel, color = Color.White)
+                        Text(picture.label, color = Color.White)
                     }
                 }
             },
@@ -165,9 +158,9 @@ internal fun TouchControls(
                     horizontalArrangement = Arrangement.spacedBy(if (low && maxWidth < 600.dp) 24.dp else 48.dp, Alignment.CenterHorizontally),
                 ) {
                     val side = if (large) 30.dp else 26.dp
-                    if (!upNext) CenterButton(Icons.Rounded.SkipPrevious, "Previous episode", side, 56.dp, enabled = item?.hasPrev == true) { onInteract(); vm.prev() }
+                    if (!upNext) CenterButton(Lucide.SkipBackFilled, "Previous episode", side, 56.dp, enabled = item?.hasPrev == true) { onInteract(); vm.prev() }
                     CenterButton(
-                        if (s.status == "ended" && s.upNext == null) Icons.Rounded.Replay else if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (s.status == "ended" && s.upNext == null) Lucide.RotateCcw else if (playing) Lucide.PauseFilled else Lucide.PlayFilled,
                         if (s.status == "ended") "Replay" else if (playing) "Pause" else "Play",
                         if (large) 44.dp else 34.dp,
                         if (large) 72.dp else 64.dp,
@@ -176,7 +169,7 @@ internal fun TouchControls(
                         onInteract()
                         if (vm.paused) vm.resume() else vm.pause()
                     }
-                    if (!upNext) CenterButton(Icons.Rounded.SkipNext, "Next episode", side, 56.dp, enabled = item?.hasNext == true) { onInteract(); vm.next() }
+                    if (!upNext) CenterButton(Lucide.SkipForwardFilled, "Next episode", side, 56.dp, enabled = item?.hasNext == true) { onInteract(); vm.next() }
                 }
             },
             bottom = {

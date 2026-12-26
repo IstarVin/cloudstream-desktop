@@ -27,15 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -350,7 +341,7 @@ internal fun LinkRow(
     label: String, modifier: Modifier = Modifier, help: String? = null, helpTone: Tone = Tone.Plain, lead: (@Composable () -> Unit)? = null, onClick: () -> Unit,
 ) {
     SettingRow(label, modifier, help = help, helpTone = helpTone, lead = lead, onClick = onClick) {
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Palette.muted)
+        Icon(Lucide.ChevronRight, null, Modifier.size(20.dp), tint = Palette.muted)
     }
 }
 
@@ -439,7 +430,7 @@ internal fun <T> ChoiceRow(
     SettingRow(label, help = help, enabled = enabled, onClick = { open = true }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             RowValue(text(value))
-            Icon(Icons.Rounded.UnfoldMore, null, Modifier.size(18.dp), tint = Palette.muted)
+            Icon(Lucide.ChevronDown, null, Modifier.size(18.dp), tint = Palette.muted)
         }
     }
     if (open) ChoiceSheet(label, options, value, text, describe, onDismiss = { open = false }) { open = false; if (it != value) onChange(it) }
@@ -475,7 +466,7 @@ internal fun <T> ChoiceSheet(
                         if (tv) RadioButton(selected, onClick = null)
                         RowText(text(option), describe(option), Tone.Plain, enabled = true, Modifier.weight(1f))
                         // The room is kept, so that the words wrap the same whichever is chosen.
-                        if (!tv) Box(Modifier.size(20.dp)) { if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = Palette.accent) }
+                        if (!tv) Box(Modifier.size(20.dp)) { if (selected) Icon(Lucide.Check, null, Modifier.size(20.dp), tint = Palette.accent) }
                     }
                 }
             }
@@ -500,7 +491,7 @@ internal fun TextRow(
     onChange: (String) -> Unit,
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
-    SettingRow(label, help = shown, onClick = { editing = true }) { Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp), tint = Palette.muted) }
+    SettingRow(label, help = shown, onClick = { editing = true }) { Icon(Lucide.Pencil, null, Modifier.size(18.dp), tint = Palette.muted) }
     if (editing) TextDialog(
         label, value, help = help, placeholder = placeholder, maxLength = maxLength, secret = secret, keyboardOptions = keyboardOptions,
         accept = accept, onDismiss = { editing = false },
@@ -544,7 +535,7 @@ internal fun TextDialog(
                 placeholder = placeholder?.let { { Text(it) } },
                 trailingIcon = if (secret) ({
                     IconButton(onClick = { revealed = !revealed }, modifier = Modifier.tvFocusIndicator()) {
-                        Icon(if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (revealed) "Hide $title" else "Show $title")
+                        Icon(if (revealed) Lucide.EyeOff else Lucide.Eye, if (revealed) "Hide $title" else "Show $title")
                     }
                 }) else null,
                 visualTransformation = if (secret && !revealed) PasswordVisualTransformation() else VisualTransformation.None,
@@ -594,7 +585,7 @@ internal fun Notice(title: String, text: String? = null, danger: Boolean = false
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = if (actions == null) 14.dp else 6.dp),
     ) {
         Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Icon(if (danger) Icons.Rounded.ErrorOutline else Icons.Rounded.Info, null, Modifier.size(24.dp), tint = if (danger) Palette.danger else Palette.muted)
+            Icon(if (danger) Lucide.CircleAlert else Lucide.Info, null, Modifier.size(24.dp), tint = if (danger) Palette.danger else Palette.muted)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)
                 if (text != null) Text(text, style = MaterialTheme.typography.bodySmall, color = Palette.muted)

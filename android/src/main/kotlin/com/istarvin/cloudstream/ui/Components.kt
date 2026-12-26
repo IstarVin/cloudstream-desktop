@@ -28,11 +28,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -235,7 +230,7 @@ private fun MissingTitle(title: String) {
 internal fun SavedBadge(completed: Boolean, modifier: Modifier) {
     Box(modifier.size(20.dp).background(Palette.onImage, CircleShape), contentAlignment = Alignment.Center) {
         Icon(
-            if (completed) Icons.Rounded.Check else Icons.Rounded.Bookmark,
+            if (completed) Lucide.CheckBold else Lucide.BookmarkFilled,
             if (completed) "Completed" else "In your library",
             Modifier.size(12.dp), tint = Color.Black,
         )
@@ -255,7 +250,7 @@ fun ErrorBox(message: String, modifier: Modifier = Modifier, onRetry: (() -> Uni
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val offline = message == UNREACHABLE
-        Icon(if (offline) Icons.Rounded.CloudOff else Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(28.dp))
+        Icon(if (offline) Lucide.CloudOff else Lucide.CircleAlert, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(28.dp))
         Text(
             if (offline) "Can't reach the server" else "Something went wrong",
             style = MaterialTheme.typography.titleMedium,
@@ -293,7 +288,7 @@ fun LoadError(
         horizontalAlignment = align,
         verticalArrangement = Arrangement.spacedBy(if (block) 12.dp else 4.dp),
     ) {
-        if (block) Icon(if (offline) Icons.Rounded.CloudOff else Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(32.dp))
+        if (block) Icon(if (offline) Lucide.CloudOff else Lucide.CircleAlert, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(32.dp))
         Text(
             if (offline) "Can't reach the server" else title,
             style = if (block) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,

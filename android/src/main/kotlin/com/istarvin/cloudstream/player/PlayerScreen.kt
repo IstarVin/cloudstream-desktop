@@ -47,24 +47,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.BrightnessMedium
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Monitor
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -125,6 +107,7 @@ import com.istarvin.cloudstream.ui.control
 import com.istarvin.cloudstream.ui.TabularNumbers
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
+import com.istarvin.cloudstream.ui.Lucide
 import com.istarvin.cloudstream.ui.tvSliderNavigation
 import com.istarvin.cloudstream.ui.tvFocusIndicator
 import com.istarvin.cloudstream.ui.formatTime
@@ -133,10 +116,13 @@ import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sign
 
-private val RESIZE_MODES = listOf(
-    AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit",
-    AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretch",
-    AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Zoom",
+/** How the picture fills the window, with the web player's names and icons. */
+internal class PictureSize(val mode: Int, val label: String, val icon: ImageVector)
+
+private val PICTURE_SIZES = listOf(
+    PictureSize(AspectRatioFrameLayout.RESIZE_MODE_FIT, "Fit", Lucide.RectangleHorizontal),
+    PictureSize(AspectRatioFrameLayout.RESIZE_MODE_FILL, "Stretch", Lucide.MoveHorizontal),
+    PictureSize(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, "Zoom", Lucide.ZoomIn),
 )
 
 /** Which sheet is open over the video. */
@@ -444,7 +430,7 @@ fun PlayerScreen(
                 }
             },
             update = { view ->
-                view.resizeMode = RESIZE_MODES[resizeIndex].first
+                view.resizeMode = PICTURE_SIZES[resizeIndex].mode
                 view.setVideoScale(pinch)
                 view.subtitleView?.apply {
                     setStyle(
@@ -520,7 +506,7 @@ fun PlayerScreen(
 
             AnimatedVisibility(controls && !locked, enter = fadeIn(), exit = if (holding) ExitTransition.None else fadeOut()) {
                 val resize = {
-                    resizeIndex = (resizeIndex + 1) % RESIZE_MODES.size
+                    resizeIndex = (resizeIndex + 1) % PICTURE_SIZES.size
                     onResizeMode(resizeIndex)
                 }
                 val interact = { lastInteraction = System.currentTimeMillis() }
@@ -541,7 +527,7 @@ fun PlayerScreen(
                     vm, s,
                     busy = busy && scrubTarget == null,
                     position = scrubTarget ?: position, duration = duration, buffered = buffered, playing = playing, speed = speed,
-                    resizeLabel = RESIZE_MODES[resizeIndex].second,
+                    picture = PICTURE_SIZES[resizeIndex],
                     onBack = onBack,
                     playFocus = playFocus,
                     seekStep = prefs.seekStep,
@@ -557,7 +543,7 @@ fun PlayerScreen(
                     loading = covered,
                     // Asked for rather than handed over: only what shows them follows them.
                     position = { scrubTarget ?: position }, duration = duration, buffered = { buffered }, playing = playing, speed = speed,
-                    resizeLabel = RESIZE_MODES[resizeIndex].second,
+                    picture = PICTURE_SIZES[resizeIndex],
                     timeLeft = timeLeft,
                     onTimeLeft = { timeLeft = it; onTimeLeft(it) },
                     onBack = onBack,
@@ -574,7 +560,7 @@ fun PlayerScreen(
                 IconButton(
                     onClick = { locked = false },
                     modifier = Modifier.align(Alignment.CenterStart).safeDrawingPadding().padding(16.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).tvFocusIndicator(),
-                ) { Icon(Icons.Rounded.LockOpen, "Unlock", tint = Color.White) }
+                ) { Icon(Lucide.LockOpen, "Unlock", tint = Color.White) }
             }
 
             if (tv) {
@@ -653,7 +639,7 @@ private fun RemoteFeedback(position: () -> Long?, duration: Long, playing: Boole
     val seekedTo = position()
     Box(Modifier.fillMaxSize()) {
         if (playing != null) Box(Modifier.align(Alignment.Center).size(96.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(if (playing) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (playing) "Playing" else "Paused", tint = Color.White, modifier = Modifier.size(48.dp))
+            Icon(if (playing) Lucide.PlayFilled else Lucide.PauseFilled, if (playing) "Playing" else "Paused", tint = Color.White, modifier = Modifier.size(48.dp))
         }
         if (seekedTo != null && duration > 0) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -692,7 +678,7 @@ private fun Feedback(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("${formatSpeed(holdSpeed)}×", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Icon(Icons.Rounded.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Lucide.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
         if (scrubTarget != null) {
@@ -724,7 +710,7 @@ private fun Feedback(
                     Box(Modifier.width(6.dp).fillMaxHeight(value).background(Palette.accent, RoundedCornerShape(3.dp)))
                 }
                 Spacer(Modifier.height(8.dp))
-                Icon(if (brightness) Icons.Rounded.BrightnessMedium else Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(if (brightness) Lucide.Sun else Lucide.Volume2, null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -769,7 +755,7 @@ private fun TvControls(
     buffered: Long,
     playing: Boolean,
     speed: Float,
-    resizeLabel: String,
+    picture: PictureSize,
     onBack: () -> Unit,
     playFocus: FocusRequester,
     seekStep: Int,
@@ -793,7 +779,7 @@ private fun TvControls(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator()) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
+            IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.ArrowLeft, "Back", tint = Color.White) }
             Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                 Text(item?.details?.name.orEmpty(), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = subLine(s, video.size)
@@ -804,17 +790,17 @@ private fun TvControls(
                 modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                Icon(Icons.Rounded.AspectRatio, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(picture.icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(resizeLabel, color = Color.White)
+                Text(picture.label, color = Color.White)
             }
         }
 
         // Center: previous, play/pause, next.
         if (s.status != "error") Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-            RoundButton(Icons.Rounded.SkipPrevious, "Previous episode", enabled = item?.hasPrev == true, size = 56) { onInteract(); vm.prev() }
+            RoundButton(Lucide.SkipBackFilled, "Previous episode", enabled = item?.hasPrev == true, size = 56) { onInteract(); vm.prev() }
             RoundButton(
-                if (s.status == "ended" && s.upNext == null) Icons.Rounded.Replay else if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                if (s.status == "ended" && s.upNext == null) Lucide.RotateCcw else if (playing) Lucide.PauseFilled else Lucide.PlayFilled,
                 if (s.status == "ended") "Replay" else if (playing) "Pause" else "Play",
                 size = 72,
                 prominent = true,
@@ -824,7 +810,7 @@ private fun TvControls(
                 onInteract()
                 if (vm.paused) vm.resume() else vm.pause()
             }
-            RoundButton(Icons.Rounded.SkipNext, "Next episode", enabled = item?.hasNext == true, size = 56) { onInteract(); vm.next() }
+            RoundButton(Lucide.SkipForwardFilled, "Next episode", enabled = item?.hasNext == true, size = 56) { onInteract(); vm.next() }
         }
 
         // The timeline gets the full width; stable time labels sit above it.
@@ -876,7 +862,7 @@ internal fun ActionRow(
         ) {
             if (onLock != null) {
                 IconButton(onClick = onLock) {
-                    Icon(Icons.Rounded.Lock, "Lock controls", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Lucide.Lock, "Lock controls", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
             Row(
@@ -884,15 +870,15 @@ internal fun ActionRow(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ActionButton(Icons.Rounded.Speed, if (speed == 1f) "Speed" else "${formatSpeed(speed)}×", opens(Sheet.Speed), showLabels) { onSheet(Sheet.Speed) }
-                ActionButton(Icons.Rounded.Layers, "Sources", opens(Sheet.Sources), showLabels) { onSheet(Sheet.Sources) }
-                ActionButton(Icons.Rounded.ClosedCaption, "Audio & subs", showLabel = showLabels,
+                ActionButton(Lucide.Gauge, if (speed == 1f) "Speed" else "${formatSpeed(speed)}×", opens(Sheet.Speed), showLabels) { onSheet(Sheet.Speed) }
+                ActionButton(Lucide.Layers, "Sources", opens(Sheet.Sources), showLabels) { onSheet(Sheet.Sources) }
+                ActionButton(Lucide.Captions, "Audio & subs", showLabel = showLabels,
                     modifier = opens(Sheet.Subtitles).semantics { contentDescription = "Subtitles & audio" }) { onSheet(Sheet.Subtitles) }
                 if (hasQualities) {
-                    ActionButton(Icons.Rounded.Monitor, "Quality", opens(Sheet.VideoTracks), showLabels) { onSheet(Sheet.VideoTracks) }
+                    ActionButton(Lucide.Monitor, "Quality", opens(Sheet.VideoTracks), showLabels) { onSheet(Sheet.VideoTracks) }
                 }
                 if (item != null && item.episodes.isNotEmpty()) {
-                    ActionButton(Icons.AutoMirrored.Rounded.PlaylistPlay, "Episodes", opens(Sheet.Episodes), showLabels) { onSheet(Sheet.Episodes) }
+                    ActionButton(Lucide.ListVideo, "Episodes", opens(Sheet.Episodes), showLabels) { onSheet(Sheet.Episodes) }
                 }
             }
         }
