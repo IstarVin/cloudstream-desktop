@@ -143,7 +143,7 @@
     <div inert={covered}>
       <a class="skip-link" href="#main-content">Skip to content</a>
       <div class={["shell", { "with-bar": player.active }]}>
-        <nav aria-label="Main" class={{ compact: labels.hidden }}>
+        <nav aria-label="Main" class={["lit-edge", { compact: labels.hidden }]}>
           {#each nav as n (n.href)}
             <a
               class={["nav-link", { active: isActive(n.href) }]}
@@ -312,19 +312,6 @@
     transition:
       width var(--nav-motion),
       height var(--nav-motion);
-  }
-  /* The edge catches light from above. */
-  nav::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    padding: 1px;
-    border-radius: inherit;
-    background: linear-gradient(rgb(255 255 255 / 0.27), rgb(255 255 255 / 0.04));
-    mask:
-      linear-gradient(#000 0 0) content-box exclude,
-      linear-gradient(#000 0 0);
-    pointer-events: none;
   }
   nav.compact {
     width: min(100% - 100px, 320px);

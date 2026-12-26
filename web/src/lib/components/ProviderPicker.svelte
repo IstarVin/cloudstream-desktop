@@ -29,7 +29,7 @@
     providers: Provider[];
     current: Provider | undefined;
     onchoose: (name: string) => void;
-    /** What stands at the far end of the row, on wider windows. */
+    /** What stands beside the source. */
     aside?: Snippet;
   } = $props();
 
@@ -146,41 +146,39 @@
 />
 
 <section class="provider-picker" aria-label="Source selection">
-  <div class="toolbar">
-    <button
-      class="source-trigger"
-      bind:this={trigger}
-      aria-expanded={open}
-      aria-controls="{id}-sources"
-      onclick={toggle}
-    >
-      <span class="source-icon" aria-hidden="true">
-        <Layers size={22} strokeWidth={1.8} />
-        {#if current?.iconUrl}<img
-            src={current.iconUrl}
-            alt=""
-            referrerpolicy="no-referrer"
-            onerror={(e) => e.currentTarget.setAttribute("hidden", "")}
-            onload={(e) => e.currentTarget.removeAttribute("hidden")}
-          />{/if}
-      </span>
-      <span class="source-heading">
-        <span class="source-name">{current?.name ?? "Choose a source"}</span>
-        <span class="source-hint"
-          >{current
-            ? `${language(current.lang)} · Change source`
-            : "Browse installed plugins"}</span
-        >
-      </span>
-      <ChevronDown
-        size={18}
-        strokeWidth={1.8}
-        class={open ? "chevron expanded" : "chevron"}
-        aria-hidden="true"
-      />
-    </button>
-    <a class="manage" href="/settings/plugins">Manage plugins</a>
-    {#if aside}<div class="aside">{@render aside()}</div>{/if}
+  <div class="toolbar source-row">
+    <div class="pill lit-edge">
+      <button
+        class="source-trigger"
+        bind:this={trigger}
+        aria-expanded={open}
+        aria-controls="{id}-sources"
+        onclick={toggle}
+      >
+        <span class="source-icon" aria-hidden="true">
+          <Layers size={18} strokeWidth={1.8} />
+          {#if current?.iconUrl}<img
+              src={current.iconUrl}
+              alt=""
+              referrerpolicy="no-referrer"
+              onerror={(e) => e.currentTarget.setAttribute("hidden", "")}
+              onload={(e) => e.currentTarget.removeAttribute("hidden")}
+            />{/if}
+        </span>
+        <span class="source-name" title={current?.name}>{current?.name ?? "Choose a source"}</span>
+        {#if current}<span class="sr-only">, change source</span>{/if}
+        <ChevronDown
+          size={16}
+          strokeWidth={2}
+          class={open ? "chevron expanded" : "chevron"}
+          aria-hidden="true"
+        />
+      </button>
+      {#if aside}
+        <span class="divider" aria-hidden="true"></span>
+        <div class="aside">{@render aside()}</div>
+      {/if}
+    </div>
   </div>
 
   {#if open}
@@ -272,26 +270,69 @@
 <style>
   .toolbar {
     display: flex;
-    align-items: center;
-    gap: 16px;
   }
-  .source-trigger {
+  /* The source and its search in one pill, made like the navigation's. */
+  .pill {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 12px;
     min-width: 0;
-    width: 360px;
-    max-width: 100%;
-    padding: 10px 12px;
-    text-align: left;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    height: 48px;
+    padding: 4px;
+    border-radius: var(--radius-full);
+    background: var(--pill-bg, var(--surface-2));
+    -webkit-backdrop-filter: var(--pill-blur, none);
+    backdrop-filter: var(--pill-blur, none);
+    box-shadow: var(--pill-shadow, none);
   }
-  .source-trigger:hover,
+  .divider {
+    flex-shrink: 0;
+    width: 1px;
+    height: 20px;
+    margin-inline: 4px;
+    background: rgb(255 255 255 / 0.14);
+  }
+  /* As wide as the name. */
+  .source-trigger {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    max-width: var(--source-w);
+    height: 40px;
+    padding: 0 12px 0 6px;
+    border-radius: var(--radius-full);
+    text-align: left;
+    transition: background-color 150ms;
+  }
+  /* A press on the pill's edge counts too. */
+  .source-trigger::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0 -4px -4px;
+  }
+  .source-trigger:active,
   .source-trigger[aria-expanded="true"] {
-    background: var(--surface-2);
-    border-color: var(--muted);
+    background: var(--accent-soft);
+  }
+  @media (hover: hover) {
+    .source-trigger:not([aria-expanded="true"], :active):hover {
+      background: rgb(255 255 255 / 0.07);
+    }
+  }
+  .source-trigger:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .source-trigger .source-icon {
+    flex-basis: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--surface-3);
+  }
+  .source-trigger .source-icon img {
+    padding: 0;
   }
   .source-icon {
     position: relative;
@@ -313,7 +354,6 @@
     object-fit: contain;
     background: var(--surface-2);
   }
-  .source-heading,
   .option-text {
     display: flex;
     flex-direction: column;
@@ -321,41 +361,40 @@
     flex: 1;
   }
   .source-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
     font-size: var(--fs-body-lg);
     font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .source-hint {
-    color: var(--muted);
-    font-size: var(--fs-sm);
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .source-trigger :global(.chevron) {
+    flex-shrink: 0;
     color: var(--muted);
     transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
   }
   .source-trigger :global(.expanded) {
     transform: rotate(180deg);
   }
-  .manage {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    color: var(--muted);
-    font-size: var(--fs-body-sm);
-    white-space: nowrap;
-  }
-  .manage:hover {
-    color: var(--text);
-    text-decoration: underline;
-    text-underline-offset: 4px;
-  }
   .manage-row {
-    display: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    margin-top: 8px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--fs-body);
+  }
+  .manage-row:hover {
+    color: var(--text);
   }
   .aside {
-    flex: 0 1 380px;
+    flex: 0 1 auto;
+    /* A width, not a basis, which the pill would leave out of its own. */
+    width: var(--source-search-w);
     min-width: 0;
-    margin-left: auto;
   }
   .filters {
     display: flex;
@@ -497,32 +536,22 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .filters .chip,
+    .source-trigger,
     .source-trigger :global(.chevron) {
       transition: none;
     }
   }
   @media (max-width: 599px) {
+    .pill {
+      flex: 1;
+    }
     .source-trigger {
-      width: 100%;
-      padding-block: 6px;
+      flex: 1;
+      max-width: none;
     }
-    .source-trigger .source-icon {
-      flex-basis: 34px;
-      height: 34px;
-    }
-    .manage,
     .aside {
-      display: none;
-    }
-    .manage-row {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 44px;
-      margin-top: 8px;
-      border-top: 1px solid var(--line);
-      color: var(--muted);
-      font-size: var(--fs-body);
+      flex: none;
+      width: auto;
     }
     .filters {
       gap: 6px;

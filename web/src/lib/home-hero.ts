@@ -3,16 +3,20 @@ import { runtimeText } from "./title-rules";
 import { typeLabel } from "./type-label";
 import type { Details, HomePage, SearchItem } from "./types";
 
-// Home's hero: the rules it follows, the same as on Android.
+// Home's hero: the rules it follows, the same as on Android but for the height.
 
 /** The source row under the hero on a phone, with the gaps above and below it. */
-const SOURCE_ROW = 96;
+const SOURCE_ROW = 88;
+/** From this width the source row stands on the hero, which may be this much taller for it. */
+const ROW_ON_HERO = 900;
+const ROW_ROOM = 80;
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 /**
  * The hero's height in a window. `bottomBar` is what the navigation takes at the foot: a phone keeps Continue watching's
- * heading and the top of its cards above it.
+ * heading and the top of its cards above it. On a wide window the hero takes the room the source row leaves, up to 60%
+ * of the window's height.
  */
 export function heroHeight(width: number, height: number, bottomBar: number): number {
   if (height < 480) return Math.round(Math.max(height * 0.6, 220));
@@ -22,7 +26,9 @@ export function heroHeight(width: number, height: number, bottomBar: number): nu
   }
   const [share, min, max] =
     width < 840 ? [0.58, 320, 380] : width < 1200 ? [0.46, 340, 420] : [0.42, 360, 440];
-  return Math.round(clamp(width * share, min, max));
+  const base = clamp(width * share, min, max);
+  const extra = width < ROW_ON_HERO ? 0 : clamp(height * 0.6 - base, 0, ROW_ROOM);
+  return Math.round(base + extra);
 }
 
 export const heroKey = (item: Pick<SearchItem, "provider" | "url">) =>

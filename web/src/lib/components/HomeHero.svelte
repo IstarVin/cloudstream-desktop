@@ -432,4 +432,14 @@
       justify-content: flex-start;
     }
   }
+  @media (min-width: 900px) {
+    /* A wide window shows about half of the picture's height, and the faces are in the upper one. */
+    .hero-picture img {
+      object-position: center top;
+    }
+    /* The page puts the source and its search at the other end. */
+    .words {
+      padding-inline-end: calc(var(--gutter) + var(--source-w) + var(--source-search-w) + 40px);
+    }
+  }
 </style>

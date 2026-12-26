@@ -8,6 +8,7 @@
     label,
     placeholder = label,
     large = false,
+    joined = false,
     onsubmit,
     onempty,
     children,
@@ -18,6 +19,8 @@
     placeholder?: string;
     /** For a page that is about searching, rather than one that also offers it. */
     large?: boolean;
+    /** Part of a pill that has its own background and edge. */
+    joined?: boolean;
     /** The box was emptied, by typing or with the clear button. */
     onempty?: () => void;
     /** Hidden inputs to send along with the query. */
@@ -36,7 +39,7 @@
 
 <form
   {...form}
-  class={["search-field", { large }]}
+  class={["search-field", { large, joined }]}
   role="search"
   onsubmit={(e) => {
     // Enter still submits a form whose button isn't there.
@@ -100,7 +103,27 @@
     outline: 2px solid var(--accent);
     outline-offset: -1px;
   }
+  .search-field.joined {
+    --height: 40px;
+    --inset: 3px;
+    padding-left: 12px;
+    border-color: transparent;
+    border-radius: var(--radius-full);
+    background: none;
+  }
+  .joined:hover {
+    background: rgb(255 255 255 / 0.07);
+  }
+  .search-field.joined:has(input:focus) {
+    border-color: var(--accent);
+    outline: none;
+    background: rgb(255 255 255 / 0.07);
+  }
+  .joined button {
+    border-radius: var(--radius-full);
+  }
   .search-field > :global(svg) {
+    flex-shrink: 0;
     transition: color 150ms;
   }
   .search-field:has(input:focus) > :global(svg) {

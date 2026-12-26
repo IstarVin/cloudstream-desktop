@@ -2,7 +2,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
   import { api } from "#lib/api";
-  import { Layers } from "@lucide/svelte";
+  import { Layers, Search } from "@lucide/svelte";
   import ContinueCard from "#lib/components/ContinueCard.svelte";
   import HomeHero from "#lib/components/HomeHero.svelte";
   import HomeShelf from "#lib/components/HomeShelf.svelte";
@@ -100,27 +100,6 @@
     if (current) saveLastSource(current.name);
   });
 
-  // The search field stands in another place with a hero than without. Where the caret was in the one that is going,
-  // for the one that comes to take over. Noted as the hero asks, which is the last moment the old field is there.
-  let caret: [number, number] | null = null;
-  function showHero(shown: boolean) {
-    const field = document.activeElement;
-    if (
-      shown !== untrack(() => heroShown) &&
-      field instanceof HTMLInputElement &&
-      field.closest(".browse-search")
-    )
-      caret = [field.selectionStart ?? 0, field.selectionEnd ?? 0];
-    heroShown = shown;
-  }
-  function takeOver(box: HTMLElement) {
-    if (!caret) return;
-    const field = box.querySelector<HTMLInputElement>("input[type=search]");
-    field?.focus({ preventScroll: true });
-    field?.setSelectionRange(...caret);
-    caret = null;
-  }
-
   function read() {
     try {
       return localStorage.getItem("home-provider");
@@ -184,18 +163,20 @@
 
 {#snippet search()}
   {#if current}
-    <div class="browse-search" {@attach takeOver}>
-      <SearchField bind:value={query} label={`Search ${current.name}`} action="/search">
+    <div class="search-here">
+      <SearchField joined bind:value={query} label={`Search ${current.name}`} action="/search">
         <input type="hidden" name="provider" value={current.name} />
       </SearchField>
     </div>
+    <!-- A phone has no room for the field. -->
+    <a
+      class="search-link"
+      href={`/search?${new URLSearchParams({ provider: current.name })}`}
+      aria-label={`Search ${current.name}`}
+    >
+      <Search size={20} strokeWidth={1.8} aria-hidden="true" />
+    </a>
   {/if}
-{/snippet}
-
-{#snippet building()}
-  {#if status.data?.building && !nothing}<span class="building"
-      ><span class="spinner"></span> Building plugins…</span
-    >{/if}
 {/snippet}
 
 {#if hero}<h1 class="sr-only">Home</h1>{/if}
@@ -205,22 +186,16 @@
       source={heroSource}
       section={sections.data?.[0]}
       failed={sections.isError || sections.data?.length === 0}
-      bind:shown={() => heroShown, showHero}
+      bind:shown={heroShown}
     />
   {/key}
 {/if}
 
 <div class={["page home", { "with-hero": hero }]}>
-  {#if hero}
-    {@render building()}
-  {:else}
-    <div class="top">
-      <div class="page-heading">
-        <h1 class="page-title">Home</h1>
-        <p>Your next watch starts here.</p>
-      </div>
-      {@render search()}
-      {@render building()}
+  {#if !hero}
+    <div class="page-heading">
+      <h1 class="page-title">Home</h1>
+      <p>Your next watch starts here.</p>
     </div>
   {/if}
 
@@ -263,8 +238,12 @@
       providers={withHome}
       {current}
       onchoose={choose}
-      aside={hero ? search : undefined}
+      aside={search}
     />
+
+    {#if status.data?.building}
+      <div class="building"><span class="spinner"></span> Building plugins…</div>
+    {/if}
 
     {#if continueQ.data?.length}
       <HomeShelf title="Continue watching">
@@ -315,48 +294,71 @@
   .page.with-hero {
     padding-top: 16px;
   }
-  .with-hero > .building {
-    margin-bottom: 12px;
+  .search-link {
+    position: relative;
+    display: none;
+    place-items: center;
+    width: 48px;
+    height: 40px;
+    border-radius: var(--radius-full);
+    color: var(--text);
   }
-  .top {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    margin-bottom: 28px;
-    justify-content: space-between;
-    gap: 12px;
-    /* Keeps the search form clear of the cast button floating in the corner. */
-    padding-right: max(0px, calc(68px - var(--gutter)));
+  /* A press on the pill's edge counts too. */
+  .search-link::after {
+    content: "";
+    position: absolute;
+    inset: -4px -4px -4px 0;
   }
-  .page-heading {
-    margin-bottom: 0;
+  .search-link:active {
+    background: var(--accent-soft);
   }
-  .browse-search {
-    width: min(100%, 380px);
-    margin-left: auto;
-  }
-  @media (max-width: 899px) {
-    .top {
-      padding-right: 52px;
-    }
+  .search-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   @media (max-width: 599px) {
-    /* Search has its own tab in the bottom bar, and the titles should start near the top. */
-    .top {
-      margin-bottom: 14px;
-      padding-right: 0;
+    .search-here {
+      display: none;
     }
-    .page-heading p,
-    .browse-search {
+    .search-link {
+      display: grid;
+    }
+    /* The titles should start near the top. */
+    .page-heading {
+      margin-bottom: 14px;
+    }
+    .page-heading p {
       display: none;
     }
     .page-heading .page-title {
       margin-bottom: 0;
     }
   }
+  /* There is room for the source row, 48 high, at the end of what comes before it: the heading or, 16 above its foot,
+     the hero. It lets presses through to the hero beside its controls. */
+  @media (min-width: 900px) {
+    .home :global(.source-row) {
+      position: relative;
+      justify-content: flex-end;
+      margin: calc(-28px - 48px) 0 28px;
+      pointer-events: none;
+    }
+    .home :global(.source-row > *) {
+      pointer-events: auto;
+    }
+    .with-hero :global(.source-row) {
+      /* A little lighter than the navigation, for the foot of the hero is all but black. */
+      --pill-bg: color-mix(in srgb, white 8%, var(--glass));
+      --pill-blur: blur(24px) saturate(1.4);
+      --pill-shadow: 0 8px 28px rgb(0 0 0 / 0.3);
+      --muted: var(--on-glass);
+      margin: calc(-16px - 48px - 16px) 0 40px;
+    }
+  }
   .building {
-    display: inline-flex;
+    display: flex;
     gap: 8px;
+    margin-top: 16px;
     align-items: center;
     font-size: var(--fs-body-sm);
     color: var(--muted);

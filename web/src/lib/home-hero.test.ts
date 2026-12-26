@@ -26,9 +26,9 @@ const row = (name: string, urls: string[]) => ({
 
 describe("hero height", () => {
   it("fills most of a phone but leaves Continue watching in view", () => {
-    expect(heroHeight(390, 844, 78)).toBe(540);
+    expect(heroHeight(390, 844, 78)).toBe(548);
     expect(heroHeight(390, 1400, 78)).toBe(760);
-    expect(heroHeight(360, 640, 78)).toBe(336);
+    expect(heroHeight(360, 640, 78)).toBe(344);
     expect(heroHeight(360, 500, 78)).toBe(280);
   });
 
@@ -36,9 +36,16 @@ describe("hero height", () => {
     expect(heroHeight(600, 900, 78)).toBe(348);
     expect(heroHeight(800, 900, 78)).toBe(380);
     expect(heroHeight(840, 900, 78)).toBe(386);
-    expect(heroHeight(1100, 900, 0)).toBe(420);
-    expect(heroHeight(1200, 900, 0)).toBe(440);
-    expect(heroHeight(2560, 1440, 0)).toBe(440);
+    expect(heroHeight(899, 900, 78)).toBe(414);
+  });
+
+  it("takes the source row's room on a wide window that is high enough", () => {
+    expect(heroHeight(900, 900, 0)).toBe(494);
+    expect(heroHeight(1100, 900, 0)).toBe(500);
+    expect(heroHeight(1200, 900, 0)).toBe(520);
+    expect(heroHeight(2560, 1440, 0)).toBe(520);
+    expect(heroHeight(1400, 800, 0)).toBe(480);
+    expect(heroHeight(1400, 700, 0)).toBe(440);
   });
 
   it("is a share of a low window, whatever its width", () => {

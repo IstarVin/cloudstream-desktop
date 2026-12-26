@@ -68,7 +68,11 @@
 {:else if variant === "home"}
   <div role="status" aria-label="Loading home">
     <div aria-hidden="true">
-      {#if showProviders}<div class="bone source"></div>{/if}
+      {#if showProviders}
+        <div class="source-row">
+          <div class="bone source"></div>
+        </div>
+      {/if}
       {#each [0, 1] as shelf (shelf)}
         <div class="shelf">
           <div class="shelf-title"><div class="bone shelf-name"></div></div>
@@ -106,11 +110,14 @@
     pointer-events: none;
     scrollbar-color: transparent transparent;
   }
-  /* As tall as the source picker's button. */
+  /* The pill of the source picker and its search. */
+  .source-row {
+    display: flex;
+  }
   .source {
-    width: min(100%, 360px);
-    height: 64px;
-    border-radius: var(--radius);
+    width: calc(180px + var(--source-search-w));
+    height: 48px;
+    border-radius: var(--radius-full);
   }
   .shelf-name {
     width: 156px;
@@ -207,7 +214,6 @@
   @media (max-width: 599px) {
     .source {
       width: 100%;
-      height: 56px;
     }
     .arrows {
       padding: 0;
