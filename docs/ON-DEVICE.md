@@ -1,7 +1,7 @@
 # "This device": the Android app without the desktop server
 
-Status: step 0 (a proof on the emulator) and part 1 of step 1 are done; `:core` doesn't exist yet. The plan was checked against the
-code on 2026-12-27.
+Status: step 0 (a proof on the emulator) and step 1 (`:core`) are done. Of step 1's checks, playing in mpv and in the current
+Android app are still to do. The plan was checked against the code on 2026-12-27.
 Branch `feat/on-device-server`. The throwaway test app is on `spike/android-local-runtime` and is not for merging.
 
 ## Goal
@@ -80,9 +80,9 @@ The test app can already try a real phone and TV: ARM, and Cloudflare on the TV'
 
 | Package | To `:core` | Stays in `:server` |
 |---|---|---|
-| `api` | `Catalog`, `Mapper`, `Failures`, the shared part of `Routes` | Desktop routes, `webRoutes` |
+| `api` | `Catalog`, `Mapper`, `Failures`, `Routes` (`apiRoutes`), `Answers` | `DesktopRoutes` (`desktopRoutes`, `webRoutes`) |
 | `config` | `Settings` | `Config`, `Paths`, `Toml` |
-| `db` | `Database` (as an interface, with the migrations), `Store`, the `DownloadRow` class | The JDBC driver |
+| `db` | `Database` over a small `SqlConnection`, with the migrations; `Store`; the `DownloadRow` class; `Jdbc.kt`, which only needs `java.sql` and which the tests use | The sqlite-jdbc dependency |
 | `links` | `LinkService`, `ClientStreams`, `StreamProxy`, `Cenc`, `HlsDecryptor`, `MkvSubtitles`, `MpdBaseUrls` | `AudioConverter`, `FragmentedMp4` |
 | `player` | `SkipTimes`, `UpNext` | `Playback`, `MpvManager`, `MpvIpc`, `MpvTracks` |
 | `plugins` | `PluginHost`, `PluginSource`, `RepoSource`, `SettingsSchema`, `ModuleInfo` | `DevSource`, `GradleBuilder`, `Cs3Converter`, `LinkageCheck`, `AndroidStubs`, most of `PluginRuntime` |
@@ -128,11 +128,11 @@ One exception: the app asks `/api/auth/status` whether a server is up, what it i
 
 The error answers are part of the API too. The player takes a 410 to mean that its links have expired.
 
-## Step 1: split the server
+## Step 1: split the server (done 2026-12-27)
 
 The desktop must behave exactly as before. Each part builds and passes the tests on its own.
 
-1. **Cut the seams in place** (done 2026-12-27). Add the interfaces above inside `:server` and move the desktop code behind them.
+1. **Cut the seams in place.** Add the interfaces above inside `:server` and move the desktop code behind them.
    No files move.
    - Drop the `ChromiumUnavailableException` case from `describe()`; the general case already shows its message.
    - Move the stream tickets out of `Auth`, which `StreamProxy` needs and the phone doesn't have.

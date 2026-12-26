@@ -1,17 +1,10 @@
 package desktop.api
 
-import desktop.auth.Auth
-import desktop.auth.authRoutes
-import desktop.cast.DeviceHub
-import desktop.cdp.Chromium
 import desktop.config.Settings
 import desktop.db.Store
-import desktop.download.DownloadRow
 import desktop.links.ClientStreams
 import desktop.links.LinkService
-import desktop.links.AudioConverter
 import desktop.links.StreamProxy
-import desktop.player.Playback
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.player.Watched
@@ -19,20 +12,14 @@ import desktop.plugins.PluginHost
 import desktop.plugins.RepoSource
 import io.ktor.http.CacheControl
 import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.defaultForFilePath
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.application.install
-import io.ktor.server.http.content.LocalFileContent
-import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.cacheControl
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
-import io.ktor.server.response.respondText
 import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -40,57 +27,36 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
-import io.ktor.server.websocket.webSocket
-import io.ktor.websocket.Frame
-import io.ktor.websocket.readText
-import io.ktor.websocket.close
-import io.ktor.websocket.CloseReason
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.Writer
-import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 
+/** What the routes every host has work with. */
 class Services(
     val host: PluginHost,
     val catalog: Catalog,
     val links: LinkService,
     val proxy: StreamProxy,
-    val playback: Playback,
     val store: Store,
     val settings: Settings,
-    val auth: Auth,
-    val scope: CoroutineScope,
-    val port: Int,
     val clientStreams: ClientStreams,
     val skipTimes: SkipTimes,
-    val cast: DeviceHub,
-    val downloads: desktop.download.DownloadManager,
+    val upNext: UpNext,
     /** What this host adds to `/status`. */
     val hostStatus: (ApplicationCall) -> HostStatus,
     /** Whether the caller may see titles from [provider] although it hides NSFW: a device that shows them cast it one. */
     val nsfwGranted: (ApplicationCall, provider: String) -> Boolean,
     /** Whether the caller may change the setting [key], which decides what code this host runs. */
     val canChange: (ApplicationCall, key: String) -> Boolean,
-    val downloadTools: () -> DownloadToolsDto = { DownloadToolsDto() },
-    /** Looks for the download tools again. */
-    val detectDownloadTools: suspend () -> DownloadToolsDto = { downloadTools() },
-    val converter: AudioConverter = AudioConverter("ffmpeg", port),
-    val upNext: UpNext = UpNext(scope, catalog, store),
 )
 
 /** The part of [StatusDto] that differs between hosts. */
@@ -107,32 +73,33 @@ data class RebuildRequest(val modules: List<String>? = null)
 
 private const val EMBEDDED_POLL_MS = 20_000L
 
-private val sseJson = Json { encodeDefaults = true }
-private val castJson = Json { encodeDefaults = true; ignoreUnknownKeys = true; explicitNulls = false }
+/** For the data of server-sent events. */
+val sseJson = Json { encodeDefaults = true }
+
 
 /**
  * This client's own "show NSFW" choice: the `X-Show-NSFW` header (`1` or `0`), or `?nsfw=` where headers can't be set
  * (EventSource). A client that sends neither (an older app, or a device that never chose) gets the server's default.
  */
-internal fun showNsfw(header: String?, query: String?, default: Boolean): Boolean =
+fun showNsfw(header: String?, query: String?, default: Boolean): Boolean =
     when (header ?: query) {
         "1" -> true
         "0" -> false
         else -> default
     }
 
-private fun ApplicationCall.showNsfw(s: Services): Boolean =
+fun ApplicationCall.showNsfw(s: Services): Boolean =
     showNsfw(request.headers["X-Show-NSFW"], request.queryParameters["nsfw"], s.settings.showNsfw)
 
 /** [showNsfw], or a device that was cast a title from [provider] by one that could see it (see [Services.nsfwGranted]). */
 private fun ApplicationCall.showNsfwFor(s: Services, provider: String): Boolean =
     showNsfw(s) || s.nsfwGranted(this, provider)
 
-private fun ApplicationCall.param(name: String): String =
+fun ApplicationCall.param(name: String): String =
     request.queryParameters[name] ?: throw IllegalArgumentException("Missing parameter $name")
 
 /** Server-sent events with serialized writes (several coroutines may emit at once). */
-private suspend fun ApplicationCall.sse(block: suspend (emit: suspend (event: String, data: String) -> Unit) -> Unit) {
+suspend fun ApplicationCall.sse(block: suspend (emit: suspend (event: String, data: String) -> Unit) -> Unit) {
     response.cacheControl(CacheControl.NoCache(null))
     response.headers.append("X-Accel-Buffering", "no")
     respondTextWriter(ContentType.Text.EventStream) {
@@ -147,9 +114,8 @@ private suspend fun ApplicationCall.sse(block: suspend (emit: suspend (event: St
     }
 }
 
+/** The routes every host has. A host adds its own beside them, and whatever decides who may call them. */
 fun Route.apiRoutes(s: Services) {
-    authRoutes(s.auth)
-
     get("/proxy/{token}/{encoded}/{name?}") {
         s.proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!)
     }
@@ -217,70 +183,6 @@ fun Route.apiRoutes(s: Services) {
             }
         }
 
-        post("/play") {
-            val req = call.receive<PlayRequest>()
-            s.catalog.checkPlayable(req.provider, req.url, call.showNsfw(s)) // NSFW/visibility check
-            s.playback.play(req)
-            call.respond(mapOf("ok" to true))
-        }
-        post("/play-title") {
-            val req = call.receive<PlayTitleRequest>()
-            val details = s.catalog.details(req.provider, req.url, call.showNsfw(s))
-            val data = desktop.player.NextUp.data(details) ?: throw IllegalArgumentException("${details.name} has nothing to play")
-            s.cast.play(req.device ?: DeviceHub.MPV_ID, PlayRequest(details.provider, details.url, data), nsfw = details.nsfw)
-            call.respond(JsonObject(mapOf("ok" to JsonPrimitive(true), "title" to JsonPrimitive(details.name))))
-        }
-        get("/player/state") { call.respond(s.playback.state.value) }
-        post("/player/{cmd}") {
-            val body = runCatching { call.receive<PlayerCommand>() }.getOrDefault(PlayerCommand())
-            s.playback.command(call.parameters["cmd"]!!, body)
-            call.respond(mapOf("ok" to true))
-        }
-        webSocket("/player/events") {
-            val json = Json { encodeDefaults = true }
-            s.playback.state.collect { st ->
-                outgoing.send(Frame.Text(json.encodeToString(st)))
-                delay(250)
-            }
-        }
-
-        // ---- casting: playing on another device ----------------------------------------------------------------------
-        route("/cast") {
-            webSocket {
-                val hello = (incoming.receive() as? Frame.Text)?.let { runCatching { castJson.decodeFromString<CastFrame>(it.readText()) }.getOrNull() }
-                if (hello !is CastFrame.Hello) return@webSocket close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "Say hello first"))
-                val session = s.cast.connect(hello, s.auth.token(call))
-                val sender = launch {
-                    for (frame in session.outgoing) outgoing.send(Frame.Text(castJson.encodeToString<CastFrame>(frame)))
-                    close(CloseReason(CloseReason.Codes.NORMAL, "Replaced by a newer connection"))
-                }
-                try {
-                    for (frame in incoming) {
-                        if (frame !is Frame.Text) continue
-                        runCatching { castJson.decodeFromString<CastFrame>(frame.readText()) }.onSuccess { s.cast.receive(session, it) }
-                    }
-                } finally {
-                    sender.cancel()
-                    s.cast.disconnect(session)
-                }
-            }
-            get("/devices") { call.respond(s.cast.devices.value) }
-            get("/{device}/state") { call.respond(s.cast.state(call.parameters["device"]!!)) }
-            post("/{device}/play") {
-                val req = call.receive<PlayRequest>()
-                val nsfw = s.catalog.checkPlayable(req.provider, req.url, call.showNsfw(s)) // NSFW/visibility check
-                s.cast.play(call.parameters["device"]!!, req, call.request.queryParameters["from"], nsfw = nsfw)
-                call.respond(mapOf("ok" to true))
-            }
-            post("/{device}/{cmd}") {
-                val body = runCatching { call.receive<PlayerCommand>() }.getOrDefault(PlayerCommand())
-                s.cast.command(call.parameters["device"]!!, call.parameters["cmd"]!!, body)
-                call.respond(mapOf("ok" to true))
-            }
-        }
-
-        downloadRoutes(s)
-
         get("/history") { call.respond(s.store.history()) }
         delete("/history") {
             s.store.deleteHistory(call.param("provider"), call.param("url"))
@@ -332,12 +234,6 @@ fun Route.apiRoutes(s: Services) {
             val (format, bytes) = s.clientStreams.subtitle(call.param("id"))
             call.respondBytes(bytes, ContentType.parse(format.mime + "; charset=utf-8"))
         }
-        // A proxied file with its audio as AAC, for a browser that can't decode what's in it.
-        get("/convert/info") { call.respond(s.converter.info(call.param("stream"))) }
-        get("/convert") {
-            val q = call.request.queryParameters
-            s.converter.serve(call, call.param("stream"), q["start"]?.toDoubleOrNull() ?: 0.0, q["audio"]?.toIntOrNull() ?: 0, call.param("session"))
-        }
         // Subtitles muxed into a Matroska stream, read from the bytes the proxy passes to the player. Long-polls: answers
         // once there's something past `since` (cues) / `v` (version), or after a while with nothing new.
         get("/embedded-subs") {
@@ -387,24 +283,6 @@ fun Route.apiRoutes(s: Services) {
             }
             s.store.setBookmark(req.provider, req.url, req.title, req.poster, req.type, nsfw || req.type == "NSFW", req.list)
             call.respond(mapOf("ok" to true))
-        }
-
-        get("/browser") { call.respond(browserStatus()) }
-        post("/browser/checks/{id}/solve") {
-            Chromium.solveManually(call.parameters["id"]!!)
-            call.respond(browserStatus())
-        }
-        delete("/browser/checks/{id}") {
-            Chromium.dismiss(call.parameters["id"]!!)
-            call.respond(browserStatus())
-        }
-        post("/browser/stop") {
-            withContext(Dispatchers.IO) { Chromium.stop() }
-            call.respond(browserStatus())
-        }
-        delete("/browser/clearances") {
-            Chromium.forget(call.param("host"))
-            call.respond(browserStatus())
         }
 
         get("/settings") { call.respond(s.settings.all()) }
@@ -464,12 +342,6 @@ fun Route.apiRoutes(s: Services) {
             s.host.rollback(call.parameters["name"]!!)
             call.respond(pluginSource(s))
         }
-        post("/plugins/rebuild") {
-            val req = runCatching { call.receive<RebuildRequest>() }.getOrDefault(RebuildRequest())
-            if (!s.host.building) s.scope.launch { s.host.rebuild(req.modules) }
-            call.respond(HttpStatusCode.Accepted, mapOf("ok" to true))
-        }
-        get("/plugins/build-log") { call.respondText(s.host.lastBuildOutput) }
         put("/plugins/{name}/enabled") {
             val ref = call.parameters["name"]!!
             val r = s.host.plugin(ref) ?: throw NotFound("No plugin $ref")
@@ -494,20 +366,6 @@ fun Route.apiRoutes(s: Services) {
             call.respond(pluginSettings(s, name))
         }
     }
-}
-
-private fun browserStatus(): BrowserStatusDto {
-    val st = Chromium.status()
-    return BrowserStatusDto(
-        running = st.running,
-        mode = st.mode,
-        configuredMode = st.configuredMode,
-        executable = st.executable,
-        userAgent = st.userAgent,
-        error = st.error,
-        checks = st.challenges.map { BrowserCheckDto(it.id, it.kind, it.host, it.url, it.since, it.solving) },
-        clearances = st.clearances,
-    )
 }
 
 private fun pluginSource(s: Services): PluginSourceDto {
@@ -556,165 +414,4 @@ private fun pluginSettings(s: Services, name: String): PluginSettingsDto {
     return PluginSettingsDto(files)
 }
 
-/** A web UI file held in memory with its strong ETag. */
-private class WebAsset(val bytes: ByteArray) {
-    val etag: String = '"' + MessageDigest.getInstance("SHA-256").digest(bytes).take(16).joinToString("") { "%02x".format(it) } + '"'
-}
-
-private val webAssets = ConcurrentHashMap<String, WebAsset>()
-
-/** Packaged resources never change while the server runs, so they're read once; dev `file:` resources change on rebuild. */
-private fun webAsset(key: String, res: java.net.URL): WebAsset =
-    if (res.protocol == "file") WebAsset(res.readBytes()) else webAssets.getOrPut(key) { WebAsset(res.readBytes()) }
-
 private fun Details.episodeImage(data: String): String? = episodes.firstOrNull { it.data == data }?.poster
-
-private fun etagMatches(header: String?, etag: String): Boolean =
-    header != null && header.split(',').map { it.trim().removePrefix("W/") }.any { it == etag || it == "*" }
-
-private suspend fun ApplicationCall.respondWeb(asset: WebAsset, type: ContentType) {
-    response.header(HttpHeaders.ETag, asset.etag)
-    if (etagMatches(request.header(HttpHeaders.IfNoneMatch), asset.etag)) return respond(HttpStatusCode.NotModified)
-    respondBytes(asset.bytes, type)
-}
-
-/** The built web UI from resources, falling back to index.html for client-side routes. */
-fun Route.webRoutes() {
-    get("/{path...}") {
-        val path = call.parameters.getAll("path")?.joinToString("/").orEmpty()
-        if (path.startsWith("api/") || path.startsWith("proxy/")) return@get call.respond(HttpStatusCode.NotFound)
-        val loader = Services::class.java.classLoader
-        val res = path.takeIf { it.isNotEmpty() && !it.contains("..") }?.let { loader.getResource("web/$it") }
-            ?.takeIf { it.protocol != "file" || java.io.File(it.toURI()).isFile }
-        if (res != null) {
-            if (path.startsWith("_app/immutable/")) call.response.cacheControl(CacheControl.MaxAge(31536000))
-            return@get call.respondWeb(webAsset(path, res), ContentType.defaultForFilePath(path))
-        }
-        val index = loader.getResource("web/index.html")
-            ?: return@get call.respondText("The web UI isn't built. Run `vp build` in web/ (or ./gradlew :server:run).", status = HttpStatusCode.NotFound)
-        call.response.cacheControl(CacheControl.NoCache(null))
-        call.respondWeb(webAsset("index.html", index), ContentType.Text.Html)
-    }
-}
-
-/** Extensions a finished download is served as; the `.ts` entry is explicit because MIME tables often say TypeScript. */
-private val DOWNLOAD_TYPES: Map<String, ContentType> = mapOf(
-    "mp4" to ContentType("video", "mp4"), "m4v" to ContentType("video", "mp4"),
-    "mkv" to ContentType("video", "x-matroska"), "webm" to ContentType("video", "webm"),
-    "mov" to ContentType("video", "quicktime"), "avi" to ContentType("video", "x-msvideo"),
-    "ts" to ContentType("video", "mp2t"), "m2ts" to ContentType("video", "mp2t"),
-    "mp3" to ContentType("audio", "mpeg"), "m4a" to ContentType("audio", "mp4"),
-)
-
-/** `Content-Disposition` with an ASCII `filename` fallback and the real name as RFC 5987 `filename*`. */
-private fun contentDisposition(kind: String, name: String): String {
-    val ascii = buildString {
-        for (c in name) append(if (c.code in 0x20..0x7e && c != '"' && c != '\\' && c != '%') c else '_')
-    }
-    val encoded = buildString {
-        for (b in name.toByteArray(Charsets.UTF_8)) {
-            val c = (b.toInt() and 0xff).toChar()
-            if (c.isLetterOrDigit() && c.code < 0x80 || c in "!#$&+-.^_`|~") append(c)
-            else append('%').append("%02X".format(b.toInt() and 0xff))
-        }
-    }
-    return "$kind; filename=\"$ascii\"; filename*=UTF-8''$encoded"
-}
-
-/** What turns the list [before] into [now]. */
-internal fun downloadChanges(before: List<DownloadDto>, now: List<DownloadDto>): DownloadChanges {
-    val old = before.associateBy { it.id }
-    val kept = now.mapTo(HashSet()) { it.id }
-    return DownloadChanges(now.filter { it != old[it.id] }, before.map { it.id }.filter { it !in kept })
-}
-
-/** Server-side downloads (desktop.download): the queue, its live state, and finished files. */
-private fun Route.downloadRoutes(s: Services) = route("/downloads") {
-    get {
-        s.downloads.checkFiles()
-        call.respond(s.downloads.list(call.showNsfw(s)))
-    }
-    // The whole list, then again whenever it changes (at most once a second while downloads report progress); for a client
-    // that asks for them (`delta=1`) only the changes, since a long list is mostly finished rows that never change.
-    get("/events") {
-        val delta = call.request.queryParameters["delta"] == "1"
-        s.downloads.checkFiles()
-        call.sse { emit ->
-            var last: List<DownloadDto>? = null
-            var sent = System.nanoTime()
-            while (true) {
-                // Read the version before the snapshot: an update published in between then still differs from it.
-                val current = s.downloads.items.value
-                // Read per emit, so turning NSFW off takes effect on streams already open.
-                val now = s.downloads.list(call.showNsfw(s))
-                if (now != last) {
-                    val before = last.takeIf { delta }
-                    if (before == null) emit("downloads", sseJson.encodeToString(now))
-                    else emit("changes", sseJson.encodeToString(downloadChanges(before, now)))
-                    last = now
-                    sent = System.nanoTime()
-                } else if (System.nanoTime() - sent >= 15_000_000_000) {
-                    // By time since the last event, not since the last change: changes to rows hidden from the caller send
-                    // nothing, and the client takes a long silence for a dead connection.
-                    emit("ping", "{}")
-                    sent = System.nanoTime()
-                }
-                withTimeoutOrNull(15_000) { s.downloads.items.first { it !== current } }
-            }
-        }
-    }
-    post {
-        val req = call.receive<DownloadRequest>()
-        call.respond(s.downloads.enqueue(req.provider, req.url, req.data, req.linkId, call.showNsfw(s), req.replace))
-    }
-    // For someone who has just installed a missing tool.
-    post("/tools") { call.respond(s.detectDownloadTools()) }
-    // Rows hidden from the caller (NSFW) look like they don't exist, for actions as for the list.
-    fun ApplicationCall.visibleDownload(): DownloadRow {
-        val id = parameters["id"]?.toLongOrNull() ?: throw IllegalArgumentException("Bad download id")
-        // The server's own player fetching a downloaded file holds no session; it asked for the link, which was already checked.
-        return s.downloads.row(id)?.takeIf { !it.nsfw || showNsfw(s) || s.auth.isInternal(this) } ?: throw NotFound("No download $id")
-    }
-    put("/order") {
-        val show = call.showNsfw(s)
-        val ids = call.receive<List<Long>>().filter { id -> s.downloads.row(id)?.let { !it.nsfw || show } == true }
-        s.downloads.reorder(ids)
-        call.respond(mapOf("ok" to true))
-    }
-    // One action on the rows the client was showing; hidden (NSFW) rows are left out as for /order.
-    post("/bulk") {
-        val req = call.receive<DownloadBulkRequest>()
-        val show = call.showNsfw(s)
-        val ids = req.ids.filter { id -> s.downloads.row(id)?.let { !it.nsfw || show } == true }
-        call.respond(DownloadBulkResult(s.downloads.bulk(req.action, ids)))
-    }
-    post("/{id}/{action}") {
-        val id = call.visibleDownload().id
-        when (call.parameters["action"]) {
-            "pause" -> s.downloads.pause(id)
-            "resume", "retry" -> s.downloads.resume(id)
-            "cancel" -> s.downloads.cancel(id)
-            else -> throw NotFound("Unknown action")
-        }
-        call.respond(mapOf("ok" to true))
-    }
-    delete("/{id}") {
-        val id = call.visibleDownload().id
-        s.downloads.delete(id, files = call.request.queryParameters["files"] == "1")
-        call.respond(mapOf("ok" to true))
-    }
-    route("/{id}/file") {
-        install(PartialContent)
-        get {
-            val row = call.visibleDownload()
-            val file = s.downloads.file(row.id) ?: throw NotFound("That download hasn't finished or its file is gone")
-            // Only known video/audio types are served as themselves; anything else (a plugin-chosen extension, say .html)
-            // can't be rendered by the browser from this origin.
-            val type = DOWNLOAD_TYPES[file.extension.lowercase()] ?: ContentType.Application.OctetStream
-            val disposition = if (call.request.queryParameters["download"] == "1") "attachment" else "inline"
-            call.response.header("X-Content-Type-Options", "nosniff")
-            call.response.header(HttpHeaders.ContentDisposition, contentDisposition(disposition, file.name))
-            call.respond(LocalFileContent(file, type))
-        }
-    }
-}
