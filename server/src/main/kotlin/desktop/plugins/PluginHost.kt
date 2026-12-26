@@ -3,12 +3,7 @@ package desktop.plugins
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.TvType
-import com.lagradost.cloudstream3.plugins.BasePlugin
-import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.extractorApis
-import desktop.compat.DesktopContext
-import desktop.config.Config
-import desktop.config.Paths
 import desktop.config.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -18,31 +13,29 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import java.io.File
-import java.net.URLClassLoader
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.zip.ZipFile
 
 /**
- * Loads plugin jars from a [PluginSource] (the local extensions repo, or a published repo's jars), one class loader per
- * plugin, the way the app does. `registerMainAPI`/`registerExtractorAPI` fill the library's global lists, which `loadExtractor` reads, so
- * plugins resolve hosts through each other (most need the Extractors plugin).
+ * Loads plugins from a [PluginSource] (published repos, or with [dev] the local extensions repo), one class loader per
+ * plugin, the way the app does. How that works on this machine is up to [loader]. `registerMainAPI`/`registerExtractorAPI`
+ * fill the library's global lists, which `loadExtractor` reads, so plugins resolve hosts through each other (most need the
+ * Extractors plugin).
  */
-class PluginHost internal constructor(
-    private val config: Config,
+class PluginHost(
     private val settings: Settings,
     dataDir: File,
+    private val loader: PluginLoader,
+    private val packages: PluginPackage,
+    /** Where dev mode's plugins come from; without it there is no dev mode, whatever the settings say. */
+    val dev: DevPlugins? = null,
     private val unloadGraceMs: Long = UNLOAD_GRACE_MS,
 ) {
-    constructor(config: Config, settings: Settings) : this(config, settings, Paths.dataDir)
 
     private val log = LoggerFactory.getLogger(PluginHost::class.java)
-    private val builder = GradleBuilder(config.devPath)
-    private val dev = DevSource(config.devPath)
     private val repoBase = File(dataDir, "repo")
-    private val stubLoader = AndroidStubs.loader(AndroidStubs.findJar(config.androidSdk, config.devPath), javaClass.classLoader)
     private val mutex = Mutex()
     private val cacheDir = File(dataDir, "plugin-cache").apply { deleteRecursively(); mkdirs() }
     private val copies = AtomicInteger()
@@ -50,9 +43,7 @@ class PluginHost internal constructor(
     enum class Status { LOADED, ERROR, DISABLED, MISSING }
 
     class Loaded(
-        val loader: URLClassLoader,
-        val instance: BasePlugin,
-        val context: DesktopContext,
+        val plugin: OpenPlugin,
         /** Path and mtime of the jar it came from, to notice a rebuilt or updated jar. */
         val jarKey: String,
         val filename: String,
@@ -84,6 +75,9 @@ class PluginHost internal constructor(
     }
 
     private val records = ConcurrentHashMap<String, Record>()
+
+    /** The preference files of the plugins, for their settings forms. */
+    val prefs: PluginPrefs get() = loader.prefs
 
     @Volatile var source: PluginSource = pickSource()
         private set
@@ -122,16 +116,14 @@ class PluginHost internal constructor(
     }
 
     /** The settings' source. Opening a repo source reads the state all of them share, so the current one is retired first. */
-    private fun pickSource(): PluginSource = when (settings.string(Settings.PLUGIN_SOURCE)) {
-        "repo" -> settings.repoUrls().let { urls -> RepoSource(urls, RepoSource.dirFor(repoBase, urls)) }
-        else -> dev
-    }
+    private fun pickSource(): PluginSource =
+        dev?.takeUnless { repoMode() } ?: settings.repoUrls().let { urls -> RepoSource(urls, RepoSource.dirFor(repoBase, urls), packages) }
+
+    private fun repoMode() = dev == null || settings.string(Settings.PLUGIN_SOURCE) == "repo"
 
     /** The settings still name [source], which is then kept with its state. */
-    private fun isCurrent(source: PluginSource) = when (settings.string(Settings.PLUGIN_SOURCE)) {
-        "repo" -> source is RepoSource && source.urls == settings.repoUrls()
-        else -> source === dev
-    }
+    private fun isCurrent(source: PluginSource) =
+        if (repoMode()) source is RepoSource && source.urls == settings.repoUrls() else source === dev
 
     /** Adds a record for every plugin the source offers. */
     fun discover() {
@@ -176,7 +168,7 @@ class PluginHost internal constructor(
         discover()
         source.error?.let { log.warn("Plugin source: {}", it) }
         when (val src = source) {
-            is DevSource -> if (config.buildOnStart && src.error == null) rebuild()
+            is DevPlugins -> if (src.buildOnStart && src.error == null) rebuild()
             // Load what's installed first (that works offline), then look for plugins that are new to the repo.
             is RepoSource -> {
                 mutex.withLock { syncAll() }
@@ -228,7 +220,7 @@ class PluginHost internal constructor(
             syncAll()
             next
         }
-        log.info("Plugin source is now {}", if (next is RepoSource) next.urls else config.devPath)
+        log.info("Plugin source is now {}", if (next is RepoSource) next.urls else dev?.path)
         return next
     }
 
@@ -315,10 +307,10 @@ class PluginHost internal constructor(
     }
 
     /** Runs gradle for the enabled modules (or [only]); the watcher then reloads whichever jars changed. */
-    suspend fun rebuild(only: Collection<String>? = null): GradleBuilder.Result {
-        require(source is DevSource) { "Rebuild works on the local extensions repo; switch the plugin source to it first" }
+    suspend fun rebuild(only: Collection<String>? = null): DevPlugins.BuildResult {
+        val dev = requireNotNull(source as? DevPlugins) { "Rebuild works on the local extensions repo; switch the plugin source to it first" }
         return busy {
-            val result = builder.build(only ?: enabled())
+            val result = dev.build(only ?: enabled())
             lastBuildOutput = result.output.takeLast(20_000)
             mutex.withLock {
                 for (name in result.failed) records[name]?.let { r ->
@@ -376,23 +368,21 @@ class PluginHost internal constructor(
         val mtime = jar.lastModified()
         // Load a private copy: gradle may rewrite the jar while the old class loader still has it open.
         // Numbered, because the copy of an earlier load of the same jar stays in use for a while (see [unload]).
-        val copy = File(cacheDir, "${r.id.replace('@', '-')}-$mtime-${copies.incrementAndGet()}.jar")
+        val copy = File(cacheDir, "${r.id.replace('@', '-')}-$mtime-${copies.incrementAndGet()}.${jar.extension}")
         jar.copyTo(copy, overwrite = true)
-        val loader = URLClassLoader("plugin-${r.id}", arrayOf(copy.toURI().toURL()), stubLoader)
+        var plugin: OpenPlugin? = null
         try {
-            val entry = findEntryClass(copy) ?: error("No @CloudstreamPlugin class in ${jar.name}")
-            val instance = loader.loadClass(entry).getDeclaredConstructor().newInstance() as BasePlugin
-            instance.filename = copy.absolutePath
-            val context = DesktopContext(r.name)
-            if (instance is Plugin) instance.load(context) else instance.load()
+            plugin = loader.open(copy, r.id, r.name)
+            plugin.instance.filename = copy.absolutePath
+            plugin.load()
             // load() has opened the plugin's preference files by now; a schema entry without a file means the first one.
-            val defaultFile = context.openedPrefs.sorted().firstOrNull() ?: r.name
-            val schema = SettingsSchema.read(instance.javaClass).map { it.copy(file = it.file ?: defaultFile) }
-            r.loaded = Loaded(loader, instance, context, key, copy.absolutePath, schema)
+            val defaultFile = plugin.openedPrefs.sorted().firstOrNull() ?: r.name
+            val schema = SettingsSchema.read(plugin.instance.javaClass).map { it.copy(file = it.file ?: defaultFile) }
+            r.loaded = Loaded(plugin, key, copy.absolutePath, schema)
             r.status = Status.LOADED
             r.error = null
             r.runtimeLinkage = null
-            r.linkage = runCatching { LinkageCheck.check(copy, loader) }
+            r.linkage = runCatching { plugin.linkProblems() }
                 .getOrElse { listOf("Linkage check failed: ${it.message}") }
             val apis = APIHolder.allProviders.withLock { APIHolder.allProviders.count { it.sourcePlugin == copy.absolutePath } }
             val extractors = extractorApis.withLock { extractorApis.count { it.sourcePlugin == copy.absolutePath } }
@@ -400,7 +390,7 @@ class PluginHost internal constructor(
             r.linkage.forEach { log.warn("{} won't link: {}", r.name, it) }
         } catch (t: Throwable) {
             removeApis(copy.absolutePath)
-            loader.close()
+            plugin?.close()
             copy.delete()
             r.status = Status.ERROR
             r.error = "${t.javaClass.simpleName}: ${t.message}"
@@ -440,12 +430,11 @@ class PluginHost internal constructor(
     private fun unload(r: Record) {
         val loaded = r.loaded ?: return
         r.loaded = null
-        runCatching { loaded.instance.beforeUnload() }
+        runCatching { loaded.plugin.instance.beforeUnload() }
         removeApis(loaded.filename)
-        val loader = loaded.loader
         val copy = File(loaded.filename)
         CompletableFuture.delayedExecutor(unloadGraceMs, TimeUnit.MILLISECONDS).execute {
-            runCatching { loader.close() }
+            runCatching { loaded.plugin.close() }
             copy.delete()
         }
         log.info("Unloaded {}", r.name)
@@ -480,14 +469,15 @@ class PluginHost internal constructor(
                 }
                 continue
             }
+            if (src !is DevPlugins) continue
             mutex.withLock { discover() }
             var changed = false
             for (name in records.keys) {
-                val m = dev.jarPath(name).lastModified()
+                val m = src.builtAt(name)
                 if (mtimes.put(name, m) != m) changed = true
             }
             // A jar that is still being written is usually smaller than a second old; wait for the next tick.
-            val settled = records.keys.none { System.currentTimeMillis() - dev.jarPath(it).lastModified() < 1000 }
+            val settled = records.keys.none { System.currentTimeMillis() - src.builtAt(it) < 1000 }
             if (changed && settled) mutex.withLock { if (source === src) syncAll() }
         }
     }
@@ -518,31 +508,5 @@ class PluginHost internal constructor(
         private const val UNLOAD_GRACE_MS = 15 * 60_000L
         private const val REPO_CHECK_MS = 6 * 3600_000L
         private const val REPO_RETRY_MS = 10 * 60_000L
-        private val ANNOTATION = "Lcom/lagradost/cloudstream3/plugins/CloudstreamPlugin;".toByteArray()
-
-        private val MANIFEST_CLASS = Regex(""""pluginClassName"\s*:\s*"([^"]+)"""")
-
-        /**
-         * The plugin's entry class: `manifest.json`'s `pluginClassName` when the jar has one (converted `.cs3`s do; dex
-         * drops the build-time annotation), else the class carrying `@CloudstreamPlugin` (found by its descriptor in
-         * the class file's constant pool).
-         */
-        fun findEntryClass(jar: File): String? = ZipFile(jar).use { zip ->
-            zip.getEntry("manifest.json")?.let { e ->
-                MANIFEST_CLASS.find(zip.getInputStream(e).use { it.readBytes().decodeToString() })?.groupValues?.get(1)
-            }?.takeIf { zip.getEntry(it.replace('.', '/') + ".class") != null }?.let { return@use it }
-            zip.entries().asSequence().filter { it.name.endsWith(".class") }.firstOrNull { e ->
-                val bytes = zip.getInputStream(e).use { it.readBytes() }
-                indexOf(bytes, ANNOTATION) >= 0
-            }?.name?.removeSuffix(".class")?.replace('/', '.')
-        }
-
-        private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
-            outer@ for (i in 0..haystack.size - needle.size) {
-                for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer
-                return i
-            }
-            return -1
-        }
     }
 }

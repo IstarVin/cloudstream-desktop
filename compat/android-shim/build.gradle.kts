@@ -8,6 +8,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":shared"))
     compileOnly(libs.cloudstream.library)
     compileOnly(libs.jackson.kotlin)
     compileOnly(libs.jackson.databind)

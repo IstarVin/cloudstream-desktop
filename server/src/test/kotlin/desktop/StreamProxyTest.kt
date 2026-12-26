@@ -1,6 +1,7 @@
 package desktop
 
 import desktop.auth.Auth
+import desktop.auth.StreamTickets
 import desktop.links.MpdBaseUrls
 import desktop.links.StreamProxy
 import io.ktor.client.request.get
@@ -194,7 +195,7 @@ class StreamProxyTest {
                 routing { get("/proxy/{token}/{encoded}/{name?}") { proxy.serve(call, call.parameters["token"]!!, call.parameters["encoded"]!!) } }
                 suspend fun open(address: String): String {
                     val (path, ticket) = address.split("?ticket=")
-                    assertEquals(Auth.streamTicket(path), ticket, address)
+                    assertEquals(StreamTickets.of(path), ticket, address)
                     assertTrue(Auth.INTERNAL_TOKEN !in address)
                     return client.get(address).bodyAsText()
                 }

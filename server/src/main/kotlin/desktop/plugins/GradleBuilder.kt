@@ -14,16 +14,14 @@ import java.util.concurrent.TimeUnit
 class GradleBuilder(private val repo: File) {
     private val log = LoggerFactory.getLogger(GradleBuilder::class.java)
 
-    data class Result(val ok: Boolean, val output: String, val failed: Set<String>)
-
     private val initScript: File by lazy {
         File(Paths.dataDir, "desktop-jars.init.gradle").apply {
             writeText(GradleBuilder::class.java.getResource("/gradle/desktop-jars.init.gradle")!!.readText())
         }
     }
 
-    suspend fun build(modules: Collection<String>): Result = withContext(Dispatchers.IO) {
-        if (modules.isEmpty()) return@withContext Result(true, "", emptySet())
+    suspend fun build(modules: Collection<String>): DevPlugins.BuildResult = withContext(Dispatchers.IO) {
+        if (modules.isEmpty()) return@withContext DevPlugins.BuildResult(true, "", emptySet())
         val cmd = listOf("./gradlew", "--console=plain", "--continue", "-I", initScript.absolutePath) +
             modules.map { ":$it:compilePluginJar" }
         log.info("Building {} plugin(s) in {}", modules.size, repo)
@@ -37,6 +35,6 @@ class GradleBuilder(private val repo: File) {
         val failed = Regex("""Execution failed for task ':([^:]+):""").findAll(output).map { it.groupValues[1] }.toSet()
         val ok = finished && proc.exitValue() == 0
         if (!ok) log.warn("Plugin build failed for {} (see {})", failed.ifEmpty { "some modules" }, logFile)
-        Result(ok, output, failed)
+        DevPlugins.BuildResult(ok, output, failed)
     }
 }

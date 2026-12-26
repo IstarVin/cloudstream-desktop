@@ -1,7 +1,7 @@
 package desktop.links
 
 import com.lagradost.cloudstream3.app
-import desktop.auth.Auth
+import desktop.auth.StreamTickets
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -109,7 +109,7 @@ class StreamProxy(
     /**
      * Registers [url]'s request context and returns the proxied URL path (relative to the server root). [decryptHls]
      * serves SAMPLE-AES fMP4 clear; [decryptAes128] does the same for AES-128 segments (downloads). With [signed] the
-     * path, and every address in a playlist behind it, opens by itself, with a ticket ([Auth.streamTicket]).
+     * path, and every address in a playlist behind it, opens by itself, with a ticket ([StreamTickets]).
      */
     fun register(url: String, headers: Map<String, String>, interceptor: Interceptor?, key: ByteArray? = null, decryptHls: Boolean = false,
                  decryptAes128: Boolean = false, signed: Boolean = false): String {
@@ -193,7 +193,7 @@ class StreamProxy(
         val name = file.takeIf { it.contains('.') }?.let { "/" + it.replace(NOT_IN_NAME, "_").take(60) } ?: ""
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(url.toByteArray())
         val target = used(token)
-        fun signed(path: String) = if (target?.signed == true) "$path?ticket=${Auth.streamTicket(path)}" else path
+        fun signed(path: String) = if (target?.signed == true) "$path?ticket=${StreamTickets.of(path)}" else path
         if ((!compact && encoded.length <= MAX_ENCODED) || target == null) return signed("/proxy/$token/$encoded$name")
         val alias = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
             .let { Base64.getUrlEncoder().withoutPadding().encodeToString(it).take(22) }

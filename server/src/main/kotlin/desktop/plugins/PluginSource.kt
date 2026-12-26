@@ -2,8 +2,8 @@ package desktop.plugins
 
 import java.io.File
 
-/** Where plugin jars come from: the local extensions repo (dev mode) or a published repo's `plugins.json`. */
-sealed interface PluginSource {
+/** Where plugin files come from: a published repo's `plugins.json` ([RepoSource]) or a developer's own build ([DevPlugins]). */
+interface PluginSource {
     /** Every plugin this source offers, with the metadata of the version it would load. */
     fun discover(): List<ModuleInfo>
 
@@ -17,17 +17,16 @@ sealed interface PluginSource {
     val error: String?
 }
 
-/** Dev mode: `<Module>/build/<Module>.jar` in the extensions repo, built by [GradleBuilder] and watched for changes. */
-class DevSource(val repo: File) : PluginSource {
-    override fun discover(): List<ModuleInfo> =
-        repo.listFiles()?.filter { File(it, "build.gradle.kts").exists() }.orEmpty().map(ModuleInfo::read)
+/** Dev mode: plugins built here from their source code, and loaded again whenever they were built. */
+interface DevPlugins : PluginSource {
+    /** The folder with the source code, for the settings. */
+    val path: String
+    val buildOnStart: Boolean
 
-    /** Where gradle writes the jar, whether or not it exists yet. */
-    fun jarPath(name: String) = File(repo, "$name/build/$name.jar")
+    /** When [id] was last built (a file time), or 0 if it never was. */
+    fun builtAt(id: String): Long
 
-    override fun jar(id: String) = jarPath(id).takeIf { it.exists() }
+    suspend fun build(ids: Collection<String>): BuildResult
 
-    override fun missingReason(id: String) = "No jar yet: rebuild plugins"
-
-    override val error get() = if (File(repo, "settings.gradle.kts").exists()) null else "No extensions repo at $repo"
+    data class BuildResult(val ok: Boolean, val output: String, val failed: Set<String>)
 }

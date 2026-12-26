@@ -5,6 +5,9 @@ import desktop.config.Config
 import desktop.config.Paths
 import desktop.config.Settings
 import desktop.db.Database
+import desktop.plugins.DesktopPackage
+import desktop.plugins.DevSource
+import desktop.plugins.JarPluginLoader
 import desktop.plugins.PluginHost
 import desktop.plugins.PluginRuntime
 import kotlinx.coroutines.CoroutineScope
@@ -35,7 +38,9 @@ fun main(args: Array<String>) {
     val db = Database(File(Paths.dataDir, "cloudstream.db"))
     val settings = Settings(db, config.settingDefaults)
     PluginRuntime.configure(config, settings)
-    val host = PluginHost(config, settings)
+    val host = PluginHost(
+        settings, Paths.dataDir, JarPluginLoader(config.androidSdk, config.devPath), DesktopPackage, DevSource(config.devPath, config.buildOnStart),
+    )
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     when (args.firstOrNull() ?: "serve") {

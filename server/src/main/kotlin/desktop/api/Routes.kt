@@ -4,8 +4,6 @@ import desktop.auth.Auth
 import desktop.auth.authRoutes
 import desktop.cast.DeviceHub
 import desktop.cdp.Chromium
-import desktop.compat.DesktopContext
-import desktop.compat.PrefsCodec
 import desktop.config.Settings
 import desktop.db.Store
 import desktop.download.DownloadRow
@@ -17,7 +15,6 @@ import desktop.player.Playback
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.player.Watched
-import desktop.plugins.DevSource
 import desktop.plugins.PluginHost
 import desktop.plugins.RepoSource
 import io.ktor.http.CacheControl
@@ -64,7 +61,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.io.File
 import java.io.Writer
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -80,17 +76,25 @@ class Services(
     val auth: Auth,
     val scope: CoroutineScope,
     val port: Int,
-    val devPath: File,
     val clientStreams: ClientStreams,
     val skipTimes: SkipTimes,
     val cast: DeviceHub,
     val downloads: desktop.download.DownloadManager,
+    /** What this host adds to `/status`. */
+    val hostStatus: (ApplicationCall) -> HostStatus,
+    /** Whether the caller may see titles from [provider] although it hides NSFW: a device that shows them cast it one. */
+    val nsfwGranted: (ApplicationCall, provider: String) -> Boolean,
+    /** Whether the caller may change the setting [key], which decides what code this host runs. */
+    val canChange: (ApplicationCall, key: String) -> Boolean,
     val downloadTools: () -> DownloadToolsDto = { DownloadToolsDto() },
     /** Looks for the download tools again. */
     val detectDownloadTools: suspend () -> DownloadToolsDto = { downloadTools() },
     val converter: AudioConverter = AudioConverter("ffmpeg", port),
     val upNext: UpNext = UpNext(scope, catalog, store),
 )
+
+/** The part of [StatusDto] that differs between hosts. */
+class HostStatus(val mpvRunning: Boolean, val mpvAvailable: Boolean, val loopback: Boolean, val downloads: DownloadToolsDto)
 
 @Serializable
 data class EnabledRequest(val enabled: Boolean)
@@ -120,9 +124,9 @@ internal fun showNsfw(header: String?, query: String?, default: Boolean): Boolea
 private fun ApplicationCall.showNsfw(s: Services): Boolean =
     showNsfw(request.headers["X-Show-NSFW"], request.queryParameters["nsfw"], s.settings.showNsfw)
 
-/** [showNsfw], or a device that was cast a title from [provider] by one that could see it (see [DeviceHub.nsfwGranted]). */
+/** [showNsfw], or a device that was cast a title from [provider] by one that could see it (see [Services.nsfwGranted]). */
 private fun ApplicationCall.showNsfwFor(s: Services, provider: String): Boolean =
-    showNsfw(s) || s.cast.nsfwGranted(s.auth.token(this), provider)
+    showNsfw(s) || s.nsfwGranted(this, provider)
 
 private fun ApplicationCall.param(name: String): String =
     request.queryParameters[name] ?: throw IllegalArgumentException("Missing parameter $name")
@@ -153,16 +157,17 @@ fun Route.apiRoutes(s: Services) {
     route("/api") {
         get("/status") {
             val plugins = s.host.plugins
+            val host = s.hostStatus(call)
             call.respond(StatusDto(
                 building = s.host.building,
                 plugins = plugins.size,
                 loaded = plugins.count { it.status == PluginHost.Status.LOADED },
                 providers = s.catalog.visibleProviders(call.showNsfw(s)).size,
-                mpvRunning = s.playback.state.value.mpvRunning,
-                mpvAvailable = s.playback.mpvAvailable,
+                mpvRunning = host.mpvRunning,
+                mpvAvailable = host.mpvAvailable,
                 authed = true,
-                loopback = s.auth.isLoopback(call),
-                downloads = s.downloadTools(),
+                loopback = host.loopback,
+                downloads = host.downloads,
             ))
         }
 
@@ -405,7 +410,7 @@ fun Route.apiRoutes(s: Services) {
         get("/settings") { call.respond(s.settings.all()) }
         put("/settings") {
             val values = call.receive<JsonObject>()
-            if (values.keys.any { it in Settings.desktopOnly } && !s.auth.isLoopback(call)) {
+            if (values.keys.any { it in Settings.desktopOnly && !s.canChange(call, it) }) {
                 return@put call.respond(HttpStatusCode.Forbidden, mapOf("error" to "The plugin source mode and mpv options can only be changed on the desktop"))
             }
             s.settings.update(values)
@@ -430,7 +435,7 @@ fun Route.apiRoutes(s: Services) {
                     enabled = s.host.isEnabled(r, enabled),
                     providers = providers[r.id].orEmpty().map { it.id },
                     lastUsed = r.lastUsed,
-                    settingsFiles = r.loaded?.context?.openedPrefs?.sorted().orEmpty(),
+                    settingsFiles = r.loaded?.plugin?.openedPrefs?.sorted().orEmpty(),
                     linkage = r.linkage,
                     runtimeLinkage = r.runtimeLinkage,
                     available = repo?.available(r.id)?.takeIf { repo.installable(r.id) }?.version,
@@ -482,9 +487,9 @@ fun Route.apiRoutes(s: Services) {
                 require(file in allowed) { "$name doesn't use preference file $file" }
                 val values = entries.filter { it.value != null }.associate { e ->
                     val v: Any = if (e.type == "stringSet") e.value!!.split(',').map(String::trim).filter(String::isNotEmpty) else e.value!!
-                    e.key to (PrefsCodec.typed(e.type, v) ?: throw IllegalArgumentException("${e.key} isn't a valid ${e.type}"))
+                    e.key to (PrefTypes.typed(e.type, v) ?: throw IllegalArgumentException("${e.key} isn't a valid ${e.type}"))
                 }
-                DesktopContext.prefs(file).replaceAll(values)
+                s.host.prefs.replace(file, values)
             }
             call.respond(pluginSettings(s, name))
         }
@@ -510,8 +515,8 @@ private fun pluginSource(s: Services): PluginSourceDto {
     val repo = src as? RepoSource
     return PluginSourceDto(
         mode = if (repo != null) "repo" else "dev",
-        devPath = s.devPath.path,
-        devAvailable = DevSource(s.devPath).error == null,
+        devPath = s.host.dev?.path.orEmpty(),
+        devAvailable = s.host.dev?.let { it.error == null } ?: false,
         repoUrls = s.settings.repoUrls(),
         repoName = repo?.repoName,
         checkedAt = repo?.checkedAt ?: 0,
@@ -524,27 +529,27 @@ private fun pluginSource(s: Services): PluginSourceDto {
 /** The preference files the plugin opened, plus any its settings schema names. */
 private fun prefFiles(s: Services, name: String): Set<String> {
     val r = s.host.plugin(name) ?: throw NotFound("No plugin $name")
-    val opened = r.loaded?.context?.openedPrefs?.toSet().orEmpty()
+    val opened = r.loaded?.plugin?.openedPrefs?.toSet().orEmpty()
     val declared = r.loaded?.settingsSchema.orEmpty().mapNotNull { it.file }
     return (opened + declared).ifEmpty { setOf(name) }
 }
 
 private fun pluginSettings(s: Services, name: String): PluginSettingsDto {
     val files = prefFiles(s, name).sorted().associateWith { file ->
-        val prefs = DesktopContext.prefs(file)
-        val all = prefs.getAll()
-        val keys = (all.keys + prefs.requestedKeys.keys).sorted()
+        val all = s.host.prefs.all(file)
+        val requested = s.host.prefs.requested(file)
+        val keys = (all.keys + requested.keys).sorted()
         keys.map { k ->
             val v = all[k]
             PrefEntry(
                 key = k,
-                type = v?.let(PrefsCodec::typeOf) ?: "string",
+                type = v?.let(PrefTypes::typeOf) ?: "string",
                 value = when (v) {
                     null -> null
                     is Set<*> -> v.joinToString(",")
                     else -> v.toString()
                 },
-                default = prefs.requestedKeys[k],
+                default = requested[k],
             )
         }
     }

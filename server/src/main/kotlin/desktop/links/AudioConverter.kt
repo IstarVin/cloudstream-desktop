@@ -2,7 +2,7 @@ package desktop.links
 
 import desktop.api.ConvertInfoDto
 import desktop.api.ConvertTrackDto
-import desktop.auth.Auth
+import desktop.auth.StreamTickets
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -166,7 +166,7 @@ class AudioConverter(
     private fun source(stream: String): String {
         val (token, encoded) = STREAM.matchEntire(stream)?.destructured ?: throw IllegalArgumentException("Not a proxied stream")
         val path = "/proxy/$token/$encoded"
-        return "http://127.0.0.1:$port$path?ticket=${Auth.streamTicket(path)}"
+        return "http://127.0.0.1:$port$path?ticket=${StreamTickets.of(path)}"
     }
 
     private suspend fun start(command: List<String>): Process = withContext(Dispatchers.IO) {

@@ -1,6 +1,7 @@
 package desktop
 
 import desktop.api.Catalog
+import desktop.api.HostStatus
 import desktop.api.PlayRequest
 import desktop.api.Quality
 import desktop.api.PlayerCommand
@@ -159,11 +160,15 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     suspend fun detectTools(): DownloadToolsDto = detecting.withLock {
         DownloadTools.detect(config.downloads).also { downloadTools.set(it); downloads.refresh() }
     }
+    fun currentTools() = downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled)
     val upNext = UpNext(scope, catalog, store)
     store.onWatched = upNext::refresh
-    val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort, config.devPath,
-        clientStreams, skipTimes, cast, downloads, { downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled) }, ::detectTools,
-        converter, upNext)
+    val services = Services(host, catalog, links, proxy, playback, store, settings, auth, scope, config.bindPort,
+        clientStreams, skipTimes, cast, downloads,
+        hostStatus = { call -> HostStatus(playback.state.value.mpvRunning, playback.mpvAvailable, auth.isLoopback(call), currentTools()) },
+        nsfwGranted = { call, provider -> cast.nsfwGranted(auth.token(call), provider) },
+        canChange = { call, _ -> auth.isLoopback(call) },
+        downloadTools = ::currentTools, detectDownloadTools = ::detectTools, converter = converter, upNext = upNext)
     scope.launch { detectTools() }
     downloads.start()
     settings.onChange { key -> if (key == Settings.DOWNLOAD_CONCURRENT) downloads.refresh() }

@@ -33,13 +33,18 @@ import java.util.concurrent.TimeUnit
  * Plugins are kept per repo: a plugin's id is its name plus its repo's [repoKey], so two repos may both publish a plugin
  * with the same name and both can be installed and loaded. A bare plugin name still resolves (see [idFor]) to the copy
  * from the earliest repo, which is how settings and API calls made before plugins had ids keep working.
- * The gradle plugin lists a `jarUrl`/`jarHash`/`jarFileSize` for every `isCrossPlatform` module; those jars are used as
- * they are. Any other plugin's `.cs3` (`url`/`fileHash`/`fileSize`) is converted to a jar with [Cs3Converter]. Every
+ * A repo lists a `.cs3` (`url`/`fileHash`/`fileSize`) for a plugin, and for an `isCrossPlatform` one a jar as well
+ * (`jarUrl`/`jarHash`/`jarFileSize`); [packages] says which of them runs here and converts it if need be. Every
  * download is checked against the repo's hash, and the previous two versions are kept in [dir] for rollback. The index
  * and what's installed are saved, so the plugins load offline. Removing a repo from [urls] deletes what it installed.
  */
-class RepoSource(val urls: List<String>, private val dir: File, private val http: OkHttpClient = defaultClient) : PluginSource {
-    constructor(url: String, dir: File, http: OkHttpClient = defaultClient) : this(listOf(url), dir, http)
+class RepoSource(
+    val urls: List<String>,
+    private val dir: File,
+    private val packages: PluginPackage,
+    private val http: OkHttpClient = defaultClient,
+) : PluginSource {
+    constructor(url: String, dir: File, packages: PluginPackage) : this(listOf(url), dir, packages)
 
     private val log = LoggerFactory.getLogger(RepoSource::class.java)
     private val stateFile = File(dir, "state.json")
@@ -98,9 +103,9 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
         val entry: Entry,
         val file: String,
         val installedAt: Long,
-        /** Converted from the `.cs3` because the repo published no jar. */
+        /** Made from the download by [PluginPackage.convert]. */
         val converted: Boolean = false,
-        /** The [Cs3Converter.VERSION] that converted it. */
+        /** The [PluginPackage.converterVersion] that converted it. */
         val converter: Int = 0,
     )
 
@@ -153,14 +158,14 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
     fun available(ref: String): Entry? = idFor(ref)?.let { id -> state.index.firstOrNull { it.id == id } }
     fun installed(ref: String): Installed? = idFor(ref)?.let { state.installed[it] }
 
-    /** [ref]'s jar was converted by an older [Cs3Converter] from the version the repo still offers: convert it again. */
+    /** [ref]'s jar was made by an older converter from the version the repo still offers: convert it again. */
     fun staleConversion(ref: String): Boolean {
         val current = installed(ref)?.current ?: return false
-        return current.converted && current.converter < Cs3Converter.VERSION && available(ref)?.version == current.entry.version
+        return current.converted && current.converter < packages.converterVersion && available(ref)?.version == current.entry.version
     }
 
-    /** The repo has something to install for [ref]: a jar, or a `.cs3` to convert. */
-    fun installable(ref: String): Boolean = available(ref)?.let { it.jarUrl != null || it.url != null } == true
+    /** The repo has something to install for [ref] that runs here. */
+    fun installable(ref: String): Boolean = available(ref)?.let(packages::pick) != null
 
     /** Ids of installed plugins whose repo version is newer. */
     fun updates(): List<String> = state.installed.filter { (id, i) ->
@@ -254,7 +259,7 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
             val refreshed = results.filter { it.second.isSuccess }.map { it.first }.toSet()
             val icons = old.repoIcons.filterKeys { it !in refreshed } + results.mapNotNull { (u, r) -> r.getOrNull()?.iconUrl?.let { u to it } }
             save(old.copy(repoNames = names.filterKeys { it in urls }, repoIcons = icons.filterKeys { it in urls }, index = index, checkedAt = System.currentTimeMillis()))
-            log.info("Plugin repos: {} plugins, {} with jars (the rest are converted from their .cs3)", index.size, index.count { it.jarUrl != null })
+            log.info("Plugin repos: {} plugins, {} of them to be converted for this machine", index.size, index.count { packages.pick(it)?.convert == true })
         }
         results.forEach { (u, r) -> r.exceptionOrNull()?.let { log.warn("Plugin repo {}: {}", u, it.message) } }
     }
@@ -313,26 +318,26 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
     private suspend fun installLocked(id: String) {
         val entry = available(id) ?: throw IOException("$id isn't in the repo")
         val name = entry.internalName
-        if (!installable(id)) throw IOException(missingReason(id))
+        val download = packages.pick(entry) ?: throw IOException(missingReason(id))
         val current = state.installed[id]?.current
         val same = current != null && current.entry.version == entry.version &&
             current.entry.jarHash == entry.jarHash && current.entry.fileHash == entry.fileHash
         if (same && File(current.file).exists() && !staleConversion(id)) return
         try {
-            val converted = entry.jarUrl == null
-            val file = if (converted) convert(entry) else download(entry, entry.jarUrl, entry.jarHash, entry.jarFileSize, "jar")
+            val converted = download.convert
+            val file = if (converted) convert(entry, download) else download(entry, download)
             change {
                 val old = state.installed[id]
                 val previous = listOfNotNull(old?.current) + old?.previous.orEmpty()
                 val keep = previous.filter { it.entry.version != entry.version && it.file != file.path }.take(KEEP_PREVIOUS)
-                val jar = Jar(entry, file.path, System.currentTimeMillis(), converted, if (converted) Cs3Converter.VERSION else 0)
+                val jar = Jar(entry, file.path, System.currentTimeMillis(), converted, if (converted) packages.converterVersion else 0)
                 // Converting an older version again isn't the user taking the held one back.
                 val held = old?.heldVersion?.takeIf { it > entry.version }
                 save(state.copy(installed = state.installed + (id to Installed(jar, keep, old?.since ?: jar.installedAt, held))))
                 (previous - keep.toSet()).forEach { if (it.file != file.path) File(it.file).delete() }
             }
             installErrors.remove(id)
-            log.info("Installed {} v{} from {}{}", name, entry.version, entry.repo, if (converted) " (converted from its .cs3)" else "")
+            log.info("Installed {} v{} from {}{}", name, entry.version, entry.repo, if (converted) " (converted from its .${download.extension})" else "")
         } catch (e: Exception) {
             installErrors[id] = "Install failed: ${e.message ?: e.javaClass.simpleName}"
             throw e
@@ -367,29 +372,28 @@ class RepoSource(val urls: List<String>, private val dir: File, private val http
 
     private fun fileLock(id: String) = fileLocks.computeIfAbsent("${dir.absolutePath}:$id") { Mutex() }
 
-    /** Downloads the `.cs3` and converts it; only the jar is kept. */
-    private fun convert(entry: Entry): File {
-        val cs3 = download(entry, entry.url!!, entry.fileHash, entry.fileSize, "cs3")
+    /** Downloads [from] and converts it; only the result is kept. */
+    private fun convert(entry: Entry, from: PluginPackage.Download): File {
+        val file = download(entry, from)
         try {
-            val jar = File(cs3.path.removeSuffix(".cs3") + "-converted.jar")
-            Cs3Converter.convert(cs3, jar)
-            return jar
+            return packages.convert(file)
         } finally {
-            cs3.delete()
+            file.delete()
         }
     }
 
-    /** Downloads [url] into the repo's jar folder, checking its size and `sha256-` [hash]. */
-    private fun download(entry: Entry, url: String, hash: String?, expectedSize: Long?, ext: String): File {
+    /** Downloads [from] into the repo's jar folder, checking its size and `sha256-` hash. */
+    private fun download(entry: Entry, from: PluginPackage.Download): File {
         val name = entry.internalName
-        val expected = hash?.removePrefix("sha256-")?.lowercase() ?: throw IOException("The repo lists no hash for $name's $ext")
+        val ext = from.extension
+        val expected = from.hash?.removePrefix("sha256-")?.lowercase() ?: throw IOException("The repo lists no hash for $name's $ext")
         // One folder per repo, so two repos' copies of a plugin never share (and delete) each other's files.
         val folder = File(jarDir, entry.repo?.let(::repoKey) ?: "local").apply { mkdirs() }
         val target = File(folder, "$name-v${entry.version}-${expected.take(12)}.$ext")
         val tmp = File(folder, "${target.name}.part")
         val digest = MessageDigest.getInstance("SHA-256")
         try {
-            fetchInto(tmp, digest, name, url, expectedSize, ext)
+            fetchInto(tmp, digest, name, from.url, from.size, ext)
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
             if (actual != expected) throw IOException("$name's $ext doesn't match the repo's hash (got sha256-$actual)")
             if (!tmp.renameTo(target)) tmp.copyTo(target, overwrite = true)

@@ -1,7 +1,7 @@
 package desktop
 
 import com.lagradost.cloudstream3.app
-import desktop.plugins.PluginRuntime
+import desktop.plugins.PluginLibrary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -16,7 +16,7 @@ class HostLimitTest {
         val active = AtomicInteger()
         val peak = AtomicInteger()
         val before = app.baseClient.dispatcher.maxRequestsPerHost
-        PluginRuntime.limitRequestsPerHost(2)
+        PluginLibrary.limitRequestsPerHost(2)
         try {
             LocalServer { ex ->
                 peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
@@ -37,7 +37,7 @@ class HostLimitTest {
                 assertEquals(List(8) { "ok" }, bodies)
             }
         } finally {
-            PluginRuntime.limitRequestsPerHost(before)
+            PluginLibrary.limitRequestsPerHost(before)
         }
         assertEquals(2, peak.get())
     }

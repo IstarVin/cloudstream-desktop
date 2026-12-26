@@ -1,32 +1,23 @@
 package desktop.db
 
-import java.io.File
-import java.sql.Connection
-import java.sql.DriverManager
-import java.sql.ResultSet
-
-/** SQLite in the data dir. One connection, serialized: the load is a handful of writes every few seconds. */
-class Database(file: File) {
-    private val conn: Connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
-
+/** The SQLite database in the data dir. One connection, serialized: the load is a handful of writes every few seconds. */
+class Database(private val sql: SqlConnection) {
     private var transactionDepth = 0
 
     init {
-        conn.createStatement().use { it.execute("PRAGMA journal_mode=WAL") }
+        sql.execute("PRAGMA journal_mode=WAL")
         migrate()
     }
 
     /** Applies the migrations past the file's `PRAGMA user_version`, each in its own transaction that also bumps the version. */
     private fun migrate() {
-        val current = conn.createStatement().use { st -> st.executeQuery("PRAGMA user_version").use { it.next(); it.getInt(1) } }
+        val current = query("PRAGMA user_version") { it.getInt(1) }.single()
         check(current <= MIGRATIONS.size) { "Database is version $current, newer than this server understands (${MIGRATIONS.size})" }
         for (version in current + 1..MIGRATIONS.size) {
             transaction {
-                conn.createStatement().use { st ->
-                    MIGRATIONS[version - 1].forEach(st::execute)
-                    // PRAGMA can't take a bound parameter; version is our own integer.
-                    st.execute("PRAGMA user_version = $version")
-                }
+                MIGRATIONS[version - 1].forEach(sql::execute)
+                // PRAGMA can't take a bound parameter; version is our own integer.
+                sql.execute("PRAGMA user_version = $version")
             }
         }
     }
@@ -38,34 +29,25 @@ class Database(file: File) {
     @Synchronized
     fun <T> transaction(block: () -> T): T {
         if (transactionDepth > 0) return block()
-        conn.autoCommit = false
+        sql.begin()
         transactionDepth++
         try {
             val result = block()
-            conn.commit()
+            sql.commit()
             return result
         } catch (e: Throwable) {
-            runCatching { conn.rollback() }.onFailure(e::addSuppressed)
+            runCatching { sql.rollback() }.onFailure(e::addSuppressed)
             throw e
         } finally {
             transactionDepth--
-            conn.autoCommit = true
         }
     }
 
     @Synchronized
-    fun update(sql: String, vararg args: Any?): Int = conn.prepareStatement(sql).use { ps ->
-        args.forEachIndexed { i, a -> ps.setObject(i + 1, a) }
-        ps.executeUpdate()
-    }
+    fun update(sql: String, vararg args: Any?): Int = this.sql.update(sql, args)
 
     @Synchronized
-    fun <T> query(sql: String, vararg args: Any?, row: (ResultSet) -> T): List<T> = conn.prepareStatement(sql).use { ps ->
-        args.forEachIndexed { i, a -> ps.setObject(i + 1, a) }
-        ps.executeQuery().use { rs ->
-            buildList { while (rs.next()) add(row(rs)) }
-        }
-    }
+    fun <T> query(sql: String, vararg args: Any?, row: (Row) -> T): List<T> = this.sql.query(sql, args, row)
 
     companion object {
         /**

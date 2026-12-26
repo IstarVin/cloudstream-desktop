@@ -39,8 +39,8 @@ class Store(private val db: Database) {
                ORDER BY h.last_watched DESC LIMIT ?""",
             limit,
         ) {
-            HistoryEntry(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5),
-                it.getLong(6), it.getString(7), it.getDouble(8), it.getDouble(9), it.getString(10), it.getString(11))
+            HistoryEntry(it.getString(1), it.getString(2), it.getString(3), it.getStringOrNull(4), it.getStringOrNull(5),
+                it.getLong(6), it.getStringOrNull(7), it.getDouble(8), it.getDouble(9), it.getStringOrNull(10), it.getStringOrNull(11))
         }
 
     fun deleteHistory(provider: String, url: String) {
@@ -130,8 +130,8 @@ class Store(private val db: Database) {
             // The next episode may have been begun before: then it is resumed like any other.
             val unseen = next && position <= STARTED_AFTER
             ContinueEntry(
-                it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(from), it.getString(from + 1),
-                if (unseen) 0.0 else position, if (unseen) 0.0 else it.getDouble(from + 3), it.getLong(5), it.getString(6), it.getString(from + 4),
+                it.getString(1), it.getString(2), it.getString(3), it.getStringOrNull(4), it.getString(from), it.getStringOrNull(from + 1),
+                if (unseen) 0.0 else position, if (unseen) 0.0 else it.getDouble(from + 3), it.getLong(5), it.getStringOrNull(6), it.getStringOrNull(from + 4),
                 upNext = unseen,
             )
         }
@@ -163,7 +163,7 @@ class Store(private val db: Database) {
 
     fun bookmarks(showNsfw: Boolean): List<Bookmark> =
         db.query("SELECT provider, url, title, poster, type, list, added FROM bookmarks WHERE (? OR nsfw = 0) ORDER BY added DESC", showNsfw) {
-            Bookmark(it.getString(1), it.getString(2), it.getString(3), it.getString(4), it.getString(5), it.getString(6), it.getLong(7))
+            Bookmark(it.getString(1), it.getString(2), it.getString(3), it.getStringOrNull(4), it.getStringOrNull(5), it.getString(6), it.getLong(7))
         }
 
     fun bookmarkList(provider: String, url: String): String? =

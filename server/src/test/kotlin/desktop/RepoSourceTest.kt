@@ -1,6 +1,8 @@
 package desktop
 
 import desktop.plugins.Cs3Converter
+import desktop.plugins.DesktopPackage
+import desktop.plugins.JarPluginLoader
 import desktop.plugins.PluginHost
 import desktop.plugins.RepoSource
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +74,7 @@ class RepoSourceTest {
         }
     }
     private val dir: File = createTempDirectory().toFile()
-    private fun source() = RepoSource("${server.url}/repo.json", dir)
+    private fun source() = RepoSource("${server.url}/repo.json", dir, DesktopPackage)
     private fun jarFiles() = File(dir, "jars").walk().filter { it.isFile }.map { it.name }.sorted().toList()
     private fun id(name: String, repo: String = "${server.url}/repo.json") = RepoSource.idOf(name, repo)
 
@@ -81,10 +83,10 @@ class RepoSourceTest {
 
     @Test
     fun followsRedirectsAndResolvesRelativeUrlsFromTheirDestinations() = runBlocking {
-        val repo = RepoSource("${server.url}/short", dir)
+        val repo = RepoSource("${server.url}/short", dir, DesktopPackage)
         val prepared = repo.resolveRepository("${server.url}/short")
         assertEquals("${server.url}/nested/repo.json", prepared.url)
-        val resolvedRepo = RepoSource(prepared.url, createTempDirectory().toFile())
+        val resolvedRepo = RepoSource(prepared.url, createTempDirectory().toFile(), DesktopPackage)
         resolvedRepo.addPrepared(prepared)
         assertEquals("${server.url}/nested/repo.json", resolvedRepo.available("Dulo")!!.repo)
         repo.refresh()
@@ -130,7 +132,7 @@ class RepoSourceTest {
     fun keepsSameNamedPluginsFromEachRepoAndSurvivesOneFailing() = runBlocking {
         val a = "${server.url}/repo.json"
         val b = "${server.url}/repo.json?again"
-        val repo = RepoSource(listOf("${server.url}/missing.json", a, b), dir)
+        val repo = RepoSource(listOf("${server.url}/missing.json", a, b), dir, DesktopPackage)
         repo.refresh()
         val found = repo.discover()
         assertEquals(listOf("Dulo", "Dulo", "Kayoanime", "Kayoanime", "KissKH", "KissKH"), found.map { it.name }.sorted())
@@ -173,14 +175,14 @@ class RepoSourceTest {
     fun removingARepoClearsItsPlugins() = runBlocking {
         val a = "${server.url}/repo.json"
         val b = "${server.url}/repo.json?second"
-        val both = RepoSource(listOf(a, b), dir)
+        val both = RepoSource(listOf(a, b), dir, DesktopPackage)
         both.refresh()
         both.install(listOf("Dulo", "KissKH"))
         val jar = both.jar("Dulo")!!
         assertTrue(jar.exists())
 
         // Deleting the repo that provided them drops its index and jars; reopening the folder sees the same.
-        val none = RepoSource(emptyList(), dir)
+        val none = RepoSource(emptyList(), dir, DesktopPackage)
         assertNull(none.installed("Dulo"))
         assertNull(none.jar("Dulo"))
         assertTrue(!jar.exists())
@@ -188,12 +190,12 @@ class RepoSourceTest {
         none.refresh()
 
         // Other repos' plugins stay.
-        val again = RepoSource(listOf(a), dir)
+        val again = RepoSource(listOf(a), dir, DesktopPackage)
         again.refresh()
         again.install("Dulo")
-        val kept = RepoSource(listOf(a, b), dir)
+        val kept = RepoSource(listOf(a, b), dir, DesktopPackage)
         assertNotNull(kept.jar("Dulo"))
-        val other = RepoSource(listOf(b), dir)
+        val other = RepoSource(listOf(b), dir, DesktopPackage)
         assertNull(other.jar("Dulo"))
         Unit
     }
@@ -300,7 +302,7 @@ class RepoSourceTest {
         for (v in 1..2) { published = v; repo.refresh(); repo.install("Dulo") }
         val blocker = File(dir, "state.json.tmp").apply { mkdirs() }
         assertFailsWith<Exception> { repo.rollback("Dulo") }
-        assertFailsWith<Exception> { RepoSource(emptyList(), dir) }
+        assertFailsWith<Exception> { RepoSource(emptyList(), dir, DesktopPackage) }
         assertEquals("jar v2", repo.jar("Dulo")!!.readText())
         blocker.delete()
         repo.rollback("Dulo")
@@ -333,7 +335,7 @@ class RepoSourceTest {
         while (jarRequests.get() < 2) delay(10)
 
         old.retire()
-        val next = RepoSource(listOf("${server.url}/repo.json", "${server.url}/repo.json?second"), dir)
+        val next = RepoSource(listOf("${server.url}/repo.json", "${server.url}/repo.json?second"), dir, DesktopPackage)
         next.refresh()
         val saved = File(dir, "state.json").readText()
         gate.countDown()
@@ -395,7 +397,7 @@ class RepoSourceTest {
         repo.install("KissKH")
         val jar = repo.jar("KissKH")!!
         assertTrue(jar.name.endsWith("-converted.jar"), jar.name)
-        assertNotNull(PluginHost.findEntryClass(jar))
+        assertNotNull(JarPluginLoader.findEntryClass(jar))
         assertTrue(repo.installed("KissKH")!!.current.converted)
         assertEquals(emptyList(), jarFiles().filter { it.endsWith(".cs3") }, "only the jar is kept")
 

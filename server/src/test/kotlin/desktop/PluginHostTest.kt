@@ -3,9 +3,11 @@ package desktop
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
 import desktop.compat.DesktopContext
-import desktop.config.Config
 import desktop.config.Settings
 import desktop.db.Database
+import desktop.plugins.DesktopPackage
+import desktop.plugins.DevSource
+import desktop.plugins.JarPluginLoader
 import desktop.plugins.PluginHost
 import desktop.plugins.RepoSource
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -20,6 +22,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
+import java.net.URLClassLoader
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -74,11 +77,9 @@ class PluginHostTest {
             Settings.ENABLED_PLUGINS to listOf(id), Settings.AUTO_UPDATE_PLUGINS to true,
         ),
     )
-    private val config = Config(
-        bindHost = "127.0.0.1", bindPort = 0, devPath = File(dataDir, "dev"), buildOnStart = false, mpvPath = "mpv", mpvEnabled = false,
-        androidSdk = null, chromiumPath = "chromium", chromiumIdleMinutes = 1, chromiumAutoClick = false, maxRequestsPerHost = 2,
-        settingDefaults = emptyMap(),
-    )
+    private fun pluginHost(unloadGraceMs: Long = 15 * 60_000L) =
+        PluginHost(settings, dataDir, JarPluginLoader(null, dev), DesktopPackage, DevSource(dev, buildOnStart = false), unloadGraceMs)
+    private val dev = File(dataDir, "dev")
     private val prefsDir = DesktopContext.dataDir
 
     private fun strings(key: String, vararg values: String) = settings.update(JsonObject(mapOf(key to JsonArray(values.map(::JsonPrimitive)))))
@@ -91,7 +92,7 @@ class PluginHostTest {
 
     /** Installs the published version as an earlier run of the server would have. */
     private suspend fun preinstall() = openRepo().apply { refresh(); install("KissKH") }
-    private fun openRepo() = RepoSource(listOf(repoUrl), RepoSource.dirFor(File(dataDir, "repo"), listOf(repoUrl)))
+    private fun openRepo() = RepoSource(listOf(repoUrl), RepoSource.dirFor(File(dataDir, "repo"), listOf(repoUrl)), DesktopPackage)
 
     /** The registries are global, so nothing may stay loaded after a test. */
     private suspend fun unloadAll(host: PluginHost) {
@@ -120,7 +121,7 @@ class PluginHostTest {
         preinstall()
         published = 3
         indexRequests.set(0)
-        val host = PluginHost(config, settings, dataDir)
+        val host = pluginHost()
         withTimeout(30_000) { host.start(scope) }
         assertTrue(host.ready.isCompleted)
         assertEquals(PluginHost.Status.LOADED, host.plugin("KissKH")!!.status)
@@ -153,7 +154,7 @@ class PluginHostTest {
         preinstall()
         published = 3
         gate.countDown()
-        val host = PluginHost(config, settings, dataDir)
+        val host = pluginHost()
         host.start(scope)
         until("the update is loaded") { host.version() == 3 && !host.building && host.plugin("KissKH")!!.info.version == 3 }
 
@@ -183,7 +184,7 @@ class PluginHostTest {
         val second = "$repoUrl?second"
         val secondId = RepoSource.idOf("KissKH", second)
         strings(Settings.ENABLED_PLUGINS, id, secondId)
-        val host = PluginHost(config, settings, dataDir)
+        val host = pluginHost()
         host.start(scope)
         assertEquals(1, indexRequests.get())
 
@@ -197,7 +198,7 @@ class PluginHostTest {
     /** As with a full disk: the switch fails, and the source in use has to go on working. */
     @Test
     fun aSwitchThatCantSaveKeepsTheOldSource() = runBlocking {
-        val host = PluginHost(config, settings, dataDir)
+        val host = pluginHost()
         host.start(scope)
         val old = host.repo
         val blocker = File(dataDir, "repo/repos/state.json.tmp").apply { mkdirs() }
@@ -219,7 +220,7 @@ class PluginHostTest {
 
     @Test
     fun providersCanBeListedWhilePluginsComeAndGo() {
-        val host = PluginHost(config, settings, dataDir)
+        val host = pluginHost()
         val apis = List(20) { object : MainAPI() { override var name = "Fake" } }
         val stop = AtomicBoolean()
         val writer = thread {
@@ -239,7 +240,7 @@ class PluginHostTest {
     @Test
     fun anUnloadedPluginStaysUsableForAWhile() = runBlocking {
         val leftover = File(dataDir, "plugin-cache/old.jar").apply { parentFile.mkdirs(); writeText("x") }
-        val host = PluginHost(config, settings, dataDir, unloadGraceMs = 5000)
+        val host = pluginHost(unloadGraceMs = 5000)
         assertFalse(leftover.exists(), "copies of an earlier process are cleaned up")
         host.start(scope)
         val old = assertNotNull(host.plugin("KissKH")!!.loaded, host.plugin("KissKH")!!.error)
@@ -251,7 +252,7 @@ class PluginHostTest {
         // Long enough for a close that doesn't wait to have happened.
         delay(500)
         assertTrue(File(old.filename).exists())
-        assertNotNull(old.loader.findResource("manifest.json"), "the loader is still open")
+        assertNotNull((old.plugin.classLoader as URLClassLoader).findResource("manifest.json"), "the loader is still open")
 
         strings(Settings.ENABLED_PLUGINS, id)
         until("it is loaded again") { host.plugin("KissKH")!!.loaded != null }
