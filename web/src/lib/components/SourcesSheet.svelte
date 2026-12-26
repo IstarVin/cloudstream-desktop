@@ -198,7 +198,7 @@
           <SourceProfiles
             settings={settings.data}
             knownSources={sources.links.map((l) => l.source)}
-            showPreview={false}
+            inSheet
           />
         {:else if settings.isError}
           <p class="err">
