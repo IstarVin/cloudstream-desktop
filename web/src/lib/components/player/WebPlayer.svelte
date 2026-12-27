@@ -345,7 +345,7 @@
           scrubFrom = p.position;
           p.beginScrub();
         }
-        const target = scrubPosition(scrubFrom, fraction, p.duration);
+        const target = scrubPosition(scrubFrom, fraction, p.duration, pref.swipeSeekSpan);
         scrubTarget = target;
         // Seek along the way now and then, so the picture follows the finger.
         const now = Date.now();

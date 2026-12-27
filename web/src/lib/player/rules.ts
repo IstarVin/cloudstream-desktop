@@ -146,10 +146,15 @@ export const endedEarly = (position: number, duration: number) =>
 
 /**
  * Where a horizontal drag of [fraction] of the width lands. The curve is gentle near the start, so short drags move
- * a few seconds and a full-width drag moves up to three minutes (or the whole of a short video).
+ * a few seconds and a full-width drag moves up to [reach] seconds (or the whole of a short video).
  */
-export function scrubPosition(from: number, fraction: number, duration: number): number {
-  const span = Math.max(30, Math.min(duration, 180));
+export function scrubPosition(
+  from: number,
+  fraction: number,
+  duration: number,
+  reach = 180,
+): number {
+  const span = Math.max(30, Math.min(duration, reach));
   const offset = Math.sign(fraction) * Math.min(Math.abs(fraction), 1.2) ** 1.6 * span;
   return Math.min(Math.max(from + offset, 0), Math.max(duration, 0));
 }

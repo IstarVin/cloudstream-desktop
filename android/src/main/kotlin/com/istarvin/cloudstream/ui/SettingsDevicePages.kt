@@ -81,6 +81,12 @@ internal fun GeneralPage(vm: SettingsViewModel) {
     }
 }
 
+private fun swipeSpanLabel(seconds: Int) = when {
+    seconds < 60 -> "$seconds seconds"
+    seconds == 60 -> "1 minute"
+    else -> "${seconds / 60} minutes"
+}
+
 @Composable
 internal fun PlayerPage(vm: SettingsViewModel) {
     val tv = LocalTv.current
@@ -98,6 +104,12 @@ internal fun PlayerPage(vm: SettingsViewModel) {
                     ) { v -> update { it.copy(seekStep = v) } }
                 }
                 if (!tv) row { SwitchRow("Swipe sideways to seek", p.swipeSeek, help = "Drag across the video to move through it.") { v -> update { it.copy(swipeSeek = v) } } }
+                if (!tv) row {
+                    ChoiceRow(
+                        "Full-width swipe seeks", listOf(30, 60, 120, 180, 300, 600), p.swipeSeekSpan, ::swipeSpanLabel,
+                        help = "Shorter swipes move less.", enabled = p.swipeSeek,
+                    ) { v -> update { it.copy(swipeSeekSpan = v) } }
+                }
             }
         }
         if (!tv) block {

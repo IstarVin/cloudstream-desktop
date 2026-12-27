@@ -179,4 +179,10 @@ describe("scrubPosition", () => {
     expect(scrubPosition(10, -1, 1440)).toBe(0);
     expect(scrubPosition(0, 0.5, 1440)).toBeCloseTo(0.5 ** 1.6 * 180);
   });
+
+  it("moves as far as the chosen reach, within the video", () => {
+    expect(scrubPosition(600, 1, 1440, 30)).toBe(630);
+    expect(scrubPosition(600, -1, 1440, 600)).toBe(0);
+    expect(scrubPosition(0, 1, 60, 600)).toBe(60);
+  });
 });

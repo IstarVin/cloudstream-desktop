@@ -350,7 +350,7 @@ fun PlayerScreen(
             override fun onSeek(fraction: Float) {
                 if (scrubTarget == null) return
                 // A seek per touch event: scrubbing mode makes that cheap, and the picture follows the finger.
-                val target = scrubPosition(scrubFrom, fraction, player.duration)
+                val target = scrubPosition(scrubFrom, fraction, player.duration, prefs.swipeSeekSpan * 1000L)
                 scrubTarget = target
                 scrubber.seek(target)
             }
@@ -589,10 +589,10 @@ private object SubtitleViewDefaults {
 
 /**
  * Where a horizontal drag of [fraction] of the screen width lands. The curve is gentle near the start, so short
- * drags move a few seconds and a full-width drag moves up to three minutes (or the whole of a short video).
+ * drags move a few seconds and a full-width drag moves up to [reach] (or the whole of a short video).
  */
-fun scrubPosition(from: Long, fraction: Float, duration: Long): Long {
-    val span = duration.coerceAtMost(180_000L).coerceAtLeast(30_000L)
+fun scrubPosition(from: Long, fraction: Float, duration: Long, reach: Long = 180_000L): Long {
+    val span = duration.coerceAtMost(reach).coerceAtLeast(30_000L)
     val offset = sign(fraction) * abs(fraction).coerceAtMost(1.2f).pow(1.6f) * span
     return remoteSeekPosition(from, duration, offset.toLong())
 }

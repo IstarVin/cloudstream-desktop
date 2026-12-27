@@ -20,6 +20,18 @@
       checked={prefs.value.swipeSeek}
       onchange={(swipeSeek) => prefs.update({ swipeSeek })}
     />
+    <SelectRow
+      label="Full-width swipe seeks"
+      help="Shorter swipes move less."
+      value={prefs.value.swipeSeekSpan}
+      options={[
+        { value: 30, label: "30 seconds" },
+        { value: 60, label: "1 minute" },
+        ...[2, 3, 5, 10].map((m) => ({ value: m * 60, label: `${m} minutes` })),
+      ]}
+      disabled={!prefs.value.swipeSeek}
+      onchange={(swipeSeekSpan) => prefs.update({ swipeSeekSpan })}
+    />
   </Group>
   <Group label="While watching">
     <SelectRow
