@@ -159,9 +159,9 @@
    */
   const lift = $derived.by(() => {
     if (low || !controls || !promptsHeight || box.w >= 940) return 0;
-    const free = box.h - barHeight - topHeight;
-    if (promptsHeight + 12 <= free / 2 - 40) return 0;
-    return Math.max(0, Math.min(promptsHeight + 12, free - middleHeight));
+    /* Above and below the buttons, which stand at the player's centre. */
+    const room = (box.h - middleHeight) / 2;
+    return clamp(barHeight + promptsHeight + 12 - room, 0, Math.max(0, room - topHeight));
   });
 
   let shownPrompts = 0;
@@ -952,12 +952,14 @@
         </div>
       {/if}
       {#if level}
-        <div class="pill level" style:top={controls ? `${topHeight + 6}px` : null}>
-          {#if level.kind === "volume"}<Volume2 size={18} aria-hidden="true" />{:else}<Sun
-              size={18}
+        <!-- As on Android: upright at a side, the side away from the finger that swipes. -->
+        <div class={["level", "lit-edge", level.kind === "volume" ? "at-left" : "at-right"]}>
+          <span class="meter"><span style:height="{level.value * 100}%"></span></span>
+          {#if level.kind === "volume"}<Volume2
+              size={20}
+              strokeWidth={1.8}
               aria-hidden="true"
-            />{/if}
-          <span class="meter"><span style:width="{level.value * 100}%"></span></span>
+            />{:else}<Sun size={20} strokeWidth={1.8} aria-hidden="true" />{/if}
         </div>
       {/if}
 
@@ -1051,8 +1053,8 @@
           class={["middle", { covered: covered || p.status === "error" }]}
           inert={covered || p.status === "error"}
           bind:clientHeight={middleHeight}
-          style:margin-right={aside ? `${promptsWidth + 16}px` : null}
-          style:margin-bottom={lift ? `${lift}px` : null}
+          style:right={aside ? `${promptsWidth + 16}px` : null}
+          style:--raise="{lift}px"
         >
           <button
             class={["icon mid", { covered: playAlone }]}
@@ -1150,16 +1152,22 @@
                 />{:else}<Volume2 size={20} strokeWidth={1.8} aria-hidden="true" />{/if}</button
             >
             {#if volumeControl}
-              <input
-                class="volume"
-                type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={pref.muted ? 0 : pref.volume}
-                aria-label="Volume"
-                oninput={(e) => setVolume(Number(e.currentTarget.value))}
-              />
+              <div class="volume-bar">
+                <div class="track">
+                  <div style:width="{(pref.muted ? 0 : pref.volume) * 100}%"></div>
+                </div>
+                <input
+                  class="volume"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.01"
+                  value={pref.muted ? 0 : pref.volume}
+                  aria-label="Volume"
+                  aria-valuetext="{Math.round((pref.muted ? 0 : pref.volume) * 100)}%"
+                  oninput={(e) => setVolume(Number(e.currentTarget.value))}
+                />
+              </div>
             {/if}
             <span class="spacer"></span>
             <button
@@ -1362,9 +1370,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* At the player's own centre, not between the bars: a whole title must not move them. */
   .middle {
-    align-self: center;
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    translate: 0 calc(-50% - var(--raise, 0px));
     display: flex;
+    justify-content: center;
     align-items: center;
     gap: clamp(20px, 8vw, 64px);
   }
@@ -1387,7 +1401,8 @@
   .middle {
     transition:
       opacity 150ms ease 250ms,
-      margin 200ms ease;
+      translate 200ms ease,
+      right 200ms ease;
   }
   .chrome .covered {
     visibility: hidden;
@@ -1533,13 +1548,72 @@
   .action:hover {
     background: rgb(255 255 255 / 0.14);
   }
-  /* Without the text field's box, whose padding stops the thumb short of the track's end. */
-  .volume {
+  /* The bottom row is icons alone, round like the buttons beside them. */
+  .actions .action {
+    justify-content: center;
+    width: 44px;
+    padding: 0;
+  }
+  .actions .action span {
+    display: none;
+  }
+  /* The timeline's smaller sibling: a bare bar that thickens under the pointer, in a touch area as high as a button. */
+  .volume-bar {
+    position: relative;
+    display: flex;
+    align-items: center;
     width: 90px;
+    height: 44px;
+  }
+  .volume-bar .track {
+    width: 100%;
+    height: 4px;
+    border-radius: var(--radius-full);
+    overflow: hidden;
+    background: rgb(255 255 255 / 0.3);
+    transition: height 140ms ease;
+  }
+  .volume-bar .track > div {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+  }
+  .volume-bar:has(input:active) .track,
+  .volume-bar:has(input:focus-visible) .track {
+    height: 8px;
+  }
+  @media (hover: hover) {
+    .volume-bar:hover .track {
+      height: 8px;
+    }
+  }
+  .volume-bar:has(input:focus-visible) .track {
+    outline: 2px solid #fff;
+    outline-offset: 3px;
+  }
+  .volume {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
     padding: 0;
     border: 0;
-    background: none;
-    accent-color: var(--accent);
+    opacity: 0;
+    cursor: pointer;
+    appearance: none;
+    background: transparent;
+  }
+  /* A thumb of no width, so that the pointer maps to the bar's very ends. */
+  .volume::-webkit-slider-thumb {
+    appearance: none;
+    width: 0;
+    height: 0;
+  }
+  .volume::-moz-range-thumb {
+    width: 0;
+    height: 0;
+    border: 0;
   }
 
   .center-status {
@@ -1708,21 +1782,40 @@
     font-size: var(--fs-body);
     color: rgb(255 255 255 / 0.75);
   }
-  .pill.level {
-    top: 70px;
+  .level {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 10px 12px;
+    border-radius: 20px;
+    /* A light tint: it often stands half over the picture and half over the black beside it. */
+    background: color-mix(in srgb, var(--surface-3) 72%, transparent);
+    pointer-events: none;
+  }
+  .level.at-left {
+    left: calc(40px + env(safe-area-inset-left, 0px));
+  }
+  .level.at-right {
+    right: calc(40px + env(safe-area-inset-right, 0px));
   }
   .meter {
-    display: block;
-    width: 110px;
-    height: 4px;
-    border-radius: 2px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    width: 6px;
+    height: 120px;
+    border-radius: 3px;
     background: rgb(255 255 255 / 0.25);
     overflow: hidden;
   }
   .meter span {
-    display: block;
-    height: 100%;
-    background: #fff;
+    border-radius: 3px;
+    background: var(--accent);
   }
   .tap-seek {
     position: absolute;
@@ -1924,7 +2017,7 @@
       min-width: 0;
       padding: 0;
     }
-    .volume {
+    .volume-bar {
       display: none;
     }
     .icon.play {
@@ -1935,6 +2028,7 @@
   @media (prefers-reduced-motion: reduce) {
     .stage,
     .chrome,
+    .volume-bar .track,
     .subs,
     .prompts,
     .middle {

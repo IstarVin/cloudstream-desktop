@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.media3.common.util.UnstableApi
 import com.istarvin.cloudstream.ui.Lucide
 import com.istarvin.cloudstream.ui.MoveToDeviceButton
@@ -101,6 +102,12 @@ internal val LowHeight = 480.dp
 internal const val LowFontScale = 1.3f
 
 internal fun Density.capFontScale(max: Float) = if (fontScale > max) Density(density, max) else this
+
+/**
+ * How far the buttons at the foot reach up into the empty bottom of the timeline's touch area, under a finger. The
+ * timeline stays on top there, and the icons start lower than that. Not on a TV, where their focus rings would meet.
+ */
+internal val TimelineOverlap = 12.dp
 
 /** What only a remote needs of the controls: where its focus goes, and how far Left and Right move the timeline. */
 internal class RemoteControls(val play: FocusRequester, val seekStep: Int)
@@ -155,13 +162,12 @@ internal fun PlayerControls(
         // A phone held upright has no room for the title between the buttons, and height to spare under them.
         val ownRow = !tv && maxWidth < 600.dp && maxHeight >= LowHeight
         Bars(
-            low,
             top = {
                 // Back, what is playing, and what concerns the screen. The buttons at the ends reach past the words'
                 // edges, so that what they show lines up with them.
                 Column(
                     Modifier.fillMaxWidth().onSizeChanged { onTopHeight(it.height) }.safeDrawingPadding()
-                        .padding(start = edge - 12.dp, end = edge - 16.dp, top = if (large && !tv) 16.dp else edgeY, bottom = 8.dp),
+                        .padding(start = edge - 12.dp, end = edge - 16.dp, top = if (tv) edgeY else 16.dp, bottom = 8.dp),
                 ) {
                     val title: @Composable (Modifier) -> Unit = { modifier ->
                         val density = LocalDensity.current
@@ -227,7 +233,15 @@ internal fun PlayerControls(
                         CompositionLocalProvider(LocalDensity provides if (low) density.capFontScale(LowFontScale) else density) {
                             Times(position, duration, timeLeft || tv, if (tv) null else ({ onInteract(); onTimeLeft(!timeLeft) }), Modifier.padding(horizontal = edge))
                         }
-                        Timeline(position, duration, buffered, s.skips, onScrub, Modifier.fillMaxWidth().padding(horizontal = edge), remoteStep = if (tv) remote.seekStep else null)
+                        val overlap = if (tv) 0.dp else TimelineOverlap
+                        Timeline(
+                            position, duration, buffered, s.skips, onScrub,
+                            Modifier.fillMaxWidth().zIndex(1f).layout { measurable, constraints ->
+                                val line = measurable.measure(constraints)
+                                layout(line.width, (line.height - overlap.roundToPx()).coerceAtLeast(0)) { line.place(0, 0) }
+                            }.padding(horizontal = edge),
+                            remoteStep = if (tv) remote.seekStep else null,
+                        )
                     }
                     ActionRow(item, speed, video.hasQualities, sheetButtons, onSheet, onLock.takeUnless { tv }, edge = edge)
                 }
@@ -236,12 +250,16 @@ internal fun PlayerControls(
     }
 }
 
+/** The foot's top padding and the times, which stand only at its ends: the middle may share their height. */
+private val AboveTimeline = 56.dp
+
 /**
  * The top row, the middle and the foot, in the order a keyboard goes through them. The middle stands at the window's
- * centre; in a [low] one it is centred in what the other two leave free, so that the title doesn't run through it.
+ * centre whatever the top row holds, so that opening a long title doesn't move it; only a window too low for that
+ * pushes it up, clear of the timeline.
  */
 @Composable
-private fun Bars(low: Boolean, top: @Composable () -> Unit, middle: @Composable () -> Unit, bottom: @Composable () -> Unit) {
+private fun Bars(top: @Composable () -> Unit, middle: @Composable () -> Unit, bottom: @Composable () -> Unit) {
     Layout(listOf(top, middle, bottom), Modifier.fillMaxSize()) { (tops, middles, bottoms), constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val head = tops.map { it.measure(loose) }
@@ -249,11 +267,10 @@ private fun Bars(low: Boolean, top: @Composable () -> Unit, middle: @Composable 
         val foot = bottoms.map { it.measure(loose) }
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val from = if (low) head.maxOfOrNull { it.height } ?: 0 else 0
-        val to = if (low) height - (foot.maxOfOrNull { it.height } ?: 0) else height
+        val timeline = height - (foot.maxOfOrNull { it.height } ?: 0) + AboveTimeline.roundToPx()
         layout(width, height) {
             head.forEach { it.placeRelative(0, 0) }
-            center.forEach { it.placeRelative((width - it.width) / 2, (from + to - it.height) / 2) }
+            center.forEach { it.placeRelative((width - it.width) / 2, minOf((height - it.height) / 2, timeline - it.height).coerceAtLeast(0)) }
             foot.forEach { it.placeRelative(0, height - it.height) }
         }
     }
@@ -360,12 +377,14 @@ private fun TitleBlock(
     var cut by remember(name) { mutableStateOf(false) }
     // From across a room a large title stays larger.
     val (size, height) = if (!large) 18 to 22 else if (tv) 28 to 32 else 22 to 28
+    // Beside the buttons, one line of each stands level with them. The room above that takes is fixed, and not left to
+    // centring, so that a name grows downwards only when it is opened.
+    val words = wordStyle()
+    val above = if (ownRow || tv) 0.dp else with(LocalDensity.current) {
+        ((48.dp - height.sp.toDp() - if (line.isNotEmpty()) words.lineHeight.toDp() else 0.dp) / 2).coerceAtLeast(0.dp)
+    }
     Box(modifier) {
-        Column(
-            // As high as a button, so that one line of each stays level with them.
-            Modifier.heightIn(min = if (ownRow || tv) 0.dp else 48.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
+        Column(Modifier.heightIn(min = if (ownRow || tv) 0.dp else 48.dp).padding(top = above)) {
             Text(
                 name, color = Color.White,
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = size.sp, lineHeight = height.sp, fontWeight = FontWeight.Bold),
@@ -373,7 +392,7 @@ private fun TitleBlock(
                 onTextLayout = { if (!open) cut = it.hasVisualOverflow },
             )
             if (line.isNotEmpty()) Text(
-                line, color = Color.White.copy(alpha = 0.75f), style = wordStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                line, color = Color.White.copy(alpha = 0.75f), style = words, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = if (waiting) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
             )
         }

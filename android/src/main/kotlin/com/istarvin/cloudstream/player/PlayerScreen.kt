@@ -29,7 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -647,13 +646,13 @@ internal fun ActionRow(
     /** Where the icons at the two ends are to stand, from the sides; the buttons reach past it. Null leaves them as laid out. */
     edge: Dp? = null,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth()) {
         // Match the web toolbar: native utility at the left, playback settings at the right.
-        // Narrow windows use named icon targets; larger windows show inline labels.
-        val showLabels = maxWidth - (edge ?: 0.dp) * 2 >= 700.dp || LocalTv.current
-        // The room between a button's side and what it shows: a 20 icon in a 48 button, and in Material's 58 wide one.
+        // Icons alone, except on a TV: a remote has no pointer to ask an icon its name with.
+        val showLabels = LocalTv.current
+        // The room between a button's side and what it shows: a 20 icon in a 48 button, or a labelled button's padding.
         val before = edge?.let { it - 14.dp } ?: 0.dp
-        val after = edge?.let { it - if (showLabels) 12.dp else 19.dp } ?: 0.dp
+        val after = edge?.let { it - if (showLabels) 12.dp else 14.dp } ?: 0.dp
         fun opens(panel: Sheet) = Modifier.focusRequester(sheetButtons.getValue(panel))
         Row(
             Modifier.fillMaxWidth().padding(start = before, end = after.coerceAtLeast(0.dp)),
@@ -686,6 +685,13 @@ internal fun ActionRow(
 
 @Composable
 private fun ActionButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, showLabel: Boolean = true, onClick: () -> Unit) {
+    // Round, like the buttons beside them.
+    if (!showLabel) {
+        IconButton(onClick = onClick, modifier = modifier.tvFocusIndicator(CircleShape)) {
+            Icon(icon, label, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        return
+    }
     TextButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp).tvFocusIndicator(CircleShape),
@@ -693,8 +699,8 @@ private fun ActionButton(icon: ImageVector, label: String, modifier: Modifier = 
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(icon, if (showLabel) null else label, tint = Color.White, modifier = Modifier.size(20.dp))
-            if (showLabel) Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

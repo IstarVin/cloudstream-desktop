@@ -219,7 +219,7 @@ private fun SeekTrack(position: Long, duration: Long, end: String, from: Long?, 
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0f), Color.Black.copy(alpha = 0.8f))))
             .then(if (tv) Modifier else Modifier.safeDrawingPadding())
             // Under a finger, as high as the timeline among the controls: over the row of buttons and in its own room.
-            .padding(horizontal = playerEdge).padding(top = 48.dp, bottom = if (tv) TvEdgeY + 1.dp else 68.dp),
+            .padding(horizontal = playerEdge).padding(top = 48.dp, bottom = if (tv) TvEdgeY + 1.dp else 68.dp - TimelineOverlap),
         verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.End,
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
