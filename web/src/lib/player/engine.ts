@@ -6,6 +6,7 @@ import { stopsDash } from "./dash-errors";
 import { clearKeyHls } from "./hls-clearkey";
 import { SegmentFailures } from "./hls-errors";
 import { type MkvSubs, watchMkvSubs } from "./mkv-subs";
+import type { SubtitleLine } from "./subtitle-lines";
 
 export interface AudioTrack {
   id: number;
@@ -57,6 +58,10 @@ export interface Engine {
   setEmbeddedSub(id: number): void;
   /** The embedded subtitle's text track when the player draws its cues itself (MKV text); null otherwise. */
   embeddedTextTrack?(): TextTrack | null;
+  /** Shows an embedded ASS subtitle [delay] ms after its times in the file. */
+  setAssDelay?(delay: number): void;
+  /** What the embedded ASS subtitle on screen says so far; null for any other. */
+  assLines?(): SubtitleLine[] | null;
   destroy(): void;
 }
 
@@ -140,7 +145,10 @@ const mkvLabel = (t: EmbeddedTrack, i: number) =>
 /** The parts of an engine that show an MKV's own subtitles; without [mkv] there are none. */
 const mkvEngine = (
   mkv: MkvSubs | null,
-): Pick<Engine, "embeddedSubs" | "setEmbeddedSub" | "embeddedTextTrack"> => ({
+): Pick<
+  Engine,
+  "embeddedSubs" | "setEmbeddedSub" | "embeddedTextTrack" | "setAssDelay" | "assLines"
+> => ({
   embeddedSubs: () =>
     (mkv?.tracks() ?? []).map((t, i) => ({
       id: i,
@@ -151,6 +159,8 @@ const mkvEngine = (
     })),
   setEmbeddedSub: (id) => mkv?.select(id),
   embeddedTextTrack: () => mkv?.textTrack() ?? null,
+  setAssDelay: (delay) => mkv?.setAssDelay(delay),
+  assLines: () => mkv?.assLines() ?? null,
 });
 
 /** The audio tracks of a file the server converts, as the player lists them. */

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Panel = "quality" | "tracks" | "speed" | "episodes";
+  export type Panel = "quality" | "tracks" | "sync" | "speed" | "episodes";
 </script>
 
 <script lang="ts">
@@ -7,14 +7,23 @@
   import { episodeLabel } from "../../api";
   import { orderSubtitles } from "../../player/rules";
   import { webPlayer } from "../../web-player.svelte";
+  import SubtitleSync from "./SubtitleSync.svelte";
 
-  let { panel, onclose }: { panel: Panel; onclose: () => void } = $props();
+  let {
+    panel,
+    onopen,
+    onclose,
+  }: { panel: Panel; onopen: (panel: Panel) => void; onclose: () => void } = $props();
 
   const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
   const title = $derived(
-    { quality: "Video quality", tracks: "Audio & subtitles", speed: "Speed", episodes: "Episodes" }[
-      panel
-    ],
+    {
+      quality: "Video quality",
+      tracks: "Audio & subtitles",
+      sync: "Sync subtitles",
+      speed: "Speed",
+      episodes: "Episodes",
+    }[panel],
   );
   const p = webPlayer;
   const subtitles = $derived(orderSubtitles(p.list?.subtitles ?? [], p.current, true));
@@ -44,101 +53,112 @@
       ><X size={20} strokeWidth={1.8} aria-hidden="true" /></button
     >
   </header>
-  <div class="body" tabindex="-1">
-    {#if panel === "quality"}
-      <button
-        class={["row", { on: p.level < 0 }]}
-        aria-pressed={p.level < 0}
-        onclick={() => p.setLevel(-1)}
-      >
-        <span>Auto</span>{#if p.level < 0}<Check size={20} aria-hidden="true" />{/if}
-      </button>
-      {#each p.levels as l (l.id)}
+  {#if panel === "sync"}
+    <SubtitleSync />
+  {:else}
+    <div class="body" tabindex="-1">
+      {#if panel === "quality"}
         <button
-          class={["row", { on: p.level === l.id }]}
-          aria-pressed={p.level === l.id}
-          onclick={() => p.setLevel(l.id)}
+          class={["row", { on: p.level < 0 }]}
+          aria-pressed={p.level < 0}
+          onclick={() => p.setLevel(-1)}
         >
-          <span>{l.label}</span>{#if p.level === l.id}<Check size={20} aria-hidden="true" />{/if}
+          <span>Auto</span>{#if p.level < 0}<Check size={20} aria-hidden="true" />{/if}
         </button>
-      {/each}
-    {:else if panel === "tracks"}
-      {#if p.audioTracks.length > 1}
-        <h3>Audio</h3>
-        {#each p.audioTracks as a (a.id)}
-          <button class={["row", { on: a.selected }]} onclick={() => p.setAudio(a.id)}>
-            <span>{a.label}</span>{#if a.selected}<Check size={20} aria-hidden="true" />{/if}
+        {#each p.levels as l (l.id)}
+          <button
+            class={["row", { on: p.level === l.id }]}
+            aria-pressed={p.level === l.id}
+            onclick={() => p.setLevel(l.id)}
+          >
+            <span>{l.label}</span>{#if p.level === l.id}<Check size={20} aria-hidden="true" />{/if}
+          </button>
+        {/each}
+      {:else if panel === "tracks"}
+        {#if p.audioTracks.length > 1}
+          <h3>Audio</h3>
+          {#each p.audioTracks as a (a.id)}
+            <button class={["row", { on: a.selected }]} onclick={() => p.setAudio(a.id)}>
+              <span>{a.label}</span>{#if a.selected}<Check size={20} aria-hidden="true" />{/if}
+            </button>
+          {/each}
+        {/if}
+        <div class="heading">
+          <h3>Subtitles</h3>
+          {#if p.canSync}
+            <button class="sync" onclick={() => onopen("sync")} aria-label="Sync subtitles"
+              >Sync</button
+            >
+          {/if}
+        </div>
+        {#if p.subtitleError}<p class="failed" role="alert">{p.subtitleError}</p>{/if}
+        <button class={["row", { on: noSubs }]} onclick={() => p.subtitlesOffNow()}>
+          <span>Off</span>{#if noSubs}<Check size={20} aria-hidden="true" />{/if}
+        </button>
+        {#each p.embeddedSubs as e (e.id)}
+          <button
+            class={["row", { on: p.embeddedSub === e.id }]}
+            onclick={() => p.selectEmbedded(e.id)}
+          >
+            <span>{e.label} <small>in stream</small></span>{#if p.embeddedSub === e.id}<Check
+                size={20}
+                aria-hidden="true"
+              />{/if}
+          </button>
+        {/each}
+        {#each subtitles as s (s.id)}
+          <button class={["row", { on: p.subtitle === s.id }]} onclick={() => p.selectSubtitle(s)}>
+            <span
+              >{s.lang}
+              {#if s.format === "ttml"}<small>not supported here</small
+                >{:else if !loaded.has(s.id)}<small>loads on select</small>{/if}</span
+            >{#if p.subtitle === s.id}<Check size={20} aria-hidden="true" />{/if}
+          </button>
+        {/each}
+        {#if !subtitles.length && !p.embeddedSubs.length}
+          <p class="muted">
+            {p.list?.done ? "No subtitles for this episode." : "Looking for subtitles…"}
+          </p>
+        {/if}
+      {:else if panel === "speed"}
+        {#each SPEEDS as s (s)}
+          <button class={["row", { on: p.rate === s }]} onclick={() => p.setRate(s)}>
+            <span>{s === 1 ? "Normal" : `${s}×`}</span>{#if p.rate === s}<Check
+                size={20}
+                aria-hidden="true"
+              />{/if}
+          </button>
+        {/each}
+      {:else if p.item}
+        {#each p.item.episodes as e, i (e.data)}
+          {@const now = i === p.item.index}
+          {@const prog = e.progress}
+          <button
+            class={["row", "ep", { on: now }]}
+            onclick={() => {
+              p.episodeAt(i);
+              onclose();
+            }}
+            {@attach (el) => {
+              if (now) current = el;
+            }}
+          >
+            <span class="ep-text">
+              <span>{episodeLabel(e, i)}</span>
+              {#if prog?.watched}<small>Watched</small>{:else if prog && prog.duration > 0}<span
+                  class="bar"
+                  ><span style:width="{(prog.position / prog.duration) * 100}%"></span></span
+                >{/if}
+            </span>
+            {#if now}
+              <small class="playing">Playing</small>
+              <Check size={20} aria-hidden="true" />
+            {/if}
           </button>
         {/each}
       {/if}
-      <h3>Subtitles</h3>
-      {#if p.subtitleError}<p class="failed" role="alert">{p.subtitleError}</p>{/if}
-      <button class={["row", { on: noSubs }]} onclick={() => p.subtitlesOffNow()}>
-        <span>Off</span>{#if noSubs}<Check size={20} aria-hidden="true" />{/if}
-      </button>
-      {#each p.embeddedSubs as e (e.id)}
-        <button
-          class={["row", { on: p.embeddedSub === e.id }]}
-          onclick={() => p.selectEmbedded(e.id)}
-        >
-          <span>{e.label} <small>in stream</small></span>{#if p.embeddedSub === e.id}<Check
-              size={20}
-              aria-hidden="true"
-            />{/if}
-        </button>
-      {/each}
-      {#each subtitles as s (s.id)}
-        <button class={["row", { on: p.subtitle === s.id }]} onclick={() => p.selectSubtitle(s)}>
-          <span
-            >{s.lang}
-            {#if s.format === "ttml"}<small>not supported here</small
-              >{:else if !loaded.has(s.id)}<small>loads on select</small>{/if}</span
-          >{#if p.subtitle === s.id}<Check size={20} aria-hidden="true" />{/if}
-        </button>
-      {/each}
-      {#if !subtitles.length && !p.embeddedSubs.length}
-        <p class="muted">
-          {p.list?.done ? "No subtitles for this episode." : "Looking for subtitles…"}
-        </p>
-      {/if}
-    {:else if panel === "speed"}
-      {#each SPEEDS as s (s)}
-        <button class={["row", { on: p.rate === s }]} onclick={() => p.setRate(s)}>
-          <span>{s === 1 ? "Normal" : `${s}×`}</span>{#if p.rate === s}<Check
-              size={20}
-              aria-hidden="true"
-            />{/if}
-        </button>
-      {/each}
-    {:else if p.item}
-      {#each p.item.episodes as e, i (e.data)}
-        {@const now = i === p.item.index}
-        {@const prog = e.progress}
-        <button
-          class={["row", "ep", { on: now }]}
-          onclick={() => {
-            p.episodeAt(i);
-            onclose();
-          }}
-          {@attach (el) => {
-            if (now) current = el;
-          }}
-        >
-          <span class="ep-text">
-            <span>{episodeLabel(e, i)}</span>
-            {#if prog?.watched}<small>Watched</small>{:else if prog && prog.duration > 0}<span
-                class="bar"
-                ><span style:width="{(prog.position / prog.duration) * 100}%"></span></span
-              >{/if}
-          </span>
-          {#if now}
-            <small class="playing">Playing</small>
-            <Check size={20} aria-hidden="true" />
-          {/if}
-        </button>
-      {/each}
-    {/if}
-  </div>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -197,6 +217,25 @@
   }
   h3:first-child {
     margin-top: 4px;
+  }
+  .heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    margin-top: 8px;
+  }
+  .heading h3 {
+    margin: 0 12px;
+  }
+  .sync {
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: var(--radius);
+    font-weight: 600;
+  }
+  .sync:hover {
+    background: var(--surface-2);
   }
   .close {
     width: 44px;

@@ -108,7 +108,7 @@ private val PICTURE_SIZES = listOf(
 )
 
 /** Which sheet is open over the video. */
-enum class Sheet { Sources, Subtitles, Episodes, Speed, VideoTracks }
+enum class Sheet { Sources, Subtitles, SubtitleSync, Episodes, Speed, VideoTracks }
 
 @Composable
 fun PlayerScreen(
@@ -587,7 +587,8 @@ fun PlayerScreen(
 
             when (sheet) {
                 Sheet.Sources -> SourcesPanel(vm, s, onDismiss = { sheet = null; vm.dismissPicker() })
-                Sheet.Subtitles -> TracksPanel(vm, s, onDismiss = { sheet = null })
+                Sheet.Subtitles -> TracksPanel(vm, s, onSync = { sheet = Sheet.SubtitleSync }, onDismiss = { sheet = null })
+                Sheet.SubtitleSync -> SubtitleSyncPanel(vm, onDismiss = { sheet = null })
                 Sheet.Episodes -> EpisodesPanel(vm, s, onDismiss = { sheet = null })
                 // A speed that is picked takes a lock's place.
                 Sheet.Speed -> SpeedPanel(player, onPick = { speedLock = null }, onDismiss = { sheet = null })

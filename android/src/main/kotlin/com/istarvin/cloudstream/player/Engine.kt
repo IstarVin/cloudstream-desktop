@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Base64
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -34,6 +35,8 @@ import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.ui.SubtitleView
 import desktop.api.ClearKeyDto
 import desktop.api.StreamDto
+import desktop.player.SubtitleLine
+import desktop.player.SubtitleLines
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
 import io.github.peerless2012.ass.media.extractor.AssMatroskaExtractor
@@ -76,6 +79,9 @@ class Engine(context: Context, private val http: OkHttpClient) {
     @Volatile private var impatient = false
 
     val ass = AssHandler(AssRenderType.OVERLAY_OPEN_GL, AssHandlerConfig())
+
+    /** When subtitles are shown, and the lines they have. */
+    internal val sync = SubtitleSync()
 
     val player: ExoPlayer
 
@@ -124,7 +130,7 @@ class Engine(context: Context, private val http: OkHttpClient) {
         player = ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(sources)
-            .setRenderersFactory(renderers.withAssSupport(ass))
+            .setRenderersFactory(SyncRenderersFactory(renderers.withAssSupport(ass), ass, sync))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
             // Keeps the CPU and Wi-Fi awake, or playback with the screen off stalls.
@@ -150,6 +156,33 @@ class Engine(context: Context, private val http: OkHttpClient) {
         ass.render?.setFontScale(scale)
         ass.renderCallback = { it?.setFontScale(scale) }
     }
+
+    /** Shows subtitles [ms] later than their file says, or earlier if it is negative. */
+    fun setSubtitleDelay(ms: Long) {
+        if (sync.delayUs == ms * 1000) return
+        sync.delayUs = ms * 1000
+        redrawSubtitles()
+    }
+
+    /** Has the lines still to come read as far as the video has loaded, or no longer. */
+    fun listSubtitleLines(on: Boolean) {
+        sync.listing = on
+        if (on) redrawSubtitles()
+    }
+
+    /** A paused video doesn't look at its subtitles for up to a second. After a message, even an empty one, it does. */
+    private fun redrawSubtitles() {
+        player.createMessage { _, _ -> }.send()
+    }
+
+    /**
+     * The lines of the subtitle on screen, whose track is [format]: all of them if it is a file, or as many as were read
+     * from the stream so far.
+     */
+    internal fun subtitleLines(format: Format): List<SubtitleLine> = SubtitleLines.tidy(
+        if (format.ass) ass.track?.getEvents().orEmpty().map { SubtitleLine(it.start, it.start + it.duration, SubtitleLines.assText(it.text)) }
+        else sync.cues(format.id)?.lines().orEmpty(),
+    )
 
     /** How the host serves a progressive file: [RANGES] if it honours `Range`, otherwise front to back only. */
     enum class Access { RANGES, SEQUENTIAL, SEQUENTIAL_MKV }

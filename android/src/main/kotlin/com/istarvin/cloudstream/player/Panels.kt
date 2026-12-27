@@ -102,7 +102,7 @@ import com.istarvin.cloudstream.ui.userMessage
 
 /** A panel over the right of the video, with a scrim that closes it. A remote starts on [initialFocus], the current choice. */
 @Composable
-private fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, initialFocus: FocusRequester? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, initialFocus: FocusRequester? = null, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onDismiss)
     val scrim = remember { MutableInteractionSource() }
     val panel = remember { MutableInteractionSource() }
@@ -157,7 +157,7 @@ private fun PanelFocus(initial: FocusRequester?, panel: FocusRequester) {
 private fun rememberListAt(index: Int) = rememberLazyListState(initialFirstVisibleItemIndex = (index - 2).coerceAtLeast(0))
 
 /** Where the words in a panel start: headings, labels and rows alike. A row is 8 in with 12 of its own. */
-private val PanelEdge = 20.dp
+internal val PanelEdge = 20.dp
 
 @Composable
 private fun PanelTitle(text: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) {
@@ -467,7 +467,7 @@ private fun LazyListScope.subtitleChoices(entries: List<SubtitleEntry>, linksDon
 
 /** Subtitles and audio tracks, picked immediately. */
 @Composable
-fun TracksPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
+fun TracksPanel(vm: PlayerViewModel, s: Session, onSync: () -> Unit, onDismiss: () -> Unit) {
     var tracks by remember { mutableStateOf(vm.player.currentTracks) }
     DisposableEffect(vm.player) {
         val listener = object : Player.Listener {
@@ -476,12 +476,16 @@ fun TracksPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
         vm.player.addListener(listener)
         onDispose { vm.player.removeListener(listener) }
     }
+    val timing by vm.timing.collectAsState()
     val current = remember { FocusRequester() }
     val entries = subtitleEntries(vm, s, selected = if (s.subtitlesOff) OFF else s.subtitle)
     SidePanel(onDismiss, widthFraction = 0.75f, initialFocus = current) {
         Row(Modifier.weight(1f)) {
             Column(Modifier.weight(1f)) {
-                PanelTitle("Subtitles")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PanelTitle("Subtitles", Modifier.weight(1f))
+                    if (timing != null) TextButton(onClick = onSync, modifier = Modifier.padding(end = 8.dp).tvFocusIndicator()) { Text("Sync") }
+                }
                 s.subtitleError?.let { Text(it, color = Palette.muted, modifier = Modifier.padding(horizontal = PanelEdge, vertical = 8.dp)) }
                 LazyColumn(state = rememberListAt(entries.indexOfFirst { it.selected })) {
                     subtitleChoices(entries, s.linksDone, Modifier.focusRequester(current)) { choice ->

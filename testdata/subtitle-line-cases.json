@@ -1,0 +1,83 @@
+{
+  "tidy": [
+    {
+      "name": "sorts, trims and drops empty lines",
+      "lines": [
+        { "start": 5000, "end": 6000, "text": "  Second \n\n line " },
+        { "start": 1000, "end": 2000, "text": "First" },
+        { "start": 3000, "end": 4000, "text": " \n " }
+      ],
+      "expected": [
+        { "start": 1000, "end": 2000, "text": "First" },
+        { "start": 5000, "end": 6000, "text": "Second\nline" }
+      ]
+    },
+    {
+      "name": "joins the pieces of a line that another one overlaps",
+      "lines": [
+        { "start": 1000, "end": 2000, "text": "A" },
+        { "start": 2000, "end": 3000, "text": "A" },
+        { "start": 2000, "end": 3000, "text": "B" },
+        { "start": 3000, "end": 4000, "text": "B" }
+      ],
+      "expected": [
+        { "start": 1000, "end": 3000, "text": "A" },
+        { "start": 2000, "end": 4000, "text": "B" }
+      ]
+    },
+    {
+      "name": "joins the layers and frames of a sign",
+      "lines": [
+        { "start": 1000, "end": 1040, "text": "Sign" },
+        { "start": 1000, "end": 1040, "text": "Sign" },
+        { "start": 1050, "end": 1090, "text": "Sign" }
+      ],
+      "expected": [{ "start": 1000, "end": 1090, "text": "Sign" }]
+    },
+    {
+      "name": "keeps the same words said again",
+      "lines": [
+        { "start": 1000, "end": 1500, "text": "No." },
+        { "start": 1583, "end": 2000, "text": "No." }
+      ],
+      "expected": [
+        { "start": 1000, "end": 1500, "text": "No." },
+        { "start": 1583, "end": 2000, "text": "No." }
+      ]
+    }
+  ],
+  "ass": [
+    { "raw": "{\\an8\\pos(320,40)}Up{\\i1} here{\\i0}", "expected": "Up here" },
+    { "raw": "One\\Ntwo\\nthree\\hfour", "expected": "One\ntwo\nthree four" },
+    { "raw": "{\\p1}m 0 0 l 100 0 100 100{\\p0}", "expected": "" },
+    { "raw": "{\\pos(1,2)\\p0}Not a shape", "expected": "Not a shape" }
+  ],
+  "at": [
+    { "time": 999, "expected": -1 },
+    { "time": 1000, "expected": 0 },
+    { "time": 2500, "expected": 0 },
+    { "time": 3000, "expected": 2 },
+    { "time": 99000, "expected": 3 }
+  ],
+  "starts": [1000, 3000, 3000, 7000],
+  "progress": [
+    { "start": 1000, "end": 3000, "time": 999, "expected": null },
+    { "start": 1000, "end": 3000, "time": 1000, "expected": 0 },
+    { "start": 1000, "end": 3000, "time": 1500, "expected": 0.25 },
+    { "start": 1000, "end": 3000, "time": 3000, "expected": null },
+    { "start": 1000, "end": 1000, "time": 1000, "expected": null }
+  ],
+  "delays": [
+    { "start": 12000, "position": 14500, "expected": 2500 },
+    { "start": 12000, "position": 11250, "expected": -750 }
+  ],
+  "descriptions": [
+    { "delay": 0, "expected": "No delay" },
+    { "delay": -4, "expected": "No delay" },
+    { "delay": 100, "expected": "0.1 s later" },
+    { "delay": -1000, "expected": "1 s earlier" },
+    { "delay": 1254, "expected": "1.25 s later" },
+    { "delay": -1996, "expected": "2 s earlier" },
+    { "delay": 60050, "expected": "60.05 s later" }
+  ]
+}

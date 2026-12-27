@@ -1,4 +1,5 @@
 import type { EmbeddedCue, EmbeddedSubs, EmbeddedTrack } from "../types";
+import { assBlockLine, type SubtitleLine } from "./subtitle-lines";
 
 /**
  * Subtitles muxed into a Matroska file the browser plays itself. The browser never exposes those, so the server reads
@@ -12,6 +13,10 @@ export interface MkvSubs {
   select(index: number): void;
   /** The shown text track, hidden from the browser's own renderer so the player can draw its cues; null for ASS or none. */
   textTrack(): TextTrack | null;
+  /** Shows ASS [delay] ms after its times in the file. Text is the player's to delay, which draws it. */
+  setAssDelay(delay: number): void;
+  /** What the shown ASS track says, as far as it has loaded; null for text or none. */
+  assLines(): SubtitleLine[] | null;
   destroy(): void;
 }
 
@@ -30,6 +35,16 @@ export function cueText(text: string): string {
     .trim();
 }
 
+/** Has [jassub] draw what is due with a [delay] in ms, also on a paused video, which has no next picture to draw it with. */
+export function redrawWith(jassub: Jassub, video: HTMLVideoElement, delay: number) {
+  jassub.timeOffset = -delay / 1000;
+  const { currentTime: mediaTime, videoWidth: width, videoHeight: height } = video;
+  if (video.paused && width)
+    void jassub.ready.then(() =>
+      jassub.manualRender({ mediaTime, width, height, expectedDisplayTime: 0 }, true),
+    );
+}
+
 export function watchMkvSubs(
   video: HTMLVideoElement,
   stream: string,
@@ -44,6 +59,7 @@ export function watchMkvSubs(
   let selected = -1;
   let jassub: Jassub | null = null;
   let jassubReady = false;
+  let delay = 0;
 
   const addCue = (tt: TextTrack, c: EmbeddedCue) => {
     const text = cueText(c.text);
@@ -75,7 +91,12 @@ export function watchMkvSubs(
     const header = t.header?.includes("[Events]")
       ? t.header
       : (t.header ?? "[Script Info]\nScriptType: v4.00+\n") + ASS_EVENTS;
-    const j = new JASSUB({ video, subContent: header, queryFonts: "local" });
+    const j = new JASSUB({
+      video,
+      subContent: header,
+      queryFonts: "local",
+      timeOffset: -delay / 1000,
+    });
     jassub = j;
     await j.ready;
     if (jassub !== j) return;
@@ -145,6 +166,14 @@ export function watchMkvSubs(
     textTrack() {
       const t = tracks[selected];
       return t && !t.ass ? (textTracks.get(t.number) ?? null) : null;
+    },
+    setAssDelay(ms) {
+      delay = ms;
+      if (jassub) redrawWith(jassub, video, ms);
+    },
+    assLines() {
+      const t = tracks[selected];
+      return t?.ass ? cues.filter((c) => c.track === t.number).map(assBlockLine) : null;
     },
     destroy() {
       ctrl.abort();

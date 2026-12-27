@@ -36,6 +36,7 @@
   import { handsBackFocus } from "../../player/prompt-focus";
   import { loadLocal, prefs, saveLocal, type ResizeMode } from "../../player/prefs.svelte";
   import { scrubPosition, skipName } from "../../player/rules";
+  import { cuesAt, delayCues } from "../../player/subtitle-lines";
   import { sources } from "../../sources.svelte";
   import { webPlayer } from "../../web-player.svelte";
   import PlayerLoading from "./PlayerLoading.svelte";
@@ -740,11 +741,15 @@
 
   let cues = $state<DocumentFragment[]>([]);
   let cueBox = $state<HTMLDivElement | null>(null);
+  const draw = (due: TextTrackCue[]) => (cues = due.map((c) => (c as VTTCue).getCueAsHTML()));
+  /** Counts the subtitle files the browser has read, whose cues are only there then. */
+  let tracksRead = $state(0);
   $effect(() => {
     const v = video;
     const id = p.subtitle;
     const embedded = p.embeddedTrack;
     void p.loadedSubs.length;
+    p.textTrack = null;
     if (!v) return;
     let active: TextTrack | null = embedded;
     for (const el of v.querySelectorAll("track")) {
@@ -753,13 +758,31 @@
       if (on) active = el.track;
     }
     cues = [];
+    if (!active && p.embeddedSub >= 0) {
+      // The browser draws the subtitles of an HLS stream itself.
+      const all = v.textTracks;
+      const find = () => (p.textTrack = [...all].find((t) => t.mode === "showing") ?? null);
+      all.addEventListener("change", find);
+      find();
+      return () => all.removeEventListener("change", find);
+    }
+    p.textTrack = active;
     if (!active) return;
     const track = active;
-    const update = () =>
-      (cues = [...(track.activeCues ?? [])].map((c) => (c as VTTCue).getCueAsHTML()));
+    const update = () => draw([...(track.activeCues ?? [])]);
     track.addEventListener("cuechange", update);
     update();
     return () => track.removeEventListener("cuechange", update);
+  });
+  $effect(() => {
+    const delay = p.subtitleDelay;
+    void tracksRead;
+    // A stream's own subtitles come in as it loads.
+    if (delay) void p.position;
+    const track = p.textTrack;
+    // A hidden track is drawn here; the browser does the others.
+    if (track && delayCues(track, delay) && video && track.mode === "hidden")
+      draw(cuesAt(track, video.currentTime));
   });
   $effect(() => {
     if (!cueBox) return;
@@ -847,7 +870,14 @@
       >
         {#each p.loadedSubs as s (s.id)}
           {#if s.src}
-            <track kind="subtitles" src={s.src} label={s.lang} data-id={s.id} data-vtt="1" />
+            <track
+              kind="subtitles"
+              src={s.src}
+              label={s.lang}
+              data-id={s.id}
+              data-vtt="1"
+              onload={() => tracksRead++}
+            />
           {/if}
         {/each}
       </video>
@@ -1263,7 +1293,7 @@
       </div>
 
       {#if panel}
-        <PlayerPanel {panel} onclose={() => (panel = null)} />
+        <PlayerPanel {panel} onopen={(next) => (panel = next)} onclose={() => (panel = null)} />
       {/if}
     {/if}
   </div>

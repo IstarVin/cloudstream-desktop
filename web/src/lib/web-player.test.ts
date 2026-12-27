@@ -675,15 +675,16 @@ describe("links that expire", () => {
     expect([p.current?.id, p.subtitle]).toEqual(["a2", "t2"]);
   });
 
-  it("keeps the subtitle, which has a new id", async () => {
+  it("keeps the subtitle, and its delay, under a new id", async () => {
     await watch([link("a", "Alpha")], 100, [sub("s1"), sub("s2", "Spanish")]);
     await p.selectSubtitle(sub("s2", "Spanish"));
+    p.setSubtitleDelay(1500);
     await pass(6 * MINUTE);
     playing().on.onFatal("HTTP 403");
     await pass(0);
     answer([link("a2", "Alpha")], [sub("t1"), sub("t2", "Spanish")]);
     await pass(300);
-    expect([p.current?.id, p.subtitle]).toEqual(["a2", "t2"]);
+    expect([p.current?.id, p.subtitle, p.subtitleDelay]).toEqual(["a2", "t2", 1500]);
     expect(p.loadedSubs.map((s) => s.id).sort()).toEqual(["t1", "t2"]);
   });
 });
@@ -1119,6 +1120,24 @@ describe("subtitles", () => {
     answers.get("s1")!();
     await pass(0);
     expect(p.subtitle).toBe("s2");
+  });
+
+  it("delays each subtitle by itself, and none in another episode", async () => {
+    await watch([link("a")], 30, [sub("s1"), sub("s2")]);
+    p.syncSubtitle({ start: 27_000, end: 28_000, text: "Line" });
+    expect(p.subtitleDelay).toBe(3000);
+    await p.selectSubtitle(sub("s2"));
+    expect(p.subtitleDelay).toBe(0);
+    p.subtitlesOffNow();
+    p.setSubtitleDelay(500);
+    expect([p.canSync, p.subtitleDelay]).toEqual([false, 0]);
+    await p.selectSubtitle(sub("s1"));
+    expect([p.canSync, p.subtitleDelay]).toEqual([true, 3000]);
+    const next = p.start({ ...target, data: "e2" });
+    answer([link("a")], [sub("s1"), sub("s2")]);
+    await next;
+    await pass(300);
+    expect([p.subtitle, p.subtitleDelay]).toEqual(["s1", 0]);
   });
 
   it("draws a styled one chosen while the video stands still", async () => {

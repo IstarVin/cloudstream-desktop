@@ -12,6 +12,7 @@ import {
   type Level,
 } from "./player/engine";
 import { normalizeLanguage, originalLanguage, pickAudio, pickEmbeddedSub } from "./player/audio";
+import { redrawWith } from "./player/mkv-subs";
 import { prefs } from "./player/prefs.svelte";
 import {
   autoPickAudible,
@@ -31,6 +32,13 @@ import {
   SUCCESS_AFTER_SECONDS,
 } from "./player/rules";
 import { srtToVtt } from "./player/srt-to-vtt";
+import {
+  assLines,
+  delayTo,
+  tidyLines,
+  trackLines,
+  type SubtitleLine,
+} from "./player/subtitle-lines";
 import { awaitServer, SERVER_AWAY } from "./reconnect";
 import { sources, type SourceList, type Target } from "./sources.svelte";
 import type {
@@ -168,6 +176,20 @@ class WebPlayer {
   /** The embedded subtitle's cues, when the screen draws them (MKV text tracks). */
   embeddedTrack = $state.raw<TextTrack | null>(null);
   subtitlesOff = $state(false);
+  /** The text track on screen, whoever draws it; null for ASS or none. Set by the screen, which has the elements. */
+  textTrack = $state.raw<TextTrack | null>(null);
+  /** The delays set for this episode's subtitles in ms, by [delayKey]. Each has its own, as each can be timed to another cut. */
+  private delays = $state<Record<string, number>>({});
+  /** The subtitle on screen among [delays]; null without one, or with one that can't be moved (dash.js times its own). */
+  private readonly delayKey = $derived.by(() => {
+    if (this.subtitle != null) return this.subtitle;
+    if (this.embeddedSub < 0 || !this.movesEmbedded) return null;
+    return `in stream: ${this.embeddedSubs.find((s) => s.id === this.embeddedSub)?.label}`;
+  });
+  private movesEmbedded = $state(false);
+  readonly canSync = $derived(this.delayKey != null);
+  /** How much later the subtitle on screen is shown than its file says, in ms; negative for earlier. */
+  readonly subtitleDelay = $derived(this.delayKey == null ? 0 : (this.delays[this.delayKey] ?? 0));
 
   audioTracks = $state<AudioTrack[]>([]);
   levels = $state<Level[]>([]);
@@ -559,6 +581,7 @@ class WebPlayer {
     this.subtitle = null;
     this.subtitleError = null;
     this.subtitlesOff = false;
+    this.delays = {};
     this.position = 0;
     this.duration = 0;
     this.buffered = 0;
@@ -705,6 +728,7 @@ class WebPlayer {
       if (!engine) return;
       if (!wanted()) return engine.destroy();
       this.engine = engine;
+      this.movesEmbedded = engine.kind !== "dash";
       this.syncTracks();
       // dash.js starts playback once its stream is initialized. Calling play here emits the play event before
       // its manifest updater is listening, so a live feed never refreshes and stops after its initial segments.
@@ -917,6 +941,7 @@ class WebPlayer {
       onTracks: () => this.syncTracks(),
     });
     this.engine = engine;
+    this.movesEmbedded = true;
     this.syncTracks();
     if (this.subtitle) void this.showSubtitle(this.subtitle);
     if (!this.stayPaused) this.playVideo(video);
@@ -1108,6 +1133,7 @@ class WebPlayer {
       const before = had.id;
       had.id = now.id;
       if (this.subtitle === before) this.subtitle = now.id;
+      if (this.delays[before]) this.delays[now.id] = this.delays[before];
       for (const c of this.chosenSubs) if (c.id === before) c.id = now.id;
     }
     for (const c of this.chosenSubs) {
@@ -1210,6 +1236,7 @@ class WebPlayer {
       if (!wanted() || !video) return;
       const first = !this.jassub;
       this.jassub ??= new JASSUB({ video, subContent: text, queryFonts: "local" });
+      this.jassub.timeOffset = -this.subtitleDelay / 1000;
       // It has nothing to give a new subtitle to until its worker has started.
       await this.jassub.ready;
       if (!wanted() || !this.jassub) return;
@@ -1253,6 +1280,7 @@ class WebPlayer {
     this.keepSub = null;
     this.dropJassub();
     this.embeddedSub = id;
+    this.engine?.setAssDelay?.(this.subtitleDelay);
     this.engine?.setEmbeddedSub(id);
     this.embeddedTrack = this.engine?.embeddedTextTrack?.() ?? null;
   }
@@ -1276,6 +1304,29 @@ class WebPlayer {
     const next = subs[i + 1];
     if (next) void this.selectSubtitle({ id: next.id, lang: next.lang, url: "" });
     else this.subtitlesOffNow();
+  }
+
+  /** Shows the subtitle on screen [ms] later than its file says, or earlier if it is negative. */
+  setSubtitleDelay(ms: number) {
+    if (this.delayKey == null) return;
+    this.delays[this.delayKey] = ms;
+    // Text tracks follow [subtitleDelay] by themselves.
+    if (this.jassub && this.video) redrawWith(this.jassub, this.video, ms);
+    this.engine?.setAssDelay?.(ms);
+  }
+
+  /** Has [line] start now: the viewer hears it. */
+  syncSubtitle(line: SubtitleLine) {
+    if (this.video) this.setSubtitleDelay(delayTo(line, this.video.currentTime * 1000));
+  }
+
+  /** The lines of the subtitle on screen; of one in the stream, those that have loaded. */
+  subtitleLines(): SubtitleLine[] {
+    const ass = this.loadedSubs.find((s) => s.id === this.subtitle)?.text;
+    if (ass) return tidyLines(assLines(ass));
+    return tidyLines(
+      this.engine?.assLines?.() ?? (this.textTrack ? trackLines(this.textTrack) : []),
+    );
   }
 
   // ---- progress, skips, the end ----------------------------------------------------------------------------

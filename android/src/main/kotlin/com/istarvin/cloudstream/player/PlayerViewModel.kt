@@ -15,6 +15,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.lifecycle.AndroidViewModel
@@ -51,6 +52,8 @@ import desktop.player.Track
 import desktop.player.SkipRange
 import desktop.player.SkipRule
 import desktop.player.SourceProfile
+import desktop.player.SubtitleLine
+import desktop.player.SubtitleLines
 import desktop.player.SubtitlePreference
 import desktop.player.Watched
 import kotlinx.coroutines.CancellationException
@@ -116,6 +119,14 @@ data class Session(
     val upNext: Int? = null,
     /** Asks the screen to open the source picker (auto-play is off, or every link failed). */
     val pickSource: Boolean = false,
+)
+
+/** The subtitle on screen and how many milliseconds [delay] it is shown after the times in its file. */
+data class SubtitleTiming(
+    /** The side-loaded subtitle's id; null for one of the stream's own. */
+    val subtitle: String?,
+    val format: Format,
+    val delay: Long,
 )
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application), CastReceiver {
@@ -211,6 +222,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     /** The language the viewer picked by hand for this title, with the title's key; it follows them to the next episode and link. */
     private var audioChosen: Pair<String, String>? = null
 
+    private val _timing = MutableStateFlow<SubtitleTiming?>(null)
+    /** Null without a subtitle, or with one that can't be shown at another time (closed captions in the video). */
+    val timing: StateFlow<SubtitleTiming?> = _timing
+    /** The delays set for this episode's subtitles, by [delayKey]. */
+    private val delays = mutableMapOf<String, Long>()
+    /** Those set for subtitles from a list since replaced, by their label. */
+    private val replacedDelays = mutableMapOf<String, Long>()
+    /** The side-loaded subtitle last read as a whole, by id. */
+    private var wholeFile: Pair<String, Job>? = null
+
     private var lastRequest: PlayRequest? = null
     private var requestJob: Job? = null
     /** Whether anything was asked for yet; a recreated activity then keeps what is running or loading. */
@@ -273,6 +294,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 pickAudio(tracks)
                 pickEmbeddedSubtitle(tracks)
                 applySubtitleChoice(tracks)
+                followSubtitle(tracks)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -341,6 +363,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         chosenSubs.clear()
         chosenLabels = emptyList()
         forgetSubtitles()
+        delays.clear()
+        replacedDelays.clear()
         embeddedOn = false
         embeddedChosen = null
         if (audioChosen?.first != titleKey(item)) audioChosen = null
@@ -445,6 +469,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private fun clearLinks() {
         val s = _session.value
         chosenLabels = chosenLabels + chosenSubs.mapNotNull { id -> s.subtitles.firstOrNull { it.id == id }?.lang }
+        s.subtitles.forEach { sub -> delays[sub.id]?.let { replacedDelays[sub.lang] = it } }
         _session.update { it.copy(links = emptyList(), subtitles = emptyList(), linksDone = false) }
     }
 
@@ -814,6 +839,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         subtitleDownloads.clear()
         subtitleFiles.clear()
         failedSubtitles.clear()
+        wholeFile?.second?.cancel()
+        wholeFile = null
+        engine.sync.files.clear()
     }
 
     /** [sub] as part of a media item, once it is downloaded. */
@@ -995,6 +1023,66 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
             .build()
+    }
+
+    // ---- the subtitle's timing ---------------------------------------------------------------------------------
+
+    /** Takes over the delay of the subtitle that is on screen now. Each has its own, as each can be timed to another cut. */
+    private fun followSubtitle(tracks: Tracks) {
+        val group = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+        val format = group?.let { g -> (0 until g.length).firstOrNull(g::isTrackSelected)?.let(g::getTrackFormat) }?.takeIf { it.shiftable }
+        val subtitle = format?.id?.substringAfterLast(':')?.takeIf { it.startsWith(SUB_PREFIX) }?.removePrefix(SUB_PREFIX)
+        val delay = format?.let { delays[delayKey(subtitle, it)] ?: replacedDelays[it.label].takeIf { subtitle != null } } ?: 0
+        showTiming(format?.let { SubtitleTiming(subtitle, it, delay) })
+    }
+
+    private fun delayKey(subtitle: String?, format: Format) = subtitle ?: "${format.language}\n${format.label}"
+
+    private fun showTiming(timing: SubtitleTiming?) {
+        _timing.value = timing
+        engine.setSubtitleDelay(timing?.delay ?: 0)
+        if (timing != null && timing.delay != 0L) readWholeFile(timing)
+    }
+
+    /** Has all lines of a side-loaded subtitle at hand, which a delay and the list of them need. */
+    private fun readWholeFile(timing: SubtitleTiming) {
+        val id = timing.subtitle ?: return
+        val (file, format) = subtitleFiles[id] ?: return
+        if (timing.format.ass || wholeFile?.first == id) return
+        wholeFile?.second?.cancel()
+        wholeFile = id to viewModelScope.launch {
+            val cues = withContext(Dispatchers.IO) { runCatching { CueList.of(file.readBytes(), format.mime) } }
+            cues.onSuccess { engine.sync.files[SUB_PREFIX + id] = it }
+                // Then there are the lines the player itself reads of it.
+                .onFailure { android.util.Log.w("Player", "Couldn't list subtitle $id", it) }
+        }
+    }
+
+    /** Where the video is, by the clock the subtitles go by, in milliseconds. */
+    fun subtitleClock(): Long {
+        val timeline = player.currentTimeline
+        val start = if (timeline.isEmpty) 0 else timeline.getPeriod(player.currentPeriodIndex, Timeline.Period()).positionInWindowMs
+        return player.currentPosition - start
+    }
+
+    fun setSubtitleDelay(ms: Long) {
+        val timing = _timing.value ?: return
+        delays[delayKey(timing.subtitle, timing.format)] = ms
+        showTiming(timing.copy(delay = ms))
+    }
+
+    /** Has [line] start now: the viewer hears it. */
+    fun syncSubtitle(line: SubtitleLine) = setSubtitleDelay(SubtitleLines.delay(line, subtitleClock()))
+
+    /** While [on] the lines still to come are read too, for [subtitleLines]. */
+    fun listSubtitleLines(on: Boolean) = engine.listSubtitleLines(on)
+
+    /** The lines of the subtitle on screen; of one in the stream, those that have loaded. */
+    suspend fun subtitleLines(): List<SubtitleLine> {
+        val timing = _timing.value ?: return emptyList()
+        readWholeFile(timing)
+        wholeFile?.second?.join()
+        return withContext(Dispatchers.Default) { engine.subtitleLines(timing.format) }
     }
 
     // ---- progress, skips, the end ------------------------------------------------------------------------------
