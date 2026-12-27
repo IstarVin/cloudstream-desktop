@@ -260,21 +260,25 @@ private fun MainAction(
 }
 
 @Composable
-private fun CircleButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable () -> Unit) {
+private fun CircleButton(
+    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, lit: Boolean = false, content: @Composable () -> Unit,
+) {
     FilledTonalIconButton(
         onClick = onClick, modifier = modifier.size(CircleSize), enabled = enabled, shape = CircleShape,
-        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Palette.surface2, contentColor = Palette.text),
+        colors = IconButtonDefaults.filledTonalIconButtonColors(
+            containerColor = if (lit) Palette.accent else Palette.surface2, contentColor = if (lit) Palette.accentInk else Palette.text,
+        ),
         content = content,
     )
 }
 
-/** "…", which carries the library mark while what it would show is closed. [turned] is how far open, up to 1. */
+/** "…", white while open, which carries the library mark while what it would show is closed. [turned] is how far open, up to 1. */
 @Composable
 private fun MoreButton(open: Boolean, turned: () -> Float, saved: String?, onClick: () -> Unit) {
     val marked = !open && saved != null
     val name = if (!marked) "More actions" else if (saved == "completed") "More actions, completed" else "More actions, in your library"
     Box {
-        CircleButton(onClick, Modifier.semantics { contentDescription = name; stateDescription = if (open) "Shown" else "Hidden" }) {
+        CircleButton(onClick, Modifier.semantics { contentDescription = name; stateDescription = if (open) "Shown" else "Hidden" }, lit = open) {
             Icon(Lucide.Ellipsis, null, Modifier.graphicsLayer { rotationZ = turned() * 90f })
         }
         if (marked) SavedBadge(completed = saved == "completed", Modifier.align(Alignment.TopEnd).clearAndSetSemantics { })

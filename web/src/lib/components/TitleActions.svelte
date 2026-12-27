@@ -276,6 +276,17 @@
   .more > :global(svg) {
     transition: transform 240ms;
   }
+  /* White while open, like Play; the focus ring then goes outside, where it still shows. */
+  .more[aria-expanded="true"] {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .more[aria-expanded="true"]:hover {
+    background: var(--accent-strong);
+  }
+  .more[aria-expanded="true"]:focus-visible {
+    outline-offset: 2px;
+  }
   .more[aria-expanded="true"] > :global(svg) {
     transform: rotate(90deg);
   }
