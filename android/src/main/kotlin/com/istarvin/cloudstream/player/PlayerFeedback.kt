@@ -188,14 +188,15 @@ private fun HeldSpeed(speed: Float) {
 private fun ScrubReadout(target: Long, offset: Long) {
     Row(
         Modifier.glass(CircleShape).padding(horizontal = 22.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            formatTime(target / 1000.0), Modifier.alignByBaseline(), color = Color.White,
+            formatTime(target / 1000.0), color = Color.White,
             style = MaterialTheme.typography.headlineMedium.merge(TabularNumbers), fontWeight = FontWeight.Bold,
         )
         Text(
-            (if (offset >= 0) "+" else "−") + formatTime(abs(offset) / 1000.0), Modifier.alignByBaseline(), color = Color.White.copy(alpha = 0.75f),
+            (if (offset >= 0) "+" else "−") + formatTime(abs(offset) / 1000.0), color = Color.White.copy(alpha = 0.75f),
             style = MaterialTheme.typography.titleMedium.merge(TabularNumbers),
         )
     }
