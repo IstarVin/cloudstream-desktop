@@ -8,6 +8,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.core.view.children
+import androidx.media3.common.Player
+import androidx.media3.common.text.CueGroup
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import io.github.peerless2012.ass.media.widget.AssSubtitleView
@@ -19,6 +21,12 @@ internal class ViewportPlayerView(context: Context) : PlayerView(context) {
     // SubtitleView creates its text renderer before libass attaches a separate overlay.
     private val textSubtitleOutput = subtitleView?.getChildAt(0)
     private var subtitleBottomFraction = 0f
+    // Added after PlayerView's own listener, so what it puts into the subtitle view is what stays.
+    private val cueStacker = object : Player.Listener {
+        override fun onCues(cueGroup: CueGroup) {
+            subtitleView?.setCues(stackCues(cueGroup.cues))
+        }
+    }
 
     init {
         textSubtitleOutput?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateSubtitlePadding() }
@@ -31,6 +39,15 @@ internal class ViewportPlayerView(context: Context) : PlayerView(context) {
         videoFrame.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) post { fitAssOverlay() }
         }
+    }
+
+    override fun setPlayer(player: Player?) {
+        if (player === this.player) return
+        this.player?.removeListener(cueStacker)
+        super.setPlayer(player)
+        player ?: return
+        player.addListener(cueStacker)
+        subtitleView?.setCues(stackCues(player.currentCues.cues))
     }
 
     /**

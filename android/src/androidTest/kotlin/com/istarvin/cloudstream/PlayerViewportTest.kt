@@ -12,6 +12,7 @@ import androidx.media3.common.text.Cue
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.test.platform.app.InstrumentationRegistry
 import com.istarvin.cloudstream.player.ViewportPlayerView
+import com.istarvin.cloudstream.player.stackCues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -57,6 +58,46 @@ class PlayerViewportTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test fun cuesShownTogetherStackInsteadOfOverlapping() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val view = ViewportPlayerView(instrumentation.targetContext)
+            val subtitles = requireNotNull(view.subtitleView)
+            subtitles.setFractionalTextSize(0.0533f, true)
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, 640, 360)
+            view.setSubtitleBottomPaddingFraction(0.06f)
+
+            fun cue(text: String, line: Float = Cue.DIMEN_UNSET) = Cue.Builder().setText(text).apply {
+                if (line != Cue.DIMEN_UNSET) setLine(line, Cue.LINE_TYPE_NUMBER)
+            }.build()
+            fun height(cues: List<Cue>): Int {
+                subtitles.setCues(cues)
+                val bitmap = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
+                subtitles.draw(Canvas(bitmap))
+                val rows = (0 until 360).filter { y -> (0 until 640).any { x -> Color.alpha(bitmap.getPixel(x, y)) > 0 } }
+                bitmap.recycle()
+                return rows.last() - rows.first() + 1
+            }
+            val one = height(listOf(cue("One line")))
+
+            // SRT leaves the line unset; WebVTT counts it up from the bottom, the later cue one line higher.
+            for (lines in listOf(Cue.DIMEN_UNSET to Cue.DIMEN_UNSET, -1f to -2f)) {
+                val together = listOf(cue("First speaker\nin two lines", lines.first), cue("Second speaker\nin two lines", lines.second))
+                val stacked = stackCues(together)
+                assertEquals("First speaker\nin two lines\nSecond speaker\nin two lines", stacked.single().text.toString())
+                assertTrue("Four lines must take four lines' room", height(stacked) > one * 3)
+            }
+
+            val top = Cue.Builder().setText("Sign").setLine(0.08f, Cue.LINE_TYPE_FRACTION).build()
+            val raised = cue("Raised", -8f)
+            assertEquals(listOf(top, raised, cue("Speech")), stackCues(listOf(top, raised, cue("Speech"))))
         }
     }
 
