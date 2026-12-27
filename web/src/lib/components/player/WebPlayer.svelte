@@ -196,6 +196,30 @@
       .join(" · "),
   );
 
+  let nameElement = $state<HTMLElement | null>(null);
+  /** The name doesn't fit its room in the top row. */
+  let cut = $state(false);
+  /** The name that is shown whole, however many lines it takes. */
+  let whole = $state("");
+  const wholeName = $derived(!!name && whole === name);
+
+  // A cut name opens on a press. While it is open nothing is cut to measure.
+  $effect(() => {
+    const element = nameElement;
+    void name;
+    if (!element || wholeName) return;
+    // One line is cut at its end; where there are two, a whole line more is hidden below them.
+    const measure = () =>
+      (cut =
+        element.scrollWidth > element.clientWidth ||
+        element.scrollHeight > element.clientHeight + 16);
+    const resize = new ResizeObserver(measure);
+    resize.observe(element);
+    // The app's own font can be wider than the one that stood in for it.
+    void document.fonts.ready.then(measure);
+    return () => resize.disconnect();
+  });
+
   $effect(() => {
     const v = video;
     if (v) untrack(() => p.bind(v));
@@ -928,7 +952,7 @@
         </div>
       {/if}
       {#if level}
-        <div class="pill level">
+        <div class="pill level" style:top={controls ? `${topHeight + 6}px` : null}>
           {#if level.kind === "volume"}<Volume2 size={18} aria-hidden="true" />{:else}<Sun
               size={18}
               aria-hidden="true"
@@ -989,6 +1013,23 @@
           <button class="icon" onclick={minimize} aria-label="Minimize player" title="Minimize"
             ><ChevronDown size={26} strokeWidth={1.8} aria-hidden="true" /></button
           >
+          <!-- Put away while loading: the loading screen names the title itself. -->
+          <div class={["titles", { covered }]} inert={covered}>
+            <div class={["title", { whole: wholeName }]} bind:this={nameElement}>{name}</div>
+            {#if statusMessage}
+              <div class="sub" aria-hidden="true">{statusMessage}</div>
+            {:else if subtitleLine}
+              <div class="sub">{subtitleLine}</div>
+            {/if}
+            {#if cut || wholeName}
+              <button
+                class="expand"
+                aria-label={wholeName ? "Shorten the title" : "Show the whole title"}
+                aria-expanded={wholeName}
+                onclick={() => (whole = wholeName ? "" : name)}
+              ></button>
+            {/if}
+          </div>
           <button
             class="action size"
             onclick={cycleResize}
@@ -1064,34 +1105,23 @@
         <div class="bottom" bind:clientHeight={barHeight}>
           <!-- Put away while loading, but keeping its room so that nothing jumps. -->
           <div class={["position", { covered }]} inert={covered}>
-            <div class="now">
-              <div class="titles">
-                <div class="title">{name}</div>
-                {#if statusMessage}
-                  <div class="sub" aria-hidden="true">{statusMessage}</div>
-                {:else if subtitleLine}
-                  <div class="sub">{subtitleLine}</div>
-                {/if}
-              </div>
-              <div class="time">
-                <span>{formatTime(p.position)}</span>
-                {#if p.duration > 0}
-                  <span aria-hidden="true">/</span>
-                  <button
-                    type="button"
-                    class="time-toggle"
-                    onclick={() => prefs.update({ showTotalDuration: !pref.showTotalDuration })}
-                    aria-label={pref.showTotalDuration
-                      ? "Show time remaining"
-                      : "Show total duration"}
-                    title={pref.showTotalDuration ? "Show time remaining" : "Show total duration"}
-                  >
-                    {pref.showTotalDuration
-                      ? formatTime(p.duration)
-                      : `−${formatTime(Math.max(0, p.duration - p.position))}`}
-                  </button>
-                {/if}
-              </div>
+            <div class="time">
+              <span>{formatTime(p.position)}</span>
+              {#if p.duration > 0}
+                <button
+                  type="button"
+                  class="time-toggle"
+                  onclick={() => prefs.update({ showTotalDuration: !pref.showTotalDuration })}
+                  aria-label={pref.showTotalDuration
+                    ? "Show time remaining"
+                    : "Show total duration"}
+                  title={pref.showTotalDuration ? "Show time remaining" : "Show total duration"}
+                >
+                  {pref.showTotalDuration
+                    ? formatTime(p.duration)
+                    : `−${formatTime(Math.max(0, p.duration - p.position))}`}
+                </button>
+              {/if}
             </div>
             <SeekBar
               position={p.position}
@@ -1303,7 +1333,7 @@
   }
   .top {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 4px;
     padding: max(10px, env(safe-area-inset-top)) 12px 10px;
   }
@@ -1350,6 +1380,7 @@
   }
   /* They come back once the loading screen has faded out from under them. */
   .middle,
+  .titles,
   .position {
     transition: opacity 150ms ease 250ms;
   }
@@ -1363,34 +1394,48 @@
     opacity: 0;
     transition: none;
   }
-  /* The title gives way to the time, never the other way round. */
-  .now {
-    display: flex;
-    align-items: flex-end;
-    gap: 16px;
-    margin-bottom: 8px;
-  }
+  /* The title takes what the buttons leave, and is the one to be cut short. */
   .titles {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     flex: 1;
     min-width: 0;
+    /* As high as a button, so that one line of each stays level with them; a whole name grows downwards. */
+    min-height: 44px;
+    margin-inline: 4px 8px;
   }
-  .now .title {
+  .titles .title {
     font-size: var(--fs-title);
     line-height: 22px;
   }
-  .now .sub {
+  .titles .sub {
     font-size: var(--fs-body);
     line-height: 20px;
   }
+  .titles .title.whole {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* Over the title and its line: the two together are tall enough to hit. */
+  .expand {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-sm);
+  }
+  /* Down into the empty top of the timeline's touch area, to sit by its line. The timeline stays on top there. */
   .time {
-    position: relative;
     display: flex;
-    gap: 4px;
-    flex-shrink: 0;
+    justify-content: space-between;
+    margin-bottom: -6px;
     font-size: var(--fs-body);
     line-height: 20px;
     font-variant-numeric: tabular-nums;
     color: rgb(255 255 255 / 0.85);
+  }
+  .time-toggle {
+    position: relative;
   }
   .time-toggle {
     color: inherit;
@@ -1807,11 +1852,34 @@
     background: var(--accent);
   }
 
+  /* A phone held upright has no room for the title between the buttons, and height to spare under them. */
+  @container (max-width: 599px) and (min-height: 480px) {
+    .top {
+      flex-wrap: wrap;
+    }
+    .titles {
+      order: 1;
+      flex-basis: 100%;
+      min-height: 0;
+      margin: 4px 0 0;
+    }
+    .titles .title:not(.whole) {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      white-space: normal;
+    }
+  }
+
   /* A large player, whatever the window around it. */
   @container (min-width: 900px) {
-    .now .title {
-      font-size: 28px;
-      line-height: 32px;
+    .top {
+      padding-top: max(16px, env(safe-area-inset-top));
+    }
+    .titles .title {
+      font-size: var(--fs-title-lg);
+      line-height: 28px;
     }
     .icon.play :global(svg) {
       width: 44px;

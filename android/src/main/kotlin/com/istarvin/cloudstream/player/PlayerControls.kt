@@ -39,6 +39,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -76,15 +81,15 @@ import com.istarvin.cloudstream.ui.formatTime
 internal val TvEdgeX = 48.dp
 internal val TvEdgeY = 27.dp
 
-/** From the sides to the title, the time and the ends of the timeline. */
+/** From the sides to the title, the times and the ends of the timeline. */
 internal val playerEdge: Dp
     @Composable @ReadOnlyComposable get() = if (LocalTv.current) TvEdgeX else 16.dp
 
-/** `12:34 / 45:00`, or with [timeLeft] `12:34 / −32:26`; the position alone while the length is unknown. */
-internal fun timeLabel(position: Long, duration: Long, timeLeft: Boolean): String {
-    val at = formatTime(position / 1000.0)
-    if (duration <= 0) return at
-    return "$at / " + if (timeLeft) "−" + formatTime((duration - position).coerceAtLeast(0) / 1000.0) else formatTime(duration / 1000.0)
+/** What stands at the timeline's end: the length, or with [timeLeft] `−32:26`; nothing while the length is unknown. */
+internal fun endTime(position: Long, duration: Long, timeLeft: Boolean): String = when {
+    duration <= 0 -> ""
+    timeLeft -> "−" + formatTime((duration - position).coerceAtLeast(0) / 1000.0)
+    else -> formatTime(duration / 1000.0)
 }
 
 /** Bigger words and icons take a window that is wide and high: a phone on its side is only wide. */
@@ -116,11 +121,16 @@ internal fun PlayerControls(
     picture: PictureSize,
     timeLeft: Boolean,
     onTimeLeft: (Boolean) -> Unit,
+    /** The name is shown whole, however many lines it takes. */
+    titleOpen: Boolean,
+    onTitleOpen: (Boolean) -> Unit,
     onBack: () -> Unit,
     onSheet: (Sheet) -> Unit,
     sheetButtons: Map<Sheet, FocusRequester>,
     remote: RemoteControls,
     onBarHeight: (Int) -> Unit,
+    /** How high the top row is, with the title and the system's inset. */
+    onTopHeight: (Int) -> Unit,
     onLock: () -> Unit,
     onResize: () -> Unit,
     onInteract: () -> Unit,
@@ -142,28 +152,45 @@ internal fun PlayerControls(
         val cleared = loading || low && s.status == "error"
         // Why nothing plays yet, or what is being tried: it takes the second line's place under the title.
         val message = s.message.takeIf { busy && s.status != "playing" }
+        // A phone held upright has no room for the title between the buttons, and height to spare under them.
+        val ownRow = !tv && maxWidth < 600.dp && maxHeight >= LowHeight
         Bars(
             low,
             top = {
-                // Back and what concerns the screen. The title is down by the timeline.
-                // The buttons at the ends reach past the words' edges, so that what they show lines up with them.
-                Row(
-                    Modifier.fillMaxWidth().safeDrawingPadding().padding(start = edge - 12.dp, end = edge - 16.dp, top = edgeY, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                // Back, what is playing, and what concerns the screen. The buttons at the ends reach past the words'
+                // edges, so that what they show lines up with them.
+                Column(
+                    Modifier.fillMaxWidth().onSizeChanged { onTopHeight(it.height) }.safeDrawingPadding()
+                        .padding(start = edge - 12.dp, end = edge - 16.dp, top = if (large && !tv) 16.dp else edgeY, bottom = 8.dp),
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator(CircleShape)) { Icon(Lucide.ArrowLeft, "Back", tint = Color.White) }
-                    Spacer(Modifier.weight(1f))
-                    if (!tv) MoveToDeviceButton(vm, onMoved = onBack, onInteract = onInteract)
-                    TextButton(
-                        onClick = { onInteract(); onResize() },
-                        modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(CircleShape),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Icon(picture.icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(picture.label, color = Color.White)
+                    val title: @Composable (Modifier) -> Unit = { modifier ->
+                        val density = LocalDensity.current
+                        CompositionLocalProvider(LocalDensity provides if (low) density.capFontScale(LowFontScale) else density) {
+                            TitleBlock(
+                                item?.details?.name.orEmpty(), message ?: subLine(s, video.size), waiting = message != null,
+                                large = large, ownRow = ownRow, open = titleOpen,
+                                onOpen = { onInteract(); onTitleOpen(it) }, modifier = modifier,
+                            )
+                        }
                     }
+                    // The loading screen names the title itself.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Top) {
+                        IconButton(onClick = onBack, modifier = Modifier.tvFocusIndicator(CircleShape)) { Icon(Lucide.ArrowLeft, "Back", tint = Color.White) }
+                        // On a TV the first line stands level with the arrow, which keeps the words inside the overscan margin.
+                        if (ownRow || loading) Spacer(Modifier.weight(1f))
+                        else title(Modifier.weight(1f).padding(start = 4.dp, top = if (tv) 12.dp else 0.dp, end = 8.dp))
+                        if (!tv) MoveToDeviceButton(vm, onMoved = onBack, onInteract = onInteract)
+                        TextButton(
+                            onClick = { onInteract(); onResize() },
+                            modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(CircleShape),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Icon(picture.icon, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(picture.label, color = Color.White)
+                        }
+                    }
+                    if (ownRow && !loading) title(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, end = 16.dp))
                 }
             },
             middle = {
@@ -198,23 +225,8 @@ internal fun PlayerControls(
                     if (!cleared) {
                         val density = LocalDensity.current
                         CompositionLocalProvider(LocalDensity provides if (low) density.capFontScale(LowFontScale) else density) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Bottom) {
-                                // The title takes what the time leaves.
-                                Column(Modifier.weight(1f)) {
-                                    val title = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = if (large) 28.sp else 18.sp, lineHeight = if (large) 32.sp else 22.sp, fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(item?.details?.name.orEmpty(), color = Color.White, style = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val line = message ?: subLine(s, video.size)
-                                    if (line.isNotEmpty()) Text(
-                                        line, color = Color.White.copy(alpha = 0.75f), style = wordStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        modifier = if (message != null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
-                                    )
-                                }
-                                TimeToggle(position, duration, timeLeft || tv, if (tv) null else ({ onInteract(); onTimeLeft(!timeLeft) }))
-                            }
+                            Times(position, duration, timeLeft || tv, if (tv) null else ({ onInteract(); onTimeLeft(!timeLeft) }), Modifier.padding(horizontal = edge))
                         }
-                        Spacer(Modifier.height(8.dp))
                         Timeline(position, duration, buffered, s.skips, onScrub, Modifier.fillMaxWidth().padding(horizontal = edge), remoteStep = if (tv) remote.seekStep else null)
                     }
                     ActionRow(item, speed, video.hasQualities, sheetButtons, onSheet, onLock.takeUnless { tv }, edge = edge)
@@ -292,23 +304,84 @@ private fun CenterButton(
 @Composable
 internal fun wordStyle() = if (LocalTv.current) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium
 
-/** The time, which a press switches between the length and what is left. It reads the position, so only it follows it. */
+/** How far the times reach down into the empty top of the timeline's touch area, to sit by its line. */
+private val TimesOverlap = 6.dp
+
+/**
+ * The position at the timeline's start, and at its end the length or what is left, which a press switches between. They
+ * overlap the timeline, which is placed after them and so stays on top: all of its touch area is still its own. They
+ * read the position, so only they follow it.
+ */
 @Composable
-private fun TimeToggle(position: () -> Long, duration: Long, timeLeft: Boolean, onToggle: (() -> Unit)?) {
-    val time = timeLabel(position(), duration, timeLeft)
+private fun Times(position: () -> Long, duration: Long, timeLeft: Boolean, onToggle: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val style = wordStyle().merge(TabularNumbers)
+    val color = Color.White.copy(alpha = 0.85f)
+    val end = endTime(position(), duration, timeLeft)
     val press = if (duration <= 0 || onToggle == null) Modifier else Modifier.clip(RoundedCornerShape(8.dp))
         .clickable(role = Role.Button, onClick = onToggle)
         .semantics {
             contentDescription = if (timeLeft) "Show total duration" else "Show time remaining"
             // The name takes the place of the words for a screen reader, so the time is said as the state.
-            stateDescription = time
+            stateDescription = end
         }
-        .heightIn(min = 48.dp).widthIn(min = 48.dp)
-    // At the foot of its target, level with the second line beside it.
-    Box(press, contentAlignment = Alignment.BottomEnd) {
-        Text(
-            time, color = Color.White.copy(alpha = 0.85f),
-            style = wordStyle().merge(TabularNumbers), maxLines = 1, softWrap = false,
+        // Taller by the overlap, which the timeline takes.
+        .heightIn(min = 48.dp + TimesOverlap).widthIn(min = 48.dp)
+    Row(
+        modifier.fillMaxWidth().layout { measurable, constraints ->
+            val row = measurable.measure(constraints)
+            layout(row.width, (row.height - TimesOverlap.roundToPx()).coerceAtLeast(0)) { row.place(0, 0) }
+        },
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(formatTime(position() / 1000.0), color = color, style = style, maxLines = 1, softWrap = false)
+        Box(press, contentAlignment = Alignment.BottomEnd) { Text(end, color = color, style = style, maxLines = 1, softWrap = false) }
+    }
+}
+
+/**
+ * The name and the line under it. On a touch screen a name that is cut short opens on a tap, growing downwards, and
+ * closes on another.
+ */
+@Composable
+private fun TitleBlock(
+    name: String,
+    line: String,
+    /** The line says what is waited for, and is read out as it changes. */
+    waiting: Boolean,
+    large: Boolean,
+    /** It has a row to itself, under the buttons, where the name takes two lines. */
+    ownRow: Boolean,
+    open: Boolean,
+    onOpen: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tv = LocalTv.current
+    var cut by remember(name) { mutableStateOf(false) }
+    // From across a room a large title stays larger.
+    val (size, height) = if (!large) 18 to 22 else if (tv) 28 to 32 else 22 to 28
+    Box(modifier) {
+        Column(
+            // As high as a button, so that one line of each stays level with them.
+            Modifier.heightIn(min = if (ownRow || tv) 0.dp else 48.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                name, color = Color.White,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = size.sp, lineHeight = height.sp, fontWeight = FontWeight.Bold),
+                maxLines = if (open) Int.MAX_VALUE else if (ownRow) 2 else 1, overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (!open) cut = it.hasVisualOverflow },
+            )
+            if (line.isNotEmpty()) Text(
+                line, color = Color.White.copy(alpha = 0.75f), style = wordStyle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = if (waiting) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+            )
+        }
+        // Over both rather than around them, so that they stay plain text. No ripple, as on the title page.
+        if (!tv && (cut || open)) Box(
+            Modifier.matchParentSize()
+                .clickable(interactionSource = null, indication = null, role = Role.Button) { onOpen(!open) }
+                .semantics { contentDescription = if (open) "Shorten the title" else "Show the whole title" },
         )
     }
 }

@@ -11,15 +11,15 @@ class PlayerTouchRulesTest {
     private val at = 754_000L
 
     @Test fun `the time names the length, or what is left of it`() {
-        assertEquals("12:34 / 45:00", timeLabel(at, length, timeLeft = false))
-        assertEquals("12:34 / −32:26", timeLabel(at, length, timeLeft = true))
-        assertEquals("a position past the end leaves nothing", "46:00 / −0:00", timeLabel(2_760_000, length, timeLeft = true))
-        assertEquals("1:00:00 / 2:00:00", timeLabel(3_600_000, 7_200_000, timeLeft = false))
+        assertEquals("45:00", endTime(at, length, timeLeft = false))
+        assertEquals("−32:26", endTime(at, length, timeLeft = true))
+        assertEquals("a position past the end leaves nothing", "−0:00", endTime(2_760_000, length, timeLeft = true))
+        assertEquals("2:00:00", endTime(3_600_000, 7_200_000, timeLeft = false))
     }
 
     @Test fun `an unknown length leaves the position alone`() {
-        assertEquals("12:34", timeLabel(at, 0, timeLeft = false))
-        assertEquals("12:34", timeLabel(at, 0, timeLeft = true))
+        assertEquals("", endTime(at, 0, timeLeft = false))
+        assertEquals("", endTime(at, 0, timeLeft = true))
     }
 
     @Test fun `big words and icons take a window that is high as well as wide`() {

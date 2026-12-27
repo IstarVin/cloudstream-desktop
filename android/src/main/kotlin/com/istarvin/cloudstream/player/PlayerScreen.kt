@@ -168,6 +168,9 @@ fun PlayerScreen(
     var toggled by remember { mutableStateOf<Boolean?>(null) } // now playing?
     var toggledAt by remember { mutableLongStateOf(0L) }
     var barHeight by remember { mutableIntStateOf(0) }
+    var topHeight by remember { mutableIntStateOf(0) }
+    // The name that is shown whole. Held here: the controls are gone while they are hidden.
+    var openTitle by remember { mutableStateOf<String?>(null) }
     var screenHeight by remember { mutableIntStateOf(0) }
 
     // Polled player state for the seekbar and buttons.
@@ -542,18 +545,21 @@ fun PlayerScreen(
                     picture = PICTURE_SIZES[resizeIndex],
                     timeLeft = timeLeft,
                     onTimeLeft = { timeLeft = it; onTimeLeft(it) },
+                    titleOpen = openTitle != null && openTitle == s.item?.details?.name,
+                    onTitleOpen = { openTitle = s.item?.details?.name.takeIf { _ -> it } },
                     onBack = onBack,
                     onSheet = ::open,
                     sheetButtons = sheetButtons,
                     remote = RemoteControls(playFocus, prefs.seekStep),
                     onBarHeight = { barHeight = it },
+                    onTopHeight = { topHeight = it },
                     onLock = { locked = true; controls = true },
                     onResize = resize,
                     onInteract = interact,
                     onScrub = scrub,
                 )
             }
-            StatusPills(holding, prefs.holdSpeed, scrubTarget, scrubFrom, controlsShown)
+            StatusPills(holding, prefs.holdSpeed, scrubTarget, scrubFrom, controlsShown, topHeight)
             if (locked && controls) {
                 IconButton(
                     onClick = { locked = false },
@@ -567,7 +573,7 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center),
             )
             Prompts(
-                s, skip.takeUnless { swiping }, skipCountdown, upNext.takeUnless { swiping }, controlsShown, barHeight, skipFocus, upNextFocus,
+                s, skip.takeUnless { swiping }, skipCountdown, upNext.takeUnless { swiping }, controlsShown, barHeight, topHeight, skipFocus, upNextFocus,
                 onSkip = vm::skip, onNext = vm::next, onCancel = ::declineUpNext,
             )
 

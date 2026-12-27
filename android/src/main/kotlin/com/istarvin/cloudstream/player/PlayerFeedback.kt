@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -88,7 +89,7 @@ internal fun RemoteFeedback(position: () -> Long?, duration: Long, playing: Bool
             Icon(if (playing) Lucide.PlayFilled else Lucide.PauseFilled, if (playing) "Playing" else "Paused", tint = Color.White, modifier = Modifier.size(56.dp))
         }
         if (seekedTo != null && duration > 0) SeekTrack(
-            seekedTo, duration, timeLabel(seekedTo, duration, timeLeft = true), from = null,
+            seekedTo, duration, endTime(seekedTo, duration, timeLeft = true), from = null,
             Modifier.align(Alignment.BottomCenter),
         )
     }
@@ -149,12 +150,15 @@ internal fun Feedback(
  * controls, whose dark top would dim them.
  */
 @Composable
-internal fun StatusPills(holding: Boolean, holdSpeed: Float, scrubTarget: Long?, scrubFrom: Long, controlsShown: Boolean) {
+internal fun StatusPills(holding: Boolean, holdSpeed: Float, scrubTarget: Long?, scrubFrom: Long, controlsShown: Boolean, topHeight: Int) {
     Box(Modifier.fillMaxSize()) {
         val target = keptWhile(scrubTarget != null, scrubTarget)
         val from = keptWhile(scrubTarget != null, scrubFrom)
-        // Where the top row's buttons stand while the controls show, the words go under them.
-        val top = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (controlsShown) 68.dp else 16.dp)
+        // While the controls show, the words go under their top row, whose height has the system's inset in it.
+        val below = with(LocalDensity.current) { topHeight.toDp() } + 4.dp
+        val top = Modifier.align(Alignment.TopCenter).then(
+            if (controlsShown) Modifier.padding(top = below) else Modifier.safeDrawingPadding().padding(top = 16.dp),
+        )
         Status(holding, top) { HeldSpeed(holdSpeed) }
         Status(scrubTarget != null, top) { target?.let { ScrubReadout(it, it - from) } }
     }
@@ -203,11 +207,12 @@ private fun ScrubReadout(target: Long, offset: Long) {
 }
 
 /**
- * The timeline alone at the foot of the picture, where the controls have theirs, with [label] over its end. [from] is
+ * The timeline alone at the foot of the picture, where the controls have theirs, with the position over its start and
+ * [end] over its end. [from] is
  * where a swipe set out: a mark stands there, and what a swipe back has crossed stays dimly lit.
  */
 @Composable
-private fun SeekTrack(position: Long, duration: Long, label: String, from: Long?, modifier: Modifier = Modifier) {
+private fun SeekTrack(position: Long, duration: Long, end: String, from: Long?, modifier: Modifier = Modifier) {
     val tv = LocalTv.current
     Column(
         modifier.fillMaxWidth()
@@ -217,7 +222,11 @@ private fun SeekTrack(position: Long, duration: Long, label: String, from: Long?
             .padding(horizontal = playerEdge).padding(top = 48.dp, bottom = if (tv) TvEdgeY + 1.dp else 68.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.End,
     ) {
-        Text(label, color = Color.White.copy(alpha = 0.85f), style = wordStyle().merge(TabularNumbers))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            val style = wordStyle().merge(TabularNumbers)
+            Text(formatTime(position / 1000.0), color = Color.White.copy(alpha = 0.85f), style = style)
+            Text(end, color = Color.White.copy(alpha = 0.85f), style = style)
+        }
         val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         Canvas(Modifier.fillMaxWidth().height(20.dp)) {
             val bar = (if (from == null) 6.dp else 10.dp).toPx()

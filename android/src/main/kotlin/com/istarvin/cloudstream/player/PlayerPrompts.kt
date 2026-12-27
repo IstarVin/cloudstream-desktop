@@ -130,6 +130,7 @@ internal fun Prompts(
     upNext: Int?,
     controlsShown: Boolean,
     barHeight: Int,
+    topHeight: Int,
     skipFocus: FocusRequester,
     nextFocus: FocusRequester,
     onSkip: (SkipRange) -> Unit,
@@ -142,8 +143,8 @@ internal fun Prompts(
     // The bar's height has the system's inset in it.
     val above = with(density) { if (controlsShown) barHeight.toDp() + 12.dp else inset.toDp() + if (tv) TvEdgeY else 24.dp }
     val bottom by animateDpAsState(above, tween(200), label = "prompts")
-    // What the top row takes while the controls show.
-    val top = with(density) { WindowInsets.safeDrawing.getTop(density).toDp() } + 56.dp
+    // What the top row takes while the controls show, without the room under it.
+    val top = with(density) { maxOf(topHeight.toDp() - 8.dp, WindowInsets.safeDrawing.getTop(density).toDp() + 56.dp) }
     BoxWithConstraints(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(horizontal = if (tv) TvEdgeX else PromptMargin),
     ) {

@@ -92,11 +92,11 @@ class TouchPlayerTest {
                 }
             }
         }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("0:00 / 1:00").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("1:00").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Show time remaining").performClick()
-        compose.onNodeWithText("0:00 / −1:00").assertExists()
+        compose.onNodeWithText("−1:00").assertExists()
         compose.onNodeWithContentDescription("Show total duration").performClick()
-        compose.onNodeWithText("0:00 / 1:00").assertExists()
+        compose.onNodeWithText("1:00").assertExists()
         compose.runOnIdle { assertEquals(listOf(true, false), chosen) }
     }
 
