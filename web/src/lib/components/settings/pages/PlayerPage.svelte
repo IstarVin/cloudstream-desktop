@@ -27,7 +27,8 @@
       options={[
         { value: 30, label: "30 seconds" },
         { value: 60, label: "1 minute" },
-        ...[2, 3, 5, 10].map((m) => ({ value: m * 60, label: `${m} minutes` })),
+        ...[2, 3, 5, 10, 15, 20].map((m) => ({ value: m * 60, label: `${m} minutes` })),
+        { value: 0, label: "The whole video" },
       ]}
       disabled={!prefs.value.swipeSeek}
       onchange={(swipeSeekSpan) => prefs.update({ swipeSeekSpan })}

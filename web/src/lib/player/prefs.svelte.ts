@@ -29,7 +29,7 @@ export interface PlayerPrefs {
   /** Draw subtitles on a dark box instead of with an outline. */
   subtitleBackground: boolean;
   swipeSeek: boolean;
-  /** Seconds a swipe across the whole width seeks. */
+  /** Seconds a swipe across the whole width seeks; 0 for the length of the video. */
   swipeSeekSpan: number;
   volumeGesture: boolean;
   brightnessGesture: boolean;

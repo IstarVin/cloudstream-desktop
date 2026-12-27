@@ -82,6 +82,7 @@ internal fun GeneralPage(vm: SettingsViewModel) {
 }
 
 private fun swipeSpanLabel(seconds: Int) = when {
+    seconds == 0 -> "The whole video"
     seconds < 60 -> "$seconds seconds"
     seconds == 60 -> "1 minute"
     else -> "${seconds / 60} minutes"
@@ -106,7 +107,7 @@ internal fun PlayerPage(vm: SettingsViewModel) {
                 if (!tv) row { SwitchRow("Swipe sideways to seek", p.swipeSeek, help = "Drag across the video to move through it.") { v -> update { it.copy(swipeSeek = v) } } }
                 if (!tv) row {
                     ChoiceRow(
-                        "Full-width swipe seeks", listOf(30, 60, 120, 180, 300, 600), p.swipeSeekSpan, ::swipeSpanLabel,
+                        "Full-width swipe seeks", listOf(30, 60, 120, 180, 300, 600, 900, 1200, 0), p.swipeSeekSpan, ::swipeSpanLabel,
                         help = "Shorter swipes move less.", enabled = p.swipeSeek,
                     ) { v -> update { it.copy(swipeSeekSpan = v) } }
                 }

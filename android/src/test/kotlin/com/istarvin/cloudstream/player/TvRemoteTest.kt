@@ -69,5 +69,9 @@ class TvRemoteTest {
         assertEquals(60_000L, scrubPosition(55_000, 1f, 60_000))
         assertEquals(630_000L, scrubPosition(600_000, 1f, 1_440_000, 30_000))
         assertEquals(1_200_000L, scrubPosition(600_000, 1f, 1_440_000, 600_000))
+        // 0 is the length of the video, also when that isn't known yet.
+        assertEquals(7_200_000L, scrubPosition(0, 1f, 7_200_000, 0))
+        assertEquals(0L, scrubPosition(7_200_000, -1f, 7_200_000, 0))
+        assertEquals(630_000L, scrubPosition(600_000, 1f, C.TIME_UNSET, 0))
     }
 }

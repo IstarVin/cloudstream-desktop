@@ -60,7 +60,7 @@ data class PlayerPrefs(
     val brightnessGesture: Boolean = true,
     val volumeGesture: Boolean = true,
     val swipeSeek: Boolean = true,
-    /** Seconds a swipe across the whole width seeks. */
+    /** Seconds a swipe across the whole width seeks; 0 for the length of the video. */
     val swipeSeekSpan: Int = 180,
     /** Play link URLs directly instead of through the desktop's proxy when nothing needs it. */
     val directLinks: Boolean = false,

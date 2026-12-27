@@ -589,10 +589,11 @@ private object SubtitleViewDefaults {
 
 /**
  * Where a horizontal drag of [fraction] of the screen width lands. The curve is gentle near the start, so short
- * drags move a few seconds and a full-width drag moves up to [reach] (or the whole of a short video).
+ * drags move less and a full-width drag moves up to [reach] (or the whole of a short video). A [reach] of 0 is the
+ * length of the video.
  */
 fun scrubPosition(from: Long, fraction: Float, duration: Long, reach: Long = 180_000L): Long {
-    val span = duration.coerceAtMost(reach).coerceAtLeast(30_000L)
+    val span = (if (reach > 0) duration.coerceAtMost(reach) else duration).coerceAtLeast(30_000L)
     val offset = sign(fraction) * abs(fraction).coerceAtMost(1.2f).pow(1.6f) * span
     return remoteSeekPosition(from, duration, offset.toLong())
 }
