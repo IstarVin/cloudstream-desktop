@@ -881,10 +881,11 @@ private fun RowScope.RowWords(content: @Composable () -> Unit) {
 private fun NameText(text: String) = Text(text, style = MaterialTheme.typography.titleMedium.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize), maxLines = 2, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun LabelText(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun LabelText(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 @Composable
-private fun NoteText(text: String, color: Color = Palette.muted) = Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+private fun NoteText(text: String, color: Color = Palette.muted, maxLines: Int = Int.MAX_VALUE) =
+    Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 
 @Composable
 private fun QueueRow(
@@ -903,38 +904,34 @@ private fun QueueRow(
     val label = d.label()
     val fraction = d.fraction()
     val halted = d.status == "stopped" || d.status == "failed"
-    CardRow(modifier, picked = selecting && picked) {
-        Column(Modifier.weight(1f)) {
-            Row {
-                RowMain(
-                    "q${d.id}", mainModifier,
-                    if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
-                    else Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen).semantics { stateDescription = d.statusName() },
-                ) {
-                    ArtLead(d, if (selecting) ({ CheckMark(ToggleableState(picked), d.pickLabel()) }) else null)
-                    RowWords {
-                        NameText(d.title)
-                        LabelText(rowLabel(d))
-                        // A failure's reason is what to act on, so none of it is cut.
-                        NoteText(d.statusLine(), if (d.status == "failed") Palette.danger else Palette.muted)
-                        if (d.status == "downloading" || d.status == "paused" || d.status == "resolving") {
-                            val color = if (d.status == "paused") Palette.muted else Palette.accent
-                            if (fraction != null) LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3, drawStopIndicator = {})
-                            else if (d.status != "paused") LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3)
-                        }
-                    }
-                }
-            }
-            if (halted && !selecting) TextButton(
-                onClick = { onAction("retry") },
-                // Its icon starts under the row's text.
-                modifier = Modifier.padding(start = RowTextStart - 12.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Retry download: $label" }.tvFocusIndicator(),
-                shape = MaterialTheme.shapes.control,
-            ) {
-                Icon(Lucide.RotateCw, null, Modifier.size(18.dp))
-                Text("Retry download", Modifier.padding(start = 8.dp))
-            }
+    // A phone has no room for the numbers beside the artwork, so they go under the whole row.
+    val below = compact() && (d.status == "downloading" || d.status == "paused" || d.status == "resolving")
+    val interaction =
+        if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
+        else Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen).semantics { stateDescription = d.statusName() }
+    val progress: @Composable () -> Unit = {
+        // Numbers that change never wrap, so the row keeps its height. A failure's reason is what to act on, so none of it
+        // is cut. Under the row, the link's name is left out: it is beside the artwork.
+        NoteText(
+            if (below) d.statusText() else d.statusLine(), if (d.status == "failed") Palette.danger else Palette.muted,
+            maxLines = if (d.status == "downloading") 1 else Int.MAX_VALUE,
+        )
+        if (d.status == "downloading" || d.status == "paused" || d.status == "resolving") {
+            val color = if (d.status == "paused") Palette.muted else Palette.accent
+            if (fraction != null) LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3, drawStopIndicator = {})
+            else if (d.status != "paused") LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), color = color, trackColor = Palette.surface3)
         }
+    }
+    val words: @Composable RowScope.() -> Unit = {
+        ArtLead(d, if (selecting) ({ CheckMark(ToggleableState(picked), d.pickLabel()) }) else null)
+        RowWords {
+            NameText(d.title)
+            LabelText(rowLabel(d))
+            if (!below) progress()
+            else d.linkName().takeIf { it.isNotEmpty() }?.let { NoteText(it, maxLines = 1) }
+        }
+    }
+    val buttons: @Composable () -> Unit = {
         if (!selecting) Row(Modifier.padding(end = 4.dp)) {
             val folded = canMoveFirst && compact()
             if (canMoveFirst && !folded) RowAction(Lucide.ArrowUp, "Download $label next", onClick = onFirst)
@@ -944,6 +941,32 @@ private fun QueueRow(
                 listOf(MenuAction("Download next", Lucide.ArrowUp, onClick = onFirst), MenuAction("Stop and delete", Lucide.X, danger = true, onClick = onStop)),
                 "More actions for ${d.pickLabel()}",
             ) else RowAction(Lucide.X, if (halted) "Remove $label" else "Stop $label and delete what it has", onClick = onStop)
+        }
+    }
+    CardRow(modifier, picked = selecting && picked) {
+        if (below) {
+            val shape = LocalRowShape.current
+            Column(mainModifier.weight(1f).clip(shape).rowFocus(shape).then(interaction).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).padding(start = RowPadding, end = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), content = words)
+                    buttons()
+                }
+                Column(Modifier.padding(horizontal = RowPadding), verticalArrangement = Arrangement.spacedBy(2.dp)) { progress() }
+            }
+        } else {
+            Column(Modifier.weight(1f)) {
+                Row { RowMain("q${d.id}", mainModifier, interaction, content = words) }
+                if (halted && !selecting) TextButton(
+                    onClick = { onAction("retry") },
+                    // Its icon starts under the row's text.
+                    modifier = Modifier.padding(start = RowTextStart - 12.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Retry download: $label" }.tvFocusIndicator(),
+                    shape = MaterialTheme.shapes.control,
+                ) {
+                    Icon(Lucide.RotateCw, null, Modifier.size(18.dp))
+                    Text("Retry download", Modifier.padding(start = 8.dp))
+                }
+            }
+            buttons()
         }
     }
 }
@@ -1016,7 +1039,7 @@ private fun SavedEpisode(s: Saved, modifier: Modifier, mainModifier: Modifier) {
                 if (s.selecting) CheckMark(ToggleableState(s.picked), d.pickLabel()) else PlayMark(s, onArt = false)
             }
             RowWords {
-                Text(rowLabel(d), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(rowLabel(d), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 NoteText(d.savedLine(), if (d.missing) Palette.warning else Palette.muted)
             }
         }
