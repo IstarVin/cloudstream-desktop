@@ -171,6 +171,7 @@ private fun Logo(details: Details) {
     )
     if (request == null || failed || !loaded) Text(
         details.name, color = Palette.onImage, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp),
+        // Not tightened: Android then misplaces a centred last line that is cut short, and its "…" is lost.
+        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
     )
 }

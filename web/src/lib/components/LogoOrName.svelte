@@ -18,12 +18,44 @@
   const picture = $derived(logo && !failed.includes(logo) ? logo : null);
   // The name stays until the logo is there, and is then left to screen readers.
   const shown = $derived(!!picture && loaded === picture);
+
+  let nameElement = $state<HTMLElement>();
+  /** The name doesn't fit its lines. */
+  let cut = $state(false);
+  /** The name that is shown whole, however many lines it takes. */
+  let whole = $state("");
+  const open = $derived(whole === name);
+
+  // The page's heading opens on a press where a narrow window cuts it short. While it is open nothing is cut to measure.
+  $effect(() => {
+    const element = nameElement;
+    void name;
+    if (!heading || !element || open) return;
+    // By a line, not a few pixels: tall letters reach out of a single one.
+    const measure = () => (cut = element.scrollHeight > element.clientHeight + 16);
+    const resize = new ResizeObserver(measure);
+    resize.observe(element);
+    // The page's own font can break the lines elsewhere without changing their number.
+    void document.fonts.ready.then(measure);
+    return () => resize.disconnect();
+  });
 </script>
 
-<svelte:element
-  this={heading ? "h1" : "p"}
-  class={["name", { "sr-only": shown, long: name.length > 30 }]}>{name}</svelte:element
->
+<div class="words">
+  <svelte:element
+    this={heading ? "h1" : "p"}
+    bind:this={nameElement}
+    class={["name", { "sr-only": shown, long: name.length > 30, open }]}>{name}</svelte:element
+  >
+  {#if !shown && (cut || open)}
+    <button
+      class="expand"
+      aria-label={open ? "Shorten the title" : "Show the whole title"}
+      aria-expanded={open}
+      onclick={() => (whole = open ? "" : name)}
+    ></button>
+  {/if}
+</div>
 {#if picture}
   {#key picture}
     <img
@@ -39,6 +71,15 @@
 {/if}
 
 <style>
+  .words {
+    position: relative;
+  }
+  /* Over the name rather than around it, so that the heading stays plain text. */
+  .expand {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-sm);
+  }
   .name {
     margin: 0;
     font-size: 38px;
@@ -64,7 +105,7 @@
     visibility: hidden;
   }
   @media (max-width: 767px) {
-    .name:not(.sr-only) {
+    .name:not(.sr-only, .open) {
       display: -webkit-box;
       -webkit-line-clamp: 3;
       line-clamp: 3;

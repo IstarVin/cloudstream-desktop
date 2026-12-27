@@ -9,6 +9,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -148,17 +149,23 @@ internal fun logoSize(width: Dp, wide: Boolean, short: Boolean) =
 /** The same on a TV, whose hero is low for its width. */
 internal val TvLogo = DpSize(320.dp, 96.dp)
 
-/** A title's name on a backdrop, where there is no logo; [small] where it has little room. */
+/** A title's name on a backdrop, where there is no logo; [small] where it has little room. One that is cut short opens on a tap if [expandable]. */
 @Composable
-internal fun TitleName(name: String, maxLines: Int = 3, small: Boolean = false) {
+internal fun TitleName(name: String, maxLines: Int = 3, small: Boolean = false, expandable: Boolean = false) {
+    var cut by remember(name) { mutableStateOf(false) }
+    var open by remember(name) { mutableStateOf(false) }
     val layout = LocalCatalogLayout.current
     val large = MaterialTheme.typography.headlineLarge
     Text(
         name,
+        // No ripple, as on the plot.
+        if (expandable && (cut || open)) Modifier.clickable(interactionSource = null, indication = null) { open = !open } else Modifier,
         style = (if (small || layout.short || name.length > 30) large.copy(fontSize = 28.sp, lineHeight = 32.sp) else large)
-            .copy(lineBreak = LineBreak.Heading),
+            // Not tightened: Android then misplaces a centred last line that is cut short, and its "…" is lost.
+            .copy(lineBreak = LineBreak.Heading, letterSpacing = 0.sp),
         color = Palette.onImage, textAlign = if (layout.expanded) TextAlign.Start else TextAlign.Center,
-        maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+        maxLines = if (open) Int.MAX_VALUE else maxLines, overflow = TextOverflow.Ellipsis,
+        onTextLayout = { if (!open) cut = it.hasVisualOverflow },
     )
 }
 
@@ -261,7 +268,10 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
                             },
                         contentAlignment = align,
                     ) {
-                        LogoOrName(d, art, Modifier.size(if (tv) TvLogo else logoSize(width, wide, layout.short)), align) { TitleName(d.name) }
+                        LogoOrName(d, art, Modifier.size(if (tv) TvLogo else logoSize(width, wide, layout.short)), align) {
+                            // A remote has nothing to press there, and screen readers get the whole name already.
+                            TitleName(d.name, expandable = !tv)
+                        }
                     }
                     val genres = d.tags.filter { it.isNotBlank() }.take(3).joinToString(" · ") { typeLabel(it) }
                     if (genres.isNotEmpty()) Text(

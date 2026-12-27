@@ -123,11 +123,27 @@
     margin: 0 auto;
   }
   .name {
+    /* Words need more room than a logo. The padding is for the "…", which Chrome leaves out when it centres a line. */
+    max-width: min(80%, 336px);
+    padding: 0 8px;
     font-size: 28px;
     font-weight: 700;
     line-height: 34px;
     text-wrap: balance;
+  }
+  /* A name can be a whole sentence, and must not run under the player's buttons. */
+  .name,
+  .episode {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
     overflow-wrap: anywhere;
+  }
+  .episode {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .logo {
     display: block;

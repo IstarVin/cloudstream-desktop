@@ -10,6 +10,7 @@ import androidx.compose.ui.test.requestFocus
 import com.istarvin.cloudstream.ui.FocusMemory
 import com.istarvin.cloudstream.ui.LocalFocusMemory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -19,6 +20,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.platform.app.InstrumentationRegistry
 import com.istarvin.cloudstream.data.ServerConfig
 import com.istarvin.cloudstream.player.PlayerActivity
@@ -42,9 +44,9 @@ class TitleLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     /** A short season whose episodes have pictures, which don't load. */
-    private class Server : Dispatcher() {
+    private class Server(private val name: String) : Dispatcher() {
         private fun details() = Details(
-            "Source", "https://source.test/show", "Short season", "TvSeries", "series", null, null, null, null, null, null, emptyList(), null, null, null, null,
+            "Source", "https://source.test/show", name, "TvSeries", "series", null, null, null, null, null, null, emptyList(), null, null, null, null,
             emptyList(), emptyList(), emptyList(), emptyList(),
             listOf("First", "Second").mapIndexed { i, name -> Episode("e${i + 1}", name, 1, i + 1, "/picture-$i.jpg", "Plot of the $name one.", null, 24) },
             movieData = null, nsfw = false,
@@ -56,12 +58,12 @@ class TitleLayoutTest {
         }
     }
 
-    private fun page(tv: Boolean = false, test: () -> Unit) {
+    private fun page(tv: Boolean = false, name: String = "Short season", test: () -> Unit) {
         val app = compose.activity.app
         val previous = app.api.server
         try {
             MockWebServer().use { web ->
-                web.dispatcher = Server()
+                web.dispatcher = Server(name)
                 web.start()
                 app.api.server = ServerConfig.parse(web.url("/").toString(), "token")
                 compose.setContent {
@@ -76,6 +78,20 @@ class TitleLayoutTest {
             }
         } finally {
             app.api.server = previous
+        }
+    }
+
+    @Test fun aNameThatIsCutShortOpensOnATap() {
+        val name = "A name that goes on for a whole sentence, ".repeat(6).trim()
+        page(name = name) {
+            val heading = compose.onNode(hasText(name) and isHeading())
+            val short = heading.getBoundsInRoot().height
+            heading.performTouchInput { click() }
+            compose.waitForIdle()
+            assertTrue("the whole name", heading.getBoundsInRoot().height > short * 1.5f)
+            heading.performTouchInput { click() }
+            compose.waitForIdle()
+            assertEquals(short, heading.getBoundsInRoot().height)
         }
     }
 
