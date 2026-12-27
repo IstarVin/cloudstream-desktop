@@ -138,12 +138,19 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.alpha
 
 /** "S1E3 · Name", as the web UI labels episodes. */
 fun episodeTitle(e: Episode, index: Int): String {
     val num = listOfNotNull(e.season?.let { "S$it" }, e.episode?.let { "E$it" }).joinToString("")
     return listOf(num, e.name.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Episode ${index + 1}" }
 }
+
+/** The episode's number where a list shows it by itself, and what it is called there. */
+internal fun episodeNumber(e: Episode, index: Int): Int = e.episode ?: (index + 1)
+
+internal fun episodeName(e: Episode, index: Int): String = e.name?.takeIf { it.isNotBlank() } ?: "Episode ${episodeNumber(e, index)}"
 
 /** The page's main action in words, and what it plays. */
 internal class MainPlay(val label: String, val data: String)
@@ -407,7 +414,7 @@ private fun TitleContent(
         val query = filter.trim()
         episodes.withIndex().filter { (index, e) ->
             (seasons.size <= 1 || e.season == season) &&
-                (query.isBlank() || episodeTitle(e, index).contains(query, ignoreCase = true) || e.episode?.toString() == query)
+                (query.isBlank() || episodeTitle(e, index).contains(query, ignoreCase = true) || episodeName(e, index).contains(query, ignoreCase = true) || e.episode?.toString() == query)
         }
     }
     val pageCount = ((shown.size + EpisodesPerPage - 1) / EpisodesPerPage).coerceAtLeast(1)
@@ -961,6 +968,7 @@ private fun EpisodeRow(
     val fontScale = LocalDensity.current.fontScale
     val download = downloadUi?.let { rememberDownloadControl(d.provider, d.url, e.data, it) }
     val cover = e.poster?.takeIf { it.isNotBlank() }
+    val number = episodeNumber(e, index).toString()
     // Where the download button takes the only place beside the row, the row itself says it was watched.
     val tick = watched && !tv && download != null
     val played = p?.takeIf { !it.watched && it.duration > 0 }?.let { (it.position / it.duration).toFloat().coerceIn(0f, 1f) }
@@ -1003,8 +1011,14 @@ private fun EpisodeRow(
                         )
                     }
                     .padding(start = EpisodeRowInset, top = 12.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = if (cover != null) Alignment.Top else Alignment.CenterVertically,
             ) {
+                // Without a cover the number stands where it would be.
+                if (cover == null) Text(
+                    number, Modifier.widthIn(min = 40.dp).alpha(if (watched) 0.65f else 1f).clearAndSetSemantics { },
+                    style = MaterialTheme.typography.titleLarge, color = if (isNext) Palette.accent else Palette.muted,
+                    textAlign = TextAlign.Center, maxLines = 1,
+                )
                 // Only the episode's own cover: the show's picture on every row tells none of them apart.
                 if (cover != null) Box(Modifier.width(thumbnailWidth).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.small).background(Palette.surface)) {
                     AsyncImage(imageRequest(cover, d.posterHeaders), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -1014,11 +1028,15 @@ private fun EpisodeRow(
                     if (tick) {
                         Icon(Lucide.CircleCheck, null, Modifier.align(Alignment.TopEnd).padding(4.dp).background(Palette.scrim, CircleShape).size(18.dp), tint = Palette.good)
                     }
+                    Text(
+                        number, Modifier.align(Alignment.BottomStart).padding(6.dp).background(Palette.scrim, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp).clearAndSetSemantics { },
+                        style = MaterialTheme.typography.labelSmall, color = Palette.onImage,
+                    )
                     if (played != null) ProgressLine(played, Color.Black.copy(alpha = 0.5f), Modifier.align(Alignment.BottomStart))
                 }
-                Column(Modifier.weight(1f).padding(start = if (cover != null) 12.dp else 0.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.weight(1f).padding(start = 12.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (watched) Palette.muted else Palette.text)
+                        Text(episodeName(e, index), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (watched) Palette.muted else Palette.text)
                         if (tick && cover == null) Icon(Lucide.CircleCheck, null, Modifier.size(16.dp), tint = Palette.good)
                     }
                     // One line with the rest, so the row keeps its height when "Up next" moves on.
