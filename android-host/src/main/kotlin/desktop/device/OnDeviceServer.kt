@@ -1,6 +1,7 @@
 package desktop.device
 
 import android.content.Context
+import android.net.NetworkCapabilities
 import android.os.Environment
 import com.lagradost.api.setContext
 import com.lagradost.cloudstream3.app
@@ -23,10 +24,10 @@ import desktop.config.Settings
 import desktop.db.Database
 import desktop.db.Store
 import desktop.device.download.DevicePartials
+import desktop.device.download.DownloadNetwork
 import desktop.device.download.FileEngine
 import desktop.device.download.HlsEngine
 import desktop.download.DownloadManager
-import desktop.download.DownloadRow
 import desktop.download.DownloadStore
 import desktop.download.PluginDownloadLinks
 import desktop.download.ServerAddress
@@ -54,14 +55,18 @@ import io.ktor.server.routing.routing
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -101,6 +106,25 @@ object OnDeviceServer {
     private val queue = MutableStateFlow<DownloadManager?>(null)
     /** The app has left this server, but its downloads may still need it. */
     private var leaving: Job? = null
+    private val wifiOnly = MutableStateFlow(true)
+
+    /** The network transports that count as Wi-Fi for downloads, see [NetworkCapabilities]. */
+    val WIFI: List<Int> get() = DownloadNetwork.WIFI
+
+    /**
+     * What the queue is doing, null while there is nothing to do, for whoever keeps the process alive meanwhile. Says nothing before
+     * the server has been started.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val downloading: Flow<DownloadWork?> = queue.filterNotNull()
+        .flatMapLatest { q -> combine(q.items, wifiOnly) { all, wifi -> DownloadWork.of(all, q.list(showNsfw = false), wifi) } }
+        .distinctUntilChanged()
+
+    /** Pauses everything that is running or waiting its turn. */
+    suspend fun pauseDownloads() {
+        val downloads = queue.value ?: return
+        downloads.bulk(DownloadManager.PAUSE, downloads.items.value.map { it.id })
+    }
 
     /**
      * Starts the server unless it runs already. The first time it waits for the installed plugins, so that the first screen has them;
@@ -136,7 +160,7 @@ object OnDeviceServer {
     }
 
     /** Whether anything in the queue is running or waiting its turn. */
-    private fun DownloadManager.busy() = items.map { all -> all.any { it.status in DownloadRow.ACTIVE || it.status == DownloadRow.PENDING } }.distinctUntilChanged()
+    private fun DownloadManager.busy() = items.map { all -> all.any(DownloadWork::isGoing) }.distinctUntilChanged()
 
     /**
      * Takes no new requests and gives the open ones a moment to finish. It does so for a cancelled caller too, or the port would stay
@@ -215,7 +239,11 @@ object OnDeviceServer {
         store.onWatched = upNext::refresh
         queue.value = downloads
         downloads.start()
-        settings.onChange { key -> if (key == Settings.DOWNLOAD_CONCURRENT) downloads.refresh() }
+        wifiOnly.value = settings.bool(Settings.DOWNLOAD_WIFI_ONLY)
+        settings.onChange { key ->
+            if (key == Settings.DOWNLOAD_WIFI_ONLY) wifiOnly.value = settings.bool(key)
+            if (key == Settings.DOWNLOAD_CONCURRENT || key == Settings.DOWNLOAD_WIFI_ONLY) downloads.refresh()
+        }
         scope.launch { host.start(scope) }
         scope.launch { host.ready.await(); upNext.refresh() }
         return Services(
@@ -233,6 +261,8 @@ object OnDeviceServer {
         val http by lazy { app.baseClient.newBuilder().cache(null).callTimeout(0, TimeUnit.SECONDS).connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build() }
         val files = FileEngine({ http })
         val streams = HlsEngine({ http })
+        val network = DownloadNetwork(context, { settings.bool(Settings.DOWNLOAD_WIFI_ONLY) }) { queue.value?.refresh() }
+        network.watch()
         return DownloadManager(
             background, DownloadStore(db), links, root,
             engine = { type -> when (type) { "VIDEO" -> files; "M3U8" -> streams; else -> null } },
@@ -240,6 +270,7 @@ object OnDeviceServer {
             concurrent = { settings.long(Settings.DOWNLOAD_CONCURRENT).toInt() },
             connections = { settings.long(Settings.DOWNLOAD_CONNECTIONS).toInt() },
             saveSubtitles = { settings.bool(Settings.DOWNLOAD_SUBTITLES) },
+            hold = network::hold,
         )
     }
 
@@ -284,5 +315,6 @@ object OnDeviceServer {
         Settings.DOWNLOAD_CONCURRENT to 3L,
         Settings.DOWNLOAD_CONNECTIONS to 4L,
         Settings.DOWNLOAD_SUBTITLES to true,
+        Settings.DOWNLOAD_WIFI_ONLY to true,
     )
 }

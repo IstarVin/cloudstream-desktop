@@ -17,6 +17,7 @@ import coil3.request.crossfade
 import desktop.api.DeviceKind
 import com.istarvin.cloudstream.data.Api
 import com.istarvin.cloudstream.data.Cast
+import com.istarvin.cloudstream.data.DownloadKeeper
 import com.istarvin.cloudstream.data.Downloads
 import com.istarvin.cloudstream.data.Prefs
 import com.istarvin.cloudstream.data.Servers
@@ -46,6 +47,8 @@ class App : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var downloads: Downloads
         private set
+    lateinit var downloadKeeper: DownloadKeeper
+        private set
     lateinit var servers: Servers
         private set
     lateinit var setups: Setups
@@ -69,6 +72,7 @@ class App : Application(), SingletonImageLoader.Factory {
         // Android won't open the player from the background, where the socket only stays up for a remote session.
         cast.onPlay = { req -> if (started > 0) PlayerActivity.startCast(this, req) }
         downloads = Downloads(api, scope)
+        downloadKeeper = DownloadKeeper(this, scope, thisDevice).also { it.start(inUse = api.onDevice) }
         setups = Setups(File(filesDir, "setups"), prefs, api, scope,
             // NSFW plugins count too, shown here or not.
             bind = { Api(it, thisDevice::address).also { own -> own.showNsfw = true } }, replacePluginSettings = thisDevice::replacePluginSettings)
@@ -88,6 +92,7 @@ class App : Application(), SingletonImageLoader.Factory {
             if (started++ == 0) {
                 pendingStop?.cancel()
                 downloads.setForeground(true)
+                downloadKeeper.setVisible(true)
                 cast.start()
                 setups.check()
             }
@@ -95,6 +100,7 @@ class App : Application(), SingletonImageLoader.Factory {
 
         override fun onActivityStopped(activity: Activity) {
             if (--started == 0) {
+                downloadKeeper.setVisible(false)
                 // Rotation and switching between screens stop one activity just before starting the next.
                 pendingStop = scope.launch {
                     delay(5000)

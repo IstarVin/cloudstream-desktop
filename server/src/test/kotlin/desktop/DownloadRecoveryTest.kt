@@ -15,6 +15,7 @@ import desktop.download.SubtitleCandidate
 import desktop.download.ToolPartials
 import desktop.download.ToolProgress
 import desktop.download.resumable
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -101,9 +102,9 @@ class DownloadRecoveryTest {
 
     private fun manager(
         links: DownloadLinks, tool: DownloadEngine, waits: List<Long> = emptyList(), linkAgeMs: Long = 60_000, resolveTimeoutMs: Long = 60_000,
-        subtitles: Boolean = false, checkMs: Long = 60_000, space: (File) -> Long? = { null },
+        subtitles: Boolean = false, checkMs: Long = 60_000, hold: () -> String? = { null }, space: (File) -> Long? = { null },
     ) = DownloadManager(scope, store, links, root, { tool }, ToolPartials, { 2 }, { 4 }, { subtitles }, retryDelaysMs = waits, linkAgeMs = linkAgeMs,
-        resolveTimeoutMs = resolveTimeoutMs, checkMs = checkMs, space = space).also { it.start() }
+        resolveTimeoutMs = resolveTimeoutMs, checkMs = checkMs, hold = hold, space = space).also { it.start() }
 
     private fun DownloadManager.ask(data: String = "ep2", linkId: String? = null, replace: Boolean = false) =
         runBlocking { enqueue("Prov", "https://site.example/show", data, linkId, showNsfw = false, replace = replace) }
@@ -548,4 +549,62 @@ class DownloadRecoveryTest {
         eventually("the subtitle") { m.subtitles(store.get(d.id)!!).singleOrNull() }
         assertEquals(DownloadRow.DONE, store.get(d.id)!!.status)
     }
+
+    // ---- held from outside --------------------------------------------------------------------------------------
+
+    @Test
+    fun aHoldPutsWhatRunsBackAndLetsItGoOnAfterwards() {
+        var why: String? = null
+        val got = CompletableDeferred<Unit>()
+        val tool = Tool { n -> if (n == 1) { fetch(500); got.complete(Unit); awaitCancellation() } else done() }
+        val m = manager(Links("A"), tool, hold = { why })
+        val d = m.ask()
+        runBlocking { withTimeout(10_000) { got.await() } }
+        why = "No Wi-Fi"
+        m.refresh()
+        assertEquals("No Wi-Fi", m.awaitWaiting(d.id).error)
+        // What is asked for meanwhile waits as well.
+        val other = m.ask("ep3")
+        assertEquals("No Wi-Fi", m.awaitWaiting(other.id).error)
+        assertEquals(1, tool.runs.size)
+        why = null
+        m.refresh()
+        m.await(d.id, DownloadRow.DONE)
+        m.await(other.id, DownloadRow.DONE)
+        assertTrue("A" to 500L in tool.runs, "it goes on from what it had: ${tool.runs}")
+    }
+
+    @Test
+    fun aRowPausedDuringAHoldStaysPaused() {
+        var why: String? = null
+        val tool = Tool { awaitCancellation() }
+        val m = manager(Links("A"), tool, hold = { why })
+        val d = m.ask()
+        eventually("it runs") { tool.runs.firstOrNull() }
+        why = "No Wi-Fi"
+        m.refresh()
+        m.awaitWaiting(d.id)
+        runBlocking { m.pause(d.id) }
+        why = null
+        m.refresh()
+        runBlocking { delay(200) }
+        m.await(d.id, DownloadRow.PAUSED)
+        assertEquals(1, tool.runs.size)
+    }
+
+    /** The outage is noticed by the download before the system tells of it. */
+    @Test
+    fun whatFailedBeforeTheHoldIsTriedAsSoonAsItEnds() {
+        var why: String? = null
+        val tool = Tool { n -> if (n == 1) { why = "No network"; outage } else done() }
+        val m = manager(Links("A"), tool, waits = listOf(3_600_000), hold = { why })
+        val d = m.ask()
+        m.awaitWaiting(d.id)
+        m.refresh()
+        runBlocking { delay(100) }
+        why = null
+        m.refresh()
+        m.await(d.id, DownloadRow.DONE)
+    }
+
 }

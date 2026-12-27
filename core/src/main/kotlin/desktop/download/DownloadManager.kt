@@ -121,6 +121,11 @@ class DownloadManager(
     private val linkAgeMs: Long = 60_000,
     /** Free bytes for files in a folder, null when that can't be told. */
     private val space: (File) -> Long? = ::spaceLeft,
+    /**
+     * Why nothing may be downloaded for now (no Wi-Fi), null when it may. What runs goes back in the queue, to go on where it was as
+     * soon as this is over. Whoever knows that it changed calls [refresh].
+     */
+    private val hold: () -> String? = { null },
     /** How often to look whether what holds the queue up is over: a full disk, a database that can't be written. */
     private val checkMs: Long = 60_000,
     /** Runs before anything is downloaded: what a killed server left running must not write to the same files. */
@@ -135,8 +140,10 @@ class DownloadManager(
     private val live = ConcurrentHashMap<Long, ToolProgress>()
     /** Rows that will try again by themselves. Kept in memory: a restarted server tries them at once. */
     private val waits = ConcurrentHashMap<Long, Wait>()
-    /** Why no queued row may start now (the disk is full), null when they may. */
+    /** Why no queued row may start now (the disk is full, or [hold] says so), null when they may. */
     @Volatile private var held: String? = null
+    /** Whether [hold] was the reason when that was last looked at; only [schedule] touches it. */
+    private var onHold = false
     private val wake = Channel<Unit>(Channel.CONFLATED)
     /** Wakes the queue when the next waiting row is due; only the loop in [start] touches it. */
     private var timer: Job? = null
@@ -486,16 +493,26 @@ class DownloadManager(
         val changed = locked {
             if (!started || stopping || unavailable() != null) return@locked false
             val now = System.currentTimeMillis()
+            val outside = hold()
+            // What it went wrong with before may well have been the same thing, so nothing has to wait for its next try.
+            if (onHold && outside == null) waits.replaceAll { _, w -> Wait(w.tries, now, w.reached) }
+            onHold = outside != null
+            if (outside != null) backToQueue()
             val queued = store.all().filter { statusOf(it) == DownloadRow.PENDING && !jobs.containsKey(it.id) }
             val due = queued.filter { (waits[it.id]?.until ?: 0) <= now }
-            val hold = NO_SPACE.takeIf { due.isNotEmpty() && (space(root) ?: Long.MAX_VALUE) < MIN_FREE }
+            val why = outside ?: NO_SPACE.takeIf { due.isNotEmpty() && (space(root) ?: Long.MAX_VALUE) < MIN_FREE }
             val free = (concurrent().coerceAtLeast(1) - jobs.size).coerceAtLeast(0)
-            val begun = if (hold != null) 0 else due.take(free).count(::begin)
+            val begun = if (why != null) 0 else due.take(free).count(::begin)
             val nextDue = queued.mapNotNull { waits[it.id]?.until }.filter { it > now }.minOrNull()?.let { it - now }
-            wakeAfter(listOfNotNull(nextDue, checkMs.takeIf { hold != null }).minOrNull())
-            (begun > 0 || hold != held).also { held = hold }
+            wakeAfter(listOfNotNull(nextDue, checkMs.takeIf { why != null }).minOrNull())
+            (begun > 0 || why != held).also { held = why }
         }
         if (changed) publish(force = true)
+    }
+
+    /** Cancels what is running without a word on how it should end, which leaves it queued ([settle]). A finished one keeps getting its subtitles. */
+    private fun backToQueue() = jobs.forEach { (id, job) ->
+        if (!stopAs.containsKey(id) && store.get(id)?.status != DownloadRow.DONE) job.cancel()
     }
 
     private fun wakeAfter(ms: Long?) {

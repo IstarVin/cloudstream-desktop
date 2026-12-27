@@ -8,7 +8,11 @@
     <!-- Media notification: playback here, or control of another device's player. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <!-- Playing on with the screen off. -->
+    <!-- Downloads of the app's own server: a job from Android 14 on, a service before. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Playing on with the screen off, and downloading. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Scanning a sign-in QR code; TVs and other cameraless devices can still install. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -76,5 +80,17 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name="com.istarvin.cloudstream.data.DownloadJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
+            android:name="com.istarvin.cloudstream.data.DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name="com.istarvin.cloudstream.data.PauseDownloads"
+            android:exported="false" />
     </application>
 </manifest>

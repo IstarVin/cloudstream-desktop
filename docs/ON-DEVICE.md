@@ -271,7 +271,7 @@ The debug build is its own app, so testing on a phone leaves the installed one a
 
 ## Downloads
 
-Status: planned 2026-12-27. Steps 0 to 3 are done; the app has nothing of it yet.
+Status: planned 2026-12-27. Steps 0 to 4 are done; the app has nothing of it yet.
 
 The queue exists on the desktop, and the app has the Downloads screen, hidden on "This device". Missing are a downloader that needs
 no programs of its own, and a way to keep going in the background.
@@ -301,8 +301,11 @@ no programs of its own, and a way to keep going in the background.
 3. **`OnDeviceServer`** (done 2026-12-27). The engines send its token and read its port at every attempt. The port stays open while
    downloads run or wait, also after the app has left this server. A "Downloaded copy" is named by its path alone, so its link doesn't
    depend on the port.
-4. **Background.** A user-initiated data transfer job from Android 14, a `dataSync` foreground service before that (from Android 15
-   that type is limited to 6 hours a day). Both show a notification. The queue holds while there is no Wi-Fi, as it does for a full disk.
+4. **Background** (`DownloadKeeper` in the app, done 2026-12-27). A user-initiated data transfer job from Android 14, a `dataSync`
+   foreground service before that (from Android 15 that type is limited to 6 hours a day). Both show a notification and can only be
+   asked for while the app is on screen. The queue holds while there is no Wi-Fi (`DownloadNetwork`), as it does for a full disk; a
+   cable counts as Wi-Fi. On the Android 14 emulator a download waited for Wi-Fi with mobile data on, and finished after its process
+   was killed, also with the app on a desktop server.
 5. **The app.** Drop the `onDevice` checks for the tab, the buttons, the settings page and `Downloads.kt`. `DownloadToolsDto` learns
    of a built-in downloader. "Save to Downloads" copies the file itself: the system's downloader can't reach `this-device.invalid`.
 6. **Test** on Android 8, 14 and the newest: the app killed on the way, no network, a full disk, switching servers, playing in
