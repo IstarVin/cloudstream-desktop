@@ -104,6 +104,13 @@ data class ServerConfig(val baseUrl: String, val token: String) {
 
 class ApiException(val code: Int, message: String) : IOException(message)
 
+/**
+ * What hosts other than the server are told is asking, unless a request names something else (a title's `posterHeaders`).
+ * Some image hosts, such as javdb's, answer 403 to OkHttp's own User-Agent; Cloudstream sends a browser's too.
+ */
+internal const val BROWSER_USER_AGENT =
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+
 /** One server-sent event. */
 data class SseEvent(val event: String, val data: String)
 
@@ -142,11 +149,14 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
             // A request bound to one server keeps its session even if the app switches before it goes out.
             val s = req.tag(ServerConfig::class.java) ?: server
             // Only the paired server gets the token; direct stream hosts and image CDNs don't.
-            val authed = if (s != null && req.url.scheme == s.url.scheme && req.url.host == s.url.host && req.url.port == s.url.port) {
-                req.newBuilder().apply { sessionHeaders(s).forEach { (name, value) -> header(name, value) } }.build()
-            } else req
-            val res = chain.proceed(authed)
-            if (res.code == 401 && s != null && !s.onDevice && authed !== req) _unauthorized.tryEmit(s)
+            val toServer = s != null && req.url.scheme == s.url.scheme && req.url.host == s.url.host && req.url.port == s.url.port
+            val sent = when {
+                toServer -> req.newBuilder().apply { sessionHeaders(s).forEach { (name, value) -> header(name, value) } }.build()
+                req.header("User-Agent") == null -> req.newBuilder().header("User-Agent", BROWSER_USER_AGENT).build()
+                else -> req
+            }
+            val res = chain.proceed(sent)
+            if (res.code == 401 && s != null && !s.onDevice && toServer) _unauthorized.tryEmit(s)
             res
         }
         .addInterceptor(toThisDevice(thisDevice))

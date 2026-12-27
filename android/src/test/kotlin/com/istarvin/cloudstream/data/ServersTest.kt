@@ -101,6 +101,24 @@ class ServersTest {
         assertEquals(listOf("/api/status Bearer theirs"), seen.toList())
     }
 
+    @Test fun otherHostsAreAskedAsABrowser() {
+        val agents = CopyOnWriteArrayList<String>()
+        val host = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        host.createContext("/") { ex ->
+            agents += ex.requestHeaders.getFirst("User-Agent")
+            ex.sendResponseHeaders(200, -1)
+            ex.close()
+        }
+        host.start()
+        try {
+            val api = Api(home.config)
+            val picture = okhttp3.Request.Builder().url("http://127.0.0.1:${host.address.port}/cover.jpg")
+            api.http.newCall(picture.build()).execute().close()
+            api.http.newCall(picture.header("User-Agent", "the plugin's").build()).execute().close()
+            assertEquals(listOf(BROWSER_USER_AGENT, "the plugin's"), agents.toList())
+        } finally { host.stop(0) }
+    }
+
     @Test fun aRefusalByThisDeviceSignsNobodyOut() = serving(401) { url, _ ->
         val api = Api(device) { DeviceAddress(url, "t") }
         runBlocking {
