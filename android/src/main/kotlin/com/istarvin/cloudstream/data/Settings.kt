@@ -195,6 +195,9 @@ class Prefs(private val context: Context) : SetupChoices {
     suspend fun addRecentSearch(query: String) = context.store.edit {
         it[K.recentSearches] = RecentSearches.encode(RecentSearches.add(RecentSearches.decode(it[K.recentSearches]), query))
     }
+    suspend fun removeRecentSearch(query: String) = context.store.edit {
+        it[K.recentSearches] = RecentSearches.encode(RecentSearches.decode(it[K.recentSearches]) - query)
+    }
     suspend fun clearRecentSearches() = context.store.edit { it.remove(K.recentSearches) }
 
     val player: Flow<PlayerPrefs> = context.store.data.map { p -> p.toPlayerPrefs() }

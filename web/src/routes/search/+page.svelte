@@ -2,12 +2,13 @@
   import LoadError from "#lib/components/LoadError.svelte";
   import Poster from "#lib/components/Poster.svelte";
   import SearchField from "#lib/components/SearchField.svelte";
+  import { recentSearches } from "#lib/recent-searches.svelte";
   import { searchState } from "#lib/search-state.svelte";
   import { typeLabel } from "#lib/type-label";
   import type { SearchItem } from "#lib/types";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { RefreshCw, Search } from "@lucide/svelte";
+  import { History, RefreshCw, Search, X } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
 
@@ -47,9 +48,13 @@
     button.scrollIntoView({ block: "nearest" });
   }
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
-    const q = st.draft.trim();
+  recentSearches.reload();
+  let root: HTMLElement;
+
+  function search(query: string) {
+    const q = query.trim();
+    st.draft = q;
+    recentSearches.add(q);
     if (urlQuery() === q) st.run(q, provider, true);
     else {
       const params = new URLSearchParams();
@@ -57,6 +62,34 @@
       if (q) params.set("q", q);
       goto(`/search?${params}`, { replace: true });
     }
+  }
+
+  function submit(e: SubmitEvent) {
+    e.preventDefault();
+    search(st.draft);
+  }
+
+  const focusField = () => root.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+
+  // What was pressed goes with its entry, so a keyboard needs somewhere to be. A click or tap (`detail` above 0)
+  // is left alone: focusing the field would bring up a phone's keyboard.
+  function searchAgain(e: MouseEvent, query: string) {
+    if (e.detail === 0) focusField();
+    search(query);
+  }
+
+  async function forget(e: MouseEvent, query: string, index: number) {
+    recentSearches.remove(query);
+    if (e.detail !== 0) return;
+    await tick();
+    const rest = root.querySelectorAll<HTMLButtonElement>(".recent .remove");
+    if (rest.length) rest[Math.min(index, rest.length - 1)].focus();
+    else focusField();
+  }
+
+  function clearRecent(e: MouseEvent) {
+    if (e.detail === 0) focusField();
+    recentSearches.clear();
   }
 
   /** Emptying the box starts over instead of leaving the last results under it. */
@@ -77,7 +110,7 @@
   });
 </script>
 
-<div class="page">
+<div class="page" bind:this={root}>
   <div class="page-heading">
     <h1 class="page-title">Search</h1>
     <p>
@@ -166,11 +199,35 @@
   {/each}
 
   {#if !st.searching && !page.url.searchParams.get("q")}
-    <div class="empty search-empty">
-      <Search size={36} strokeWidth={1.8} aria-hidden="true" />
-      <h2>What are you in the mood for?</h2>
-      <p>Search for a movie, series, or anime to get started.</p>
-    </div>
+    {#if recentSearches.items.length}
+      <div class="recent-heading">
+        <h2 class="section-title" id="recent-searches">Recent searches</h2>
+        <button class="link-btn" type="button" onclick={clearRecent}>Clear</button>
+      </div>
+      <ul class="recent" aria-labelledby="recent-searches">
+        {#each recentSearches.items as q, i (q)}
+          <li>
+            <button class="term" type="button" onclick={(e) => searchAgain(e, q)}>
+              <History size={20} strokeWidth={1.8} aria-hidden="true" />
+              <span><span class="sr-only">Search for </span>{q}</span>
+            </button>
+            <button
+              class="remove"
+              type="button"
+              aria-label={`Remove ${q} from recent searches`}
+              onclick={(e) => forget(e, q, i)}
+              ><X size={18} strokeWidth={1.8} aria-hidden="true" /></button
+            >
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <div class="empty search-empty">
+        <Search size={36} strokeWidth={1.8} aria-hidden="true" />
+        <h2>What are you in the mood for?</h2>
+        <p>Search for a movie, series, or anime to get started.</p>
+      </div>
+    {/if}
   {/if}
 
   {#if !st.searching && submittedQuery && !visible.length}
@@ -263,6 +320,61 @@
   .results :global(.tile-meta) {
     height: auto;
     white-space: normal;
+  }
+  .recent-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin: 20px 0 4px;
+  }
+  .recent-heading h2 {
+    margin: 0;
+  }
+  /* The rows reach past the text's edge, so that their icons line up with the heading. */
+  .recent {
+    list-style: none;
+    margin: 0 -10px;
+    padding: 0;
+  }
+  .recent li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .term {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    min-height: 52px;
+    padding: 0 10px;
+    border-radius: var(--radius-control);
+    text-align: left;
+  }
+  .term :global(svg) {
+    flex-shrink: 0;
+    color: var(--muted);
+  }
+  .term > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .remove {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-full);
+    color: var(--muted);
+  }
+  .term:hover,
+  .remove:hover {
+    background: var(--surface-2);
+    color: var(--text);
   }
   .search-empty {
     max-width: 480px;

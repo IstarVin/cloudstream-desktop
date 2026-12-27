@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -185,6 +187,7 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
     val retrying by vm.retrying.collectAsState()
     val recents by prefs.recentSearches.collectAsState(emptyList())
     val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     val list = rememberLazyListState()
     // The source a remote asked again, and then the one whose titles it moves to.
     var retried by remember { mutableStateOf<String?>(null) }
@@ -308,15 +311,27 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
                         TextButton(shape = MaterialTheme.shapes.control, onClick = { keepFocus(); scope.launch { prefs.clearRecentSearches() } }, modifier = Modifier.tvFocusIndicator()) { Text("Clear") }
                     }
                 }
-                items(recents, key = { "recent-$it" }) { r ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp).clip(MaterialTheme.shapes.control).tvFocusIndicator()
-                            .clickable(role = Role.Button, onClickLabel = "Search for $r") { keepFocus(); run(r) }.padding(horizontal = Gutter - 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        Icon(Lucide.History, null, tint = Palette.muted)
-                        Text(r, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                itemsIndexed(recents, key = { _, it -> "recent-$it" }) { index, r ->
+                    // The two sit side by side, not one in the other, so that a remote can reach the X.
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.weight(1f).heightIn(min = 52.dp).clip(MaterialTheme.shapes.control).tvFocusIndicator()
+                                .clickable(role = Role.Button, onClickLabel = "Search for $r") { keepFocus(); run(r) }.padding(horizontal = Gutter - 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Icon(Lucide.History, null, tint = Palette.muted)
+                            Text(r, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(
+                            onClick = {
+                                // The X goes with its entry: a remote moves to the next one's, or the one before.
+                                if (recents.size == 1) keepFocus()
+                                else if (tv) focus.moveFocus(if (index < recents.lastIndex) FocusDirection.Down else FocusDirection.Up)
+                                scope.launch { prefs.removeRecentSearch(r) }
+                            },
+                            modifier = Modifier.tvFocusIndicator(),
+                        ) { Icon(Lucide.X, "Remove $r from recent searches", tint = Palette.muted) }
                     }
                 }
             }

@@ -11,6 +11,7 @@
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import ProviderPicker from "#lib/components/ProviderPicker.svelte";
   import SearchField from "#lib/components/SearchField.svelte";
+  import { recentSearches } from "#lib/recent-searches.svelte";
   import { homeEmptyState, type HomeEmpty } from "#lib/home";
   import { readLastSource, saveLastSource } from "#lib/home-hero";
   import { player } from "#lib/player.svelte";
@@ -164,7 +165,13 @@
 {#snippet search()}
   {#if current}
     <div class="search-here">
-      <SearchField joined bind:value={query} label={`Search ${current.name}`} action="/search">
+      <SearchField
+        joined
+        bind:value={query}
+        label={`Search ${current.name}`}
+        action="/search"
+        onsubmit={() => recentSearches.add(query)}
+      >
         <input type="hidden" name="provider" value={current.name} />
       </SearchField>
     </div>

@@ -27,6 +27,7 @@ import kotlinx.serialization.json.Json
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import kotlinx.coroutines.runBlocking
 import mockwebserver3.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -146,6 +147,52 @@ class SearchSourceTest {
             // The button is gone; the remote is back in the field.
             compose.onNodeWithContentDescription("Search all sources").assertIsFocused()
         }
+    }
+
+    private fun recents(tv: Boolean, test: () -> Unit) {
+        val prefs = compose.activity.app.prefs
+        runBlocking {
+            prefs.clearRecentSearches()
+            listOf("Harry Potter", "berry", "bleach").forEach { prefs.addRecentSearch(it) }
+        }
+        try {
+            screen(Server(), "", null, tv) {
+                waitFor("Harry Potter")
+                test()
+            }
+        } finally {
+            runBlocking { prefs.clearRecentSearches() }
+        }
+    }
+
+    private fun remove(query: String) = compose.onNodeWithContentDescription("Remove $query from recent searches")
+
+    private fun waitUntilGone(text: String) =
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+
+    @Test fun oneRecentSearchIsRemovedAlone() = recents(tv = false) {
+        captureTvScreen("search-recents-phone")
+        remove("berry").performClick()
+        waitUntilGone("berry")
+        compose.onNodeWithText("bleach").assertIsDisplayed()
+        compose.onNodeWithText("Harry Potter").assertIsDisplayed()
+    }
+
+    @Test fun aRemoteRemovesRecentSearchesOneAfterAnother() = recents(tv = true) {
+        val row = compose.onNode(hasText("bleach") and hasClickAction())
+        row.requestFocus()
+        row.performKeyInput { pressKey(Key.DirectionRight) }
+        remove("bleach").assertIsFocused()
+        captureTvScreen("search-recents-tv")
+        remove("bleach").performKeyInput { pressKey(Key.DirectionCenter) }
+        waitUntilGone("bleach")
+        remove("berry").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        // The last one hands the remote to the one before it.
+        remove("Harry Potter").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        waitUntilGone("Harry Potter")
+        remove("berry").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        waitUntilGone("berry")
+        compose.onNodeWithContentDescription("Search all sources").assertIsFocused()
     }
 
     @Test fun homeOnAPhoneOffersTheSourceItShows() = serving(Server()) {
