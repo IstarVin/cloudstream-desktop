@@ -19,7 +19,8 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 
 ### Not in the first version
 
-- Downloads. The server's need yt-dlp and aria2c, and Android needs a downloader of its own.
+- Downloads. The server's need yt-dlp and aria2c, and Android needs a downloader of its own. Planned now, see
+  [Downloads](#downloads).
 - Syncing history and bookmarks with the desktop. They stay separate.
 - mpv, casting, the web UI, dev-mode plugins, Dolby/DTS conversion, and serving other devices.
 
@@ -31,7 +32,7 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 | One shared `:core` module, not a copy | The rules for links, the proxy and repos change often; a copy would drift |
 | The app loads the `.cs3` as published | It is Android code. dex2jar and `LinkageCheck` are for the desktop |
 | History and bookmarks separate at first | Decided 2026-12-26. Syncing comes later |
-| No downloads at first | Decided 2026-12-26 |
+| No downloads at first | Decided 2026-12-26. Planned since 2026-12-27, see [Downloads](#downloads) |
 | Starts with no plugin repo | Decided 2026-12-27. First use leads to adding one or copying the setup, not to the desktop's default repo |
 | No automatic switching between servers | The two have different histories, so a silent switch would look like lost data. The app offers the switch instead |
 | The official app is a reference for behaviour only | It is GPL-3.0. We write our own code, see [Licensing](#licensing) |
@@ -267,6 +268,69 @@ plugins of our extensions repo, on 2026-12-27:
 
 The debug build is its own app, so testing on a phone leaves the installed one alone.
 
+## Downloads
+
+Status: planned 2026-12-27. Step 0 is done; nothing is built in the app yet.
+
+The queue exists on the desktop, and the app has the Downloads screen, hidden on "This device". Missing are a downloader that needs
+no programs of its own, and a way to keep going in the background.
+
+### Decided 2026-12-27
+
+| Decision | Why |
+|---|---|
+| Files go to the app's own external folder (`getExternalFilesDir`) | Plain file access without a permission. Uninstalling deletes them; "Save to Downloads" makes a copy that stays |
+| Wi-Fi only by default, with a switch | Videos are large |
+| Downloads go on after switching to a desktop, until the queue is empty | They were asked for, and the port they need can stay open that long |
+| SD cards and USB drives later | Not needed for the first version |
+
+### Steps
+
+0. **Try HLS without ffmpeg**, the main risk. Done, see [below](#step-0-hls-without-ffmpeg). Either remux to one MP4 with Media3's extractors and muxer (preferred: one file that seeks,
+   can be shared and holds separate sound), or join the segments as they are (no separate sound, and fMP4 needs an index to seek).
+   Try TS, fMP4, separate sound and a discontinuity.
+1. **Move the queue to `:core`**, merged on its own, with the desktop behaving as before. `DownloadManager`, `DownloadStore`,
+   `DownloadNames`, `PluginDownloadLinks`, the engine interface and the `/downloads` routes move; yt-dlp and aria2c stay in `:server`.
+   Seams: what can be resumed from the partial files, `ToolLedger`, the database's exception (`java.sql.SQLException` now), and
+   the server's address, which is a fixed port now. Java calls that Android 8 lacks (`readNBytes`) are replaced.
+2. **Engines in `:android-host`**, over OkHttp. Files: ranges, resume, a check that the host still has the same file, one connection
+   at first. HLS: the best variant, segments in parallel through the proxy (which decrypts them), whole segments kept for a
+   resume, then remuxed or joined as step 0 found.
+3. **`OnDeviceServer`.** The engines send its token and read its port at every attempt. The port stays open while downloads run.
+   "Downloaded copy" links hold the port too, so they are renewed after a restart.
+4. **Background.** A user-initiated data transfer job from Android 14, a `dataSync` foreground service before that (from Android 15
+   that type is limited to 6 hours a day). Both show a notification. The queue holds while there is no Wi-Fi, as it does for a full disk.
+5. **The app.** Drop the `onDevice` checks for the tab, the buttons, the settings page and `Downloads.kt`. `DownloadToolsDto` learns
+   of a built-in downloader. "Save to Downloads" copies the file itself: the system's downloader can't reach `this-device.invalid`.
+6. **Test** on Android 8, 14 and the newest: the app killed on the way, no network, a full disk, switching servers, playing in
+   airplane mode. Then a real phone and TV.
+
+### Step 0: HLS without ffmpeg
+
+A throwaway test on 2026-12-27, on the Android 14 emulator (x86_64), with Media3 1.11.1 and streams made by ffmpeg (H.264 720p unless
+noted). Segments were read as one file by `MediaExtractorCompat` (now in `media3-inspector`) and written by `Mp4Muxer`. "Plays" means that
+ExoPlayer opened the result, sought to three quarters and was ready there.
+
+| Stream | Remuxed to MP4 | Joined as it is |
+|---|---|---|
+| TS, AAC | Plays | Plays |
+| fMP4, AAC | Plays | Plays, but the seek landed at 33 s instead of 45 s |
+| Picture and sound apart (TS) | Plays, sound still 0.395 s late as in the source | Not possible |
+| A discontinuity (TS) | Plays, 60 s | Shows 30 s of 60 |
+| TS, AC-3 or MP3 | **The muxer refuses the sound** | Plays |
+| fMP4, HEVC and E-AC-3 | **The muxer refuses the sound**; 1.12.0-rc02 lists E-AC-3 | Plays |
+
+- 15 minutes (467 MB) took 10 s and about 42 MB of memory. Decoding the finished files on the desktop gave no errors.
+- A TS loses its last picture in the remux (1438 of 1439), once per discontinuity. Nobody will see it.
+- Separate renditions need one shared `TimestampAdjuster`, or their offset is lost; a discontinuity needs a new one and the time so far.
+- The muxer refuses a format only when it writes the index, so the engine checks the sound's format before it starts.
+- The ID3 track of a TS is to be left out.
+
+So: remux to MP4. A TS with AC-3, E-AC-3 or MP3 and no discontinuity is joined and kept as `.ts`. For anything else the muxer can't
+hold, the download goes on to the next link. Look again at E-AC-3 when Media3 1.12 is out and libass is built against it.
+
+**Not tested:** streams of real sites, Android 8, a real device, and separate sound in fMP4.
+
 ## Licensing
 
 Our source stays MIT. The Cloudstream library, NewPipeExtractor and NiceHttp are GPL-3.0, so a build that includes them has to be
@@ -304,5 +368,5 @@ doesn't go with GPL-3.0. The official app has the same combination.
 
 ## Later
 
-Two-way sync of history and bookmarks, downloads on the device, solving Cloudflare checks by hand in a visible WebView, and
+Two-way sync of history and bookmarks, solving Cloudflare checks by hand in a visible WebView, and
 letting a TV use a phone as its server.
