@@ -892,14 +892,15 @@ private fun HeaderButton(
 ) {
     if (words) TextButton(
         onClick = onClick,
-        modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator(),
+        modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()
+            .then(if (description != label) Modifier.semantics { contentDescription = description } else Modifier),
         shape = MaterialTheme.shapes.control,
         contentPadding = PaddingValues(horizontal = 12.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = if (tint == Palette.accent) Palette.accent else Palette.text),
+        colors = ButtonDefaults.textButtonColors(contentColor = tint),
     ) {
         Icon(icon, null, Modifier.size(18.dp), tint = tint)
         Text(label, Modifier.padding(start = 8.dp), maxLines = 1)
-    } else IconButton(onClick = onClick) { Icon(icon, description, tint = tint) }
+    } else IconButton(onClick = onClick) { Icon(icon, description, Modifier.size(EpisodeIconSize), tint = tint) }
 }
 
 /** Which of [total] episodes are on screen. One control: the arrows step through the ranges that the middle picks from. */
@@ -979,8 +980,8 @@ private fun EpisodeRow(
     }
     val watchedButton: @Composable () -> Unit = {
         IconButton(onClick = onWatched, modifier = Modifier.semantics { stateDescription = if (watched) "Watched" else "Not watched" }.tvFocusIndicator()) {
-            if (watched) Icon(Lucide.CircleCheck, "Mark $title unwatched", tint = Palette.good)
-            else Icon(Lucide.Check, "Mark $title watched", tint = Palette.muted)
+            if (watched) Icon(Lucide.CircleCheck, "Mark $title unwatched", Modifier.size(EpisodeIconSize), tint = Palette.good)
+            else Icon(Lucide.Check, "Mark $title watched", Modifier.size(EpisodeIconSize), tint = Palette.muted)
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Gutter - EpisodeRowInset, vertical = 4.dp)) {
@@ -1175,10 +1176,12 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
     }
 
     val label = if (multipleSeasons) "Download season" else "Download all"
+    val queued = progress?.let { "Queuing ${it.done} of ${it.wanted}" }
+    // A phone has no room for the whole label, but the arrow alone would look like the ones that take a single episode.
+    val short = if (multipleSeasons) "Season" else "All"
     // The same button says how far it is, so a remote keeps its place on it.
     HeaderButton(
-        Lucide.Download, progress?.let { "Queuing ${it.done} of ${it.wanted}" } ?: label,
-        words = progress != null || words,
+        Lucide.Download, queued ?: if (words) label else short, description = queued ?: label, words = true,
     ) {
         when {
             progress != null -> {}

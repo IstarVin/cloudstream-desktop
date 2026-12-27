@@ -211,16 +211,16 @@ private fun EpisodeCard(
         }
         if (tv) {
             // Only told: what can be done about it is among the options.
-            if (download?.status != null) Box(corner.clearAndSetSemantics { }, contentAlignment = Alignment.Center) { circle { DownloadIcon(download) } }
+            if (download?.status != null) Box(corner.clearAndSetSemantics { }, contentAlignment = Alignment.Center) { circle { DownloadIcon(download, EpisodeIconSize) } }
         } else if (download != null) IconButton(
             onClick = download.click, enabled = download.enabled, colors = colors, modifier = corner.downloadSemantics(download, title),
-        ) { circle { DownloadIcon(download) } }
+        ) { circle { DownloadIcon(download, EpisodeIconSize) } }
         else IconButton(
             onClick = onWatched, colors = colors, modifier = corner.semantics { stateDescription = if (watched) "Watched" else "Not watched" },
         ) {
             circle {
-                if (watched) Icon(Lucide.CircleCheck, "Mark $title unwatched")
-                else Icon(Lucide.Check, "Mark $title watched")
+                if (watched) Icon(Lucide.CircleCheck, "Mark $title unwatched", Modifier.size(EpisodeIconSize))
+                else Icon(Lucide.Check, "Mark $title watched", Modifier.size(EpisodeIconSize))
             }
         }
     }

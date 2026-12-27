@@ -394,7 +394,8 @@
                 : "Everything here is already downloaded or queued"}
         >
           <Download size={18} strokeWidth={1.8} aria-hidden="true" />
-          <span>{what}</span>
+          <span class="full">{what}</span>
+          <span class="short">{seasonNumbers.length > 1 ? "Season" : "All"}</span>
         </button>
       {/if}
     </div>
@@ -733,6 +734,9 @@
     background: var(--surface-2);
     color: var(--text);
   }
+  .tool .short {
+    display: none;
+  }
   .tool:disabled {
     opacity: 0.4;
     cursor: default;
@@ -991,9 +995,13 @@
     .card-arrows > :global(*) {
       display: none;
     }
-    .tool span,
+    .tool .full,
     .page-total {
       display: none;
+    }
+    /* The arrow alone would look like the ones that take a single episode. */
+    .tool .short {
+      display: inline;
     }
     /* The audio versions on a line of their own, so that the buttons stay beside the heading. */
     .audio {

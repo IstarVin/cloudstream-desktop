@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.fraction
@@ -110,6 +111,9 @@ fun rememberDownloadControl(provider: String, url: String, data: String, ui: Dow
     return DownloadControl(d, available, d.describe(available, downloads.unavailableReason()), ::click)
 }
 
+/** The icons on episode rows, cards and their heading: Lucide's fill their box, so Material's 24 looks too big there. */
+internal val EpisodeIconSize = 18.dp
+
 /**
  * Downloads one episode or movie on the server and shows how that is going: a progress ring while it downloads, a check
  * once it's done. Tapping pauses, resumes or retries; a finished one opens the Downloads screen.
@@ -126,7 +130,7 @@ fun DownloadButton(control: DownloadControl, label: String, modifier: Modifier =
         onClick = control.click, enabled = enabled,
         modifier = modifier.downloadSemantics(control, label).tvFocusIndicator(),
         colors = IconButtonDefaults.iconButtonColors(contentColor = Palette.muted),
-    ) { Box(contentAlignment = Alignment.Center) { DownloadIcon(control) } }
+    ) { Box(contentAlignment = Alignment.Center) { DownloadIcon(control, EpisodeIconSize) } }
 }
 
 /** What a screen reader calls a download control for [label], and what it says of it. */
@@ -135,16 +139,18 @@ internal fun Modifier.downloadSemantics(control: DownloadControl, label: String)
 
 /** How a download is going: the arrow to start it, a ring while it runs, then what became of it. */
 @Composable
-internal fun DownloadIcon(control: DownloadControl) {
+internal fun DownloadIcon(control: DownloadControl, size: Dp = 24.dp) {
     val status = control.status
     val fraction = control.fraction
+    val icon = Modifier.size(size)
+    val ring = Modifier.size(size - 2.dp)
     when {
-        status == null -> Icon(Lucide.Download, null)
-        status == "done" -> Icon(Lucide.CircleCheck, null, tint = Palette.accent)
-        status == "failed" -> Icon(Lucide.CircleAlert, null, tint = Palette.danger)
-        status == "paused" -> Icon(Lucide.Pause, null)
+        status == null -> Icon(Lucide.Download, null, icon)
+        status == "done" -> Icon(Lucide.CircleCheck, null, icon, tint = Palette.accent)
+        status == "failed" -> Icon(Lucide.CircleAlert, null, icon, tint = Palette.danger)
+        status == "paused" -> Icon(Lucide.Pause, null, icon)
         status == "downloading" && fraction != null ->
-            CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
-        else -> CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
+            CircularProgressIndicator(progress = { fraction }, modifier = ring, strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
+        else -> CircularProgressIndicator(modifier = ring, strokeWidth = 2.5.dp, color = Palette.accent, trackColor = Palette.surface3)
     }
 }
