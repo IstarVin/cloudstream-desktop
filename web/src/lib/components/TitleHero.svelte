@@ -2,6 +2,7 @@
   import Glow from "./Glow.svelte";
   import HeroScrims from "./HeroScrims.svelte";
   import LogoOrName from "./LogoOrName.svelte";
+  import PosterViewer from "./PosterViewer.svelte";
   import { isLandscape } from "../home-hero";
   import { typeLabel } from "../type-label";
   import type { Details } from "../types";
@@ -25,6 +26,8 @@
   let loaded = $state<string>();
   /** The picture that turned out to be a landscape one. */
   let landscape = $state<string>();
+  /** The poster is open over the window. */
+  let viewing = $state(false);
 
   const picture = $derived(
     [details.background, details.poster].find((p) => p && !failed.includes(p)),
@@ -61,12 +64,13 @@
   <div class="title-column content">
     {#if posterOnly}
       <!-- Its place is held, but it isn't shown before its shape is known. -->
-      <img
+      <button
         class={["poster", { waiting: loaded !== picture }]}
-        src={picture}
-        alt=""
-        referrerpolicy="no-referrer"
-      />
+        aria-label="View poster"
+        onclick={() => (viewing = true)}
+      >
+        <img src={picture} alt="" referrerpolicy="no-referrer" />
+      </button>
     {/if}
     <div class="text">
       <div class="brand" bind:this={brand}>
@@ -76,6 +80,9 @@
     </div>
   </div>
 </div>
+{#if viewing && picture}
+  <PosterViewer src={picture} name={details.name} onclose={() => (viewing = false)} />
+{/if}
 
 <style>
   .bare {
@@ -125,8 +132,18 @@
       width: 160px;
       aspect-ratio: 0.675;
       flex-shrink: 0;
-      object-fit: cover;
+      padding: 0;
+      overflow: hidden;
+      border: 0;
       border-radius: var(--radius);
+      background: none;
+      cursor: zoom-in;
+    }
+    .poster img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
     }
     .poster.waiting {
       visibility: hidden;
