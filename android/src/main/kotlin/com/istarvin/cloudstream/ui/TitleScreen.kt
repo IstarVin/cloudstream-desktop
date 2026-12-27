@@ -616,8 +616,11 @@ private fun Overview(plot: String, identity: String) {
             .then(
                 if (!overflowing) Modifier else Modifier
                     .tvFocusIndicator()
-                    .clip(if (tv) MaterialTheme.shapes.control else MaterialTheme.shapes.small)
-                    .clickable(onClickLabel = if (expanded) "Collapse description" else "Expand description", role = Role.Button) { expanded = !expanded }
+                    // No ripple: a block of text flashing white says nothing the opening doesn't.
+                    .clickable(
+                        interactionSource = null, indication = null,
+                        onClickLabel = if (expanded) "Collapse description" else "Expand description", role = Role.Button,
+                    ) { expanded = !expanded }
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
             )
             .padding(horizontal = inset, vertical = inset / 2),
