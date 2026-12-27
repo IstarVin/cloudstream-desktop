@@ -2,6 +2,8 @@ package desktop.download
 
 import java.io.File
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** How far one download has got. [total] is 0 while unknown. */
 data class ToolProgress(val done: Long, val total: Long, val speed: Long, val eta: Long?)
@@ -94,3 +96,31 @@ fun isPage(bytes: ByteArray): Boolean {
 /** Free bytes for new files in [dir], or null when its file system doesn't say (some network and FUSE mounts report nothing at all). */
 fun spaceLeft(dir: File): Long? =
     generateSequence(dir.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.takeIf { it.totalSpace > 0 }?.usableSpace
+
+/** Extensions a video may keep from its URL when its content doesn't say what it is. */
+val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "flv", "ts", "wmv")
+
+/** Every file in [dir] that a download called [stem] wrote. */
+fun filesOf(dir: File, stem: String): List<File> = dir.listFiles().orEmpty().filter { it.name.startsWith("$stem.") }
+
+/** What the engines add to the name of a video they are done with, which nothing else does: only that one is sure to be whole. */
+private const val WHOLE = ".whole"
+
+/** The video an earlier run was done with but couldn't tell the database about. */
+fun wholeVideo(dir: File, stem: String): File? = filesOf(dir, stem).firstOrNull { it.nameWithoutExtension == stem + WHOLE }
+
+/**
+ * Names [file] as the finished video of the download called [stem], with the extension its content has (hosts often serve
+ * Matroska from a URL without one), or [otherwise].
+ */
+fun finish(file: File, stem: String, otherwise: String = file.extension): Outcome.Success {
+    val video = File(file.parentFile, "$stem$WHOLE.${sniffContainer(file) ?: otherwise}")
+    return Outcome.Success(runCatching { Files.move(file.toPath(), video.toPath(), StandardCopyOption.REPLACE_EXISTING).toFile() }.getOrDefault(file))
+}
+
+/**
+ * Whether a finished file of [size] bytes is far too small for the [fetched] bytes that went into it: a remux of
+ * data that isn't really video (a stream disguised as pictures) keeps almost none of it. Below a few MiB fetched,
+ * a small result proves nothing, and a remux never legitimately drops below a tenth of its input.
+ */
+fun collapsed(size: Long, fetched: Long): Boolean = fetched >= 4L shl 20 && size * 10 < fetched

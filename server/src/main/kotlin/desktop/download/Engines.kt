@@ -87,26 +87,12 @@ internal fun stopTree(process: Process) {
     children.filter { it.isAlive }.forEach { it.destroyForcibly() }
 }
 
-private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "flv", "ts", "wmv")
-
-/** What the engines add to the name of a video they are done with, which nothing else does: only that one is sure to be whole. */
-private const val WHOLE = ".whole"
-
 /**
  * The video of the download called [stem] in [dir] when all that is left to do is to take it: an earlier run was done with it
  * but couldn't tell the database, or yt-dlp finished it without the server ([remuxedAlone]).
  */
 internal fun finished(dir: File, stem: String): File? =
-    filesOf(dir, stem).firstOrNull { it.nameWithoutExtension == stem + WHOLE } ?: remuxedAlone(dir, stem)
-
-/**
- * Names [file] as the finished video of the download called [stem], with the extension its content has (hosts often serve
- * Matroska from a URL without one), or [otherwise].
- */
-internal fun finish(file: File, stem: String, otherwise: String = file.extension): Outcome.Success {
-    val video = File(file.parentFile, "$stem$WHOLE.${sniffContainer(file) ?: otherwise}")
-    return Outcome.Success(runCatching { Files.move(file.toPath(), video.toPath(), StandardCopyOption.REPLACE_EXISTING).toFile() }.getOrDefault(file))
-}
+    wholeVideo(dir, stem) ?: remuxedAlone(dir, stem)
 
 private val HEADER_NAME = Regex("""[A-Za-z0-9!#$%&'*+.^_`|~-]+""")
 
@@ -359,13 +345,6 @@ class Aria2cEngine(private val path: String, private val minimumBytes: Long = 64
     }
 }
 
-/**
- * Whether a finished file of [size] bytes is far too small for the [fetched] bytes that went into it: a remux of
- * data that isn't really video (a stream disguised as pictures) keeps almost none of it. Below a few MiB fetched,
- * a small result proves nothing, and a remux never legitimately drops below a tenth of its input.
- */
-internal fun collapsed(size: Long, fetched: Long): Boolean = fetched >= 4L shl 20 && size * 10 < fetched
-
 /** Starts the lines yt-dlp prints about what it is going to download (see [YtDlpEngine]). */
 private const val YTDLP_NOTE = "CSID "
 
@@ -439,9 +418,6 @@ private const val CUT_FILE = ".cut"
 
 /** What [YtDlpEngine] adds to the name of a fragment while it fetches the same one again. */
 private const val SAMPLE = ".sample"
-
-/** Every file in [dir] that a download called [stem] wrote. */
-internal fun filesOf(dir: File, stem: String): List<File> = dir.listFiles().orEmpty().filter { it.name.startsWith("$stem.") }
 
 /** Before the name of a stream's file in the notes: yt-dlp itself has joined it, from all of its fragments. The value is its size. */
 private const val JOINED = "joined "

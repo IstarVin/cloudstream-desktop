@@ -97,6 +97,15 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.ktor.server.cio)
     implementation(libs.androidx.sqlite.bundled)
+    // Downloads: reading a stream's playlist and putting its segments into one file.
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.hls)
+    implementation(libs.media3.inspector)
+    implementation(libs.media3.muxer)
+
+    testImplementation(kotlin("test"))
+    testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
 
     androidTestImplementation(kotlin("test"))
     androidTestImplementation(libs.junit)

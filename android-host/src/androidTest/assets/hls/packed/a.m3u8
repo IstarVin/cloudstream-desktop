@@ -1,0 +1,15 @@
+#EXTM3U
+#EXT-X-TARGETDURATION:2
+#EXTINF:1.0,
+0.aac
+#EXTINF:1.0,
+a.m3u8
+#EXTINF:1.0,
+1.aac
+#EXTINF:1.0,
+2.aac
+#EXTINF:1.0,
+3.aac
+#EXTINF:1.0,
+4.aac
+#EXT-X-ENDLIST

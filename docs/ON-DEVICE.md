@@ -271,7 +271,7 @@ The debug build is its own app, so testing on a phone leaves the installed one a
 
 ## Downloads
 
-Status: planned 2026-12-27. Steps 0 and 1 are done; the app has nothing of it yet.
+Status: planned 2026-12-27. Steps 0 to 2 are done; the app has nothing of it yet.
 
 The queue exists on the desktop, and the app has the Downloads screen, hidden on "This device". Missing are a downloader that needs
 no programs of its own, and a way to keep going in the background.
@@ -295,7 +295,7 @@ no programs of its own, and a way to keep going in the background.
    Seams: `PartialFiles` (what an engine's unfinished files are worth), `cleanUp` (`ToolLedger` on the desktop), `ServerAddress` (asked
    for at every attempt), and `DatabaseException`, which both database drivers throw instead of their own. A desktop with the change and
    one without did the same with an encrypted stream: pause, resume, killed halfway, finished, played from disk.
-2. **Engines in `:android-host`**, over OkHttp. Files: ranges, resume, a check that the host still has the same file, one connection
+2. **Engines in `:android-host`** (`device/download`, done 2026-12-27), over OkHttp. Files: ranges, resume, a check that the host still has the same file, one connection
    at first. HLS: the best variant, segments in parallel through the proxy (which decrypts them), whole segments kept for a
    resume, then remuxed or joined as step 0 found.
 3. **`OnDeviceServer`.** The engines send its token and read its port at every attempt. The port stays open while downloads run.
@@ -331,7 +331,14 @@ ExoPlayer opened the result, sought to three quarters and was ready there.
 So: remux to MP4. A TS with AC-3, E-AC-3 or MP3 and no discontinuity is joined and kept as `.ts`. For anything else the muxer can't
 hold, the download goes on to the next link. Look again at E-AC-3 when Media3 1.12 is out and libass is built against it.
 
-**Not tested:** streams of real sites, Android 8, a real device, and separate sound in fMP4.
+Found while building the engine (`HlsEngineTest`):
+
+- Separate sound in fMP4 keeps its offset when the fragments' own times (`tfdt`) say it. ffmpeg's default is an edit list, which gets lost.
+- With sound of its own, what sound the picture's segments have is left out, as a player does.
+- A TS, an fMP4 and bare AAC don't share a clock. Between those, picture and sound start together.
+- Whether the MP4 can hold the stream is found out from its first segments, before the rest is fetched.
+
+**Not tested:** streams of real sites, Android 8 and a real device.
 
 ## Licensing
 
