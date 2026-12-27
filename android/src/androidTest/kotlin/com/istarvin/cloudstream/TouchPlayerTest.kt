@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -125,5 +126,59 @@ class TouchPlayerTest {
         // It stayed a pause and a resume: neither was also taken for the tap that hides the controls.
         compose.onNodeWithContentDescription("Show time remaining").assertExists()
     }
-}
 
+    @Test fun aHeldSpeedSwipedUpStaysUntilItIsHeldAndSwipedDown() {
+        lateinit var vm: PlayerViewModel
+        compose.runOnUiThread {
+            vm = ViewModelProvider(compose.activity)[PlayerViewModel::class.java]
+            @Suppress("UNCHECKED_CAST")
+            (vm.session as MutableStateFlow<Session>).value = Session(status = "playing")
+            vm.player.setMediaSource(SilenceMediaSource.Factory().setDurationUs(600_000_000L).createMediaSource())
+            vm.player.prepare()
+            vm.player.play()
+        }
+        compose.setContent {
+            AppTheme {
+                CompositionLocalProvider(LocalTv provides false) { PlayerScreen(vm, PlayerPrefs(), false, {}, {}) }
+            }
+        }
+        compose.waitUntil(5_000) { compose.runOnUiThread { vm.player.isPlaying } }
+        /** Holds the picture, swipes the held finger by each of [swipes] dp, and lifts it. */
+        fun hold(vararg swipes: Int) {
+            compose.onRoot().performTouchInput { down(Offset(centerX, height * 0.6f)) }
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.onRoot().performTouchInput {
+                swipes.forEach { moveBy(Offset(0f, it.dp.toPx())) }
+                up()
+            }
+        }
+        fun speed() = compose.runOnIdle { vm.player.playbackParameters.speed }
+        fun locked() = compose.onAllNodesWithContentDescription("Speed locked").fetchSemanticsNodes().isNotEmpty()
+
+        hold()
+        assertEquals(1f, speed())
+
+        hold(-80)
+        assertEquals(2f, speed())
+        assertTrue(locked())
+
+        // A held finger is told what it can do, for as long as it is held.
+        fun hinted() = compose.onAllNodesWithText("Swipe down to unlock").fetchSemanticsNodes().isNotEmpty()
+        assertFalse(hinted())
+        compose.onRoot().performTouchInput { down(Offset(centerX, height * 0.6f)) }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue(hinted())
+        compose.onRoot().performTouchInput { up() }
+        compose.waitUntil(5_000) { !hinted() }
+        // Holding alone leaves the lock on.
+        assertEquals(2f, speed())
+
+        hold(80)
+        assertEquals(1f, speed())
+        compose.waitUntil(5_000) { !locked() }
+
+        // Both within one hold.
+        hold(-80, 80)
+        assertEquals(1f, speed())
+    }
+}

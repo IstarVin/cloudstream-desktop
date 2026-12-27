@@ -22,6 +22,8 @@ interface GestureHandler {
     /** A double tap between the two sides. */
     fun onCenterDoubleTap()
     fun onHoldStart()
+    /** The held finger moved up or down far enough to mean it: up locks the speed, down lets go of the lock. */
+    fun onHoldSwipe(up: Boolean)
     fun onHoldEnd()
     fun onSeekStart()
     /** Horizontal travel since the drag started, as a fraction of the width (negative is left). */
@@ -38,7 +40,7 @@ interface GestureHandler {
 private enum class Mode { Hold, Seek, Vertical, Pinch, Ignore }
 
 /**
- * The player's touch surface. One gesture at a time: a tap or multi-tap (seeking at the sides, pause or resume in the middle), a long press (held for speed), a horizontal
+ * The player's touch surface. One gesture at a time: a tap or multi-tap (seeking at the sides, pause or resume in the middle), a long press (held for speed, and swiped up or down to lock or unlock it), a horizontal
  * drag (scrub seek), a vertical drag (brightness on the left, volume on the right) or a pinch. Vertical drags that
  * start at the top or bottom edge are left to the system, where they bring back its bars.
  *
@@ -47,6 +49,7 @@ private enum class Mode { Hold, Seek, Vertical, Pinch, Ignore }
 fun Modifier.playerGestures(handler: GestureHandler, locked: Boolean, swipeSeek: Boolean, vertical: (left: Boolean) -> Boolean): Modifier =
     pointerInput(handler, locked, swipeSeek) {
         val edge = 48.dp.toPx()
+        val holdSwipe = 48.dp.toPx()
         val doubleTap = viewConfiguration.doubleTapTimeoutMillis
         var lastTapAt = 0L
         var lastTapSide = 0
@@ -123,9 +126,24 @@ fun Modifier.playerGestures(handler: GestureHandler, locked: Boolean, swipeSeek:
                 when (mode ?: if (locked) Mode.Ignore else Mode.Hold) {
                     Mode.Hold -> {
                         handler.onHoldStart()
+                        // How far up and down the finger has been since it last meant something.
+                        var top = start.y
+                        var bottom = start.y
                         try {
                             do {
                                 val ev = awaitPointerEvent()
+                                val c = ev.changes.firstOrNull { it.id == down.id && it.pressed }
+                                if (c != null) {
+                                    val y = c.position.y
+                                    top = minOf(top, y)
+                                    bottom = maxOf(bottom, y)
+                                    val swipedUp = bottom - y >= holdSwipe
+                                    if (swipedUp || y - top >= holdSwipe) {
+                                        top = y
+                                        bottom = y
+                                        handler.onHoldSwipe(swipedUp)
+                                    }
+                                }
                                 ev.changes.forEach { it.consume() }
                             } while (ev.changes.any { it.pressed })
                         } finally {

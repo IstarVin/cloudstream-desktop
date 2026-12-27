@@ -585,7 +585,7 @@ fun EpisodesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
 }
 
 @Composable
-fun SpeedPanel(player: Player, onDismiss: () -> Unit) {
+fun SpeedPanel(player: Player, onPick: () -> Unit, onDismiss: () -> Unit) {
     val speeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
     val current = remember { FocusRequester() }
     val speed = player.playbackParameters.speed
@@ -595,6 +595,7 @@ fun SpeedPanel(player: Player, onDismiss: () -> Unit) {
             items(speeds) { v ->
                 Choice("${formatSpeed(v)}×", selected = speed == v, modifier = if (speed == v) Modifier.focusRequester(current) else Modifier) {
                     player.playbackParameters = PlaybackParameters(v)
+                    onPick()
                     onDismiss()
                 }
             }

@@ -1,6 +1,7 @@
 package com.istarvin.cloudstream.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -146,11 +147,11 @@ internal fun Feedback(
 }
 
 /**
- * The held speed, and where a swipe or a drag of the timeline would land, at the top of the picture. They stand over the
+ * The held or locked speed, and where a swipe or a drag of the timeline would land, at the top of the picture. They stand over the
  * controls, whose dark top would dim them.
  */
 @Composable
-internal fun StatusPills(holding: Boolean, holdSpeed: Float, scrubTarget: Long?, scrubFrom: Long, controlsShown: Boolean, topHeight: Int) {
+internal fun StatusPills(holding: Boolean, holdSpeed: Float, locked: Boolean, scrubTarget: Long?, scrubFrom: Long, controlsShown: Boolean, topHeight: Int) {
     Box(Modifier.fillMaxSize()) {
         val target = keptWhile(scrubTarget != null, scrubTarget)
         val from = keptWhile(scrubTarget != null, scrubFrom)
@@ -159,7 +160,8 @@ internal fun StatusPills(holding: Boolean, holdSpeed: Float, scrubTarget: Long?,
         val top = Modifier.align(Alignment.TopCenter).then(
             if (controlsShown) Modifier.padding(top = below) else Modifier.safeDrawingPadding().padding(top = 16.dp),
         )
-        Status(holding, top) { HeldSpeed(holdSpeed) }
+        // A lock's pill stays, so it makes way for a swipe's, which stands in the same place.
+        Status(holding || (locked && scrubTarget == null), top) { HeldSpeed(holdSpeed, locked, holding) }
         Status(scrubTarget != null, top) { target?.let { ScrubReadout(it, it - from) } }
     }
 }
@@ -176,14 +178,18 @@ private fun Status(shown: Boolean, modifier: Modifier, content: @Composable () -
 }
 
 @Composable
-private fun HeldSpeed(speed: Float) {
+private fun HeldSpeed(speed: Float, locked: Boolean, holding: Boolean) {
     Row(
-        Modifier.glass(CircleShape).heightIn(min = 40.dp).padding(start = 18.dp, end = 14.dp),
+        Modifier.glass(CircleShape).animateContentSize().heightIn(min = 40.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("${formatSpeed(speed)}×", color = Color.White, style = MaterialTheme.typography.titleMedium.merge(TabularNumbers))
-        SeekArrows(forward = true, size = 14.dp)
+        if (locked) {
+            Icon(Lucide.Lock, "Speed locked", Modifier.size(16.dp), tint = Color.White)
+            // Says that the press was taken, and what it can do now.
+            if (holding) Text("Swipe down to unlock", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        } else SeekArrows(forward = true, size = 14.dp)
     }
 }
 

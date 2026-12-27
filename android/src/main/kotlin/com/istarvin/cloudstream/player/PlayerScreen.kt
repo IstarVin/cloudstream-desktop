@@ -183,6 +183,8 @@ fun PlayerScreen(
 
     // Gesture feedback.
     var holding by remember { mutableStateOf(false) }
+    // A held speed that was locked on: the speed to go back to, or null without a lock.
+    var speedLock by remember(player) { mutableStateOf<Float?>(null) }
     var scrubTarget by remember { mutableStateOf<Long?>(null) }
     var scrubFrom by remember { mutableLongStateOf(0L) }
     // A swipe over the video, unlike a drag of the timeline: it has the controls make way, and brings its own timeline.
@@ -322,17 +324,24 @@ fun PlayerScreen(
             }
 
             override fun onHoldStart() {
-                if (!player.isPlaying) return
-                holdFrom = player.playbackParameters.speed
+                // A locked speed can be unlocked while the video stands still too.
+                if (!player.isPlaying && speedLock == null) return
+                holdFrom = speedLock ?: player.playbackParameters.speed
                 player.playbackParameters = PlaybackParameters(prefs.holdSpeed)
                 holding = true
                 controls = false
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             }
 
+            override fun onHoldSwipe(up: Boolean) {
+                if (!holding || up == (speedLock != null)) return
+                speedLock = holdFrom.takeIf { up }
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+
             override fun onHoldEnd() {
                 if (!holding) return
-                player.playbackParameters = PlaybackParameters(holdFrom)
+                if (speedLock == null) player.playbackParameters = PlaybackParameters(holdFrom)
                 holding = false
             }
 
@@ -558,7 +567,7 @@ fun PlayerScreen(
                     onScrub = scrub,
                 )
             }
-            StatusPills(holding, prefs.holdSpeed, scrubTarget, scrubFrom, controlsShown, topHeight)
+            StatusPills(holding, prefs.holdSpeed, speedLock != null, scrubTarget, scrubFrom, controlsShown, topHeight)
             if (locked && controls) {
                 IconButton(
                     onClick = { locked = false },
@@ -580,7 +589,8 @@ fun PlayerScreen(
                 Sheet.Sources -> SourcesPanel(vm, s, onDismiss = { sheet = null; vm.dismissPicker() })
                 Sheet.Subtitles -> TracksPanel(vm, s, onDismiss = { sheet = null })
                 Sheet.Episodes -> EpisodesPanel(vm, s, onDismiss = { sheet = null })
-                Sheet.Speed -> SpeedPanel(player, onDismiss = { sheet = null })
+                // A speed that is picked takes a lock's place.
+                Sheet.Speed -> SpeedPanel(player, onPick = { speedLock = null }, onDismiss = { sheet = null })
                 Sheet.VideoTracks -> VideoTracksPanel(vm, onDismiss = { sheet = null })
                 null -> {}
             }

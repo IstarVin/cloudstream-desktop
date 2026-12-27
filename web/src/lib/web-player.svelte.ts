@@ -182,6 +182,8 @@ class WebPlayer {
   /** Whether this episode has had a picture yet; until then the loading screen stands in for it. */
   pictured = $state(false);
   rate = $state(1);
+  /** A held speed that was locked on: the speed to go back to, or null without a lock. */
+  speedLock = $state<number | null>(null);
 
   skips = $state<SkipRange[]>([]);
   /** The opening/ending the position is in, while the player offers to skip it. */
@@ -326,6 +328,7 @@ class WebPlayer {
     video.volume = prefs.value.volume;
     video.muted = prefs.value.muted;
     this.rate = video.playbackRate;
+    this.speedLock = null;
     for (const w of this.videoWaiters.splice(0)) w(video);
   }
 
@@ -1669,9 +1672,21 @@ class WebPlayer {
 
   setRate(rate: number) {
     if (!this.video) return;
+    // A speed that is picked takes a lock's place.
+    this.speedLock = null;
     // The default is what every new stream starts at.
     this.video.defaultPlaybackRate = rate;
     this.video.playbackRate = rate;
+  }
+
+  /** Stays at [rate] once the finger lifts, until [unlockRate] goes back to [from]. */
+  lockRate(rate: number, from: number) {
+    this.setRate(rate);
+    this.speedLock = from;
+  }
+
+  unlockRate() {
+    if (this.speedLock != null) this.setRate(this.speedLock);
   }
 }
 

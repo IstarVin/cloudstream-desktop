@@ -23,6 +23,7 @@ function setup() {
     doubleCenter: log("doubleCenter"),
     sideTap: log("sideTap"),
     holdStart: log("holdStart"),
+    holdSwipe: log("holdSwipe"),
     holdEnd: log("holdEnd"),
     scrub: log("scrub"),
     vertical: log("vertical"),
@@ -79,6 +80,25 @@ describe("playerGestures", () => {
     send("pointerup");
     vi.advanceTimersByTime(300);
     expect(calls).toEqual([["holdStart"], ["holdEnd"]]);
+  });
+
+  it("reports each swipe of a held finger once, from where it last turned", () => {
+    const { calls, send } = setup();
+    send("pointerdown", 500, 250);
+    vi.advanceTimersByTime(500);
+    send("pointermove", 500, 220);
+    send("pointermove", 500, 200);
+    send("pointermove", 500, 150);
+    send("pointermove", 500, 190);
+    send("pointermove", 500, 200);
+    send("pointerup", 500, 200);
+    expect(calls).toEqual([
+      ["holdStart"],
+      ["holdSwipe", "up"],
+      ["holdSwipe", "up"],
+      ["holdSwipe", "down"],
+      ["holdEnd"],
+    ]);
   });
 
   it("commits a horizontal drag where it is released", () => {

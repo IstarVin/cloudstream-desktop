@@ -7,6 +7,8 @@ export interface GestureHandlers {
   /** Each quick tap after the first on a side: -1 left (back), 1 right (forward). */
   sideTap(side: -1 | 1): void;
   holdStart(): void;
+  /** The held finger moved up or down far enough to mean it: up locks the speed, down lets go of the lock. */
+  holdSwipe(direction: "up" | "down"): void;
   holdEnd(): void;
   /** A horizontal drag, as a fraction of the width; [done] on release. */
   scrub(fraction: number, done: boolean): void;
@@ -18,6 +20,7 @@ export interface GestureHandlers {
 const TAP_WINDOW = 300;
 const HOLD_AFTER = 500;
 const SLOP = 12;
+const HOLD_SWIPE = 48;
 /** Drags starting this close to the top or bottom edge are left to the system (and the controls). */
 const EDGE = 48;
 
@@ -30,6 +33,8 @@ export function playerGestures(h: GestureHandlers) {
     let tapTimer: ReturnType<typeof setTimeout> | undefined;
     let lastTap = { at: 0, side: 0 as -1 | 0 | 1, count: 0 };
     let lastY = 0;
+    // How far up and down a held finger has been since it last meant something.
+    let held = { top: 0, bottom: 0 };
     let verticalSide: -1 | 1 = 1;
 
     const sideOf = (x: number): -1 | 0 | 1 => {
@@ -53,6 +58,7 @@ export function playerGestures(h: GestureHandlers) {
       holdTimer = setTimeout(() => {
         if (mode !== "none") return;
         mode = "hold";
+        held = { top: start!.y, bottom: start!.y };
         // Without it, a release over something else would never arrive and the speed would stay.
         node.setPointerCapture(e.pointerId);
         clearTimeout(tapTimer);
@@ -82,7 +88,15 @@ export function playerGestures(h: GestureHandlers) {
         } else mode = "cancelled";
         if (mode !== "cancelled") node.setPointerCapture(e.pointerId);
       }
-      if (mode === "scrub") h.scrub(dx / r.width, false);
+      if (mode === "hold") {
+        const y = e.clientY;
+        held = { top: Math.min(held.top, y), bottom: Math.max(held.bottom, y) };
+        const up = held.bottom - y >= HOLD_SWIPE;
+        if (up || y - held.top >= HOLD_SWIPE) {
+          held = { top: y, bottom: y };
+          h.holdSwipe(up ? "up" : "down");
+        }
+      } else if (mode === "scrub") h.scrub(dx / r.width, false);
       else if (mode === "vertical") {
         h.vertical(verticalSide, (lastY - e.clientY) / r.height, false);
         lastY = e.clientY;
