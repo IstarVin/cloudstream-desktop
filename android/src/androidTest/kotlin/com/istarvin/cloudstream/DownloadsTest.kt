@@ -129,7 +129,7 @@ class DownloadsTest {
     @Test fun aTitleOpensToShowItsEpisodesAndClosesAgain() = screen(series()) {
         compose.onNodeWithText("S1 E1 · Part 1").assertDoesNotExist()
         // What needs attention shows on a closed title too.
-        compose.onNodeWithText("1 no longer on the server", substring = true).assertExists()
+        compose.onNodeWithText("1 no longer there", substring = true).assertExists()
         captureTvScreen("downloads-touch-closed")
         row("Frieren").performClick()
         compose.onNodeWithText("S1 E1 · Part 1").assertExists()

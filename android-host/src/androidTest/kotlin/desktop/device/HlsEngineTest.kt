@@ -1,7 +1,7 @@
 package desktop.device
 
-import android.media.MediaExtractor
 import android.media.MediaFormat
+import androidx.media3.inspector.MediaExtractorCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import desktop.device.download.DevicePartials
@@ -36,8 +36,9 @@ import kotlin.test.assertTrue
 @RunWith(AndroidJUnit4::class)
 class HlsEngineTest {
     private val site = MockWebServer()
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val assets = InstrumentationRegistry.getInstrumentation().context.assets
-    private val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "hls").apply { deleteRecursively(); mkdirs() }
+    private val dir = File(context.cacheDir, "hls").apply { deleteRecursively(); mkdirs() }
     private val asked = CopyOnWriteArrayList<String>()
     /** Answers instead of the file, when it has one. */
     @Volatile private var instead: (String) -> MockResponse? = { null }
@@ -69,11 +70,11 @@ class HlsEngineTest {
 
     private class Track(val type: String, val samples: Int, val from: Long, val to: Long, val language: String?)
 
-    /** The tracks as Android's own extractor sees them, the picture first. Times in ms. */
+    /** The tracks as the player reads them, the picture first. (Android 8's own extractor doesn't see that sound starts later.) Times in ms. */
     private fun tracks(file: File): List<Track> {
-        val count = MediaExtractor().run { setDataSource(file.path); trackCount.also { release() } }
+        val count = MediaExtractorCompat(context).run { setDataSource(file.path); trackCount.also { release() } }
         return (0 until count).map { t ->
-            val x = MediaExtractor().apply { setDataSource(file.path); selectTrack(t) }
+            val x = MediaExtractorCompat(context).apply { setDataSource(file.path); selectTrack(t) }
             val times = generateSequence { x.sampleTime.takeIf { it >= 0 }?.also { x.advance() } }.toList()
             val format = x.getTrackFormat(t)
             x.release()
@@ -100,7 +101,7 @@ class HlsEngineTest {
     @Test fun joinsPictureAndSoundThatComeSeparately() {
         val (picture, sound) = checkTracks(saved("apart"), 96, 131, 4000)
         assertTrue(sound.from - picture.from in 380..410, "the sound starts ${sound.from - picture.from} ms after the picture")
-        assertEquals("eng", sound.language)
+        assertEquals("en", sound.language)
         assertTrue("apart/none.m3u8" !in asked, "only the best picture is fetched")
     }
 

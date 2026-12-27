@@ -221,7 +221,9 @@ then run on the phone or TV: add a repository, turn on the plugins you want, and
   repositories, enabled plugins, and playback settings, so the first switch sets the device up the same way.
 - **Plugin settings can hold logins,** so they are only copied after you turn on **Copy plugin settings too**.
 - **History and the library are separate.** What you watch on the device doesn't appear on the server.
-- **Not available:** downloads, casting, and playing in mpv.
+- **Downloads** are saved on the device and play without a connection. They wait for Wi-Fi unless you turn that off
+  under **Settings → Downloads**. Uninstalling the app deletes them; **Save to Downloads** makes a copy that stays.
+- **Not available:** casting, and playing in mpv.
 
 ### Web app
 

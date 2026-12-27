@@ -271,7 +271,7 @@ The debug build is its own app, so testing on a phone leaves the installed one a
 
 ## Downloads
 
-Status: planned 2026-12-27. Steps 0 to 5 are done. Not released yet.
+Status: planned 2026-12-27. Steps 0 to 5 are done, and step 6 as far as emulators go. Left: a real phone and a real TV. Not released yet.
 
 The queue existed on the desktop, and the app had the Downloads screen, hidden on "This device". What was missing: a downloader that
 needs no programs of its own, and a way to keep going in the background.
@@ -311,7 +311,7 @@ needs no programs of its own, and a way to keep going in the background.
    the system's downloader can't reach `this-device.invalid`. Deleting always deletes the files, which nothing else would list. With the
    first download the app asks once to show notifications. A finished download plays in airplane mode, also after a cold start.
 6. **Test** on Android 8, 14 and the newest: the app killed on the way, no network, a full disk, switching servers, playing in
-   airplane mode. Then a real phone and TV.
+   airplane mode (done on emulators 2026-12-27, see [below](#step-6-on-emulators)). Then a real phone and TV.
 
 ### Step 0: HLS without ffmpeg
 
@@ -344,7 +344,25 @@ Found while building the engine (`HlsEngineTest`):
 - A TS, an fMP4 and bare AAC don't share a clock. Between those, picture and sound start together.
 - Whether the MP4 can hold the stream is found out from its first segments, before the rest is fetched.
 
-**Not tested:** streams of real sites, Android 8 and a real device.
+### Step 6: on emulators
+
+2026-12-27, with the test plugin and a slow site on the computer. The device tests pass on all three.
+
+| | Android 8 | Android 14 | Android 17 |
+|---|---|---|---|
+| Downloads with the app in the background | Yes (service) | Yes (job) | Yes (job) |
+| Waits for Wi-Fi with mobile data on, then goes on | Yes | Yes | Yes |
+| Process killed on the way | Started again, goes on | The same | The same |
+| Plays without a network | Yes | Yes, also after a cold start | Not tried: opening the player crashes the emulator's system |
+| "Save to Downloads" | Yes, after asking for storage | Yes | Not tried |
+| Too little room at the start, and halfway | Not tried | Waits, goes on when there is room | Not tried |
+| App on a desktop server meanwhile, also when killed | Not tried | Finishes | Not tried |
+
+- The Android 17 image (`android-37.0;google_apis`) restarts its whole system now and then, in its own graphics driver. Three-button
+  navigation and `-gpu host` make that rarer; pressing Home still does it.
+- Android 8's own `MediaExtractor` doesn't see that a file's sound starts later than its picture. The player does.
+
+**Not tested:** downloads from real sites, "This device" downloads on a TV, and any real device.
 
 ## Licensing
 
