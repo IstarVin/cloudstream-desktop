@@ -79,7 +79,7 @@
   --card-ratio: 0.675;
   /* The narrowest a grid's columns get: three posters across on a phone 360 wide. */
   --grid-min: 96px;
-  --grid-min-h: 220px;
+  --grid-min-h: 136px;
   /* Self-hosted, imported in the root layout. Scripts it lacks fall back to the system's fonts. */
   --font:
     "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",

@@ -51,7 +51,7 @@ class SectionNavigationTest {
                             }
                         }
                         visits++
-                        SectionScreen("Source", 0, "Popular", "Popular",
+                        SectionScreen("Source", 0, "Popular", "Popular", horizontal = false,
                             onTitle = { _, _ -> nav.navigate("title") }, onBack = { nav.popBackStack() })
                     }
                     composable("title") {

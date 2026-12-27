@@ -95,8 +95,9 @@ class SectionViewModel(application: Application) : AndroidViewModel(application)
     }
 }
 
+/** [horizontal] is the shape of the row's cards, until its titles are in and say so themselves. */
 @Composable
-fun SectionScreen(provider: String, section: Int, row: String, name: String, onTitle: (String, String) -> Unit, onBack: () -> Unit) {
+fun SectionScreen(provider: String, section: Int, row: String, name: String, horizontal: Boolean, onTitle: (String, String) -> Unit, onBack: () -> Unit) {
     // Navigation scopes this ViewModel to the section's back-stack entry, so opening a
     // title retains its pages. The saveable grid state can then restore the same position.
     val vm: SectionViewModel = viewModel()
@@ -110,6 +111,9 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
     LaunchedEffect(Unit) { if (pages.isEmpty() && error == null) more() }
     val rows = remember(pages.toList()) { pager.rows }
     val items = HomePages.rowItems(rows, row)
+    val layout = LocalCatalogLayout.current
+    val landscape = rows.firstOrNull { it.name == row }?.horizontal ?: horizontal
+    val aspect = if (landscape) 16f / 9f else layout.posterAspect
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 6 } }
     LaunchedEffect(nearEnd, pages.size) { if (nearEnd && error == null) more() }
 
@@ -126,25 +130,25 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, onT
         },
     ) { padding ->
         LazyVerticalGrid(
-            GridCells.Adaptive(LocalCatalogLayout.current.gridMinWidth),
+            GridCells.Adaptive(if (landscape) layout.landscapeGridMinWidth else layout.gridMinWidth),
             state = grid,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = Gutter - CardInset, end = Gutter - CardInset, top = padding.calculateTopPadding(), bottom = 24.dp + bar.bottom),
-            horizontalArrangement = Arrangement.spacedBy(LocalCatalogLayout.current.cardSpacing),
+            horizontalArrangement = Arrangement.spacedBy(layout.cardSpacing),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(items, key = { _, it -> it.provider + it.url }) { index, item ->
                 Poster(
                     item.name, item.poster,
                     modifier = (if (index == 0) Modifier.tvInitialFocus() else Modifier).tvRemembersFocus("section:${item.provider}:${item.url}"),
-                    headers = item.posterHeaders, width = null, subtitle = item.year?.toString(), badge = item.quality,
+                    headers = item.posterHeaders, width = null, aspect = aspect, subtitle = item.year?.toString(), badge = item.quality,
                     savedIn = savedList(item.provider, item.url),
                     onClick = { onTitle(item.provider, item.url) },
                 )
             }
             // The first page has posters' places to fill; later ones show that more is coming.
             if (loading && error == null) {
-                if (pages.isEmpty()) items(12) { PosterPlaceholder(Modifier.loadingCell(it)) }
+                if (pages.isEmpty()) items(12) { PosterPlaceholder(Modifier.loadingCell(it), aspect) }
                 else item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
             }
             error?.let { item(span = { GridItemSpan(maxLineSpan) }) { LoadError("Couldn't load this collection", it, { more() }, busy = loading) } }

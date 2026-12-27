@@ -469,6 +469,8 @@ data class CatalogLayout(
         width >= 600.dp -> 136.dp
         else -> 112.dp
     }
+    /** The same for a grid of landscape cards: two across on a phone, three on a TV. */
+    val landscapeGridMinWidth: Dp get() = (if (television) 240.dp else if (expanded) 272.dp else if (width >= 600.dp) 240.dp else 136.dp) + cardInset * 2
     /** Between cards, which already keep their artwork apart by their inset. */
     val cardSpacing: Dp get() = 0.dp
 }

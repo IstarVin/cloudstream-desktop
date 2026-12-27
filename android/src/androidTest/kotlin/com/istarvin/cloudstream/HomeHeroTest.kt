@@ -101,7 +101,7 @@ class HomeHeroTest {
                         val density = Density(LocalResources.current.displayMetrics.widthPixels / width.value)
                         CompositionLocalProvider(LocalDensity provides density, LocalTv provides tv, LocalFocusMemory provides remember { FocusMemory() }, LocalCatalogLayout provides CatalogLayout(expanded = width >= 720.dp, television = tv, width = width)) {
                             Surface(Modifier.fillMaxSize()) {
-                                HomeScreen(onTitle = { p, u -> opened = p to u }, onSection = { _, _, _, _ -> }, onManage = {}, onSwitchServer = {}, onSearch = { q, s -> searched = q to s })
+                                HomeScreen(onTitle = { p, u -> opened = p to u }, onSection = { _, _, _, _, _ -> }, onManage = {}, onSwitchServer = {}, onSearch = { q, s -> searched = q to s })
                             }
                         }
                     }

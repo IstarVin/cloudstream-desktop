@@ -43,6 +43,13 @@ class CardsTest {
         }
     }
 
+    @Test fun landscapeGridsHaveFewerColumns() {
+        fun columns(layout: CatalogLayout) = ((layout.width - (layout.gutter - layout.cardInset) * 2) / layout.landscapeGridMinWidth).toInt()
+        for (width in listOf(320, 360, 411, 458)) assertEquals(2, columns(CatalogLayout(width = width.dp)))
+        assertEquals(2, columns(CatalogLayout(width = 600.dp)))
+        assertEquals(3, columns(CatalogLayout(expanded = true, television = true, width = 884.dp)))
+    }
+
     @Test fun playButtonStaysAboveTheWords() {
         // Few lines on a tall picture: in the middle.
         assertEquals(61.5.dp, playButtonTop(171.dp, 53.dp))

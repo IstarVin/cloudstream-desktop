@@ -150,7 +150,7 @@ class SearchSourceTest {
 
     @Test fun homeOnAPhoneOffersTheSourceItShows() = serving(Server()) {
         var asked: Pair<String, String?>? = null
-        show(tv = false) { HomeScreen(onTitle = { _, _ -> }, onSection = { _, _, _, _ -> }, onManage = {}, onSwitchServer = {}, onSearch = { q, s -> asked = q to s }) }
+        show(tv = false) { HomeScreen(onTitle = { _, _ -> }, onSection = { _, _, _, _, _ -> }, onManage = {}, onSwitchServer = {}, onSearch = { q, s -> asked = q to s }) }
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Search Alpha").fetchSemanticsNodes().isNotEmpty() }
         captureTvScreen("search-home-phone")
         compose.onNodeWithContentDescription("Search Alpha").performClick()

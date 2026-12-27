@@ -77,6 +77,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import desktop.api.ContinueEntry
+import desktop.api.HomeRow
 import desktop.api.HomeSection
 import desktop.api.PluginDto
 import desktop.api.PluginSourceDto
@@ -270,7 +271,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 @Composable
-fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onPickServer: (SavedServer) -> Unit = {}, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
+fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String, Boolean) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onPickServer: (SavedServer) -> Unit = {}, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
     val vm: HomeViewModel = viewModel()
     val providers by vm.providers.collectAsState()
     val provider by vm.provider.collectAsState()
@@ -466,7 +467,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                             }
                         } else {
                             items(s.value, key = { "section-${it.index}" }) { section ->
-                                HomeSectionRows(vm, section, onTitle = onTitle, onMore = { row -> onSection(provider!!, section.index, row, section.name) })
+                                HomeSectionRows(vm, section, onTitle = onTitle, onMore = { row -> onSection(provider!!, section.index, row.name, section.name, row.horizontal) })
                             }
                         }
                     }
@@ -570,7 +571,7 @@ internal fun Modifier.arrivingFocus(active: Boolean, onArrived: () -> Unit): Mod
 private const val TvShelfTitles = 30
 
 @Composable
-private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (String, String) -> Unit, onMore: (String) -> Unit) {
+private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (String, String) -> Unit, onMore: (HomeRow) -> Unit) {
     val provider by vm.provider.collectAsState()
     LaunchedEffect(section.index, provider) { vm.showSection(section.index) }
     val pager = vm.pages[section.index]
@@ -607,7 +608,7 @@ private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (S
                             // Drawn 32 across; Compose takes presses up to 48 around it.
                             Box(
                                 Modifier.size(32.dp).clip(CircleShape).background(Palette.surface2)
-                                    .clickable(role = Role.Button) { onMore(row.name) }
+                                    .clickable(role = Role.Button) { onMore(row) }
                                     .semantics { contentDescription = "See all ${row.name}" },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -642,7 +643,7 @@ private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (S
                             }
                         }
                         if (tv) item(key = "see-all") {
-                            SeeAllCard(row.name, width, aspect, Modifier.tvRemembersFocus("all:${section.index}:${row.name}")) { onMore(row.name) }
+                            SeeAllCard(row.name, width, aspect, Modifier.tvRemembersFocus("all:${section.index}:${row.name}")) { onMore(row) }
                         }
                     }
                 }

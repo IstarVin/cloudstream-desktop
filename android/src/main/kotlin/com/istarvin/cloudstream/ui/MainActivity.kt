@@ -97,7 +97,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object DownloadsRoute
 /** The settings: the list of pages, or a [page] of it ([SettingsPage.id]) down to one [repo] or [plugin]. */
 @Serializable data class SettingsRoute(val page: String? = null, val repo: String? = null, val plugin: String? = null)
-@Serializable data class SectionRoute(val provider: String, val section: Int, val row: String, val name: String)
+@Serializable data class SectionRoute(val provider: String, val section: Int, val row: String, val name: String, val horizontal: Boolean = false)
 @Serializable data class TitleRoute(val provider: String, val url: String)
 
 class MainActivity : ComponentActivity() {
@@ -425,7 +425,7 @@ private fun MainScaffold(
                                 Screen(railFocus, shown, { onRail }, underStatusBar = true, underRail = true) {
                                     HomeScreen(
                                         onTitle = toTitle,
-                                        onSection = { p, s, row, name -> nav.navigate(SectionRoute(p, s, row, name)) },
+                                        onSection = { p, s, row, name, horizontal -> nav.navigate(SectionRoute(p, s, row, name, horizontal)) },
                                         // Over Home, so Back returns to it.
                                         onManage = { nav.navigate(SettingsRoute(SettingsPage.Plugins.id)) },
                                         onSwitchServer = onSwitchServer,
@@ -462,7 +462,7 @@ private fun MainScaffold(
                             }
                             composable<SectionRoute> {
                                 val r = it.toRoute<SectionRoute>()
-                                Screen(null, shown, { onRail }) { SectionScreen(r.provider, r.section, r.row, r.name, onTitle = toTitle, onBack = { nav.popBackStack() }) }
+                                Screen(null, shown, { onRail }) { SectionScreen(r.provider, r.section, r.row, r.name, r.horizontal, onTitle = toTitle, onBack = { nav.popBackStack() }) }
                             }
                             composable<TitleRoute> {
                                 val r = it.toRoute<TitleRoute>()
