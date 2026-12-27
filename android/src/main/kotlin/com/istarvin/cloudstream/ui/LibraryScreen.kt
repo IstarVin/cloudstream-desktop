@@ -29,7 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -343,11 +342,11 @@ private fun BookmarkFilters(saved: List<Bookmark>, list: String?, onList: (Strin
     ) {
         (listOf<Pair<String?, String>>(null to "All") + BOOKMARK_LISTS).forEach { (id, label) ->
             val count = saved.count { id == null || it.list == id }
-            if (count > 0) FilterChip(
+            if (count > 0) PillChip(
+                "$label $count",
                 selected = list == id,
                 onClick = { onList(id) },
-                label = { Text(if (id == null) label else "$label $count") },
-                modifier = Modifier.heightIn(min = 48.dp).then(if (list == id) Modifier.focusRequester(selected) else Modifier).tvFocusIndicator(),
+                modifier = if (list == id) Modifier.focusRequester(selected) else Modifier,
             )
         }
     }
