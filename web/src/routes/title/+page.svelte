@@ -56,9 +56,12 @@
   const dub = $derived(dubChoice?.title === titleKey ? dubChoice.value : null);
 
   const d = $derived(details.data);
-  const dubs = $derived([
-    ...new Set((d?.episodes ?? []).map((e) => e.dub).filter((x): x is string => !!x)),
-  ]);
+  // Sub first, whichever the source lists first.
+  const dubs = $derived(
+    [...new Set((d?.episodes ?? []).map((e) => e.dub).filter((x): x is string => !!x))].sort(
+      (a, b) => Number(b === "Subbed") - Number(a === "Subbed"),
+    ),
+  );
   const activeDub = $derived(dub && dubs.includes(dub) ? dub : defaultDub(d?.episodes ?? []));
   // A title opens in the version last watched and stays in it: marking or playing an episode must not swap the list
   // under the viewer. A cached copy can be older than what was watched since, so this waits for the visit's own answer.

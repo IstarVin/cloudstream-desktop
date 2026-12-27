@@ -2,7 +2,6 @@ package com.istarvin.cloudstream.ui
 
 import android.app.Application
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
@@ -26,8 +25,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,8 +53,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -302,33 +297,13 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
 private fun LazyGridScope.full(key: String, content: @Composable () -> Unit) =
     item(key = key, span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.padding(horizontal = CardInset)) { content() } }
 
-/** History or Bookmarks, as the web UI's segmented control. Coming into it lands on the one that is open. */
+/** History or Bookmarks. */
 @Composable
 private fun LibraryTabs(tab: Int, selected: FocusRequester, onTab: (Int) -> Unit) {
-    @Composable
-    fun tab(index: Int, icon: ImageVector, label: String) {
-        val on = tab == index
-        Row(
-            Modifier.then(if (on) Modifier.focusRequester(selected) else Modifier)
-                .clip(CircleShape).background(if (on) Palette.surface3 else Color.Transparent)
-                .tvFocusIndicator(CircleShape)
-                .selectable(on, role = Role.Tab) { onTab(index) }
-                .heightIn(min = 48.dp).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val color = if (on) Palette.text else Palette.muted
-            Icon(icon, null, Modifier.size(18.dp), tint = color)
-            Text(label, style = MaterialTheme.typography.labelLarge, color = color)
-        }
-    }
-    Row(
-        Modifier.clip(CircleShape).background(Palette.surface2).padding(3.dp)
-            .focusProperties { onEnter = { selected.requestFocus() } }.focusGroup().selectableGroup(),
-    ) {
-        tab(0, Lucide.History, "History")
-        tab(1, Lucide.Bookmark, "Bookmarks")
-    }
+    SegmentedControl(
+        listOf(Segment(0, "History", Lucide.History), Segment(1, "Bookmarks", Lucide.Bookmark)),
+        tab, onTab, selected, role = Role.Tab,
+    )
 }
 
 /** The lists that have something in them. */

@@ -16,7 +16,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.offset
@@ -25,7 +24,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,7 +63,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -394,7 +391,8 @@ private fun TitleContent(
     onBookmark: (String?) -> Unit,
     onWatched: (Episode) -> Unit,
 ) {
-    val dubs = d.episodes.mapNotNull { it.dub }.distinct()
+    // Sub first, whichever the source lists first.
+    val dubs = d.episodes.mapNotNull { it.dub }.distinct().sortedByDescending { it == "Subbed" }
     val seasons = episodes.map { it.season }.distinct()
     val next = NextUp.pick(episodes)
     var season by rememberSaveable(d.provider, d.url, dub) { mutableStateOf(next?.season ?: seasons.firstOrNull()) }
@@ -745,15 +743,15 @@ private fun EpisodesHeader(
 
     val versions: @Composable () -> Unit = {
         val selected = remember { FocusRequester() }
-        Row(
-            Modifier.focusProperties { onEnter = { selected.requestFocus() } }.focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            dubs.forEach { x ->
-                val entry = if (x == dub) Modifier.focusRequester(selected) else Modifier
-                FilterChip(x == dub, { onDub(x) }, label = { Text(x) }, modifier = entry.heightIn(min = 48.dp).tvFocusIndicator())
-            }
-        }
+        SegmentedControl(
+            dubs.map {
+                Segment<String?>(
+                    it, when (it) { "Dubbed" -> "Dub"; "Subbed" -> "Sub"; else -> it },
+                    if (it == "Dubbed") Lucide.Volume2 else Lucide.Captions,
+                )
+            },
+            dub, { it?.let(onDub) }, selected,
+        )
     }
     val search: @Composable (Modifier) -> Unit = { modifier ->
         val hint = if (seasons.size > 1) "Search ${seasonName(d, season)}" else "Find by name or number"

@@ -98,33 +98,33 @@ class TitleVersionTest {
     }
 
     @Test fun opensInTheVersionLastWatched() = page(Server("d1" to watched(2), "s1" to watched(1))) {
-        shows("Dubbed", "Play S1E2")
+        shows("Dub", "Play S1E2")
         captureTvScreen("title-version")
     }
 
-    @Test fun opensSubbedWhileNothingIsWatched() = page(Server()) { shows("Subbed", "Play S1E1") }
+    @Test fun opensSubbedWhileNothingIsWatched() = page(Server()) { shows("Sub", "Play S1E1") }
 
     @Test fun takingBackTheOnlyMarkKeepsTheListAndTheFocus() = page(Server("d1" to watched(1))) { reopen ->
-        shows("Dubbed", "Play S1E2")
+        shows("Dub", "Play S1E2")
         mark("S1E1", before = "unwatched", after = "watched")
         // Nothing dubbed counts as watched any more, but the list on screen is still the dubbed one.
-        shows("Dubbed", "Play S1E1")
+        shows("Dub", "Play S1E1")
         compose.onNodeWithContentDescription("Mark S1E1 watched").assertIsFocused()
         reopen()
-        shows("Subbed", "Play S1E1")
+        shows("Sub", "Play S1E1")
     }
 
     @Test fun aVersionPickedByHandStays() = page(Server("d1" to watched(1))) { reopen ->
-        shows("Dubbed", "Play S1E2")
-        // A remote enters the row at the version on screen; the other one is a step to the right.
-        compose.onNodeWithText("Dubbed").performScrollTo().requestFocus()
-        compose.onNodeWithText("Dubbed").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
-        compose.onNodeWithText("Subbed").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        shows("Subbed", "Play S1E1")
+        shows("Dub", "Play S1E2")
+        // A remote enters the row at the version on screen; Sub is a step to the left, as it comes first.
+        compose.onNodeWithText("Dub").performScrollTo().requestFocus()
+        compose.onNodeWithText("Dub").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.onNodeWithText("Sub").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        shows("Sub", "Play S1E1")
         mark("S1E1", before = "watched", after = "unwatched")
-        shows("Subbed", "Play S1E2")
+        shows("Sub", "Play S1E2")
         reopen()
         // Now the subbed version is the one last watched.
-        shows("Subbed", "Play S1E2")
+        shows("Sub", "Play S1E2")
     }
 }

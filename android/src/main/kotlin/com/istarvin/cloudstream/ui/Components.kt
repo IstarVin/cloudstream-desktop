@@ -1,18 +1,18 @@
 package com.istarvin.cloudstream.ui
 
-import androidx.compose.foundation.basicMarquee
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +54,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -486,6 +492,40 @@ fun Throwable.userMessage(): String = when (this) {
     // Refused, unknown host, no route, a dropped connection: the server isn't there or went away mid-answer.
     is IOException -> UNREACHABLE
     else -> message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
+}
+
+/** One choice of a [SegmentedControl]. */
+internal class Segment<T>(val value: T, val label: String, val icon: ImageVector)
+
+/**
+ * Choices of which one is on, side by side in one pill, as the web UI's segmented control. Coming into it lands on the
+ * one that is on, which holds [selectedFocus].
+ */
+@Composable
+internal fun <T> SegmentedControl(
+    segments: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, selectedFocus: FocusRequester, role: Role = Role.RadioButton,
+) {
+    Row(
+        Modifier.clip(CircleShape).background(Palette.surface2).padding(3.dp)
+            .focusProperties { onEnter = { selectedFocus.requestFocus() } }.focusGroup().selectableGroup(),
+    ) {
+        segments.forEach { segment ->
+            val on = segment.value == selected
+            Row(
+                Modifier.then(if (on) Modifier.focusRequester(selectedFocus) else Modifier)
+                    .clip(CircleShape).background(if (on) Palette.surface3 else Color.Transparent)
+                    .tvFocusIndicator(CircleShape)
+                    .selectable(on, role = role) { onSelect(segment.value) }
+                    .heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val color = if (on) Palette.text else Palette.muted
+                Icon(segment.icon, null, Modifier.size(18.dp), tint = color)
+                Text(segment.label, style = MaterialTheme.typography.labelLarge, color = color)
+            }
+        }
+    }
 }
 
 /**
