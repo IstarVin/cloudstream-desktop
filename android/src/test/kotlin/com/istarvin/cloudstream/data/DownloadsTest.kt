@@ -150,7 +150,7 @@ class DownloadsTest {
     }
 
     @Test fun saysWhenAFinishedFileIsGoneAndWhyAQueuedOneWaits() {
-        assertEquals("File no longer on the server", base.copy(status = "done", missing = true).statusText())
+        assertEquals("The file is no longer there", base.copy(status = "done", missing = true).statusText())
         assertEquals("Waiting: No connection", base.copy(status = "pending", error = "No connection").statusText())
     }
 

@@ -27,7 +27,7 @@ internal enum class SettingsPage(
     Plugins("plugins", "Plugins", SettingsArea.Server, Lucide.Puzzle),
     Autoplay("autoplay", "Auto-play and skipping", SettingsArea.Server, Lucide.SkipForward),
     Priority("priority", "Source priority", SettingsArea.Server, Lucide.ListOrdered),
-    Downloads("downloads", "Downloads", SettingsArea.Server, Lucide.Download, desktopOnly = true),
+    Downloads("downloads", "Downloads", SettingsArea.Server, Lucide.Download),
     DesktopPlayer("desktop-player", "Desktop player", SettingsArea.Server, Lucide.MonitorPlay, desktopOnly = true),
     Browser("browser", "Server browser", SettingsArea.Server, Lucide.Globe, desktopOnly = true),
     Servers("servers", "Servers and sign-in", SettingsArea.Account, Lucide.Server);
@@ -115,13 +115,14 @@ internal fun prioritySummary(s: ServerSettings, unsaved: Boolean) =
     if (unsaved) Summary("Unsaved changes", Tone.Warning) else Summary(s.activeProfile.name)
 
 /** The tools downloads need that the server doesn't have. */
-internal fun DownloadToolsDto.missing(): List<String> = listOfNotNull("yt-dlp".takeIf { ytDlp == null }, "aria2c".takeIf { aria2c == null })
+internal fun DownloadToolsDto.missing(): List<String> =
+    if (builtIn) emptyList() else listOfNotNull("yt-dlp".takeIf { ytDlp == null }, "aria2c".takeIf { aria2c == null })
 
 internal fun downloadsSummary(s: ServerSettings, tools: DownloadToolsDto?): Summary {
     if (tools != null && !tools.enabled) return Summary("Turned off on the server")
     val missing = tools?.missing().orEmpty()
     if (missing.isNotEmpty()) return Summary("Needs ${missing.joinToString(" and ")}", Tone.Danger)
-    return Summary(join("${s.downloadConcurrent} at once", "With subtitles".takeIf { s.downloadSubtitles }))
+    return Summary(join("Wi-Fi only".takeIf { s.downloadWifiOnly == true }, "${s.downloadConcurrent} at once", "With subtitles".takeIf { s.downloadSubtitles }))
 }
 
 internal fun desktopPlayerSummary(s: ServerSettings, status: StatusDto?) = Summary(

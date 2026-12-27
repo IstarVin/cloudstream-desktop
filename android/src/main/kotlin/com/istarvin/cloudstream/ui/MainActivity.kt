@@ -241,10 +241,7 @@ private fun NavBackStackEntry.isDetail(): Boolean =
     destination.hasRoute<TitleRoute>() || destination.hasRoute<SectionRoute>() ||
         (destination.hasRoute<SettingsRoute>() && toRoute<SettingsRoute>().page != null)
 
-/** The app's own server has no downloads. */
-internal fun tabs(onDevice: Boolean): List<Tab> = if (onDevice) Tabs.filterNot { it.route == DownloadsRoute } else Tabs
-
-private val Tabs = listOf(
+internal val Tabs = listOf(
     Tab("Home", Lucide.House, HomeRoute),
     Tab("Search", Lucide.Search, SearchRoute()),
     Tab("Library", Lucide.Library, LibraryRoute),
@@ -280,7 +277,7 @@ private fun MainScaffold(
 ) {
     val nav = rememberNavController()
     val onDevice = LocalOnDevice.current
-    val tabs = remember(onDevice) { tabs(onDevice) }
+    val tabs = Tabs
     val context = LocalContext.current
     // Every settings page works on the same state, and it outlives the pages: this server's own scope.
     val settingsOwner = checkNotNull(LocalViewModelStoreOwner.current)
@@ -314,6 +311,7 @@ private fun MainScaffold(
         val release = downloads.use(scope)
         onStopOrDispose { release() }
     }
+    if (onDevice && !LocalTv.current) AskToNotify(activeDownloads > 0)
     LifecycleStartEffect(Unit) {
         context.app.updater.checkDaily()
         onStopOrDispose { }

@@ -33,7 +33,7 @@ import kotlinx.coroutines.CancellationException
  */
 class DownloadUi(val say: (String) -> Unit, val openDownloads: () -> Unit, val sayWithView: (String) -> Unit = say)
 
-/** Nothing to show or act on: never downloaded, stopped, or finished with its file since taken off the server. */
+/** Nothing to show or act on: never downloaded, stopped, or finished with its file gone since. */
 internal fun DownloadDto?.downloadable(): Boolean = this == null || status == "stopped" || (status == "done" && missing)
 
 /** What tapping the button does now, and the words a screen reader hears for it. */
@@ -75,6 +75,7 @@ fun rememberDownloadControl(provider: String, url: String, data: String, ui: Dow
     // Only this episode's own row is watched, so the button recomposes when that row changes and not on every snapshot.
     val watched by remember(provider, data) { downloads.watch(provider, data) }.collectAsState(downloads.current(provider, data))
     val available = tools?.available == true
+    val onDevice = LocalOnDevice.current
     val d = watched
     val idle = d.downloadable()
     // A request in flight, so a double tap doesn't send it twice.
@@ -89,7 +90,7 @@ fun rememberDownloadControl(provider: String, url: String, data: String, ui: Dow
                 when {
                     d == null || idle -> {
                         val started = downloads.start(provider, url, data)
-                        if (started.status == "done") ui.say("Already downloaded") else ui.sayWithView("Downloading ${started.label()} on the server")
+                        if (started.status == "done") ui.say("Already downloaded") else ui.sayWithView("Downloading ${started.label()}" + if (onDevice) "" else " on the server")
                     }
                     d.status == "downloading" -> downloads.action(d, "pause")
                     d.status == "paused" -> downloads.action(d, "resume")

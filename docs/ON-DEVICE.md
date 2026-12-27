@@ -19,7 +19,7 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 
 ### Not in the first version
 
-- Downloads. The server's need yt-dlp and aria2c, and Android needs a downloader of its own. Planned now, see
+- Downloads. The server's need yt-dlp and aria2c, and Android needs a downloader of its own. Built since, see
   [Downloads](#downloads).
 - Syncing history and bookmarks with the desktop. They stay separate.
 - mpv, casting, the web UI, dev-mode plugins, Dolby/DTS conversion, and serving other devices.
@@ -32,7 +32,7 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 | One shared `:core` module, not a copy | The rules for links, the proxy and repos change often; a copy would drift |
 | The app loads the `.cs3` as published | It is Android code. dex2jar and `LinkageCheck` are for the desktop |
 | History and bookmarks separate at first | Decided 2026-12-26. Syncing comes later |
-| No downloads at first | Decided 2026-12-26. Planned since 2026-12-27, see [Downloads](#downloads) |
+| No downloads at first | Decided 2026-12-26. Built since 2026-12-27, see [Downloads](#downloads) |
 | Starts with no plugin repo | Decided 2026-12-27. First use leads to adding one or copying the setup, not to the desktop's default repo |
 | No automatic switching between servers | The two have different histories, so a silent switch would look like lost data. The app offers the switch instead |
 | The official app is a reference for behaviour only | It is GPL-3.0. We write our own code, see [Licensing](#licensing) |
@@ -207,8 +207,8 @@ built from `android-host/test-plugin`.
   - On "This device", when a desktop that was left because it couldn't be reached answers again: "Switch back" on Home. Never by
     itself, and not for a desktop that was left on purpose.
 - **First use.** With no plugins yet, Home leads to adding a repository, or to copying the setup (step 4).
-- **Left out on this server** (`LocalOnDevice`, `Api.onDevice`). The Downloads tab and buttons; the casting socket, "play on" and now
-  playing; the settings pages Downloads, Desktop player and Server browser; the browser-check banner; approving other devices;
+- **Left out on this server** (`LocalOnDevice`, `Api.onDevice`). The casting socket, "play on" and now
+  playing; the settings pages Desktop player and Server browser; the browser-check banner; approving other devices;
   signing out.
 - **Plugin settings.** A plugin that declares none used to be editable in the web app only. The app now lists what it keeps, by the
   plugin's own names, on every server.
@@ -271,10 +271,10 @@ The debug build is its own app, so testing on a phone leaves the installed one a
 
 ## Downloads
 
-Status: planned 2026-12-27. Steps 0 to 4 are done; the app has nothing of it yet.
+Status: planned 2026-12-27. Steps 0 to 5 are done. Not released yet.
 
-The queue exists on the desktop, and the app has the Downloads screen, hidden on "This device". Missing are a downloader that needs
-no programs of its own, and a way to keep going in the background.
+The queue existed on the desktop, and the app had the Downloads screen, hidden on "This device". What was missing: a downloader that
+needs no programs of its own, and a way to keep going in the background.
 
 ### Decided 2026-12-27
 
@@ -306,8 +306,10 @@ no programs of its own, and a way to keep going in the background.
    asked for while the app is on screen. The queue holds while there is no Wi-Fi (`DownloadNetwork`), as it does for a full disk; a
    cable counts as Wi-Fi. On the Android 14 emulator a download waited for Wi-Fi with mobile data on, and finished after its process
    was killed, also with the app on a desktop server.
-5. **The app.** Drop the `onDevice` checks for the tab, the buttons, the settings page and `Downloads.kt`. `DownloadToolsDto` learns
-   of a built-in downloader. "Save to Downloads" copies the file itself: the system's downloader can't reach `this-device.invalid`.
+5. **The app** (done 2026-12-27). The tab, the buttons and the settings page show on "This device" too, with "Download only on Wi-Fi"
+   there alone. `DownloadToolsDto.builtIn` says that no tools are needed. "Save to Downloads" copies the file itself (`SavedCopy.kt`):
+   the system's downloader can't reach `this-device.invalid`. Deleting always deletes the files, which nothing else would list. With the
+   first download the app asks once to show notifications. A finished download plays in airplane mode, also after a cold start.
 6. **Test** on Android 8, 14 and the newest: the app killed on the way, no network, a full disk, switching servers, playing in
    airplane mode. Then a real phone and TV.
 

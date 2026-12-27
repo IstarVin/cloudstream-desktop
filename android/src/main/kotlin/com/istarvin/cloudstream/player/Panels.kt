@@ -205,12 +205,12 @@ private fun Choice(
             if (selected) Icon(Lucide.Check, "Selected", Modifier.size(20.dp), tint = Palette.accent)
         }
         if (onDownload != null) IconButton(onClick = onDownload, modifier = Modifier.tvFocusIndicator()) {
-            Icon(Lucide.Download, "Download this link on the server: $title", tint = Palette.muted)
+            Icon(Lucide.Download, "Download this link: $title", tint = Palette.muted)
         }
     }
 }
 
-/** Cloudstream's "download mirror": plain files and HLS without DRM can be downloaded on the server. */
+/** Cloudstream's "download mirror": plain files and HLS without DRM can be downloaded. */
 private fun LinkDto.downloadable() =
     playable && !drm && source != SourceProfile.DOWNLOADED_SOURCE && (type == "VIDEO" || type == "M3U8")
 
@@ -256,7 +256,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                     // Finished before the list here had heard of it: the server kept the file, so ask now.
                     d.status == "done" && !replace -> replacing = target to l
                     running(d) -> sayRunning(d)
-                    else -> say("Downloading on the server")
+                    else -> say(if (context.app.api.onDevice) "Downloading to this device" else "Downloading on the server")
                 }
             } catch (e: CancellationException) {
                 throw e

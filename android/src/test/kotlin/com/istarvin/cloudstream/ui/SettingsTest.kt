@@ -60,6 +60,7 @@ class SettingsTest {
     @Test fun theListWarnsAboutWhatTheServerCannotDo() {
         val s = ServerSettings()
         assertEquals(Summary("Needs yt-dlp and aria2c", Tone.Danger), downloadsSummary(s, DownloadToolsDto(enabled = true)))
+        assertEquals("Wi-Fi only · 3 at once · With subtitles", downloadsSummary(s.copy(downloadWifiOnly = true), DownloadToolsDto(enabled = true, builtIn = true)).text)
         assertEquals("Turned off on the server", downloadsSummary(s, DownloadToolsDto()).text)
         val headless = StatusDto(building = false, plugins = 0, loaded = 0, providers = 0, mpvRunning = false, authed = true, loopback = false)
         assertEquals("Not available on this server", desktopPlayerSummary(s, headless).text)
@@ -73,7 +74,7 @@ class SettingsTest {
     @Test fun theServerInTheAppListsOnlyThePagesItHas() {
         assertEquals(SettingsPage.entries, SettingsPage.entries.filter { it.listed(onDevice = false) })
         assertEquals(
-            SettingsPage.entries - listOf(SettingsPage.Downloads, SettingsPage.DesktopPlayer, SettingsPage.Browser),
+            SettingsPage.entries - listOf(SettingsPage.DesktopPlayer, SettingsPage.Browser),
             SettingsPage.entries.filter { it.listed(onDevice = true) },
         )
         assertEquals("Servers", SettingsPage.Servers.titleFor(onDevice = true))

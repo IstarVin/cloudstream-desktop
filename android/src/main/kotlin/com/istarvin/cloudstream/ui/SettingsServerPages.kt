@@ -80,6 +80,17 @@ internal fun DownloadsPage(vm: SettingsViewModel) {
                     }
                 }
             }
+            s.downloadWifiOnly?.let { only ->
+                block {
+                    SettingsGroup {
+                        row {
+                            SwitchRow("Download only on Wi-Fi", only, help = "Without Wi-Fi, downloads wait. Turn this off to use mobile data too.") { on ->
+                                vm.save("download_wifi_only", on) { it.copy(downloadWifiOnly = on) }
+                            }
+                        }
+                    }
+                }
+            }
             block {
                 SettingsGroup(label = "Speed") {
                     row {
@@ -96,7 +107,7 @@ internal fun DownloadsPage(vm: SettingsViewModel) {
                     }
                 }
             }
-            if (tools?.enabled == true) block {
+            if (tools?.enabled == true && !tools.builtIn) block {
                 SettingsGroup(label = "Tools on the server") {
                     fun tool(name: String, what: String, version: String?, needed: Boolean) =
                         row { ValueRow(name, version ?: "Not installed", help = what, tone = if (version == null && needed) Tone.Danger else Tone.Plain) }

@@ -1,5 +1,9 @@
 package com.istarvin.cloudstream.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,12 +36,22 @@ import com.istarvin.cloudstream.data.SavedServer
 
 /**
  * Whether the app runs on its own server ("This device", see [com.istarvin.cloudstream.data.ThisDevice]) and not a desktop's. That one
- * has no downloads, casting, browser checks, mpv, sign-in or other devices, so nothing on the screen may offer them.
+ * has no casting, browser checks, mpv, sign-in or other devices, so nothing on the screen may offer them.
  */
 val LocalOnDevice = staticCompositionLocalOf { false }
 
 /** Moves the app to its own server; null where that can't be offered: it's in use already, or this isn't the app's main window. */
 val LocalUseThisDevice = staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** Asks once, with the first download, to show how downloads go while the app isn't open. They go on without it, but unseen. */
+@Composable
+internal fun AskToNotify(downloading: Boolean) {
+    val keeper = LocalContext.current.app.downloadKeeper
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(downloading) {
+        if (downloading && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && keeper.shouldAskToNotify()) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}
 
 /** The desktop the app left because it couldn't be reached, once it can be again. */
 @Composable

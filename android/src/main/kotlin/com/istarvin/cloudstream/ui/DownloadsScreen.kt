@@ -99,6 +99,7 @@ import com.istarvin.cloudstream.data.targets
 import com.istarvin.cloudstream.data.formatBytes
 import com.istarvin.cloudstream.data.fraction
 import com.istarvin.cloudstream.data.label
+import com.istarvin.cloudstream.data.saveToDownloads
 import com.istarvin.cloudstream.data.statusName
 import com.istarvin.cloudstream.data.statusText
 import desktop.api.DownloadDto
@@ -243,6 +244,11 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
     val context = LocalContext.current
     val downloads = context.app.downloads
     val api = context.app.api
+    val onDevice = LocalOnDevice.current
+    val place = if (onDevice) "this device" else "the server"
+    // Files that the app alone can see, and doesn't list, would only take up room.
+    val keep = "Keep files".takeUnless { onDevice }
+    fun orKeep(what: String) = if (onDevice) "." else ", or only remove $what from this list and keep the files."
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val list by downloads.list.collectAsState()
@@ -342,8 +348,25 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         snackbar.showSnackbar(text)
     }
     fun say(text: String) { scope.launch { show(text) } }
+    /** Copies a finished file of the app's own server, which the system downloader can't reach. In the app's scope: it can take a while. */
+    fun copy(d: DownloadDto) {
+        val app = context.app
+        say("Saving ${d.label()} to Downloads")
+        downloads.launch {
+            val said = try {
+                saveToDownloads(app, api.downloadFileUrl(d.id), saveFileName(d))
+                "Saved ${d.label()} to Downloads"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Couldn't save ${d.label()}: ${e.userMessage()}"
+            }
+            Toast.makeText(app, said, Toast.LENGTH_LONG).show()
+        }
+    }
     /** Hands a finished file to the system downloader, which fetches it from the server with this device's token and shows its own progress notification. */
     fun save(d: DownloadDto) {
+        if (onDevice) return copy(d)
         try {
             val request = DownloadManager.Request(Uri.parse(api.downloadFileUrl(d.id)))
                 .setTitle(d.label())
@@ -523,7 +546,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         // The bar sits below the list, not over it, so every row can be reached and a remote can move between the two.
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.widthIn(max = pageWidth()).fillMaxSize().align(Alignment.TopCenter), state = listState, contentPadding = PaddingValues(top = bar.top, bottom = 32.dp + if (selecting) 0.dp else bar.bottom)) {
-                item { ScreenHeading("Downloads", subtitle = "Episodes and movies saved on the server. They keep downloading when you close the app.") { CastButton() } }
+                item { ScreenHeading("Downloads", subtitle = if (onDevice) "Episodes and movies saved on this device, to watch without a connection." else "Episodes and movies saved on the server. They keep downloading when you close the app.") { CastButton() } }
                 if (loaded && !connected) item { Notice("Lost the connection to the server. Reconnecting…") }
                 if (serverTools != null && !downloads.available) item { Notice(downloads.unavailableReason()) }
 
@@ -581,7 +604,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 else if (queue.isEmpty() && finished.isEmpty()) item {
                     EmptyState(
                         Lucide.Download, "Nothing downloaded yet",
-                        "Use the download button on an episode, a movie or a source to save it on the server. Links are picked with your download profile in Settings.",
+                        "Use the download button on an episode, a movie or a source to save it on $place. Links are picked with your download profile in Settings.",
                         actionLabel = "Browse titles", onAction = onBrowse,
                     )
                 }
@@ -608,9 +631,9 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         val n = ask.items.size
         ConfirmDialog(
             if (ask.title != null) "Delete all $n downloads of ${ask.title}?" else "Delete $n download${if (n == 1) "" else "s"}?",
-            "Delete the videos and their subtitles from the server, or only remove them from this list and keep the files.",
+            "Delete the videos and their subtitles from $place" + orKeep("them"),
             "Delete files", onDismiss = { if (!working) askingSeries = null },
-            other = "Keep files", onOther = { deleteSeries(ask, false) }, busy = working,
+            other = keep, onOther = { deleteSeries(ask, false) }, busy = working,
         ) { deleteSeries(ask, true) }
     }
 
@@ -623,11 +646,11 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         if (all.action == BulkAction.Stop) ConfirmDialog(
             "Stop $n $noun?",
             (if (all.ids != null) "The selected downloads that are running, waiting or paused stop" else "Everything that is running, waiting or paused stops") +
-                ", and what it has saved so far is deleted from the server. Finished downloads are not touched.",
+                ", and what it has saved so far is deleted from $place. Finished downloads are not touched.",
             if (all.ids != null) "Stop and delete" else "Stop all and delete", dismiss, dismiss = "Keep downloading", busy = working, onConfirm = confirm,
         ) else ConfirmDialog(
             "Remove $n failed or stopped $noun?",
-            "They are removed from this list and the parts that were saved are deleted from the server.",
+            "They are removed from this list and the parts that were saved are deleted from $place.",
             "Remove", dismiss, busy = working, onConfirm = confirm,
         )
     }
@@ -637,18 +660,18 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         val dismiss = { if (!working) asking = null }
         when (kind) {
             Ask.Cancel -> ConfirmDialog(
-                "Stop $name?", "The download stops and what it has saved so far is deleted from the server.",
+                "Stop $name?", "The download stops and what it has saved so far is deleted from $place.",
                 "Stop and delete", dismiss, dismiss = "Keep downloading", busy = working,
             ) { confirm(d, kind, true) }
             Ask.Remove -> ConfirmDialog(
-                "Remove $name?", "It is removed from this list and the part that was saved is deleted from the server.",
+                "Remove $name?", "It is removed from this list and the part that was saved is deleted from $place.",
                 "Remove", dismiss, busy = working,
             ) { confirm(d, kind, true) }
             Ask.Delete -> ConfirmDialog(
                 "Delete $name?",
-                if (d.missing) "The video is no longer on the server. Delete what is left of it, such as subtitles, or only remove it from this list."
-                else "Delete the video and its subtitles from the server, or only remove it from this list and keep the files.",
-                "Delete files", dismiss, other = "Keep files", onOther = { confirm(d, kind, false) }, busy = working,
+                if (d.missing) "The video is no longer on $place. Delete what is left of it, such as subtitles" + if (onDevice) "." else ", or only remove it from this list."
+                else "Delete the video and its subtitles from $place" + orKeep("it"),
+                "Delete files", dismiss, other = keep, onOther = { confirm(d, kind, false) }, busy = working,
             ) { confirm(d, kind, true) }
         }
     }
@@ -968,7 +991,7 @@ private fun GroupHead(
                 NameText(head.title)
                 NoteText(groupLine(items))
                 val gone = items.count { it.missing }
-                if (gone > 0) NoteText("$gone no longer on the server", Palette.warning)
+                if (gone > 0) NoteText("$gone no longer there", Palette.warning)
             }
             if (!selecting) arrow(null)
         }
@@ -1045,9 +1068,9 @@ private fun SavedActions(s: Saved, alone: Boolean = false) {
         when {
             LocalTv.current && alone -> MoreActions(listOf(MenuAction("Open title page", Lucide.Info, onClick = s.onOpen), delete), "More actions for ${s.d.pickLabel()}")
             s.d.missing || LocalTv.current -> RowAction(Lucide.Trash2, "Delete $label", s.onDelete)
-            compact() -> MoreActions(listOf(MenuAction("Save to this device", Lucide.Download, onClick = s.onSave), delete), "More actions for ${s.d.pickLabel()}")
+            compact() -> MoreActions(listOf(MenuAction(if (LocalOnDevice.current) "Save to Downloads" else "Save to this device", Lucide.Download, onClick = s.onSave), delete), "More actions for ${s.d.pickLabel()}")
             else -> {
-                RowAction(Lucide.Download, "Save $label to this device", s.onSave)
+                RowAction(Lucide.Download, if (LocalOnDevice.current) "Save $label to Downloads" else "Save $label to this device", s.onSave)
                 RowAction(Lucide.Trash2, "Delete $label", s.onDelete)
             }
         }

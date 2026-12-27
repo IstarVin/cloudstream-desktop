@@ -35,7 +35,7 @@ import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-// The download queue lives on the server and keeps going when this app closes. These are the same rules the web UI
+// The download queue lives on the server and keeps going when this app closes (for the app's own server, see DownloadKeeper). These are the same rules the web UI
 // uses (web/src/lib/downloads.svelte.ts), so a download reads the same on every screen.
 
 /** Statuses where the download is still going, or waiting its turn. */
@@ -101,7 +101,7 @@ fun DownloadDto.statusText(): String = when (status) {
         eta?.takeIf { it > 0 }?.let { add("${formatEta(it.toDouble())} left") }
     }.joinToString(" · ")
     "paused" -> if (bytesDone > 0) "Paused · ${formatBytes(bytesDone)}" else "Paused"
-    "done" -> if (missing) "File no longer on the server" else if (bytesDone > 0) "Downloaded · ${formatBytes(bytesDone)}" else "Downloaded"
+    "done" -> if (missing) "The file is no longer there" else if (bytesDone > 0) "Downloaded · ${formatBytes(bytesDone)}" else "Downloaded"
     "failed" -> if (!error.isNullOrEmpty()) "Failed: $error" else "Failed"
     "stopped" -> "Stopped"
     else -> status
@@ -246,13 +246,14 @@ class Downloads(private val api: Api, private val scope: CoroutineScope) {
         }
     }
 
-    /** Whether the server can download (yt-dlp and aria2c found). */
+    /** Whether the server can download: yt-dlp and aria2c found, or a downloader of its own. */
     val available: Boolean get() = _tools.value?.available == true
 
     /** Why downloading isn't possible, for a disabled button; empty when it is. */
     fun unavailableReason(): String {
         val t = _tools.value ?: return "Checking the server…"
         if (!t.enabled) return "Downloads are turned off in the server's config.toml"
+        if (t.builtIn) return ""
         val missing = listOfNotNull("yt-dlp".takeIf { t.ytDlp == null }, "aria2c".takeIf { t.aria2c == null }).joinToString(" and ")
         return if (missing.isNotEmpty()) "Install $missing on the server to download" else ""
     }
@@ -289,7 +290,7 @@ class Downloads(private val api: Api, private val scope: CoroutineScope) {
     /** Asks the server which tools it has. A failure leaves the last answer, so the next call tries again. */
     suspend fun refreshTools() {
         syncServer()
-        val asked = api.server?.takeUnless { it.onDevice } ?: return
+        val asked = api.server ?: return
         if (!fetchingTools.add(asked)) return
         try {
             val found = api.status().downloads
@@ -317,7 +318,7 @@ class Downloads(private val api: Api, private val scope: CoroutineScope) {
     @OptIn(FlowPreview::class)
     private suspend fun follow() {
         syncServer()
-        if (api.server == null || api.onDevice) return
+        if (api.server == null) return
         // Connecting counts as connected, so the "lost the connection" notice from the last run doesn't flash on return.
         _connected.value = true
         _denied.value = false
