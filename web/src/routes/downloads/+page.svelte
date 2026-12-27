@@ -155,6 +155,9 @@
     if (d.status === "failed" || d.error) return status;
     return joined([...status.split(" · "), linkName(d)]);
   }
+  /** Rows that have a progress bar. */
+  const hasBar = (d: Download) =>
+    d.status === "downloading" || d.status === "paused" || d.status === "resolving";
   /** A finished row: its size and the source it came from, or that the file is gone. */
   const savedLine = (d: Download, provider = "") =>
     d.missing
@@ -445,6 +448,28 @@
   >
 {/snippet}
 
+<!-- How far a download is, in the column beside the artwork, or `below` the whole row where a phone has no room there. -->
+{#snippet progress(d: Download, below: boolean)}
+  {@const fraction = downloadFraction(d)}
+  <!-- Numbers that change never wrap, so the row keeps its height. Below the row, the link's name is left out: it is
+  beside the artwork. -->
+  <span class={["status", { clip: d.status === "downloading" }]}
+    >{below ? downloadStatusText(d) : statusLine(d)}</span
+  >
+  {#if d.status === "downloading" || d.status === "paused" || d.status === "resolving"}
+    <span
+      class={["bar", { indeterminate: fraction == null && d.status !== "paused" }]}
+      role="progressbar"
+      aria-label="Progress of {downloadLabel(d)}"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={fraction != null ? Math.round(fraction * 100) : undefined}
+      aria-valuetext={fraction != null ? undefined : downloadStatusText(d)}
+      ><span style:width={fraction != null ? `${fraction * 100}%` : undefined}></span></span
+    >
+  {/if}
+{/snippet}
+
 <div class="page downloads" bind:this={container}>
   <div class="page-heading">
     <h1 class="page-title">Downloads</h1>
@@ -475,11 +500,11 @@
     {@render sectionHead(queueTitle(queue), String(queue.length))}
     <ul class="rows-card">
       {#each queue as d (d.id)}
-        {@const fraction = downloadFraction(d)}
         {@const main = primary(d)}
         {@const canGoFirst = d.status === "pending" && pendingIds[0] !== d.id}
         {@const removable = d.status === "stopped" || d.status === "failed"}
-        <li class={["row", d.status, { picked: selecting && selected.has(d.id) }]}>
+        {@const below = compact.current && hasBar(d)}
+        <li class={["row", d.status, { split: below, picked: selecting && selected.has(d.id) }]}>
           <div class="lead">
             {@render art(d.poster)}
             {#if selecting}{@render picker(d)}{/if}
@@ -489,7 +514,8 @@
               <span class="title">{d.title}</span>
               <span class="label">{rowLabel(d)}</span>
             </a>
-            <span class="status">{statusLine(d)}</span>
+            {#if !below}{@render progress(d, false)}
+            {:else if linkName(d)}<span class="status clip">{linkName(d)}</span>{/if}
             {#if removable && !selecting}
               <button
                 class="link-btn retry"
@@ -497,19 +523,6 @@
                 onclick={() => guard(rowKey(d), () => downloads.action(d, "retry"))}
                 aria-label="Retry download: {downloadLabel(d)}"
                 ><RotateCw size={16} strokeWidth={1.8} aria-hidden="true" /> Retry download</button
-              >
-            {/if}
-            {#if d.status === "downloading" || d.status === "paused" || d.status === "resolving"}
-              <span
-                class={["bar", { indeterminate: fraction == null && d.status !== "paused" }]}
-                role="progressbar"
-                aria-label="Progress of {downloadLabel(d)}"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={fraction != null ? Math.round(fraction * 100) : undefined}
-                aria-valuetext={fraction != null ? undefined : downloadStatusText(d)}
-                ><span style:width={fraction != null ? `${fraction * 100}%` : undefined}
-                ></span></span
               >
             {/if}
           </div>
@@ -567,6 +580,7 @@
                 >
               {/if}
             </div>{/if}
+          {#if below}<div class="below">{@render progress(d, true)}</div>{/if}
         </li>
       {/each}
     </ul>
@@ -1082,7 +1096,10 @@
     text-underline-offset: 3px;
   }
   .label {
+    display: block;
     font-size: var(--fs-body);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .label.strong {
     font-weight: 500;
@@ -1092,6 +1109,23 @@
     color: var(--muted);
     overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
+  }
+  .status.clip {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row.split {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .below {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    flex-basis: 100%;
+    /* The row has less room on the right, for its buttons. */
+    padding-right: 6px;
   }
   .bar {
     position: relative;
@@ -1388,6 +1422,9 @@
     }
     .select-toggle :global(svg) {
       display: none;
+    }
+    .below .status {
+      font-size: var(--fs-sm);
     }
     .downloads {
       --lead: 40px;

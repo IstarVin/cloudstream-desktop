@@ -33,7 +33,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Button
@@ -277,7 +276,6 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     val provider by vm.provider.collectAsState()
     val sections by vm.sections.collectAsState()
     val cont by vm.continueWatching.collectAsState()
-    val status by vm.status.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
     val categories by vm.categories.collectAsState()
     val tv = LocalTv.current
@@ -424,14 +422,6 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
                         returned, { onPickServer(returned) }, { context.app.servers.stayAway() },
                         Modifier.padding(horizontal = Gutter).padding(top = if (featured) HeroRowGap else 0.dp),
                     )
-                }
-                status?.takeIf { it.building && !nothing }?.let { s ->
-                    item(key = "building") {
-                        Column(Modifier.padding(horizontal = Gutter, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Loading plugins… ${s.loaded} of ${s.plugins} ready", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-                            LinearProgressIndicator(progress = { if (s.plugins > 0) s.loaded / s.plugins.toFloat() else 0f }, modifier = Modifier.fillMaxWidth())
-                        }
-                    }
                 }
                 if (cont.isNotEmpty() && !nothing) {
                     item(key = "continue-title") {
