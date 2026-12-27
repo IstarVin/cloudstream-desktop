@@ -12,6 +12,7 @@ import desktop.download.EngineRequest
 import desktop.download.Outcome
 import desktop.download.Resolved
 import desktop.download.SubtitleCandidate
+import desktop.download.ToolPartials
 import desktop.download.ToolProgress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -107,7 +108,7 @@ class DownloadManagerTest {
     ): Pair<DownloadManager, DownloadStore> {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also(scopes::add)
         val store = DownloadStore(Database(db))
-        val m = DownloadManager(scope, store, links, root, { engine }, { concurrent }, { 4 }, { subtitles },
+        val m = DownloadManager(scope, store, links, root, { engine }, ToolPartials, { concurrent }, { 4 }, { subtitles },
             resolveTimeoutMs = resolveTimeoutMs, subtitleTimeoutMs = subtitleTimeoutMs, retryDelaysMs = retryDelaysMs, linkAgeMs = linkAgeMs, space = space)
         m.start()
         return m to store

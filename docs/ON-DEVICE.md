@@ -88,7 +88,8 @@ The test app can already try a real phone and TV: ARM, and Cloudflare on the TV'
 | `player` | `SkipTimes`, `UpNext` | `Playback`, `MpvManager`, `MpvIpc`, `MpvTracks` |
 | `plugins` | `PluginHost`, `PluginSource`, `RepoSource`, `SettingsSchema`, `ModuleInfo` | `DevSource`, `GradleBuilder`, `Cs3Converter`, `LinkageCheck`, `AndroidStubs`, most of `PluginRuntime` |
 | `auth` | `Secrets` (without `RateLimit`), the stream tickets | Everything else |
-| `cast`, `download` | Nothing | Everything |
+| `cast` | Nothing | Everything |
+| `download` (moved later, see [Downloads](#downloads)) | The queue, its store and file names, the links, the engine interface | The yt-dlp and aria2c engines, `ToolLedger` |
 | `desktop` (`Server.kt`) | The JSON setup and the error answers every host gives | Start-up, compression, sockets, the errors of mpv, Chromium, conversion and sign-in |
 
 ### The seams
@@ -270,7 +271,7 @@ The debug build is its own app, so testing on a phone leaves the installed one a
 
 ## Downloads
 
-Status: planned 2026-12-27. Step 0 is done; nothing is built in the app yet.
+Status: planned 2026-12-27. Steps 0 and 1 are done; the app has nothing of it yet.
 
 The queue exists on the desktop, and the app has the Downloads screen, hidden on "This device". Missing are a downloader that needs
 no programs of its own, and a way to keep going in the background.
@@ -289,10 +290,11 @@ no programs of its own, and a way to keep going in the background.
 0. **Try HLS without ffmpeg**, the main risk. Done, see [below](#step-0-hls-without-ffmpeg). Either remux to one MP4 with Media3's extractors and muxer (preferred: one file that seeks,
    can be shared and holds separate sound), or join the segments as they are (no separate sound, and fMP4 needs an index to seek).
    Try TS, fMP4, separate sound and a discontinuity.
-1. **Move the queue to `:core`**, merged on its own, with the desktop behaving as before. `DownloadManager`, `DownloadStore`,
+1. **Move the queue to `:core`** (done 2026-12-27), merged on its own, with the desktop behaving as before. `DownloadManager`, `DownloadStore`,
    `DownloadNames`, `PluginDownloadLinks`, the engine interface and the `/downloads` routes move; yt-dlp and aria2c stay in `:server`.
-   Seams: what can be resumed from the partial files, `ToolLedger`, the database's exception (`java.sql.SQLException` now), and
-   the server's address, which is a fixed port now. Java calls that Android 8 lacks (`readNBytes`) are replaced.
+   Seams: `PartialFiles` (what an engine's unfinished files are worth), `cleanUp` (`ToolLedger` on the desktop), `ServerAddress` (asked
+   for at every attempt), and `DatabaseException`, which both database drivers throw instead of their own. A desktop with the change and
+   one without did the same with an encrypted stream: pause, resume, killed halfway, finished, played from disk.
 2. **Engines in `:android-host`**, over OkHttp. Files: ranges, resume, a check that the host still has the same file, one connection
    at first. HLS: the best variant, segments in parallel through the proxy (which decrypts them), whole segments kept for a
    resume, then remuxed or joined as step 0 found.

@@ -7,9 +7,6 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlin.math.roundToLong
 
-/** How far one download has got. [total] is 0 while unknown. */
-data class ToolProgress(val done: Long, val total: Long, val speed: Long, val eta: Long?)
-
 /**
  * aria2c's readout, as printed with `--summary-interval=1` to a pipe:
  * `[#c63927 288KiB/2.8MiB(9%) CN:1 DL:150KiB ETA:17s]`, or `[#c63927 0B/0B CN:1 DL:0B]` before the size is known.

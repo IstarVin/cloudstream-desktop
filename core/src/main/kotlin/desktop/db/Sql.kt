@@ -14,6 +14,9 @@ interface Row {
     fun column(name: String): Int
 }
 
+/** The database couldn't do what it was asked, most likely because its disk is full. Every [SqlConnection] throws this instead of its driver's own. */
+class DatabaseException(cause: Exception) : RuntimeException(cause.message, cause)
+
 /** The SQLite driver under a [Database], which makes sure that only one call runs at a time. */
 interface SqlConnection {
     /** Runs a statement that takes no arguments; a result it may have is dropped. */

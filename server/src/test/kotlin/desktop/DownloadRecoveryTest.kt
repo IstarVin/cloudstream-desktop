@@ -12,6 +12,7 @@ import desktop.download.EngineRequest
 import desktop.download.Outcome
 import desktop.download.Resolved
 import desktop.download.SubtitleCandidate
+import desktop.download.ToolPartials
 import desktop.download.ToolProgress
 import desktop.download.resumable
 import kotlinx.coroutines.CoroutineScope
@@ -101,7 +102,7 @@ class DownloadRecoveryTest {
     private fun manager(
         links: DownloadLinks, tool: DownloadEngine, waits: List<Long> = emptyList(), linkAgeMs: Long = 60_000, resolveTimeoutMs: Long = 60_000,
         subtitles: Boolean = false, checkMs: Long = 60_000, space: (File) -> Long? = { null },
-    ) = DownloadManager(scope, store, links, root, { tool }, { 2 }, { 4 }, { subtitles }, retryDelaysMs = waits, linkAgeMs = linkAgeMs,
+    ) = DownloadManager(scope, store, links, root, { tool }, ToolPartials, { 2 }, { 4 }, { subtitles }, retryDelaysMs = waits, linkAgeMs = linkAgeMs,
         resolveTimeoutMs = resolveTimeoutMs, checkMs = checkMs, space = space).also { it.start() }
 
     private fun DownloadManager.ask(data: String = "ep2", linkId: String? = null, replace: Boolean = false) =

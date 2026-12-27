@@ -2,6 +2,7 @@ package desktop.download
 
 import desktop.api.DownloadDto
 import desktop.api.Mapper
+import desktop.db.DatabaseException
 import desktop.player.SubtitlePreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +31,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Files
-import java.sql.SQLException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
@@ -105,6 +105,7 @@ class DownloadManager(
     private val links: DownloadLinks,
     private val root: File,
     private val engine: (type: String) -> DownloadEngine?,
+    private val partials: PartialFiles,
     private val concurrent: () -> Int,
     private val connections: () -> Int,
     private val saveSubtitles: () -> Boolean,
@@ -122,6 +123,8 @@ class DownloadManager(
     private val space: (File) -> Long? = ::spaceLeft,
     /** How often to look whether what holds the queue up is over: a full disk, a database that can't be written. */
     private val checkMs: Long = 60_000,
+    /** Runs before anything is downloaded: what a killed server left running must not write to the same files. */
+    private val cleanUp: () -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger(DownloadManager::class.java)
     private val mutex = Mutex()
@@ -178,8 +181,7 @@ class DownloadManager(
     fun start() {
         publish(force = true)
         scope.launch {
-            // Tools left running by a crashed or killed server would write to the same partial files as the ones started below.
-            withContext(Dispatchers.IO) { ToolLedger.reapOrphans() }
+            withContext(Dispatchers.IO) { cleanUp() }
             checkFiles()
             try {
                 links.ready()
@@ -530,7 +532,7 @@ class DownloadManager(
         } catch (e: Throwable) {
             if (e is VirtualMachineError) throw e
             log.warn("Download {} failed", id, e)
-            if (e is SQLException) {
+            if (e is DatabaseException) {
                 // Its disk is full, most likely, and so this can't be written either: the row then waits as it is, see [statusOf].
                 runCatching { giveUp(id, listOf(Outcome.Failed("The server's database can't be written", transient = true))) }
             } else {
@@ -617,7 +619,7 @@ class DownloadManager(
 
         // The link that got furthest goes first, to go on with its files; without any, the link this row stopped on. Links before
         // it are tried after the rest, so a retry after every link failed still reaches them (each at most once).
-        val furthest = links.maxBy { resumable(work, it.stem) }.takeIf { resumable(work, it.stem) > 0 }
+        val furthest = links.maxBy { partials.resumable(work, it.stem) }.takeIf { partials.resumable(work, it.stem) > 0 }
         val first = furthest?.index ?: links.indexOfFirst { it.signature == row.linkSignature }.coerceAtLeast(0)
         val queue = ArrayDeque(links.drop(first) + links.take(first))
         val tried = HashMap<String, Try>()
@@ -628,7 +630,7 @@ class DownloadManager(
             val t = queue.removeFirst()
             tried[t.stem] = t
             row = update(id) { it.copy(status = DownloadRow.DOWNLOADING, linkIndex = t.index, linkSource = t.link.source, linkQuality = t.link.quality,
-                linkSignature = t.signature, error = null, bytesDone = resumable(work, t.stem), bytesTotal = if (t.signature == it.linkSignature) it.bytesTotal else 0) }
+                linkSignature = t.signature, error = null, bytesDone = partials.resumable(work, t.stem), bytesTotal = if (t.signature == it.linkSignature) it.bytesTotal else 0) }
             publish(force = true)
             var outcome = tryLink(id, t, work)
             // Room taken by the files of a link that failed earlier is better spent on this one.
@@ -646,7 +648,7 @@ class DownloadManager(
             if (!outcome.tryNext) break
             keepOnly(work, furthestIn(work))
             // The link may only have expired: the same one, loaded again, goes on where it stopped. A large file can take several.
-            val reached = resumable(work, t.stem)
+            val reached = partials.resumable(work, t.stem)
             if (reached - (reloadedAt[t.stem] ?: 0) >= WORTH_RELOADING && System.currentTimeMillis() - loadedAt > linkAgeMs) {
                 reloadedAt[t.stem] = reached
                 val again = softly { resolve(row, fresh = true) } ?: continue
@@ -659,7 +661,7 @@ class DownloadManager(
         }
         subtitles?.cancel()
         val kept = furthestIn(work)
-        val reached = kept?.let { resumable(work, it) } ?: 0
+        val reached = kept?.let { partials.resumable(work, it) } ?: 0
         giveUp(id, failures, reached) {
             // What the row shows is what it has: the link that got furthest, not the one that failed last.
             val t = tried[kept]
@@ -693,7 +695,7 @@ class DownloadManager(
 
     /** The stem in [work] with the most to go on from, null when there is nothing. */
     private fun furthestIn(work: File): String? = work.list().orEmpty().map { it.substringBefore('.') }.distinct()
-        .maxByOrNull { resumable(work, it) }?.takeIf { resumable(work, it) > 0 }
+        .maxByOrNull { partials.resumable(work, it) }?.takeIf { partials.resumable(work, it) > 0 }
 
     /** Deletes the files in [work] of every link but the one called [stem]; whether that freed anything worth another try. */
     private fun keepOnly(work: File, stem: String?): Boolean {
@@ -710,7 +712,7 @@ class DownloadManager(
             try {
                 store.modify(id) { it.copy(status = DownloadRow.DONE, filePath = target.absolutePath, fileBase = target.nameWithoutExtension, error = null,
                     bytesDone = target.length(), bytesTotal = target.length()) }
-            } catch (e: SQLException) {
+            } catch (e: DatabaseException) {
                 // Where the next run finds it. Under its own name it would be nobody's, and the video would be downloaded again beside it.
                 Files.move(target.toPath(), video.toPath())
                 throw e
@@ -880,17 +882,11 @@ class DownloadManager(
         else -> plainBase(row).takeIf { row.folder == null && row.linkSignature != null }
     }
 
-    /** Takes over what an earlier server had of [row]: aria2c's file goes on from [work], the rest can't be continued and goes. */
+    /** Takes over what an earlier server had of [row]: what can be continued goes on from [work], the rest goes. */
     private fun adoptPartials(row: DownloadRow, dir: File, work: File) {
         val base = oldBase(row) ?: return
         val old = DownloadNames.partialFiles(dir, base)
-        val control = old.firstOrNull { it.name.endsWith(".aria2") }
-        val video = control?.let { File(dir, it.name.removeSuffix(".aria2")) }?.takeIf { it.isFile }
-        val signature = row.linkSignature
-        if (video != null && signature != null) {
-            val name = stem(row, signature) + ARIA2_FILE
-            if (video.renameTo(File(work, name))) control.renameTo(File(work, "$name.aria2"))
-        }
+        row.linkSignature?.let { partials.adopt(old, work, stem(row, it)) }
         old.forEach { it.delete() }
         store.modify(row.id) { it.copy(fileBase = null) }
     }

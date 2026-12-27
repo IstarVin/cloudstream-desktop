@@ -25,50 +25,6 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 
-/**
- * What came of one attempt at one link, after Cloudstream's `DownloadStatus`: [retrySame] says try this link once more
- * (resuming), [tryNext] says move on to the next link; neither stops the download.
- */
-sealed interface Outcome {
-    val retrySame: Boolean get() = false
-    val tryNext: Boolean get() = false
-    /** The network, the host or the disk was the trouble, not the link: the same download can work later. */
-    val transient: Boolean get() = false
-    val message: String
-
-    data class Success(val file: File) : Outcome { override val message get() = "Done" }
-    /** Cut off after real progress: worth one resumed retry. */
-    data class Partial(override val message: String) : Outcome {
-        override val retrySame get() = true
-        override val tryNext get() = true
-        override val transient get() = true
-    }
-    data class Failed(override val message: String, override val transient: Boolean = false) : Outcome { override val tryNext get() = true }
-    /** The link can't be downloaded at all (wrong kind, too small to be a video). */
-    data class Invalid(override val message: String) : Outcome { override val tryNext get() = true }
-    /** Nothing another link would fix: unwritable folder, missing tool. */
-    data class BadConfig(override val message: String) : Outcome
-    /** The disk is full, or would be: another link doesn't help, but the download can go on once there is room. */
-    data class NoSpace(override val message: String = "Not enough disk space") : Outcome { override val transient get() = true }
-}
-
-/**
- * One link to fetch into [dir] as [baseName].<ext>, with the request headers the link needs. Everything the tools write
- * is called [baseName] plus an extension, and what an unfinished download leaves is continued by the next one with that
- * name. It is a name of the server's own (letters, digits, `-`): yt-dlp would expand `%`, `$` or a leading `~`.
- */
-data class EngineRequest(
-    val url: String,
-    val headers: Map<String, String>,
-    val dir: File,
-    val baseName: String,
-    val connections: Int,
-)
-
-fun interface DownloadEngine {
-    suspend fun download(req: EngineRequest, onProgress: (ToolProgress) -> Unit): Outcome
-}
-
 /** The end of one run of an external tool. */
 class ToolRun(val exit: Int, val lines: List<String>)
 
@@ -132,21 +88,6 @@ internal fun stopTree(process: Process) {
 }
 
 private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "flv", "ts", "wmv")
-
-/** The container [file] really is, by its first bytes: `mkv`, `mp4`, `ts`, `flv`, `avi`, `webm`… or null when unknown. */
-internal fun sniffContainer(file: File): String? {
-    val head = ByteArray(200)
-    val n = runCatching { file.inputStream().use { it.readNBytes(head, 0, head.size) } }.getOrDefault(0)
-    fun at(i: Int, vararg b: Int) = n >= i + b.size && b.indices.all { head[i + it] == b[it].toByte() }
-    return when {
-        at(0, 0x1A, 0x45, 0xDF, 0xA3) -> if (String(head, 0, n, Charsets.ISO_8859_1).contains("webm")) "webm" else "mkv"
-        at(4, 'f'.code, 't'.code, 'y'.code, 'p'.code) -> "mp4"
-        at(0, 'F'.code, 'L'.code, 'V'.code) -> "flv"
-        at(0, 'R'.code, 'I'.code, 'F'.code, 'F'.code) && at(8, 'A'.code, 'V'.code, 'I'.code) -> "avi"
-        n > 188 && head[0] == 0x47.toByte() && head[188] == 0x47.toByte() -> "ts"
-        else -> null
-    }
-}
 
 /** What the engines add to the name of a video they are done with, which nothing else does: only that one is sure to be whole. */
 private const val WHOLE = ".whole"
@@ -228,16 +169,6 @@ private suspend fun runWithHeaders(
             onLine(line)
         }
     }
-
-/** Whether a file with these [bytes], or that starts with them, is a web page, an error message for programs, or the playlist of a stream. */
-internal fun isPage(bytes: ByteArray): Boolean {
-    val text = String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8).trimStart { it.isWhitespace() || it == '\uFEFF' }.lowercase()
-    return listOf("<!", "<html", "<head", "<body", "<script", "{\"", "#extm3u").any(text::startsWith)
-}
-
-/** Free bytes for new files in [dir], or null when its file system doesn't say (some network and FUSE mounts report nothing at all). */
-internal fun spaceLeft(dir: File): Long? =
-    generateSequence(dir.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.takeIf { it.totalSpace > 0 }?.usableSpace
 
 /** Whether a tool that failed in [dir] most likely ran out of room, whatever it said. */
 private fun diskFull(dir: File): Boolean = spaceLeft(dir)?.let { it < 20L shl 20 } ?: false
@@ -764,5 +695,18 @@ object DownloadTools {
         log.info("Downloads: yt-dlp {}, aria2c {}, ffmpeg {}; saving to {}", tools.ytDlp ?: "missing", tools.aria2c ?: "missing",
             tools.ffmpeg ?: "missing", config.dir)
         return tools
+    }
+}
+
+/** What aria2c and yt-dlp leave of an unfinished download. */
+object ToolPartials : PartialFiles {
+    override fun resumable(dir: File, stem: String): Long = desktop.download.resumable(dir, stem)
+
+    /** aria2c's file goes on; the rest can't be continued. */
+    override fun adopt(old: List<File>, work: File, stem: String) {
+        val control = old.firstOrNull { it.name.endsWith(".aria2") } ?: return
+        val video = File(control.path.removeSuffix(".aria2")).takeIf { it.isFile } ?: return
+        val name = stem + ARIA2_FILE
+        if (video.renameTo(File(work, name))) control.renameTo(File(work, "$name.aria2"))
     }
 }

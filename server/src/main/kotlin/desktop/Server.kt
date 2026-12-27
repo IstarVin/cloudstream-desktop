@@ -26,6 +26,9 @@ import desktop.download.DownloadManager
 import desktop.download.DownloadStore
 import desktop.download.DownloadTools
 import desktop.download.PluginDownloadLinks
+import desktop.download.ServerAddress
+import desktop.download.ToolLedger
+import desktop.download.ToolPartials
 import desktop.download.YtDlpEngine
 import desktop.links.AudioConverter
 import desktop.links.ClientStreams
@@ -111,7 +114,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     val converter = AudioConverter(config.downloads.ffmpegPath, config.bindPort)
     val downloadTools = java.util.concurrent.atomic.AtomicReference<DownloadToolsDto?>(null)
     val downloads = DownloadManager(
-        scope, DownloadStore(db), PluginDownloadLinks(host, catalog, links, proxy, clientStreams, settings, config.bindPort), config.downloads.dir,
+        scope, DownloadStore(db), PluginDownloadLinks(host, catalog, links, proxy, clientStreams, settings) { ServerAddress("http://127.0.0.1:${config.bindPort}") }, config.downloads.dir,
         engine = { type ->
             val tools = downloadTools.get()
             when (type) {
@@ -120,6 +123,8 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
                 else -> null
             }
         },
+        partials = ToolPartials,
+        cleanUp = { ToolLedger.reapOrphans() },
         concurrent = { settings.long(Settings.DOWNLOAD_CONCURRENT).toInt() },
         connections = { settings.long(Settings.DOWNLOAD_CONNECTIONS).toInt() },
         saveSubtitles = { settings.bool(Settings.DOWNLOAD_SUBTITLES) },
