@@ -1057,16 +1057,28 @@ private fun EpisodeRow(
             if (tv || download == null) watchedButton()
         }
     }
-    if (options) EpisodeOptions(title, watched, download, onPlay, onWatched) { options = false }
+    if (options) EpisodeOptions(e, index, d, isNext, download, onPlay, onWatched) { options = false }
 }
 
-/** What a long press on an episode offers. */
+/** What a long press on an episode shows: all there is to know of it, above what can be done with it. */
 @Composable
-internal fun EpisodeOptions(title: String, watched: Boolean, download: DownloadControl?, onPlay: () -> Unit, onWatched: () -> Unit, onDismiss: () -> Unit) {
+internal fun EpisodeOptions(
+    e: Episode, index: Int, d: Details, isNext: Boolean, download: DownloadControl?, onPlay: () -> Unit, onWatched: () -> Unit, onDismiss: () -> Unit,
+) {
+    val watched = e.progress?.watched == true
     AdaptiveSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = if (LocalTv.current) 8.dp else 0.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp))
-            SettingsGroup {
+        // Too low to keep the actions in view beside a readable part of the details: all of it scrolls.
+        val short = windowHeight() < 340.dp
+        // A low window, such as a phone on its side, or a TV's dialog has no height to spare for the picture.
+        val picture = !LocalTv.current && windowHeight() >= 600.dp
+        val edge = Modifier.padding(horizontal = 16.dp)
+        Column(
+            (if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(top = if (LocalTv.current) 16.dp else 0.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            EpisodeDetails(e, index, d, isNext, picture, (if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())).then(edge))
+            SettingsGroup(edge) {
                 row { ActionRow("Play", icon = Lucide.PlayFilled) { onDismiss(); onPlay() } }
                 row { ActionRow(watchedAction(watched), icon = if (watched) Lucide.CircleCheck else Lucide.Check) { onDismiss(); onWatched() } }
                 if (download != null) row {
@@ -1074,6 +1086,39 @@ internal fun EpisodeOptions(title: String, watched: Boolean, download: DownloadC
                         download.action, icon = Lucide.Download, help = if (download.enabled) null else download.description, enabled = download.enabled,
                     ) { onDismiss(); download.click() }
                 }
+            }
+        }
+    }
+}
+
+/** The episode's picture, name, facts and plot, none of them cut short except on a TV, where a remote can't scroll to the rest. */
+@Composable
+private fun EpisodeDetails(e: Episode, index: Int, d: Details, isNext: Boolean, picture: Boolean, modifier: Modifier) {
+    val tv = LocalTv.current
+    val p = e.progress
+    val meta = (listOfNotNull("Watched".takeIf { p?.watched == true }, episodeLeft(e)) + episodeFacts(e)).joinToString(" · ")
+    val next = nextLabel(isNext, p)
+    val played = p?.takeIf { !it.watched && it.duration > 0 && it.position > 0 }?.let { (it.position / it.duration).toFloat().coerceIn(0f, 1f) }
+    // One that doesn't load leaves no hole.
+    val cover = e.poster?.takeIf { picture && it.isNotBlank() }
+    var failed by remember(cover) { mutableStateOf(false) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (cover != null && !failed) Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 356.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).background(SheetFill)) {
+            AsyncImage(imageRequest(cover, d.posterHeaders), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { failed = true })
+        }
+        Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(episodeTitle(e, index), style = MaterialTheme.typography.titleMedium)
+            if (next != null || meta.isNotEmpty()) Text(
+                buildAnnotatedString {
+                    if (next != null) withStyle(SpanStyle(color = Palette.accent, fontWeight = FontWeight.SemiBold)) { append(next) }
+                    if (next != null && meta.isNotEmpty()) append(" · ")
+                    append(meta)
+                },
+                style = MaterialTheme.typography.bodySmall, color = Palette.muted,
+            )
+            if (played != null) ProgressLine(played, Palette.accentSoft, Modifier.clip(CircleShape))
+            e.description?.takeIf { it.isNotBlank() }?.let {
+                Text(it.trim(), style = MaterialTheme.typography.bodyMedium, color = Palette.muted, maxLines = if (tv) 6 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
             }
         }
     }

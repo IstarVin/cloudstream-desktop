@@ -224,5 +224,5 @@ private fun EpisodeCard(
             }
         }
     }
-    if (options) EpisodeOptions(title, watched, download, onPlay, onWatched) { options = false }
+    if (options) EpisodeOptions(e, index, d, isNext, download, onPlay, onWatched) { options = false }
 }

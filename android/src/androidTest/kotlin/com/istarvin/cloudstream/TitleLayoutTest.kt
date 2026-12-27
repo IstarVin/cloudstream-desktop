@@ -46,7 +46,7 @@ class TitleLayoutTest {
         private fun details() = Details(
             "Source", "https://source.test/show", "Short season", "TvSeries", "series", null, null, null, null, null, null, emptyList(), null, null, null, null,
             emptyList(), emptyList(), emptyList(), emptyList(),
-            listOf("First", "Second").mapIndexed { i, name -> Episode("e${i + 1}", name, 1, i + 1, "/picture-$i.jpg", null, null, 24) },
+            listOf("First", "Second").mapIndexed { i, name -> Episode("e${i + 1}", name, 1, i + 1, "/picture-$i.jpg", "Plot of the $name one.", null, 24) },
             movieData = null, nsfw = false,
         )
 
@@ -97,6 +97,7 @@ class TitleLayoutTest {
 
             compose.onNode(firstCard).performSemanticsAction(SemanticsActions.OnLongClick)
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Mark as watched").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Plot of the First one.").assertIsDisplayed()
             compose.onNodeWithText("Play").performClick()
             compose.waitUntil(10_000) { player.hits == 2 }
         } finally {
