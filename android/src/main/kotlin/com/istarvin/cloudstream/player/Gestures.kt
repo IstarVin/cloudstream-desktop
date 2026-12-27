@@ -17,8 +17,8 @@ import kotlin.math.abs
 interface GestureHandler {
     /** A single tap (shown after the double-tap window, so it doesn't fire under a double tap). */
     fun onTap()
-    /** Each tap of a double (or longer) tap on the left (-1) or right (1) side. */
-    fun onMultiTap(side: Int)
+    /** Each tap of a double (or longer) tap on the left (-1) or right (1) side, [at] where the finger was. */
+    fun onMultiTap(side: Int, at: Offset)
     /** A double tap between the two sides. */
     fun onCenterDoubleTap()
     fun onHoldStart()
@@ -59,8 +59,8 @@ fun Modifier.playerGestures(handler: GestureHandler, locked: Boolean, swipeSeek:
                 val w = size.width.toFloat()
                 val h = size.height.toFloat()
                 val side = when {
-                    start.x < w * 0.38f -> -1
-                    start.x > w * 0.62f -> 1
+                    start.x < w * SeekSide -> -1
+                    start.x > w * (1f - SeekSide) -> 1
                     else -> 0
                 }
                 var up: PointerInputChange? = null
@@ -102,7 +102,7 @@ fun Modifier.playerGestures(handler: GestureHandler, locked: Boolean, swipeSeek:
                     pendingTap?.cancel()
                     when {
                         locked -> handler.onTap()
-                        quick && side != 0 -> handler.onMultiTap(side)
+                        quick && side != 0 -> handler.onMultiTap(side, released.position)
                         quick -> {
                             // Pairs only: a third tap must not take the pause straight back.
                             lastTapAt = 0L
