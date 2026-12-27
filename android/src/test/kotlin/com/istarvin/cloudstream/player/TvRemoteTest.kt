@@ -67,5 +67,7 @@ class TvRemoteTest {
         assertTrue(scrubPosition(600_000, 0.5f, C.TIME_UNSET) > 600_000)
         assertTrue(scrubPosition(600_000, -0.5f, C.TIME_UNSET) in 1 until 600_000)
         assertEquals(60_000L, scrubPosition(55_000, 1f, 60_000))
+        assertEquals(630_000L, scrubPosition(600_000, 1f, 1_440_000, 30_000))
+        assertEquals(1_200_000L, scrubPosition(600_000, 1f, 1_440_000, 600_000))
     }
 }

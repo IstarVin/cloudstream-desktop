@@ -60,6 +60,8 @@ data class PlayerPrefs(
     val brightnessGesture: Boolean = true,
     val volumeGesture: Boolean = true,
     val swipeSeek: Boolean = true,
+    /** Seconds a swipe across the whole width seeks. */
+    val swipeSeekSpan: Int = 180,
     /** Play link URLs directly instead of through the desktop's proxy when nothing needs it. */
     val directLinks: Boolean = false,
     /** 0 fit, 1 fill, 2 zoom. */
@@ -91,6 +93,7 @@ class Prefs(private val context: Context) : SetupChoices {
         val brightnessGesture = booleanPreferencesKey("brightness_gesture")
         val volumeGesture = booleanPreferencesKey("volume_gesture")
         val swipeSeek = booleanPreferencesKey("swipe_seek")
+        val swipeSeekSpan = intPreferencesKey("swipe_seek_span")
         val directLinks = booleanPreferencesKey("direct_links")
         val resizeMode = intPreferencesKey("resize_mode")
         val pip = booleanPreferencesKey("pip")
@@ -203,6 +206,7 @@ class Prefs(private val context: Context) : SetupChoices {
             brightnessGesture = this[K.brightnessGesture] ?: d.brightnessGesture,
             volumeGesture = this[K.volumeGesture] ?: d.volumeGesture,
             swipeSeek = this[K.swipeSeek] ?: d.swipeSeek,
+            swipeSeekSpan = this[K.swipeSeekSpan] ?: d.swipeSeekSpan,
             directLinks = this[K.directLinks] ?: d.directLinks,
             resizeMode = this[K.resizeMode] ?: d.resizeMode,
             pictureInPicture = this[K.pip] ?: d.pictureInPicture,
@@ -222,6 +226,7 @@ class Prefs(private val context: Context) : SetupChoices {
             p[K.brightnessGesture] = n.brightnessGesture
             p[K.volumeGesture] = n.volumeGesture
             p[K.swipeSeek] = n.swipeSeek
+            p[K.swipeSeekSpan] = n.swipeSeekSpan
             p[K.directLinks] = n.directLinks
             p[K.resizeMode] = n.resizeMode
             p[K.pip] = n.pictureInPicture

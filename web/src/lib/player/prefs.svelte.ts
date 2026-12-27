@@ -29,6 +29,8 @@ export interface PlayerPrefs {
   /** Draw subtitles on a dark box instead of with an outline. */
   subtitleBackground: boolean;
   swipeSeek: boolean;
+  /** Seconds a swipe across the whole width seeks. */
+  swipeSeekSpan: number;
   volumeGesture: boolean;
   brightnessGesture: boolean;
   resizeMode: ResizeMode;
@@ -46,6 +48,7 @@ const defaults: PlayerPrefs = {
   subtitleScale: 1,
   subtitleBackground: false,
   swipeSeek: true,
+  swipeSeekSpan: 180,
   volumeGesture: true,
   brightnessGesture: true,
   resizeMode: "fit",
