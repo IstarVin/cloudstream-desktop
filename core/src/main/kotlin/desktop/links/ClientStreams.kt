@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
 
@@ -104,7 +105,11 @@ internal suspend fun readSubtitle(resolved: ResolvedSubtitle, http: OkHttpClient
         resolved.cached?.let { return@withLock it }
         val sub = resolved.sub
         resolved.file?.let { file ->
-            val bytes = withContext(Dispatchers.IO) { file.takeIf { it.isFile }?.readBytes() } ?: throw NotFound("The subtitle file is gone")
+            val bytes = try {
+                withContext(Dispatchers.IO) { file.read().use { it.readBytes() } }
+            } catch (_: IOException) {
+                throw NotFound("The subtitle file is gone")
+            }
             return@withLock SubtitleFormat.sniff(String(bytes.copyOf(minOf(bytes.size, 1024))), file.name) to bytes
         }
         val request = Request.Builder().url(sub.url).apply {

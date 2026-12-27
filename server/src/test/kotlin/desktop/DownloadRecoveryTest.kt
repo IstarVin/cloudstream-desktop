@@ -531,7 +531,7 @@ class DownloadRecoveryTest {
         m.await(d.id, DownloadRow.DONE)
         val (label, file) = eventually("the subtitle") { m.subtitles(store.get(d.id)!!).singleOrNull() }
         assertEquals("English (Dulo)", label)
-        assertEquals("WEBVTT", file.readText())
+        assertEquals("WEBVTT", file.read().reader().readText())
         runBlocking { m.delete(d.id, files = true) }
         assertFalse(showDir.exists())
     }

@@ -101,7 +101,7 @@ fun DownloadDto.statusText(): String = when (status) {
         eta?.takeIf { it > 0 }?.let { add("${formatEta(it.toDouble())} left") }
     }.joinToString(" · ")
     "paused" -> if (bytesDone > 0) "Paused · ${formatBytes(bytesDone)}" else "Paused"
-    "done" -> if (missing) "The file is no longer there" else if (bytesDone > 0) "Downloaded · ${formatBytes(bytesDone)}" else "Downloaded"
+    "done" -> if (missing) "The file can't be found" else if (bytesDone > 0) "Downloaded · ${formatBytes(bytesDone)}" else "Downloaded"
     "failed" -> if (!error.isNullOrEmpty()) "Failed: $error" else "Failed"
     "stopped" -> "Stopped"
     else -> status

@@ -2,8 +2,11 @@ package desktop.api
 
 import desktop.download.DownloadManager
 import desktop.download.DownloadRow
+import desktop.download.PlainFile
+import desktop.download.SavedFile
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.content.OutgoingContent
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.http.content.LocalFileContent
@@ -17,11 +20,29 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import io.ktor.utils.io.jvm.javaio.toByteReadChannel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
+import java.io.FilterInputStream
+import java.io.InputStream
 
 /** Extensions a finished download is served as; the `.ts` entry is explicit because MIME tables often say TypeScript. */
+/** A file that isn't reached by a path, for [PartialContent] to take parts of. */
+private class SavedContent(private val file: SavedFile, override val contentType: ContentType) : OutgoingContent.ReadChannelContent() {
+    override val contentLength = file.length
+    override fun readFrom() = file.read().toByteReadChannel()
+    override fun readFrom(range: LongRange) = Part(file.read(range.first), range.last - range.first + 1).toByteReadChannel()
+
+    /** The next [left] bytes of [of]. */
+    private class Part(of: InputStream, private var left: Long) : FilterInputStream(of) {
+        override fun read(): Int = if (left <= 0) -1 else super.read().also { if (it >= 0) left-- }
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            if (left <= 0) -1 else super.read(b, off, minOf(len.toLong(), left).toInt()).also { if (it > 0) left -= it }
+        override fun available(): Int = minOf(super.available().toLong(), left).toInt()
+    }
+}
+
 private val DOWNLOAD_TYPES: Map<String, ContentType> = mapOf(
     "mp4" to ContentType("video", "mp4"), "m4v" to ContentType("video", "mp4"),
     "mkv" to ContentType("video", "x-matroska"), "webm" to ContentType("video", "webm"),
@@ -139,11 +160,11 @@ fun Route.downloadRoutes(
             val file = downloads.file(row.id) ?: throw NotFound("That download hasn't finished or its file is gone")
             // Only known video/audio types are served as themselves; anything else (a plugin-chosen extension, say .html)
             // can't be rendered by the browser from this origin.
-            val type = DOWNLOAD_TYPES[file.extension.lowercase()] ?: ContentType.Application.OctetStream
+            val type = DOWNLOAD_TYPES[file.name.substringAfterLast('.', "").lowercase()] ?: ContentType.Application.OctetStream
             val disposition = if (call.request.queryParameters["download"] == "1") "attachment" else "inline"
             call.response.header("X-Content-Type-Options", "nosniff")
             call.response.header(HttpHeaders.ContentDisposition, contentDisposition(disposition, file.name))
-            call.respond(LocalFileContent(file, type))
+            call.respond(if (file is PlainFile) LocalFileContent(file.file, type) else SavedContent(file, type))
         }
     }
 }

@@ -103,9 +103,13 @@ object DownloadNames {
     private fun named(dir: File, base: String, pattern: Regex): List<File> =
         dir.listFiles().orEmpty().filter { it.isFile && it.name.startsWith("$base.") && pattern.matches(it.name.substring(base.length + 1)) }
 
+    /** The language a file called [name] is labelled with, when it is a subtitle of the video [base]. */
+    fun subtitleLabel(name: String, base: String): String? =
+        if (name.startsWith("$base.")) OWN_SUBTITLE.matchEntire(name.substring(base.length + 1))?.groupValues?.get(1) else null
+
     /** The subtitles beside the video [base] in [dir], with the language each is labelled with. */
     fun subtitles(dir: File, base: String): List<Pair<String, File>> =
-        named(dir, base, OWN_SUBTITLE).map { OWN_SUBTITLE.matchEntire(it.name.substring(base.length + 1))!!.groupValues[1] to it }.sortedBy { it.second.name }
+        dir.listFiles().orEmpty().filter { it.isFile }.mapNotNull { file -> subtitleLabel(file.name, base)?.let { it to file } }.sortedBy { it.second.name }
 
     /**
      * Leftovers of an unfinished download of [base] by an earlier server (0.0.15 and before), whose tools wrote beside the
@@ -118,6 +122,9 @@ object DownloadNames {
     }
 
     /** Whether [dir] has a video called [base], complete or not and whoever it belongs to. Case is ignored, as some file systems do. */
-    fun taken(dir: File, base: String): Boolean =
-        dir.list().orEmpty().any { it.startsWith("$base.", ignoreCase = true) && OWN_VIDEO.matches(it.substring(base.length + 1)) }
+    fun taken(dir: File, base: String): Boolean = taken(dir.list().orEmpty().asList(), base)
+
+    /** The same for a folder with these [names] in it. */
+    fun taken(names: List<String>, base: String): Boolean =
+        names.any { it.startsWith("$base.", ignoreCase = true) && OWN_VIDEO.matches(it.substring(base.length + 1)) }
 }

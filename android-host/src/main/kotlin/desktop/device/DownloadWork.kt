@@ -16,20 +16,22 @@ data class DownloadWork(
     val why: String?,
     /** Whether they have to have Wi-Fi. */
     val wifiOnly: Boolean,
+    /** Finished ones on their way to the folder picked for them. */
+    val moving: Int = 0,
 ) {
     companion object {
         /** Whether [d] is running or waiting its turn. */
         fun isGoing(d: DownloadDto) = d.status in DownloadRow.ACTIVE || d.status == DownloadRow.PENDING
 
-        /** Null when nothing in [all] is going; [named] are those that may be named. */
-        fun of(all: List<DownloadDto>, named: List<DownloadDto>, wifiOnly: Boolean): DownloadWork? {
-            val (waiting, running) = all.filter(::isGoing).ifEmpty { return null }.partition { it.status == DownloadRow.PENDING }
+        /** Null when nothing in [all] is going and none is [moving]; [named] are those that may be named. */
+        fun of(all: List<DownloadDto>, named: List<DownloadDto>, wifiOnly: Boolean, moving: Int = 0): DownloadWork? {
+            val (waiting, running) = all.filter(::isGoing).also { if (it.isEmpty() && moving == 0) return null }.partition { it.status == DownloadRow.PENDING }
             return DownloadWork(
                 running.size, waiting.size,
                 title = running.singleOrNull()?.id?.let { id -> named.firstOrNull { it.id == id } }?.title,
                 done = running.sumOf { it.bytesDone },
                 total = if (running.any { it.bytesTotal <= 0 }) 0 else running.sumOf { it.bytesTotal },
-                why = waiting.firstNotNullOfOrNull { it.error }, wifiOnly = wifiOnly,
+                why = waiting.firstNotNullOfOrNull { it.error }, wifiOnly = wifiOnly, moving = moving,
             )
         }
     }

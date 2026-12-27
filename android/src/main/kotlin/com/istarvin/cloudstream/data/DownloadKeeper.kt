@@ -187,7 +187,7 @@ class DownloadService : Service() {
     }
 
     private fun show(work: DownloadWork) {
-        if (work.running > 0) {
+        if (work.running > 0 || work.moving > 0) {
             // Renewed with every bit of progress, so one that hangs doesn't keep the device awake.
             cpu.acquire(AWAKE_MS)
             wifi.acquire()
@@ -220,6 +220,7 @@ class PauseDownloads : BroadcastReceiver() {
 /** [work] as a notification's title and text. */
 internal fun DownloadWork.words(): Pair<String, String> {
     val title = when {
+        running == 0 && moving > 0 -> if (moving == 1) "Moving a video to your folder" else "Moving $moving videos to your folder"
         running == 0 -> if (waiting == 1) "1 download is waiting" else "$waiting downloads are waiting"
         title != null -> "Downloading $title"
         running == 1 -> "Downloading a video"
@@ -227,12 +228,12 @@ internal fun DownloadWork.words(): Pair<String, String> {
     }
     val text = listOfNotNull(
         when {
-            running == 0 -> why
+            running == 0 -> why.takeIf { moving == 0 }
             total > 0 -> "${formatBytes(done)} of ${formatBytes(total)}"
             done > 0 -> formatBytes(done)
             else -> null
         },
-        "$waiting waiting".takeIf { running > 0 && waiting > 0 },
+        "$waiting waiting".takeIf { (running > 0 || moving > 0) && waiting > 0 },
     ).joinToString(" · ")
     return title to text
 }
@@ -255,7 +256,7 @@ private fun downloadNotification(context: Context, work: DownloadWork?): Notific
         .apply {
             if (work == null) return@apply
             if (work.total > 0) setProgress(100, (work.done * 100.0 / work.total).roundToInt().coerceIn(0, 100), false)
-            else if (work.running > 0) setProgress(0, 0, true)
-            addAction(Notification.Action.Builder(null as Icon?, "Pause", pause).build())
+            else if (work.running > 0 || work.moving > 0) setProgress(0, 0, true)
+            if (work.running > 0 || work.waiting > 0) addAction(Notification.Action.Builder(null as Icon?, "Pause", pause).build())
         }.build()
 }

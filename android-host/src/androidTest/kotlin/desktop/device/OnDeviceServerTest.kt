@@ -1,6 +1,7 @@
 package desktop.device
 
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.webkit.CookieManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -131,7 +132,7 @@ class OnDeviceServerTest {
     private fun plugin(address: OnDeviceServer.Address) = JSONArray(ok(address, "/api/plugins")).getJSONObject(0)
 
     @Test
-    fun aPluginFromARepoGivesAStreamThroughTheProxy() = runBlocking {
+    fun aPluginFromARepoGivesAStreamThroughTheProxy() = runBlocking<Unit> {
         val server = OnDeviceServer.start(context)
         // Only the app gets in: not without the token, and not with another.
         for (path in listOf("/api/status", "/api/auth/status", "/api/settings", "/proxy/a/b", "/nothing")) {
@@ -211,6 +212,26 @@ class OnDeviceServerTest {
         ok(again, "/api/downloads/$download?files=1", "DELETE")
         assertEquals(404, call(again, file).first)
         assertEquals(emptyList(), context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)!!.walk().filter { it.isFile }.toList())
+
+        // With a folder picked for them, downloads end up there and are played from there.
+        val picked = File(context.cacheDir, "picked").apply { deleteRecursively(); mkdirs() }
+        TestDocuments.root = picked
+        TestDocuments.plain = true
+        TestDocuments.away = false
+        ok(again, "/api/settings", "PUT", """{"download_folder":"${DocumentsContract.buildTreeDocumentUri("desktop.device.test.documents", "/")}"}""")
+        val moved = JSONObject(ok(again, "/api/downloads", "POST", """{"provider":"Test","url":"$base/movie","data":"$data"}""")).getLong("id")
+        fun videos() = picked.walk().filter { it.extension == "mp4" }.toList()
+        withTimeout(30_000) { while (videos().isEmpty() || context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)!!.walk().any { it.isFile }) delay(100) }
+        val length = videos().single().length()
+        for ((range, expected) in listOf("bytes=4-7" to 4L, "bytes=100-" to length - 100, "bytes=-10" to 10L)) {
+            http.newCall(Request.Builder().url("${again.url}/api/downloads/$moved/file").header("Authorization", "Bearer ${again.token}").header("Range", range).build()).execute().use {
+                assertEquals(206 to expected, it.code to it.body.bytes().size.toLong(), range)
+            }
+        }
+        assertEquals(length, http.newCall(Request.Builder().url("${again.url}/api/downloads/$moved/file").header("Authorization", "Bearer ${again.token}").build()).execute().use { it.body.bytes().size.toLong() })
+        ok(again, "/api/downloads/$moved?files=1", "DELETE")
+        assertEquals(emptyList(), picked.walk().filter { it.isFile }.toList())
+        ok(again, "/api/settings", "PUT", """{"download_folder":""}""")
     }
 
     @Test

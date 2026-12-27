@@ -283,7 +283,7 @@ needs no programs of its own, and a way to keep going in the background.
 | Files go to the app's own external folder (`getExternalFilesDir`) | Plain file access without a permission. Uninstalling deletes them; "Save to Downloads" makes a copy that stays |
 | Wi-Fi only by default, with a switch | Videos are large |
 | Downloads go on after switching to a desktop, until the queue is empty | They were asked for, and the port they need can stay open that long |
-| SD cards and USB drives later | Not needed for the first version |
+| SD cards and USB drives through a folder picked in Android's own picker, added the same day as step 7 | Any folder, also one that outlives the app, without a storage permission |
 
 ### Steps
 
@@ -312,6 +312,15 @@ needs no programs of its own, and a way to keep going in the background.
    first download the app asks once to show notifications. A finished download plays in airplane mode, also after a cold start.
 6. **Test** on Android 8, 14 and the newest: the app killed on the way, no network, a full disk, switching servers, playing in
    airplane mode (done on emulators 2026-12-27, see [below](#step-6-on-emulators)). Then a real phone and TV.
+7. **A "Download folder" setting** (done 2026-12-27, `download_folder`, only on "This device"). Downloads are still made in the app's own
+   folder, since the engines need real files, and moved when they are whole and have their subtitles. The way there is `FinishedFolder`
+   in `:core`, which `PickedFolder` implements over `DocumentsContract`; `file_path` then holds the document's address.
+   - The queue goes on during a copy. The file stays playable throughout, and the row points at the copy only once that is on the disk.
+     `downloads.leaving` remembers what is still to be moved or deleted, so a killed process is made up for.
+   - With the folder away or full, the file stays in the app's folder and is tried again every minute and when the list is opened. A
+     copy that fails otherwise (a film over 4 GB on FAT32) is tried three times, then again after a restart or with another folder.
+   - Changing the setting moves nothing that is already downloaded, and both places are still played from and deleted from.
+   - For a moment a download takes up its size twice.
 
 ### Step 0: HLS without ffmpeg
 
@@ -362,7 +371,11 @@ Found while building the engine (`HlsEngineTest`):
   navigation and `-gpu host` make that rarer; pressing Home still does it.
 - Android 8's own `MediaExtractor` doesn't see that a file's sound starts later than its picture. The player does.
 
-**Not tested:** downloads from real sites, "This device" downloads on a TV, and any real device.
+The download folder, on Android 14 with the real picker: a folder in the shared storage and one on a virtual SD card; playing from it
+without a network after a cold start, with the saved subtitle; the card out while a download finished, and full; deleting from a folder
+picked earlier.
+
+**Not tested:** the download folder on Android 8 and 17, a real SD card or USB drive, a kill in the middle of a move, downloads from real sites, "This device" downloads on a TV, and any real device.
 
 ## Licensing
 

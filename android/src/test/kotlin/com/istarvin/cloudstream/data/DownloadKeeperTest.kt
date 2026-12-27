@@ -15,5 +15,8 @@ class DownloadKeeperTest {
         assertEquals("Downloading 3 videos", one.copy(running = 3, title = null).words().first)
         assertEquals("1 download is waiting" to "No Wi-Fi", DownloadWork(0, 1, null, 0, 0, "No Wi-Fi", true).words())
         assertEquals("2 downloads are waiting" to "", DownloadWork(0, 2, null, 0, 0, null, true).words())
+        assertEquals("Moving a video to your folder" to "", DownloadWork(0, 0, null, 0, 0, null, true, moving = 1).words())
+        assertEquals("Moving 2 videos to your folder" to "1 waiting", DownloadWork(0, 1, null, 0, 0, "No Wi-Fi", true, moving = 2).words())
+        assertEquals("Downloading Dune", one.copy(moving = 1).words().first)
     }
 }

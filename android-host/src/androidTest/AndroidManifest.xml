@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The sites the tests put up on this device speak plain HTTP. -->
-    <application android:usesCleartextTraffic="true" />
+    <application android:usesCleartextTraffic="true">
+        <!-- Another app's folders, as the system's picker would offer them. -->
+        <provider
+            android:name="desktop.device.TestDocuments"
+            android:authorities="desktop.device.test.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS" />
+    </application>
 </manifest>

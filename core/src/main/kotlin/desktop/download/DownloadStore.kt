@@ -40,6 +40,7 @@ class DownloadStore(private val db: Database) {
         folder = rs.textOrNull("folder"),
         fileBase = rs.textOrNull("file_base"),
         dub = rs.textOrNull("dub"),
+        leaving = rs.textOrNull("leaving"),
         position = rs.int("position"),
         created = rs.long("created"),
         updated = rs.long("updated"),
@@ -75,11 +76,11 @@ class DownloadStore(private val db: Database) {
         db.update(
             """UPDATE downloads SET url = ?, title = ?, poster = ?, type = ?, nsfw = ?, season = ?, episode = ?, episode_name = ?,
                 mode = ?, pinned_source = ?, pinned_name = ?, pinned_quality = ?, status = ?, link_index = ?, link_source = ?,
-                link_quality = ?, link_signature = ?, file_path = ?, bytes_done = ?, bytes_total = ?, error = ?, folder = ?, file_base = ?, dub = ?, position = ?, updated = ?
+                link_quality = ?, link_signature = ?, file_path = ?, bytes_done = ?, bytes_total = ?, error = ?, folder = ?, file_base = ?, dub = ?, leaving = ?, position = ?, updated = ?
                WHERE id = ?""",
             saved.url, saved.title, saved.poster, saved.type, if (saved.nsfw) 1 else 0, saved.season, saved.episode, saved.episodeName,
             saved.mode, saved.pinnedSource, saved.pinnedName, saved.pinnedQuality, saved.status, saved.linkIndex, saved.linkSource,
-            saved.linkQuality, saved.linkSignature, saved.filePath, saved.bytesDone, saved.bytesTotal, saved.error, saved.folder, saved.fileBase, saved.dub,
+            saved.linkQuality, saved.linkSignature, saved.filePath, saved.bytesDone, saved.bytesTotal, saved.error, saved.folder, saved.fileBase, saved.dub, saved.leaving,
             saved.position, saved.updated, saved.id,
         )
         return saved

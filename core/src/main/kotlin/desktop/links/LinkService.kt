@@ -13,6 +13,7 @@ import desktop.api.SubtitleFormat
 import desktop.api.describe
 import desktop.db.LinkStat
 import desktop.db.Store
+import desktop.download.SavedFile
 import desktop.plugins.PluginHost
 import desktop.player.LinkExpiry
 import desktop.player.SourceProfile
@@ -26,7 +27,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import org.slf4j.LoggerFactory
-import java.io.File
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /** A copy of an episode on this server's disk, offered as a link of its own; [url] is served by this server, and may be its path alone where the client is the one to play it. [subtitles] are the files saved with it, by language. */
-class LocalMedia(val url: String, val quality: Int, val headers: Map<String, String>, val subtitles: List<Pair<String, File>> = emptyList())
+class LocalMedia(val url: String, val quality: Int, val headers: Map<String, String>, val subtitles: List<Pair<String, SavedFile>> = emptyList())
 
 class ResolvedLink(
     val id: String,
@@ -107,7 +107,7 @@ class ResolvedSubtitle(
     val id: String,
     val sub: SubtitleFile,
     /** The subtitle's file, for one saved with a download; it is read from here instead of the URL. */
-    val file: File? = null,
+    val file: SavedFile? = null,
     /** Resolved lazily because a provider can emit subtitles before its video links. */
     val interceptor: () -> Interceptor? = { null },
 ) {

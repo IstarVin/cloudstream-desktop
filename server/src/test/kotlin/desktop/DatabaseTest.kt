@@ -147,6 +147,7 @@ class DatabaseTest {
                 st.createWatchTables()
                 st.execute("INSERT INTO history VALUES('P', 'u', 'Show', 'poster', 'TvSeries', 0, 5)")
                 st.execute("INSERT INTO progress VALUES('P', 'e1', 'u', 'S1E1', 300, 1400, 0, 5)")
+                st.execute("CREATE TABLE downloads(id INTEGER PRIMARY KEY)")
                 st.execute("PRAGMA user_version = 4")
             }
         }

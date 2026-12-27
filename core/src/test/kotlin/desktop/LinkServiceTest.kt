@@ -12,6 +12,7 @@ import desktop.db.Store
 import desktop.links.LinkService
 import desktop.links.LinkSet
 import desktop.links.LocalMedia
+import desktop.download.PlainFile
 import desktop.api.SubtitleFormat
 import desktop.links.ResolvedLink
 import desktop.links.ResolvedSubtitle
@@ -190,7 +191,7 @@ class LinkServiceTest {
     @Test
     fun `subtitles saved with a download are offered with it and read from disk`() {
         val file = File(createTempDirectory().toFile(), "Ep.English.srt").apply { writeText("1\n00:00:01,000 --> 00:00:02,000\nHi\n") }
-        service.local = { _, _ -> LocalMedia("http://127.0.0.1:1/api/downloads/7/file", 720, emptyMap(), listOf("English (Dulo)" to file)) }
+        service.local = { _, _ -> LocalMedia("http://127.0.0.1:1/api/downloads/7/file", 720, emptyMap(), listOf("English (Dulo)" to PlainFile(file))) }
         val set = assertNotNull(service.resolveLocal("Gone", "ep1"))
         val sub = set.subtitles.single()
         assertSame(sub, service.subtitle(sub.id), "/api/subtitle?id= can find it")

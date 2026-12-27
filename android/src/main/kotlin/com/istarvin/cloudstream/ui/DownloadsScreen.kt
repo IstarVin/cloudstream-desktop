@@ -669,7 +669,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
             ) { confirm(d, kind, true) }
             Ask.Delete -> ConfirmDialog(
                 "Delete $name?",
-                if (d.missing) "The video is no longer on $place. Delete what is left of it, such as subtitles" + if (onDevice) "." else ", or only remove it from this list."
+                if (d.missing) "The video can't be found on $place. Delete what is left of it, such as subtitles" + if (onDevice) "." else ", or only remove it from this list."
                 else "Delete the video and its subtitles from $place" + orKeep("it"),
                 "Delete files", dismiss, other = keep, onOther = { confirm(d, kind, false) }, busy = working,
             ) { confirm(d, kind, true) }
@@ -991,7 +991,7 @@ private fun GroupHead(
                 NameText(head.title)
                 NoteText(groupLine(items))
                 val gone = items.count { it.missing }
-                if (gone > 0) NoteText("$gone no longer there", Palette.warning)
+                if (gone > 0) NoteText("$gone can't be found", Palette.warning)
             }
             if (!selecting) arrow(null)
         }

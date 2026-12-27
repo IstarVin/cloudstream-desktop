@@ -27,6 +27,7 @@ import desktop.device.download.DevicePartials
 import desktop.device.download.DownloadNetwork
 import desktop.device.download.FileEngine
 import desktop.device.download.HlsEngine
+import desktop.device.download.PickedFolder
 import desktop.download.DownloadManager
 import desktop.download.DownloadStore
 import desktop.download.PluginDownloadLinks
@@ -117,7 +118,7 @@ object OnDeviceServer {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val downloading: Flow<DownloadWork?> = queue.filterNotNull()
-        .flatMapLatest { q -> combine(q.items, wifiOnly) { all, wifi -> DownloadWork.of(all, q.list(showNsfw = false), wifi) } }
+        .flatMapLatest { q -> combine(q.items, q.moving, wifiOnly) { all, moving, wifi -> DownloadWork.of(all, q.list(showNsfw = false), wifi, moving) } }
         .distinctUntilChanged()
 
     /** Pauses everything that is running or waiting its turn. */
@@ -242,6 +243,7 @@ object OnDeviceServer {
         wifiOnly.value = settings.bool(Settings.DOWNLOAD_WIFI_ONLY)
         settings.onChange { key ->
             if (key == Settings.DOWNLOAD_WIFI_ONLY) wifiOnly.value = settings.bool(key)
+            if (key == Settings.DOWNLOAD_FOLDER) downloads.folderChanged()
             if (key == Settings.DOWNLOAD_CONCURRENT || key == Settings.DOWNLOAD_WIFI_ONLY) downloads.refresh()
         }
         scope.launch { host.start(scope) }
@@ -271,6 +273,7 @@ object OnDeviceServer {
             connections = { settings.long(Settings.DOWNLOAD_CONNECTIONS).toInt() },
             saveSubtitles = { settings.bool(Settings.DOWNLOAD_SUBTITLES) },
             hold = network::hold,
+            elsewhere = PickedFolder(context) { settings.string(Settings.DOWNLOAD_FOLDER) },
         )
     }
 
@@ -316,5 +319,6 @@ object OnDeviceServer {
         Settings.DOWNLOAD_CONNECTIONS to 4L,
         Settings.DOWNLOAD_SUBTITLES to true,
         Settings.DOWNLOAD_WIFI_ONLY to true,
+        Settings.DOWNLOAD_FOLDER to "",
     )
 }
