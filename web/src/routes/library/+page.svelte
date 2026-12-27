@@ -109,7 +109,7 @@
     <h1 class="page-title">Library</h1>
     <p>Your watchlist and the stories you’ve started.</p>
   </div>
-  <div class="seg" role="group" aria-label="Library view">
+  <div class="seg lit-edge" role="group" aria-label="Library view">
     <button
       aria-pressed={tab === "history"}
       class:on={tab === "history"}
@@ -245,17 +245,19 @@
 <style>
   .seg {
     display: inline-flex;
-    background: var(--surface-2);
+    position: relative;
+    background: rgb(255 255 255 / 0.08);
     border-radius: var(--radius-full);
     padding: 3px;
     margin-bottom: 8px;
   }
   .seg button {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    min-height: 44px;
-    padding: 7px 18px;
+    min-height: 34px;
+    padding: 4px 16px;
     border-radius: var(--radius-full);
     font-weight: 600;
     color: var(--muted);
@@ -263,8 +265,14 @@
   .seg button:hover:not(.on) {
     color: var(--text);
   }
+  /* Slimmer than a finger, whose target reaches past it. */
+  .seg button::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
   .seg button.on {
-    background: var(--surface-3);
+    background: rgb(255 255 255 / 0.14);
     color: var(--text);
   }
   .bookmark-grid {

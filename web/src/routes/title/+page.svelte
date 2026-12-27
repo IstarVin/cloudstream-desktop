@@ -271,7 +271,7 @@
         >
           {#snippet audio(resetFilters: () => void)}
             {#if dubs.length > 1}
-              <div class="seg" role="group" aria-label="Audio version">
+              <div class="seg lit-edge" role="group" aria-label="Audio version">
                 {#each dubs as x (x)}
                   <button
                     aria-pressed={x === activeDub}
@@ -469,25 +469,33 @@
   .seg {
     display: inline-flex;
     align-self: flex-start;
-    background: var(--surface-2);
+    position: relative;
+    background: rgb(255 255 255 / 0.08);
     border-radius: var(--radius-full);
     padding: 3px;
     flex-wrap: wrap;
     max-width: 100%;
   }
   .seg button {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 44px;
-    padding: 6px 14px;
+    min-height: 34px;
+    padding: 4px 14px;
     border-radius: var(--radius-full);
     font-weight: 600;
     font-size: var(--fs-body);
     color: var(--muted);
   }
+  /* Slimmer than a finger, whose target reaches past it. */
+  .seg button::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
   .seg button.on {
-    background: var(--surface-3);
+    background: rgb(255 255 255 / 0.14);
     color: var(--text);
   }
   /* The row starts 8 early, so that the first circle, centred in its 96, stands at the gutter. */

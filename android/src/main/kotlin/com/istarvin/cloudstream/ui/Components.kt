@@ -498,30 +498,32 @@ fun Throwable.userMessage(): String = when (this) {
 internal class Segment<T>(val value: T, val label: String, val icon: ImageVector)
 
 /**
- * Choices of which one is on, side by side in one pill, as the web UI's segmented control. Coming into it lands on the
- * one that is on, which holds [selectedFocus].
+ * Choices of which one is on, side by side in one pill of clear glass, as the web UI's segmented control. The pill is
+ * slimmer than a finger, whose target reaches past it, so it must not be clipped; on TV it is as large, so that the
+ * focus ring is around a choice. Coming into it lands on the one that is on, which holds [selectedFocus].
  */
 @Composable
 internal fun <T> SegmentedControl(
     segments: List<Segment<T>>, selected: T, onSelect: (T) -> Unit, selectedFocus: FocusRequester, role: Role = Role.RadioButton,
 ) {
+    val height = if (LocalTv.current) 48.dp else 34.dp
     Row(
-        Modifier.clip(CircleShape).background(Palette.surface2).padding(3.dp)
+        Modifier.background(Color.White.copy(alpha = 0.08f), CircleShape).litEdge().padding(3.dp)
             .focusProperties { onEnter = { selectedFocus.requestFocus() } }.focusGroup().selectableGroup(),
     ) {
         segments.forEach { segment ->
             val on = segment.value == selected
             Row(
                 Modifier.then(if (on) Modifier.focusRequester(selectedFocus) else Modifier)
-                    .clip(CircleShape).background(if (on) Palette.surface3 else Color.Transparent)
+                    .clip(CircleShape).background(if (on) Color.White.copy(alpha = 0.14f) else Color.Transparent)
                     .tvFocusIndicator(CircleShape)
                     .selectable(on, role = role) { onSelect(segment.value) }
-                    .heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                    .heightIn(min = height).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val color = if (on) Palette.text else Palette.muted
-                Icon(segment.icon, null, Modifier.size(18.dp), tint = color)
+                Icon(segment.icon, null, Modifier.size(16.dp), tint = color)
                 Text(segment.label, style = MaterialTheme.typography.labelLarge, color = color)
             }
         }
