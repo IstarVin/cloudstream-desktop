@@ -103,7 +103,7 @@ The test app can already try a real phone and TV: ARM, and Cloudflare on the TV'
 | An optional dev source | `PluginHost` | `DevSource` and `GradleBuilder` | None |
 | `canChange(call, key)` for guarded settings | `PUT /api/settings` | Loopback only, as now | Never |
 | `nsfwGranted(call, provider)`: a device that was cast a title may open it | `/load`, `/links`, `/progress`, `/bookmarks` | `DeviceHub` and `Auth` | Never |
-| What `/status` says about mpv, downloads and the caller | `/status` | `Playback`, the download tools, `Auth` | No mpv, no downloads |
+| What `/status` says about mpv, downloads and the caller | `/status` | `Playback`, the download tools, `Auth` | No mpv, a built-in downloader |
 | The settings' defaults | `Settings` | `Config`, from `config.toml` | A fixed set: every key `Settings` reads, `plugin_source` at `repo`, no repos |
 
 Three of these need care:
@@ -119,7 +119,7 @@ Three of these need care:
 |---|---|
 | `/proxy/…`, `/status`, `/providers…`, `/search`, `/load`, `/links`, `/links/report` | `/play`, `/play-title`, `/player/…`, `/cast…` |
 | `/stream`, `/subtitle`, `/embedded-subs`, `/skips` | `/convert`, `/convert/info` |
-| `/history…`, `/continue`, `/progress`, `/resume`, `/bookmarks` | `/downloads…`, `/browser…` |
+| `/downloads…`, `/history…`, `/continue`, `/progress`, `/resume`, `/bookmarks` | `/browser…` |
 | `/settings`, `/plugins…` | `/plugins/rebuild`, `/plugins/build-log`, `/auth/…` |
 
 The app must not call the right-hand column on "This device". It knows that from the server entry itself, so the API needs
@@ -271,7 +271,7 @@ The debug build is its own app, so testing on a phone leaves the installed one a
 
 ## Downloads
 
-Status: planned 2026-12-27. Steps 0 to 2 are done; the app has nothing of it yet.
+Status: planned 2026-12-27. Steps 0 to 3 are done; the app has nothing of it yet.
 
 The queue exists on the desktop, and the app has the Downloads screen, hidden on "This device". Missing are a downloader that needs
 no programs of its own, and a way to keep going in the background.
@@ -298,8 +298,9 @@ no programs of its own, and a way to keep going in the background.
 2. **Engines in `:android-host`** (`device/download`, done 2026-12-27), over OkHttp. Files: ranges, resume, a check that the host still has the same file, one connection
    at first. HLS: the best variant, segments in parallel through the proxy (which decrypts them), whole segments kept for a
    resume, then remuxed or joined as step 0 found.
-3. **`OnDeviceServer`.** The engines send its token and read its port at every attempt. The port stays open while downloads run.
-   "Downloaded copy" links hold the port too, so they are renewed after a restart.
+3. **`OnDeviceServer`** (done 2026-12-27). The engines send its token and read its port at every attempt. The port stays open while
+   downloads run or wait, also after the app has left this server. A "Downloaded copy" is named by its path alone, so its link doesn't
+   depend on the port.
 4. **Background.** A user-initiated data transfer job from Android 14, a `dataSync` foreground service before that (from Android 15
    that type is limited to 6 hours a day). Both show a notification. The queue holds while there is no Wi-Fi, as it does for a full disk.
 5. **The app.** Drop the `onDevice` checks for the tab, the buttons, the settings page and `Downloads.kt`. `DownloadToolsDto` learns

@@ -1,5 +1,6 @@
 package desktop.device
 
+import android.os.Environment
 import android.webkit.CookieManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -57,7 +58,10 @@ class OnDeviceServerTest {
     private val site = MockWebServer()
     private val base get() = site.url("/").toString().removeSuffix("/")
     private val plugin = instrumentation.context.assets.open("TestPlugin.cs3").use { it.readBytes() }
-    private val segment = ByteArray(300_000) { (it % 251).toByte() }
+    /** Real video, so that a download can make a file of it. */
+    private val segment = instrumentation.context.assets.open("hls/ts/0.ts").use { it.readBytes() }
+    /** How long the site takes for a segment. */
+    @Volatile private var segmentMs = 0L
     private val checks = AtomicInteger()
     /** The cookie value that opens "/protected". */
     @Volatile private var clearance = "passed"
@@ -91,7 +95,7 @@ class OnDeviceServerTest {
             // The player can't send this header, only the proxy knows it.
             "/stream.m3u8", "/segment.ts" -> when {
                 request.headers["X-Key"] != "secret" -> text("no", 403)
-                path == "/segment.ts" -> bytes(segment)
+                path == "/segment.ts" -> { Thread.sleep(segmentMs); bytes(segment) }
                 else -> text("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n")
             }
             // As Cloudflare does it: a page whose script earns a cookie, without which the address stays shut.
@@ -136,7 +140,9 @@ class OnDeviceServerTest {
         }
         assertTrue(JSONObject(ok(server, "/api/auth/status")).getBoolean("authed"))
         assertEquals(403, call(server, "/api/settings", "PUT", """{"plugin_source":"dev"}""").first)
-        assertEquals(404, call(server, "/api/downloads").first)
+        assertEquals(401, call(server, "/api/downloads", token = null).first)
+        assertEquals(0, JSONArray(ok(server, "/api/downloads")).length())
+        assertTrue(JSONObject(ok(server, "/api/status")).getJSONObject("downloads").getBoolean("builtIn"))
 
         ok(server, "/api/plugins/repositories", "POST", """{"url":"$base/repo.json"}""")
         val id = RepoSource.idOf("TestPlugin", "$base/repo.json")
@@ -174,13 +180,37 @@ class OnDeviceServerTest {
         assertEquals("http://copied.invalid/movie", events(ok(server, "/api/search?q=x"), "results").single().getJSONArray("items").getJSONObject(0).getString("url"))
         assertEquals("loaded", plugin(server).getString("status"))
 
+        // The app leaves this server with a download on its way: the server stays until that is over.
+        segmentMs = 3000
+        val download = JSONObject(ok(server, "/api/downloads", "POST", """{"provider":"Test","url":"$base/movie","data":"$data"}""")).getLong("id")
         OnDeviceServer.stop()
+        assertEquals(server, OnDeviceServer.address)
+        // Coming back meanwhile finds the same server, and leaving again is still remembered.
+        assertEquals(server, OnDeviceServer.start(context))
+        OnDeviceServer.stop()
+        withTimeout(30_000) { while (OnDeviceServer.address != null) delay(100) }
+        withTimeout(10_000) { while (runCatching { call(server, "/api/status") }.isSuccess) delay(100) }
         assertFailsWith<IOException> { call(server, "/api/status") }
+        segmentMs = 0
         val again = OnDeviceServer.start(context)
         assertNotEquals(server.token, again.token)
         assertEquals(401, call(again, "/api/status", token = server.token).first)
         assertEquals("loaded", plugin(again).getString("status"), "the plugins stay while the server is stopped")
         assertEquals(60.0, JSONObject(ok(again, "/api/resume?provider=Test&data=${q(data)}")).getDouble("position"))
+
+        val done = JSONArray(ok(again, "/api/downloads")).getJSONObject(0)
+        assertEquals("done", done.getString("status"), done.toString())
+        val copy = events(ok(again, "/api/links?provider=Test&data=${q(data)}"), "link").single { it.getString("source") == "Downloaded" }
+        // An address that is still right after the next start.
+        val file = JSONObject(ok(again, "/api/stream?link=${copy.getString("id")}")).getString("url")
+        assertEquals("/api/downloads/$download/file", file)
+        assertEquals(401, call(again, file, token = null).first)
+        val head = http.newCall(Request.Builder().url(again.url + file).header("Authorization", "Bearer ${again.token}").header("Range", "bytes=4-7").build())
+            .execute().use { it.code to it.body.string() }
+        assertEquals(206 to "ftyp", head)
+        ok(again, "/api/downloads/$download?files=1", "DELETE")
+        assertEquals(404, call(again, file).first)
+        assertEquals(emptyList(), context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)!!.walk().filter { it.isFile }.toList())
     }
 
     @Test

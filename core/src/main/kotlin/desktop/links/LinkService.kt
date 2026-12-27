@@ -34,7 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
-/** A copy of an episode on this server's disk, offered as a link of its own; [url] is served by this server. [subtitles] are the files saved with it, by language. */
+/** A copy of an episode on this server's disk, offered as a link of its own; [url] is served by this server, and may be its path alone where the client is the one to play it. [subtitles] are the files saved with it, by language. */
 class LocalMedia(val url: String, val quality: Int, val headers: Map<String, String>, val subtitles: List<Pair<String, File>> = emptyList())
 
 class ResolvedLink(
@@ -52,7 +52,10 @@ class ResolvedLink(
 
     /** For a ClearKey DASH link with one key, the key in hex: mpv's DASH demuxer decrypts with it. */
     val clearKey: String? = (link as? DrmExtractorLink)?.let { ClearKey.hexKey(it, served = interceptor != null) }
-    val playable = (link !is DrmExtractorLink || clearKey != null) && link.url.startsWith("http") &&
+    /** A finished download that this server names by its path alone ([LocalMedia]). */
+    val ownFile = link.source == SourceProfile.DOWNLOADED_SOURCE && link.url.startsWith("/")
+
+    val playable = (link !is DrmExtractorLink || clearKey != null) && (link.url.startsWith("http") || ownFile) &&
         link.type in setOf(ExtractorLinkType.VIDEO, ExtractorLinkType.M3U8, ExtractorLinkType.DASH)
     val proxied = interceptor != null
 

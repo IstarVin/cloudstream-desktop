@@ -67,6 +67,8 @@ class ClientStreams(
         val link = links.link(linkId) ?: throw Gone("Those links have expired; load them again")
         require(link.playable) { "This link can't be played" }
         val l = link.link
+        // The client asks for it as it does for everything else here.
+        if (link.ownFile) return StreamDto(l.url, l.type.name, proxied = true)
         val headers = LinkHeaders.of(l)
         val clearKey = link.clearKey?.let { ClearKeyDto((l as? DrmExtractorLink)?.kid?.let(ClearKey::toHex), it) }
         if (decrypt && l.type == ExtractorLinkType.M3U8) {

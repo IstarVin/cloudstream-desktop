@@ -555,7 +555,9 @@ data class DownloadToolsDto(
     val ytDlp: String? = null,
     val aria2c: String? = null,
     val ffmpeg: String? = null,
+    /** The server in the app downloads by itself, without any of them. */
+    val builtIn: Boolean = false,
 ) {
     /** Both downloaders are needed: aria2c for files, yt-dlp for HLS. */
-    val available get() = enabled && ytDlp != null && aria2c != null
+    val available get() = enabled && (builtIn || ytDlp != null && aria2c != null)
 }
