@@ -3,8 +3,6 @@
 package com.istarvin.cloudstream.player
 
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.layout.onSizeChanged
@@ -35,8 +33,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,7 +43,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,10 +64,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,11 +76,9 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.C
@@ -97,13 +90,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.ui.control
-import com.istarvin.cloudstream.ui.edgeLine
-import com.istarvin.cloudstream.ui.TabularNumbers
 import com.istarvin.cloudstream.ui.Palette
 import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.Lucide
 import com.istarvin.cloudstream.ui.tvFocusIndicator
-import com.istarvin.cloudstream.ui.formatTime
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.pow
@@ -193,7 +183,10 @@ fun PlayerScreen(
     var holding by remember { mutableStateOf(false) }
     var scrubTarget by remember { mutableStateOf<Long?>(null) }
     var scrubFrom by remember { mutableLongStateOf(0L) }
-    var tapSeek by remember { mutableStateOf<Pair<Int, Int>?>(null) } // side to accumulated seconds
+    // A swipe over the video, unlike a drag of the timeline: it has the controls make way, and brings its own timeline.
+    var swiping by remember { mutableStateOf(false) }
+    var trackHeight by remember { mutableIntStateOf(0) }
+    var tapSeek by remember { mutableStateOf<TapSeek?>(null) }
     var tapSeekAt by remember { mutableLongStateOf(0L) }
     var level by remember { mutableStateOf<Pair<Boolean, Float>?>(null) } // brightness? to level
     var pinch by remember { mutableFloatStateOf(1f) }
@@ -307,10 +300,10 @@ fun PlayerScreen(
                 lastInteraction = System.currentTimeMillis()
             }
 
-            override fun onMultiTap(side: Int) {
+            override fun onMultiTap(side: Int, at: Offset) {
                 val step = prefs.seekStep
-                val prev = tapSeek?.takeIf { it.first == side }?.second ?: 0
-                tapSeek = side to prev + step
+                val prev = tapSeek?.takeIf { it.side == side }?.seconds ?: 0
+                tapSeek = TapSeek(side, prev + step, at)
                 tapSeekAt = System.currentTimeMillis()
                 player.seekTo(remoteSeekPosition(player.currentPosition, player.duration, side * step * 1000L))
             }
@@ -345,6 +338,8 @@ fun PlayerScreen(
                 if (!scrubber.begin()) return
                 scrubFrom = player.currentPosition
                 scrubTarget = scrubFrom
+                swiping = true
+                tapSeek = null
             }
 
             override fun onSeek(fraction: Float) {
@@ -359,6 +354,7 @@ fun PlayerScreen(
                 val target = scrubTarget ?: return
                 scrubber.end(target)
                 scrubTarget = null
+                swiping = false
             }
 
             override fun onVerticalStart(left: Boolean) {
@@ -434,7 +430,7 @@ fun PlayerScreen(
                         player.seekTo(target)
                         if (!controls) {
                             position = target
-                            tapSeek = side to (tapSeek?.takeIf { it.first == side }?.second ?: 0) + prefs.seekStep
+                            tapSeek = TapSeek(side, (tapSeek?.takeIf { it.side == side }?.seconds ?: 0) + prefs.seekStep)
                             tapSeekAt = System.currentTimeMillis()
                             remoteSeek = true
                         }
@@ -477,9 +473,10 @@ fun PlayerScreen(
                         ),
                     )
                     setFractionalTextSize(SubtitleViewDefaults.TEXT_SIZE * prefs.subtitleScale, true)
-                    // Clear of the control bar while it shows. Only Media3's text subtitles can be raised: libass places ASS
+                    // Clear of the control bar, or a swipe's timeline, while it shows. Only Media3's text subtitles can be raised: libass places ASS
                     // ones by their script, and moving its overlay would take signs off the things they label.
-                    val bar = if (controls && !locked && !inPip && screenHeight > 0) (barHeight.toFloat() / screenHeight).coerceAtMost(0.5f) else 0f
+                    val below = if (swiping) trackHeight else if (controls && !locked) barHeight else 0
+                    val bar = if (!inPip && screenHeight > 0) (below.toFloat() / screenHeight).coerceAtMost(0.5f) else 0f
                     view.setSubtitleBottomPaddingFraction(maxOf(bar, prefs.subtitleBottom))
                     setApplyEmbeddedStyles(true)
                 }
@@ -496,7 +493,7 @@ fun PlayerScreen(
         }
 
         // Loading and resolving.
-        val controlsShown = controls && !locked && !inPip
+        val controlsShown = controls && !locked && !inPip && !swiping
         // While the controls of a paused load are up they have the words, so that only one set of them shows.
         val words = keptWhile(loadingScreen, if (covered || !controlsShown) LoadingWords(s.item?.displayLabel, s.message) else null)
         AnimatedVisibility(loadingScreen, enter = EnterTransition.None, exit = fadeOut(tween(250))) {
@@ -510,11 +507,14 @@ fun PlayerScreen(
             }
         }
         if (!inPip) {
-            Feedback(holding, prefs.holdSpeed, scrubTarget, scrubFrom, duration, tapSeek, level)
+            Feedback(
+                scrubTarget, scrubFrom, duration, swiping, tapSeek, tapSeekAt, level,
+                onTrackHeight = { trackHeight = it },
+            )
             // The position is read in there, and only while it shows: it changes several times a second.
-            if (!controls) RemoteFeedback({ if (remoteSeek) position else null }, duration, toggled)
+            if (!controls && !swiping) RemoteFeedback({ if (remoteSeek) position else null }, duration, toggled)
 
-            AnimatedVisibility(controls && !locked, enter = fadeIn(), exit = if (holding || level != null) ExitTransition.None else fadeOut()) {
+            AnimatedVisibility(controls && !locked && !swiping, enter = fadeIn(), exit = if (holding || level != null) ExitTransition.None else fadeOut()) {
                 val resize = {
                     resizeIndex = (resizeIndex + 1) % PICTURE_SIZES.size
                     onResizeMode(resizeIndex)
@@ -553,6 +553,7 @@ fun PlayerScreen(
                     onScrub = scrub,
                 )
             }
+            StatusPills(holding, prefs.holdSpeed, scrubTarget, scrubFrom, controlsShown)
             if (locked && controls) {
                 IconButton(
                     onClick = { locked = false },
@@ -566,7 +567,7 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center),
             )
             Prompts(
-                s, skip, skipCountdown, upNext, controlsShown, barHeight, skipFocus, upNextFocus,
+                s, skip.takeUnless { swiping }, skipCountdown, upNext.takeUnless { swiping }, controlsShown, barHeight, skipFocus, upNextFocus,
                 onSkip = vm::skip, onNext = vm::next, onCancel = ::declineUpNext,
             )
 
@@ -596,93 +597,6 @@ fun scrubPosition(from: Long, fraction: Float, duration: Long, reach: Long = 180
     val span = (if (reach > 0) duration.coerceAtMost(reach) else duration).coerceAtLeast(30_000L)
     val offset = sign(fraction) * abs(fraction).coerceAtMost(1.2f).pow(1.6f) * span
     return remoteSeekPosition(from, duration, offset.toLong())
-}
-
-/** With the controls hidden: where a remote's seek landed, and whether the video now plays or waits. */
-@Composable
-private fun RemoteFeedback(position: () -> Long?, duration: Long, playing: Boolean?) {
-    val seekedTo = position()
-    Box(Modifier.fillMaxSize()) {
-        // As the button in the controls would be: the icon alone, in its soft shadow.
-        if (playing != null) Box(
-            Modifier.align(Alignment.Center).size(96.dp).drawBehind { drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0f)))) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(if (playing) Lucide.PlayFilled else Lucide.PauseFilled, if (playing) "Playing" else "Paused", tint = Color.White, modifier = Modifier.size(56.dp))
-        }
-        if (seekedTo != null && duration > 0) Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
-                .padding(horizontal = TvEdgeX).padding(top = 48.dp, bottom = TvEdgeY + 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End,
-        ) {
-            Text(timeLabel(seekedTo, duration, timeLeft = true), color = Color.White.copy(alpha = 0.85f), style = wordStyle().merge(TabularNumbers))
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
-                Box(Modifier.fillMaxWidth((seekedTo.toFloat() / duration).coerceIn(0f, 1f)).height(6.dp).background(Palette.accent))
-            }
-        }
-    }
-}
-
-@Composable
-private fun Feedback(
-    holding: Boolean,
-    holdSpeed: Float,
-    scrubTarget: Long?,
-    scrubFrom: Long,
-    duration: Long,
-    tapSeek: Pair<Int, Int>?,
-    level: Pair<Boolean, Float>?,
-) {
-    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-        if (holding) {
-            Row(
-                Modifier.align(Alignment.TopCenter).padding(top = 24.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("${formatSpeed(holdSpeed)}×", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Icon(Lucide.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
-            }
-        }
-        if (scrubTarget != null) {
-            val delta = (scrubTarget - scrubFrom) / 1000.0
-            Column(
-                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(horizontal = 20.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("${formatTime(scrubTarget / 1000.0)} / ${formatTime(duration / 1000.0)}", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text((if (delta >= 0) "+" else "−") + formatTime(abs(delta)), color = Palette.accent)
-            }
-        }
-        tapSeek?.let { (side, seconds) ->
-            Box(
-                Modifier.align(if (side < 0) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)
-                    .size(96.dp).background(Color.White.copy(alpha = 0.18f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text((if (side < 0) "−" else "+") + "${seconds}s", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            }
-        }
-        level?.let { (brightness, value) ->
-            // Glass without the blur, which can't reach the video's own surface. The tint is a light one: the pill often
-            // stands half over the picture and half over the black beside it, where a dark one would vanish.
-            val shape = RoundedCornerShape(20.dp)
-            Column(
-                Modifier.align(if (brightness) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 40.dp)
-                    .background(Palette.surface3.copy(alpha = 0.7f), shape).edgeLine(shape)
-                    // As far from the round ends as from the sides. The icon has some of that room within itself.
-                    .padding(start = 10.dp, top = 16.dp, end = 10.dp, bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.width(6.dp).height(120.dp).background(Color.White.copy(alpha = 0.25f), RoundedCornerShape(3.dp)), contentAlignment = Alignment.BottomCenter) {
-                    Box(Modifier.width(6.dp).fillMaxHeight(value).background(Palette.accent, RoundedCornerShape(3.dp)))
-                }
-                Spacer(Modifier.height(8.dp))
-                Icon(if (brightness) Lucide.Sun else Lucide.Volume2, null, tint = Color.White, modifier = Modifier.size(20.dp))
-            }
-        }
-    }
 }
 
 fun formatSpeed(speed: Float) = if (speed % 1f == 0f) "%.0f".format(speed) else "%.2f".format(speed).trimEnd('0')
