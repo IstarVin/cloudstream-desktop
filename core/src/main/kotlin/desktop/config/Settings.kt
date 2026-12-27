@@ -146,6 +146,10 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         const val DOWNLOAD_CONNECTIONS = "download_connections"
         /** Save subtitles in the preferred language next to downloaded videos. */
         const val DOWNLOAD_SUBTITLES = "download_subtitles"
+        /** Only the server in the app has this one: download over Wi-Fi (or a cable) alone. */
+        const val DOWNLOAD_WIFI_ONLY = "download_wifi_only"
+        /** Only the server in the app has this one: where finished downloads are moved to, as Android names a picked folder. Empty for the app's own folder. */
+        const val DOWNLOAD_FOLDER = "download_folder"
         const val AUTOPLAY_BEST = "autoplay_best"
         const val AUTOPLAY_NEXT = "autoplay_next"
         const val SHOW_NSFW = "show_nsfw"

@@ -22,6 +22,7 @@ data class DownloadRow(
     val linkSource: String? = null,
     val linkQuality: Int? = null,
     val linkSignature: String? = null,
+    /** The finished file: its path, or its location in the [FinishedFolder]. */
     val filePath: String? = null,
     val bytesDone: Long = 0,
     val bytesTotal: Long = 0,
@@ -32,6 +33,8 @@ data class DownloadRow(
     val fileBase: String? = null,
     /** "Dubbed"/"Subbed" for anime, as the episode's list showed it; kept so the offline list can still filter by it. */
     val dub: String? = null,
+    /** The path of a finished file that is to be moved to the [FinishedFolder]; once [filePath] is another, all that's left is to delete it. */
+    val leaving: String? = null,
     val position: Int = 0,
     val created: Long = 0,
     val updated: Long = 0,

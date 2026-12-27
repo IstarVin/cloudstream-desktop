@@ -25,6 +25,9 @@ import java.net.InetAddress
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
+/** Where an engine reaches this server, and what it has to send along. Asked for at every attempt, since it can change. */
+class ServerAddress(val url: String, val headers: Map<String, String> = emptyMap())
+
 /**
  * [DownloadLinks] over the plugins: metadata from `load`, links from [LinkService] (shared with playback, so a mirror
  * picked in the sources sheet is the same link), ranked with the download profile and limited to what Cloudstream
@@ -41,7 +44,7 @@ class PluginDownloadLinks(
     private val proxy: StreamProxy,
     private val clientStreams: ClientStreams,
     private val settings: Settings,
-    private val port: Int,
+    private val self: suspend () -> ServerAddress,
 ) : DownloadLinks {
     override suspend fun ready() = host.ready.await()
 
@@ -88,7 +91,7 @@ class PluginDownloadLinks(
         val error = set.error ?: "Timed out waiting for ${row.provider} to return links".takeIf { !finished && ranked.isEmpty() }
         // Plugins mostly return nothing instead of saying that the network was the problem, so that is found out here.
         val unreachable = set.links.none { it.link.source != SourceProfile.DOWNLOADED_SOURCE } && !answers(provider.api.mainUrl)
-        return Resolved(ranked.map { candidate(provider.api, it, proxy, port) }, subtitles, if (unreachable) "${row.provider}'s site can't be reached" else error, unreachable)
+        return Resolved(ranked.map { candidate(provider.api, it, proxy, self) }, subtitles, if (unreachable) "${row.provider}'s site can't be reached" else error, unreachable)
     }
 
     /** Whether the site at [url] says anything at all; an error page counts, being online is all that matters. */
@@ -112,10 +115,10 @@ class PluginDownloadLinks(
 }
 
 /**
- * [link] as the download tools get it: through [proxy] on this server's [port], whose address opens by itself, or straight from
+ * [link] as the download tools get it: through [proxy] on this server, [self], whose address opens by itself, or straight from
  * the host with the headers it wants. yt-dlp passes headers on to ffmpeg's command line, which others on this machine can read.
  */
-internal fun candidate(api: MainAPI, link: ResolvedLink, proxy: StreamProxy, port: Int): Candidate {
+fun candidate(api: MainAPI, link: ResolvedLink, proxy: StreamProxy, self: suspend () -> ServerAddress): Candidate {
     val l = link.link
     val hls = l.type == ExtractorLinkType.M3U8
     return Candidate(
@@ -125,7 +128,8 @@ internal fun candidate(api: MainAPI, link: ResolvedLink, proxy: StreamProxy, por
             val headers = LinkHeaders.of(l)
             if (hls || needsProxy(link)) {
                 val path = proxy.register(l.url, headers.all, link.interceptor, decryptHls = hls, decryptAes128 = hls, signed = true)
-                "http://127.0.0.1:$port$path" to emptyMap()
+                val at = self()
+                at.url + path to at.headers
             } else l.url to headers.all
         },
         verifier = l.extractorData?.let { extra -> { api.extractorVerifierJob(extra) } },

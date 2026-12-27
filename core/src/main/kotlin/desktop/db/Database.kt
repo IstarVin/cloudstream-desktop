@@ -120,6 +120,9 @@ class Database(private val sql: SqlConnection) {
                         PRIMARY KEY(provider, url))""",
                 "CREATE INDEX progress_by_title ON progress(provider, url)",
             ),
+            // The finished file that still has to be moved to the folder picked for downloads (desktop.download.FinishedFolder), or
+            // that was copied there and has yet to be deleted. Only the server in the Android app moves any.
+            listOf("ALTER TABLE downloads ADD COLUMN leaving TEXT"),
         )
 
         /** The schema version of a fully migrated database. */

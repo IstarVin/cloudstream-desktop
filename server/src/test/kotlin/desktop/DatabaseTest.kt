@@ -2,6 +2,7 @@ package desktop
 
 import desktop.config.Settings
 import desktop.db.Database
+import desktop.db.DatabaseException
 import desktop.db.Store
 import desktop.download.DownloadRow
 import desktop.download.DownloadStore
@@ -146,6 +147,7 @@ class DatabaseTest {
                 st.createWatchTables()
                 st.execute("INSERT INTO history VALUES('P', 'u', 'Show', 'poster', 'TvSeries', 0, 5)")
                 st.execute("INSERT INTO progress VALUES('P', 'e1', 'u', 'S1E1', 300, 1400, 0, 5)")
+                st.execute("CREATE TABLE downloads(id INTEGER PRIMARY KEY)")
                 st.execute("PRAGMA user_version = 4")
             }
         }
@@ -193,5 +195,18 @@ class DatabaseTest {
             settings.update(JsonObject(mapOf("proxy_all" to JsonPrimitive(false), "nope" to JsonPrimitive(1))))
         }
         assertEquals(true, settings.bool("proxy_all"))
+    }
+
+    @Test
+    fun saysThatTheDatabaseFailedWhateverTheDriverCallsIt() {
+        val db = Database(File(createTempDirectory().toFile(), "e.db"))
+        db.update("CREATE TABLE one (id INTEGER PRIMARY KEY)")
+        db.update("INSERT INTO one VALUES (1)")
+        assertFailsWith<DatabaseException> { db.update("INSERT INTO one VALUES (1)") }
+        assertFailsWith<DatabaseException> { db.query("SELECT * FROM missing") { it.getInt(1) } }
+        assertFailsWith<DatabaseException> { db.transaction { db.update("INSERT INTO one VALUES (1)") } }
+        // What a caller's own code throws in between is left as it is.
+        assertFailsWith<IllegalStateException> { db.query("SELECT id FROM one") { error("mine") } }
+        assertEquals(1, db.query("SELECT id FROM one") { it.getInt(1) }.single())
     }
 }

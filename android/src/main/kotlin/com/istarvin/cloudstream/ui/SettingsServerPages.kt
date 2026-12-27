@@ -1,5 +1,9 @@
 package com.istarvin.cloudstream.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -11,8 +15,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.lifecycleScope
 import com.istarvin.cloudstream.app
+import desktop.device.download.PickedFolder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 
 @Composable
 internal fun AutoplayPage(vm: SettingsViewModel) {
@@ -36,7 +46,7 @@ internal fun AutoplayPage(vm: SettingsViewModel) {
                 ) {
                     row {
                         ChoiceRow("Anime openings and endings", SkipMode.entries, SkipMode.of(s.skipSegments), { it.label }) { mode ->
-                            vm.save("skip_segments", kotlinx.serialization.json.JsonPrimitive(mode.id)) { it.copy(skipSegments = mode.id) }
+                            vm.save("skip_segments", JsonPrimitive(mode.id)) { it.copy(skipSegments = mode.id) }
                         }
                     }
                 }
@@ -80,6 +90,25 @@ internal fun DownloadsPage(vm: SettingsViewModel) {
                     }
                 }
             }
+            s.downloadWifiOnly?.let { only ->
+                block {
+                    SettingsGroup {
+                        row {
+                            SwitchRow("Download only on Wi-Fi", only, help = "Without Wi-Fi, downloads wait. Turn this off to use mobile data too.") { on ->
+                                vm.save("download_wifi_only", on) { it.copy(downloadWifiOnly = on) }
+                            }
+                        }
+                    }
+                }
+            }
+            s.downloadFolder?.let { folder ->
+                block {
+                    SettingsGroup(label = "Where downloads go", note = "What is downloaded already stays where it is.") {
+                        row { DownloadFolderRow(vm, folder) }
+                        if (folder.isNotEmpty()) row { ActionRow("Use the app's own folder", icon = Lucide.RotateCcw) { vm.saveDownloadFolder("") } }
+                    }
+                }
+            }
             block {
                 SettingsGroup(label = "Speed") {
                     row {
@@ -96,7 +125,7 @@ internal fun DownloadsPage(vm: SettingsViewModel) {
                     }
                 }
             }
-            if (tools?.enabled == true) block {
+            if (tools?.enabled == true && !tools.builtIn) block {
                 SettingsGroup(label = "Tools on the server") {
                     fun tool(name: String, what: String, version: String?, needed: Boolean) =
                         row { ValueRow(name, version ?: "Not installed", help = what, tone = if (version == null && needed) Tone.Danger else Tone.Plain) }
@@ -106,6 +135,44 @@ internal fun DownloadsPage(vm: SettingsViewModel) {
                 }
             }
         }
+    }
+}
+
+private fun SettingsViewModel.saveDownloadFolder(folder: String) =
+    save("download_folder", JsonPrimitive(folder)) { it.copy(downloadFolder = folder) }
+
+/** [folder] as Android's picker names it, empty for the app's own. Picks another one when pressed. */
+@Composable
+private fun DownloadFolderRow(vm: SettingsViewModel, folder: String) {
+    val context = LocalContext.current
+    /** Null until looked at; a folder that can't be reached has an empty name. */
+    var name by remember(folder) { mutableStateOf<String?>(null) }
+    LifecycleResumeEffect(folder) {
+        val look = lifecycleScope.launch { name = if (folder.isEmpty()) "" else withContext(Dispatchers.IO) { PickedFolder.name(context, folder) }.orEmpty() }
+        onPauseOrDispose { look.cancel() }
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree == null) return@rememberLauncherForActivityResult
+        try {
+            // For good, and not just until the device restarts.
+            context.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            vm.saveDownloadFolder(tree.toString())
+        } catch (_: SecurityException) {
+            vm.tell("Downloads can't be saved in that folder. Pick another one.")
+        }
+    }
+    val away = folder.isNotEmpty() && name?.isEmpty() == true
+    ActionRow(
+        "Download folder",
+        help = when {
+            folder.isEmpty() -> "The app's own folder, which is deleted with the app. You can pick another, such as one on an SD card."
+            away -> "The folder can't be reached now. Until it can, finished downloads stay in the app's own folder."
+            else -> listOfNotNull(name?.takeIf { it.isNotEmpty() }, "Downloads move there once they finish.").joinToString(". ")
+        },
+        helpTone = if (away) Tone.Warning else Tone.Plain, icon = Lucide.Folder,
+    ) {
+        // Many TVs have no picker.
+        try { pick.launch(null) } catch (_: ActivityNotFoundException) { vm.tell("This device has no way to pick a folder.") }
     }
 }
 

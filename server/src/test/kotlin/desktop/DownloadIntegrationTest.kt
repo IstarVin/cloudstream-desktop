@@ -9,6 +9,7 @@ import desktop.download.DownloadManager
 import desktop.download.DownloadRow
 import desktop.download.DownloadStore
 import desktop.download.Resolved
+import desktop.download.ToolPartials
 import desktop.download.YtDlpEngine
 import desktop.download.runTool
 import kotlinx.coroutines.CompletableDeferred
@@ -57,7 +58,7 @@ class DownloadIntegrationTest {
     private fun manager(links: DownloadLinks, root: File = this.root): DownloadManager {
         val store = DownloadStore(Database(File(createTempDirectory("dl-db").toFile(), "dl.db")))
         val engine = { type: String -> if (type == "M3U8") YtDlpEngine("yt-dlp", "ffmpeg") else Aria2cEngine("aria2c") }
-        return DownloadManager(scope, store, links, root, engine, { 2 }, { 4 }, { false }).also { it.start() }
+        return DownloadManager(scope, store, links, root, engine, ToolPartials, { 2 }, { 4 }, { false }).also { it.start() }
     }
 
     private fun DownloadManager.await(id: Long, what: String, predicate: (DownloadDto) -> Boolean): DownloadDto = runBlocking {

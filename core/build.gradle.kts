@@ -15,6 +15,7 @@ dependencies {
     api(libs.ktor.server.core)
     api(libs.ktor.server.status.pages)
     implementation(libs.ktor.server.content.negotiation)
+    implementation(libs.ktor.server.partial.content)
     implementation(libs.ktor.serialization.json)
     api(libs.slf4j.api)
     compileOnly(libs.cloudstream.library)

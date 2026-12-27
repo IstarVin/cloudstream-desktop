@@ -5,6 +5,7 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.SQLException
 
 /** The database in [file], through sqlite-jdbc. */
 fun Database(file: File): Database = Database(JdbcConnection(file))
@@ -12,35 +13,42 @@ fun Database(file: File): Database = Database(JdbcConnection(file))
 private class JdbcConnection(file: File) : SqlConnection {
     private val conn: Connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
 
-    override fun execute(sql: String) {
+    private inline fun <T> checked(block: () -> T): T = try { block() } catch (e: SQLException) { throw DatabaseException(e) }
+
+    override fun execute(sql: String) = checked {
         conn.createStatement().use { it.execute(sql) }
+        Unit
     }
 
-    override fun update(sql: String, args: Array<out Any?>): Int = conn.prepareStatement(sql).use { ps ->
-        ps.bind(args)
-        ps.executeUpdate()
+    override fun update(sql: String, args: Array<out Any?>): Int = checked {
+        conn.prepareStatement(sql).use { ps ->
+            ps.bind(args)
+            ps.executeUpdate()
+        }
     }
 
-    override fun <T> query(sql: String, args: Array<out Any?>, row: (Row) -> T): List<T> = conn.prepareStatement(sql).use { ps ->
-        ps.bind(args)
-        ps.executeQuery().use { rs ->
-            val current = JdbcRow(rs)
-            buildList { while (rs.next()) add(row(current)) }
+    override fun <T> query(sql: String, args: Array<out Any?>, row: (Row) -> T): List<T> = checked {
+        conn.prepareStatement(sql).use { ps ->
+            ps.bind(args)
+            ps.executeQuery().use { rs ->
+                val current = JdbcRow(rs)
+                buildList { while (rs.next()) add(row(current)) }
+            }
         }
     }
 
     private fun PreparedStatement.bind(args: Array<out Any?>) = args.forEachIndexed { i, a -> setObject(i + 1, a) }
 
-    override fun begin() {
+    override fun begin() = checked {
         conn.autoCommit = false
     }
 
-    override fun commit() {
+    override fun commit() = checked {
         conn.commit()
         conn.autoCommit = true
     }
 
-    override fun rollback() {
+    override fun rollback() = checked {
         try {
             conn.rollback()
         } finally {

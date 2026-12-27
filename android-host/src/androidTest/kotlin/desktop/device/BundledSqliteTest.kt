@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import desktop.config.Settings
 import desktop.db.Database
+import desktop.db.DatabaseException
 import desktop.db.Store
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -83,5 +84,18 @@ class BundledSqliteTest {
         assertNull(again.progress("P", "other"))
         Settings(open(), mapOf("x" to false)).update(JsonObject(mapOf("x" to JsonPrimitive(true))))
         assertTrue(Settings(open(), mapOf("x" to false)).bool("x"))
+    }
+
+    @Test
+    fun saysThatTheDatabaseFailedWhateverTheDriverCallsIt() {
+        val db = open()
+        db.update("CREATE TABLE one (id INTEGER PRIMARY KEY)")
+        db.update("INSERT INTO one VALUES (1)")
+        assertFailsWith<DatabaseException> { db.update("INSERT INTO one VALUES (1)") }
+        assertFailsWith<DatabaseException> { db.query("SELECT * FROM missing") { it.getInt(1) } }
+        assertFailsWith<DatabaseException> { db.transaction { db.update("INSERT INTO one VALUES (1)") } }
+        // What a caller's own code throws in between is left as it is.
+        assertFailsWith<IllegalStateException> { db.query("SELECT id FROM one") { error("mine") } }
+        assertEquals(1, db.query("SELECT id FROM one") { it.getInt(1) }.single())
     }
 }

@@ -1072,11 +1072,11 @@ private fun ProgressLine(played: Float, track: Color, modifier: Modifier = Modif
 }
 
 /** What to say once [Downloads.startMany] has ended; null when it had nothing to do. */
-internal fun BulkResult.summary(): String? = when {
+internal fun BulkResult.summary(onDevice: Boolean): String? = when {
     error != null -> if (queued > 0) "Queued $queued of $wanted before it failed: ${error.userMessage()}" else error.userMessage()
     // Paused, stopped, or the app moved to another server.
     queued < wanted -> "Queued $queued of $wanted episodes before stopping"
-    queued > 0 -> "Queued $queued episode${if (queued == 1) "" else "s"} to download on the server"
+    queued > 0 -> "Queued $queued episode${if (queued == 1) "" else "s"} to download" + if (onDevice) "" else " on the server"
     else -> null
 }
 
@@ -1092,6 +1092,7 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
     val queuing by downloads.queuing.collectAsState()
     val progress = queuing?.takeIf { it.provider == d.provider && it.url == d.url }
     val context = LocalContext.current
+    val onDevice = LocalOnDevice.current
     var confirming by remember { mutableStateOf(false) }
     val todo = remember(index, inSeason) { inSeason.filter { index.needsDownload(d.provider, it.data) } }
     // Failed or paused episodes aren't queued again from here, so say they're the reason nothing is left (as the web does).
@@ -1108,7 +1109,7 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
         // The summary is said app-wide: the queuing carries on after this page has gone.
         val app = context.applicationContext
         downloads.startMany(d.provider, d.url, todo.map { it.data }) { result ->
-            result.summary()?.let { Toast.makeText(app, it, Toast.LENGTH_LONG).show() }
+            result.summary(onDevice)?.let { Toast.makeText(app, it, Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -1136,7 +1137,7 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
             answer = DialogButton("Download ${todo.size} episodes", { confirming = false; queue() }),
             dismiss = DialogButton("Cancel", { confirming = false }, modifier = Modifier.focusRequester(cancel)),
             tvFocus = cancel,
-        ) { Text("Every episode of ${if (multipleSeasons) "this season" else "this title"} that isn't downloaded or queued yet is saved on the server.") }
+        ) { Text("Every episode of ${if (multipleSeasons) "this season" else "this title"} that isn't downloaded or queued yet is saved on ${if (onDevice) "this device" else "the server"}.") }
     }
 }
 

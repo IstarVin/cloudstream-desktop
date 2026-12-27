@@ -19,7 +19,8 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 
 ### Not in the first version
 
-- Downloads. The server's need yt-dlp and aria2c, and Android needs a downloader of its own.
+- Downloads. The server's need yt-dlp and aria2c, and Android needs a downloader of its own. Built since, see
+  [Downloads](#downloads).
 - Syncing history and bookmarks with the desktop. They stay separate.
 - mpv, casting, the web UI, dev-mode plugins, Dolby/DTS conversion, and serving other devices.
 
@@ -31,7 +32,7 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 | One shared `:core` module, not a copy | The rules for links, the proxy and repos change often; a copy would drift |
 | The app loads the `.cs3` as published | It is Android code. dex2jar and `LinkageCheck` are for the desktop |
 | History and bookmarks separate at first | Decided 2026-12-26. Syncing comes later |
-| No downloads at first | Decided 2026-12-26 |
+| No downloads at first | Decided 2026-12-26. Built since 2026-12-27, see [Downloads](#downloads) |
 | Starts with no plugin repo | Decided 2026-12-27. First use leads to adding one or copying the setup, not to the desktop's default repo |
 | No automatic switching between servers | The two have different histories, so a silent switch would look like lost data. The app offers the switch instead |
 | The official app is a reference for behaviour only | It is GPL-3.0. We write our own code, see [Licensing](#licensing) |
@@ -87,7 +88,8 @@ The test app can already try a real phone and TV: ARM, and Cloudflare on the TV'
 | `player` | `SkipTimes`, `UpNext` | `Playback`, `MpvManager`, `MpvIpc`, `MpvTracks` |
 | `plugins` | `PluginHost`, `PluginSource`, `RepoSource`, `SettingsSchema`, `ModuleInfo` | `DevSource`, `GradleBuilder`, `Cs3Converter`, `LinkageCheck`, `AndroidStubs`, most of `PluginRuntime` |
 | `auth` | `Secrets` (without `RateLimit`), the stream tickets | Everything else |
-| `cast`, `download` | Nothing | Everything |
+| `cast` | Nothing | Everything |
+| `download` (moved later, see [Downloads](#downloads)) | The queue, its store and file names, the links, the engine interface | The yt-dlp and aria2c engines, `ToolLedger` |
 | `desktop` (`Server.kt`) | The JSON setup and the error answers every host gives | Start-up, compression, sockets, the errors of mpv, Chromium, conversion and sign-in |
 
 ### The seams
@@ -101,7 +103,7 @@ The test app can already try a real phone and TV: ARM, and Cloudflare on the TV'
 | An optional dev source | `PluginHost` | `DevSource` and `GradleBuilder` | None |
 | `canChange(call, key)` for guarded settings | `PUT /api/settings` | Loopback only, as now | Never |
 | `nsfwGranted(call, provider)`: a device that was cast a title may open it | `/load`, `/links`, `/progress`, `/bookmarks` | `DeviceHub` and `Auth` | Never |
-| What `/status` says about mpv, downloads and the caller | `/status` | `Playback`, the download tools, `Auth` | No mpv, no downloads |
+| What `/status` says about mpv, downloads and the caller | `/status` | `Playback`, the download tools, `Auth` | No mpv, a built-in downloader |
 | The settings' defaults | `Settings` | `Config`, from `config.toml` | A fixed set: every key `Settings` reads, `plugin_source` at `repo`, no repos |
 
 Three of these need care:
@@ -117,7 +119,7 @@ Three of these need care:
 |---|---|
 | `/proxy/…`, `/status`, `/providers…`, `/search`, `/load`, `/links`, `/links/report` | `/play`, `/play-title`, `/player/…`, `/cast…` |
 | `/stream`, `/subtitle`, `/embedded-subs`, `/skips` | `/convert`, `/convert/info` |
-| `/history…`, `/continue`, `/progress`, `/resume`, `/bookmarks` | `/downloads…`, `/browser…` |
+| `/downloads…`, `/history…`, `/continue`, `/progress`, `/resume`, `/bookmarks` | `/browser…` |
 | `/settings`, `/plugins…` | `/plugins/rebuild`, `/plugins/build-log`, `/auth/…` |
 
 The app must not call the right-hand column on "This device". It knows that from the server entry itself, so the API needs
@@ -205,8 +207,8 @@ built from `android-host/test-plugin`.
   - On "This device", when a desktop that was left because it couldn't be reached answers again: "Switch back" on Home. Never by
     itself, and not for a desktop that was left on purpose.
 - **First use.** With no plugins yet, Home leads to adding a repository, or to copying the setup (step 4).
-- **Left out on this server** (`LocalOnDevice`, `Api.onDevice`). The Downloads tab and buttons; the casting socket, "play on" and now
-  playing; the settings pages Downloads, Desktop player and Server browser; the browser-check banner; approving other devices;
+- **Left out on this server** (`LocalOnDevice`, `Api.onDevice`). The casting socket, "play on" and now
+  playing; the settings pages Desktop player and Server browser; the browser-check banner; approving other devices;
   signing out.
 - **Plugin settings.** A plugin that declares none used to be editable in the web app only. The app now lists what it keeps, by the
   plugin's own names, on every server.
@@ -267,6 +269,114 @@ plugins of our extensions repo, on 2026-12-27:
 
 The debug build is its own app, so testing on a phone leaves the installed one alone.
 
+## Downloads
+
+Status: planned 2026-12-27. Steps 0 to 5 are done, and step 6 as far as emulators go. Left: a real phone and a real TV. Not released yet.
+
+The queue existed on the desktop, and the app had the Downloads screen, hidden on "This device". What was missing: a downloader that
+needs no programs of its own, and a way to keep going in the background.
+
+### Decided 2026-12-27
+
+| Decision | Why |
+|---|---|
+| Files go to the app's own external folder (`getExternalFilesDir`) | Plain file access without a permission. Uninstalling deletes them; "Save to Downloads" makes a copy that stays |
+| Wi-Fi only by default, with a switch | Videos are large |
+| Downloads go on after switching to a desktop, until the queue is empty | They were asked for, and the port they need can stay open that long |
+| SD cards and USB drives through a folder picked in Android's own picker, added the same day as step 7 | Any folder, also one that outlives the app, without a storage permission |
+
+### Steps
+
+0. **Try HLS without ffmpeg**, the main risk. Done, see [below](#step-0-hls-without-ffmpeg). Either remux to one MP4 with Media3's extractors and muxer (preferred: one file that seeks,
+   can be shared and holds separate sound), or join the segments as they are (no separate sound, and fMP4 needs an index to seek).
+   Try TS, fMP4, separate sound and a discontinuity.
+1. **Move the queue to `:core`** (done 2026-12-27), merged on its own, with the desktop behaving as before. `DownloadManager`, `DownloadStore`,
+   `DownloadNames`, `PluginDownloadLinks`, the engine interface and the `/downloads` routes move; yt-dlp and aria2c stay in `:server`.
+   Seams: `PartialFiles` (what an engine's unfinished files are worth), `cleanUp` (`ToolLedger` on the desktop), `ServerAddress` (asked
+   for at every attempt), and `DatabaseException`, which both database drivers throw instead of their own. A desktop with the change and
+   one without did the same with an encrypted stream: pause, resume, killed halfway, finished, played from disk.
+2. **Engines in `:android-host`** (`device/download`, done 2026-12-27), over OkHttp. Files: ranges, resume, a check that the host still has the same file, one connection
+   at first. HLS: the best variant, segments in parallel through the proxy (which decrypts them), whole segments kept for a
+   resume, then remuxed or joined as step 0 found.
+3. **`OnDeviceServer`** (done 2026-12-27). The engines send its token and read its port at every attempt. The port stays open while
+   downloads run or wait, also after the app has left this server. A "Downloaded copy" is named by its path alone, so its link doesn't
+   depend on the port.
+4. **Background** (`DownloadKeeper` in the app, done 2026-12-27). A user-initiated data transfer job from Android 14, a `dataSync`
+   foreground service before that (from Android 15 that type is limited to 6 hours a day). Both show a notification and can only be
+   asked for while the app is on screen. The queue holds while there is no Wi-Fi (`DownloadNetwork`), as it does for a full disk; a
+   cable counts as Wi-Fi. On the Android 14 emulator a download waited for Wi-Fi with mobile data on, and finished after its process
+   was killed, also with the app on a desktop server.
+5. **The app** (done 2026-12-27). The tab, the buttons and the settings page show on "This device" too, with "Download only on Wi-Fi"
+   there alone. `DownloadToolsDto.builtIn` says that no tools are needed. "Save to Downloads" copies the file itself (`SavedCopy.kt`):
+   the system's downloader can't reach `this-device.invalid`. Deleting always deletes the files, which nothing else would list. With the
+   first download the app asks once to show notifications. A finished download plays in airplane mode, also after a cold start.
+6. **Test** on Android 8, 14 and the newest: the app killed on the way, no network, a full disk, switching servers, playing in
+   airplane mode (done on emulators 2026-12-27, see [below](#step-6-on-emulators)). Then a real phone and TV.
+7. **A "Download folder" setting** (done 2026-12-27, `download_folder`, only on "This device"). Downloads are still made in the app's own
+   folder, since the engines need real files, and moved when they are whole and have their subtitles. The way there is `FinishedFolder`
+   in `:core`, which `PickedFolder` implements over `DocumentsContract`; `file_path` then holds the document's address.
+   - The queue goes on during a copy. The file stays playable throughout, and the row points at the copy only once that is on the disk.
+     `downloads.leaving` remembers what is still to be moved or deleted, so a killed process is made up for.
+   - With the folder away or full, the file stays in the app's folder and is tried again every minute and when the list is opened. A
+     copy that fails otherwise (a film over 4 GB on FAT32) is tried three times, then again after a restart or with another folder.
+   - Changing the setting moves nothing that is already downloaded, and both places are still played from and deleted from.
+   - For a moment a download takes up its size twice.
+
+### Step 0: HLS without ffmpeg
+
+A throwaway test on 2026-12-27, on the Android 14 emulator (x86_64), with Media3 1.11.1 and streams made by ffmpeg (H.264 720p unless
+noted). Segments were read as one file by `MediaExtractorCompat` (now in `media3-inspector`) and written by `Mp4Muxer`. "Plays" means that
+ExoPlayer opened the result, sought to three quarters and was ready there.
+
+| Stream | Remuxed to MP4 | Joined as it is |
+|---|---|---|
+| TS, AAC | Plays | Plays |
+| fMP4, AAC | Plays | Plays, but the seek landed at 33 s instead of 45 s |
+| Picture and sound apart (TS) | Plays, sound still 0.395 s late as in the source | Not possible |
+| A discontinuity (TS) | Plays, 60 s | Shows 30 s of 60 |
+| TS, AC-3 or MP3 | **The muxer refuses the sound** | Plays |
+| fMP4, HEVC and E-AC-3 | **The muxer refuses the sound**; 1.12.0-rc02 lists E-AC-3 | Plays |
+
+- 15 minutes (467 MB) took 10 s and about 42 MB of memory. Decoding the finished files on the desktop gave no errors.
+- A TS loses its last picture in the remux (1438 of 1439), once per discontinuity. Nobody will see it.
+- Separate renditions need one shared `TimestampAdjuster`, or their offset is lost; a discontinuity needs a new one and the time so far.
+- The muxer refuses a format only when it writes the index, so the engine checks the sound's format before it starts.
+- The ID3 track of a TS is to be left out.
+
+So: remux to MP4. A TS with AC-3, E-AC-3 or MP3 and no discontinuity is joined and kept as `.ts`. For anything else the muxer can't
+hold, the download goes on to the next link. Look again at E-AC-3 when Media3 1.12 is out and libass is built against it.
+
+Found while building the engine (`HlsEngineTest`):
+
+- Separate sound in fMP4 keeps its offset when the fragments' own times (`tfdt`) say it. ffmpeg's default is an edit list, which gets lost.
+- With sound of its own, what sound the picture's segments have is left out, as a player does.
+- A TS, an fMP4 and bare AAC don't share a clock. Between those, picture and sound start together.
+- Whether the MP4 can hold the stream is found out from its first segments, before the rest is fetched.
+
+### Step 6: on emulators
+
+2026-12-27, with the test plugin and a slow site on the computer. The device tests pass on all three.
+
+| | Android 8 | Android 14 | Android 17 |
+|---|---|---|---|
+| Downloads with the app in the background | Yes (service) | Yes (job) | Yes (job) |
+| Waits for Wi-Fi with mobile data on, then goes on | Yes | Yes | Yes |
+| Process killed on the way | Started again, goes on | The same | The same |
+| Plays without a network | Yes | Yes, also after a cold start | Not tried: opening the player crashes the emulator's system |
+| "Save to Downloads" | Yes, after asking for storage | Yes | Not tried |
+| Too little room at the start, and halfway | Not tried | Waits, goes on when there is room | Not tried |
+| App on a desktop server meanwhile, also when killed | Not tried | Finishes | Not tried |
+
+- The Android 17 image (`android-37.0;google_apis`) restarts its whole system now and then, in its own graphics driver. Three-button
+  navigation and `-gpu host` make that rarer; pressing Home still does it.
+- Android 8's own `MediaExtractor` doesn't see that a file's sound starts later than its picture. The player does.
+
+The download folder, on Android 14 with the real picker: a folder in the shared storage and one on a virtual SD card; playing from it
+without a network after a cold start, with the saved subtitle; the card out while a download finished, and full; deleting from a folder
+picked earlier.
+
+**Not tested:** the download folder on Android 8 and 17, a real SD card or USB drive, a kill in the middle of a move, downloads from real sites, "This device" downloads on a TV, and any real device.
+
 ## Licensing
 
 Our source stays MIT. The Cloudstream library, NewPipeExtractor and NiceHttp are GPL-3.0, so a build that includes them has to be
@@ -304,5 +414,5 @@ doesn't go with GPL-3.0. The official app has the same combination.
 
 ## Later
 
-Two-way sync of history and bookmarks, downloads on the device, solving Cloudflare checks by hand in a visible WebView, and
+Two-way sync of history and bookmarks, solving Cloudflare checks by hand in a visible WebView, and
 letting a TV use a phone as its server.

@@ -1,9 +1,11 @@
 package desktop.device
 
+import android.database.SQLException
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import desktop.db.DatabaseException
 import desktop.db.Row
 import desktop.db.SqlConnection
 import java.io.File
@@ -12,25 +14,29 @@ import java.io.File
 internal class BundledSqlite(file: File) : SqlConnection {
     private val db: SQLiteConnection = BundledSQLiteDriver().open(file.path)
 
-    override fun execute(sql: String) = db.execSQL(sql)
+    private inline fun <T> checked(block: () -> T): T = try { block() } catch (e: SQLException) { throw DatabaseException(e) }
 
-    override fun update(sql: String, args: Array<out Any?>): Int {
+    override fun execute(sql: String) = checked { db.execSQL(sql) }
+
+    override fun update(sql: String, args: Array<out Any?>): Int = checked {
         db.prepare(sql).use {
             it.bind(args)
             while (it.step()) Unit
         }
-        return db.prepare("SELECT changes()").use { it.step(); it.getLong(0).toInt() }
+        db.prepare("SELECT changes()").use { it.step(); it.getLong(0).toInt() }
     }
 
-    override fun <T> query(sql: String, args: Array<out Any?>, row: (Row) -> T): List<T> = db.prepare(sql).use {
-        it.bind(args)
-        val current = StatementRow(it)
-        buildList { while (it.step()) add(row(current)) }
+    override fun <T> query(sql: String, args: Array<out Any?>, row: (Row) -> T): List<T> = checked {
+        db.prepare(sql).use {
+            it.bind(args)
+            val current = StatementRow(it)
+            buildList { while (it.step()) add(row(current)) }
+        }
     }
 
-    override fun begin() = db.execSQL("BEGIN")
-    override fun commit() = db.execSQL("COMMIT")
-    override fun rollback() = db.execSQL("ROLLBACK")
+    override fun begin() = checked { db.execSQL("BEGIN") }
+    override fun commit() = checked { db.execSQL("COMMIT") }
+    override fun rollback() = checked { db.execSQL("ROLLBACK") }
 
     private fun SQLiteStatement.bind(args: Array<out Any?>) = args.forEachIndexed { i, value ->
         when (value) {

@@ -2,6 +2,7 @@ package desktop.download
 
 import desktop.api.DownloadDto
 import desktop.api.Mapper
+import desktop.db.DatabaseException
 import desktop.player.SubtitlePreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,8 +30,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
-import java.sql.SQLException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
@@ -105,6 +107,7 @@ class DownloadManager(
     private val links: DownloadLinks,
     private val root: File,
     private val engine: (type: String) -> DownloadEngine?,
+    private val partials: PartialFiles,
     private val concurrent: () -> Int,
     private val connections: () -> Int,
     private val saveSubtitles: () -> Boolean,
@@ -120,8 +123,17 @@ class DownloadManager(
     private val linkAgeMs: Long = 60_000,
     /** Free bytes for files in a folder, null when that can't be told. */
     private val space: (File) -> Long? = ::spaceLeft,
-    /** How often to look whether what holds the queue up is over: a full disk, a database that can't be written. */
+    /**
+     * Why nothing may be downloaded for now (no Wi-Fi), null when it may. What runs goes back in the queue, to go on where it was as
+     * soon as this is over. Whoever knows that it changed calls [refresh].
+     */
+    private val hold: () -> String? = { null },
+    /** Where finished downloads go from [root], if the host has such a place. They are whole and playable before, during and after. */
+    private val elsewhere: FinishedFolder? = null,
+    /** How often to look whether what holds the queue up is over: a full disk, a database that can't be written, a folder that isn't there. */
     private val checkMs: Long = 60_000,
+    /** Runs before anything is downloaded: what a killed server left running must not write to the same files. */
+    private val cleanUp: () -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger(DownloadManager::class.java)
     private val mutex = Mutex()
@@ -132,9 +144,21 @@ class DownloadManager(
     private val live = ConcurrentHashMap<Long, ToolProgress>()
     /** Rows that will try again by themselves. Kept in memory: a restarted server tries them at once. */
     private val waits = ConcurrentHashMap<Long, Wait>()
-    /** Why no queued row may start now (the disk is full), null when they may. */
+    /** Why no queued row may start now (the disk is full, or [hold] says so), null when they may. */
     @Volatile private var held: String? = null
+    /** Whether [hold] was the reason when that was last looked at; only [schedule] touches it. */
+    private var onHold = false
     private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val mover = Channel<Unit>(Channel.CONFLATED)
+    /** The file being copied to [elsewhere] now. */
+    @Volatile private var move: Move? = null
+    /** How often moving a row failed in a way that waiting doesn't cure, so that a film isn't copied for nothing every minute. */
+    private val failedMoves = ConcurrentHashMap<Long, Int>()
+    /** The rows whose file can't be moved now. */
+    @Volatile private var stuck: Set<Long> = emptySet()
+    private val _moving = MutableStateFlow(0)
+    /** How many finished downloads are being moved or are about to be; those that have to wait don't count. */
+    val moving: StateFlow<Int> = _moving
     /** Wakes the queue when the next waiting row is due; only the loop in [start] touches it. */
     private var timer: Job? = null
     private val _items = MutableStateFlow<List<DownloadDto>>(emptyList())
@@ -151,6 +175,9 @@ class DownloadManager(
 
     /** Row to be tried again at [until], after [tries] tries in a row that got no further than [reached] bytes. */
     private class Wait(val tries: Int, val until: Long, val reached: Long)
+
+    /** Copying the file of row [id]; [off] once that file is no longer wanted. */
+    private class Move(val id: Long) { @Volatile var off = false }
 
     /** The finished rows whose file was [gone] when that was looked at. */
     private class FileCheck(val at: Long, val gone: Set<Long>)
@@ -177,9 +204,23 @@ class DownloadManager(
 
     fun start() {
         publish(force = true)
+        if (elsewhere != null) scope.launch(Dispatchers.IO) {
+            mover.trySend(Unit)
+            var again: Job? = null
+            for (signal in mover) {
+                again?.cancel()
+                stuck = try {
+                    moveAll(elsewhere)
+                } catch (e: DatabaseException) {
+                    log.warn("Moving finished downloads failed", e)
+                    leaving().mapTo(HashSet()) { it.id }
+                }
+                publish(force = true)
+                if (stuck.isNotEmpty()) again = launch { delay(checkMs); mover.trySend(Unit) }
+            }
+        }
         scope.launch {
-            // Tools left running by a crashed or killed server would write to the same partial files as the ones started below.
-            withContext(Dispatchers.IO) { ToolLedger.reapOrphans() }
+            withContext(Dispatchers.IO) { cleanUp() }
             checkFiles()
             try {
                 links.ready()
@@ -246,7 +287,7 @@ class DownloadManager(
                             store.modify(existing.id) { cur ->
                                 // A finished download whose file is gone starts over: its old path, link and target no longer describe anything on disk.
                                 val gone = if (cur.status == DownloadRow.DONE) cur.copy(filePath = null, linkIndex = null, linkSource = null, linkQuality = null,
-                                    linkSignature = null, bytesDone = 0, bytesTotal = 0, folder = null, fileBase = null) else cur
+                                    linkSignature = null, bytesDone = 0, bytesTotal = 0, folder = null, fileBase = null, leaving = null) else cur
                                 withMode(gone).copy(status = DownloadRow.PENDING, error = null, title = described.title,
                                     poster = described.poster, episodeName = described.episodeName, dub = described.dub)
                             } ?: store.insert(withMode(described))
@@ -435,6 +476,14 @@ class DownloadManager(
     fun refresh() {
         publish(force = true)
         wake.trySend(Unit)
+        mover.trySend(Unit)
+    }
+
+    /** Another folder was picked for finished downloads, or none. */
+    fun folderChanged() {
+        failedMoves.clear()
+        stuck = emptySet()
+        refresh()
     }
 
     fun reorder(ids: List<Long>) {
@@ -443,11 +492,14 @@ class DownloadManager(
         wake.trySend(Unit)
     }
 
-    /** The finished file of [id], when it is still there and inside the downloads folder. */
-    fun file(id: Long): File? = store.get(id)?.let(::fileOf)
+    /** The finished file of [id], when it is still there and inside the downloads folder (or where it was moved to). */
+    fun file(id: Long): SavedFile? = store.get(id)?.let(::fileOf)
 
-    private fun fileOf(row: DownloadRow): File? =
-        row.filePath?.takeIf { row.status == DownloadRow.DONE }?.let(::File)?.takeIf { it.isFile && DownloadNames.isInside(root, it) }
+    private fun fileOf(row: DownloadRow): SavedFile? {
+        val path = row.filePath?.takeIf { row.status == DownloadRow.DONE } ?: return null
+        if (elsewhere?.owns(path) == true) return elsewhere.find(path)
+        return File(path).takeIf { it.isFile && DownloadNames.isInside(root, it) }?.let(::PlainFile)
+    }
 
     fun row(id: Long): DownloadRow? = store.get(id)
 
@@ -456,9 +508,22 @@ class DownloadManager(
         store.find(provider, data)?.takeIf { fileOf(it) != null }
 
     /** The subtitles saved beside a finished download, by the language they were offered as. */
-    fun subtitles(row: DownloadRow): List<Pair<String, File>> = fileOf(row)?.let { video ->
-        DownloadNames.subtitles(video.parentFile, video.nameWithoutExtension).map { (label, file) -> label.replace('_', ' ') to file }
-    }.orEmpty()
+    fun subtitles(row: DownloadRow): List<Pair<String, SavedFile>> {
+        val found = subtitleFiles(row)
+        // A player keeps these for as long as it plays, and the files may be moved in the meantime.
+        return found.map { (label, file) -> label.replace('_', ' ') to if (row.leaving == null) file else Followed(file) { store.get(row.id)?.let(::subtitleFiles)?.firstOrNull { it.first == label }?.second } }
+    }
+
+    private fun subtitleFiles(row: DownloadRow): List<Pair<String, SavedFile>> = when (val video = fileOf(row)) {
+        null -> emptyList()
+        is PlainFile -> DownloadNames.subtitles(video.file.parentFile, video.file.nameWithoutExtension).map { (label, file) -> label to PlainFile(file) }
+        else -> elsewhere?.subtitles(row.filePath!!).orEmpty()
+    }
+
+    /** [file], or where it is [now] when it's no longer there. */
+    private class Followed(private val file: SavedFile, private val now: () -> SavedFile?) : SavedFile by file {
+        override fun read(from: Long): InputStream = try { file.read(from) } catch (e: IOException) { (now() ?: throw e).read(from) }
+    }
 
     /** The finished downloads of one title (as the rows store its provider and url) whose files are still on disk, by season then episode. */
     fun finishedForTitle(provider: String, url: String): List<DownloadRow> =
@@ -484,16 +549,26 @@ class DownloadManager(
         val changed = locked {
             if (!started || stopping || unavailable() != null) return@locked false
             val now = System.currentTimeMillis()
+            val outside = hold()
+            // What it went wrong with before may well have been the same thing, so nothing has to wait for its next try.
+            if (onHold && outside == null) waits.replaceAll { _, w -> Wait(w.tries, now, w.reached) }
+            onHold = outside != null
+            if (outside != null) backToQueue()
             val queued = store.all().filter { statusOf(it) == DownloadRow.PENDING && !jobs.containsKey(it.id) }
             val due = queued.filter { (waits[it.id]?.until ?: 0) <= now }
-            val hold = NO_SPACE.takeIf { due.isNotEmpty() && (space(root) ?: Long.MAX_VALUE) < MIN_FREE }
+            val why = outside ?: NO_SPACE.takeIf { due.isNotEmpty() && (space(root) ?: Long.MAX_VALUE) < MIN_FREE }
             val free = (concurrent().coerceAtLeast(1) - jobs.size).coerceAtLeast(0)
-            val begun = if (hold != null) 0 else due.take(free).count(::begin)
+            val begun = if (why != null) 0 else due.take(free).count(::begin)
             val nextDue = queued.mapNotNull { waits[it.id]?.until }.filter { it > now }.minOrNull()?.let { it - now }
-            wakeAfter(listOfNotNull(nextDue, checkMs.takeIf { hold != null }).minOrNull())
-            (begun > 0 || hold != held).also { held = hold }
+            wakeAfter(listOfNotNull(nextDue, checkMs.takeIf { why != null }).minOrNull())
+            (begun > 0 || why != held).also { held = why }
         }
         if (changed) publish(force = true)
+    }
+
+    /** Cancels what is running without a word on how it should end, which leaves it queued ([settle]). A finished one keeps getting its subtitles. */
+    private fun backToQueue() = jobs.forEach { (id, job) ->
+        if (!stopAs.containsKey(id) && store.get(id)?.status != DownloadRow.DONE) job.cancel()
     }
 
     private fun wakeAfter(ms: Long?) {
@@ -530,7 +605,7 @@ class DownloadManager(
         } catch (e: Throwable) {
             if (e is VirtualMachineError) throw e
             log.warn("Download {} failed", id, e)
-            if (e is SQLException) {
+            if (e is DatabaseException) {
                 // Its disk is full, most likely, and so this can't be written either: the row then waits as it is, see [statusOf].
                 runCatching { giveUp(id, listOf(Outcome.Failed("The server's database can't be written", transient = true))) }
             } else {
@@ -566,6 +641,8 @@ class DownloadManager(
         } finally {
             jobs.remove(id)
             live.remove(id)
+            // With its subtitles there, a finished one can go where it belongs.
+            mover.trySend(Unit)
         }
     }
 
@@ -617,7 +694,7 @@ class DownloadManager(
 
         // The link that got furthest goes first, to go on with its files; without any, the link this row stopped on. Links before
         // it are tried after the rest, so a retry after every link failed still reaches them (each at most once).
-        val furthest = links.maxBy { resumable(work, it.stem) }.takeIf { resumable(work, it.stem) > 0 }
+        val furthest = links.maxBy { partials.resumable(work, it.stem) }.takeIf { partials.resumable(work, it.stem) > 0 }
         val first = furthest?.index ?: links.indexOfFirst { it.signature == row.linkSignature }.coerceAtLeast(0)
         val queue = ArrayDeque(links.drop(first) + links.take(first))
         val tried = HashMap<String, Try>()
@@ -628,7 +705,7 @@ class DownloadManager(
             val t = queue.removeFirst()
             tried[t.stem] = t
             row = update(id) { it.copy(status = DownloadRow.DOWNLOADING, linkIndex = t.index, linkSource = t.link.source, linkQuality = t.link.quality,
-                linkSignature = t.signature, error = null, bytesDone = resumable(work, t.stem), bytesTotal = if (t.signature == it.linkSignature) it.bytesTotal else 0) }
+                linkSignature = t.signature, error = null, bytesDone = partials.resumable(work, t.stem), bytesTotal = if (t.signature == it.linkSignature) it.bytesTotal else 0) }
             publish(force = true)
             var outcome = tryLink(id, t, work)
             // Room taken by the files of a link that failed earlier is better spent on this one.
@@ -646,7 +723,7 @@ class DownloadManager(
             if (!outcome.tryNext) break
             keepOnly(work, furthestIn(work))
             // The link may only have expired: the same one, loaded again, goes on where it stopped. A large file can take several.
-            val reached = resumable(work, t.stem)
+            val reached = partials.resumable(work, t.stem)
             if (reached - (reloadedAt[t.stem] ?: 0) >= WORTH_RELOADING && System.currentTimeMillis() - loadedAt > linkAgeMs) {
                 reloadedAt[t.stem] = reached
                 val again = softly { resolve(row, fresh = true) } ?: continue
@@ -659,7 +736,7 @@ class DownloadManager(
         }
         subtitles?.cancel()
         val kept = furthestIn(work)
-        val reached = kept?.let { resumable(work, it) } ?: 0
+        val reached = kept?.let { partials.resumable(work, it) } ?: 0
         giveUp(id, failures, reached) {
             // What the row shows is what it has: the link that got furthest, not the one that failed last.
             val t = tried[kept]
@@ -693,7 +770,7 @@ class DownloadManager(
 
     /** The stem in [work] with the most to go on from, null when there is nothing. */
     private fun furthestIn(work: File): String? = work.list().orEmpty().map { it.substringBefore('.') }.distinct()
-        .maxByOrNull { resumable(work, it) }?.takeIf { resumable(work, it) > 0 }
+        .maxByOrNull { partials.resumable(work, it) }?.takeIf { partials.resumable(work, it) > 0 }
 
     /** Deletes the files in [work] of every link but the one called [stem]; whether that freed anything worth another try. */
     private fun keepOnly(work: File, stem: String?): Boolean {
@@ -709,8 +786,9 @@ class DownloadManager(
             Files.move(video.toPath(), target.toPath())
             try {
                 store.modify(id) { it.copy(status = DownloadRow.DONE, filePath = target.absolutePath, fileBase = target.nameWithoutExtension, error = null,
+                    leaving = target.absolutePath.takeIf { elsewhere?.chosen == true },
                     bytesDone = target.length(), bytesTotal = target.length()) }
-            } catch (e: SQLException) {
+            } catch (e: DatabaseException) {
                 // Where the next run finds it. Under its own name it would be nobody's, and the video would be downloaded again beside it.
                 Files.move(target.toPath(), video.toPath())
                 throw e
@@ -720,6 +798,71 @@ class DownloadManager(
             target
         }
     }
+
+    // ---- moving finished files ----------------------------------------------------------------------------------
+
+    /** Finished rows with a file to move, or to delete because it was. One whose job still fetches subtitles isn't ready. */
+    private fun leaving() = store.all().filter { it.leaving != null && it.status == DownloadRow.DONE }
+
+    /** Moves what is to be moved to [to], one after the other; returns the rows that have to wait. */
+    private suspend fun moveAll(to: FinishedFolder): Set<Long> {
+        val waiting = HashSet<Long>()
+        // Looked up again each time: more may finish while a large one is copied.
+        while (true) {
+            val row = locked { leaving().firstOrNull { it.id !in waiting && !jobs.containsKey(it.id) } } ?: return waiting
+            if ((failedMoves[row.id] ?: 0) >= MOVE_TRIES || !moved(row, to)) waiting += row.id
+        }
+    }
+
+    /** False when that has to wait. The copying is done without the lock, so the queue goes on; the row is the copy's only once it's whole. */
+    private suspend fun moved(row: DownloadRow, to: FinishedFolder): Boolean {
+        val video = File(row.leaving!!)
+        // Copied by a process that ended before it could delete the file.
+        if (row.filePath != row.leaving) return change { leave(row.id, video); true }
+        // The app's own folder is where they stay now, or there is nothing left to move.
+        if (!to.chosen || !video.isFile) return change { store.modify(row.id) { it.copy(leaving = null) }; true }
+        val copying = Move(row.id).also { move = it }
+        try {
+            val subtitles = DownloadNames.subtitles(video.parentFile, video.nameWithoutExtension).map { it.second }
+            val copy = to.copy(row.id, video, subtitles, folderOf(row), base = { names -> freeBase(row, names, to) }, going = { !copying.off && scope.isActive })
+            var kept = false
+            try {
+                change {
+                    if (copying.off || store.get(row.id)?.let { it.status == DownloadRow.DONE && it.filePath == row.filePath } != true) return@change
+                    store.modify(row.id) { it.copy(filePath = copy, fileBase = to.nameOf(copy).substringBeforeLast('.')) }
+                    kept = true
+                    leave(row.id, video)
+                }
+            } finally {
+                if (!kept) to.delete(copy, andFolder = inOwnFolder(row))
+            }
+            failedMoves.remove(row.id)
+            return true
+        } catch (e: IOException) {
+            // Deleted meanwhile: nothing went wrong, and the row isn't found again.
+            if (copying.off) return true
+            log.info("Couldn't move download {} to its folder: {}", row.id, e.toString())
+            if (e !is FolderNotReady) failedMoves.merge(row.id, 1, Int::plus)
+            return false
+        } finally {
+            move = null
+        }
+    }
+
+    /** Deletes [video], of which row [id] has its copy by now, with its subtitles; called under the lock. */
+    private fun leave(id: Long, video: File) {
+        deleteVideo(video)
+        store.get(id)?.let(::dropEmptyFolders)
+        store.modify(id) { it.copy(leaving = null) }
+    }
+
+    private fun deleteVideo(video: File) {
+        video.delete()
+        DownloadNames.subtitles(video.parentFile, video.nameWithoutExtension).forEach { (_, file) -> file.delete() }
+    }
+
+    /** Whether [row]'s folder is for its title alone, and not the one for the type. */
+    private fun inOwnFolder(row: DownloadRow) = '/' in folderOf(row)
 
     /** [store].modify for a row that must exist: when it's gone (deleted meanwhile) the download ends as if cancelled. */
     private fun update(id: Long, change: (DownloadRow) -> DownloadRow): DownloadRow =
@@ -867,9 +1010,19 @@ class DownloadManager(
     private fun freeBase(row: DownloadRow, dir: File): String {
         val others = store.all().filter { it.id != row.id }.mapNotNull { it.filePath?.let(::File) }.filter { it.parentFile == dir }
             .mapTo(HashSet()) { it.nameWithoutExtension.lowercase() }
+        return bases(row).first { it.lowercase() !in others && !DownloadNames.taken(dir, it) }
+    }
+
+    /** The same for [row]'s folder in [to], which has [names] in it. */
+    private fun freeBase(row: DownloadRow, names: List<String>, to: FinishedFolder): String {
+        val others = store.all().filter { it.id != row.id && folderOf(it) == folderOf(row) }.mapNotNull { it.filePath }.filter(to::owns)
+            .mapTo(HashSet()) { to.nameOf(it).substringBeforeLast('.').lowercase() }
+        return bases(row).first { it.lowercase() !in others && !DownloadNames.taken(names, it) }
+    }
+
+    private fun bases(row: DownloadRow): Sequence<String> {
         val plain = plainBase(row)
-        val names = sequenceOf(plain, DownloadNames.withId(plain, row.id)) + generateSequence(2) { it + 1 }.map { "$plain [${row.id}-$it]" }
-        return names.first { it.lowercase() !in others && !DownloadNames.taken(dir, it) }
+        return sequenceOf(plain, DownloadNames.withId(plain, row.id)) + generateSequence(2) { it + 1 }.map { "$plain [${row.id}-$it]" }
     }
 
     /** What the tools of an earlier server called an unfinished [row]'s files (before [DownloadNames.workDir]); null when it has none. */
@@ -880,17 +1033,11 @@ class DownloadManager(
         else -> plainBase(row).takeIf { row.folder == null && row.linkSignature != null }
     }
 
-    /** Takes over what an earlier server had of [row]: aria2c's file goes on from [work], the rest can't be continued and goes. */
+    /** Takes over what an earlier server had of [row]: what can be continued goes on from [work], the rest goes. */
     private fun adoptPartials(row: DownloadRow, dir: File, work: File) {
         val base = oldBase(row) ?: return
         val old = DownloadNames.partialFiles(dir, base)
-        val control = old.firstOrNull { it.name.endsWith(".aria2") }
-        val video = control?.let { File(dir, it.name.removeSuffix(".aria2")) }?.takeIf { it.isFile }
-        val signature = row.linkSignature
-        if (video != null && signature != null) {
-            val name = stem(row, signature) + ARIA2_FILE
-            if (video.renameTo(File(work, name))) control.renameTo(File(work, "$name.aria2"))
-        }
+        row.linkSignature?.let { partials.adopt(old, work, stem(row, it)) }
         old.forEach { it.delete() }
         store.modify(row.id) { it.copy(fileBase = null) }
     }
@@ -898,13 +1045,17 @@ class DownloadManager(
     /** Deletes what [row] has on disk; called under the lock. A failure is logged, not thrown: the row's change must still be published. */
     private fun deleteFiles(row: DownloadRow) {
         try {
+            move?.takeIf { it.id == row.id }?.off = true
+            val location = row.filePath?.takeIf { elsewhere?.owns(it) == true }
+            if (location != null) {
+                elsewhere?.delete(location, andFolder = inOwnFolder(row))
+                row.leaving?.let { deleteVideo(File(it)) }
+                return dropEmptyFolders(row)
+            }
             val video = row.filePath?.let(::File)
             val dir = if (video != null) video.parentFile?.takeIf { DownloadNames.isInside(root, video) } ?: return
                 else DownloadNames.resolveInside(root, folderOf(row))
-            if (video != null) {
-                video.delete()
-                DownloadNames.subtitles(dir, video.nameWithoutExtension).forEach { (_, file) -> file.delete() }
-            }
+            if (video != null) deleteVideo(video)
             DownloadNames.workDir(dir, row.id).deleteRecursively()
             oldBase(row)?.let { DownloadNames.partialFiles(dir, it) }?.forEach { it.delete() }
             dropEmptyFolders(row)
@@ -930,7 +1081,7 @@ class DownloadManager(
             season = r.season, episode = r.episode, episodeName = r.episodeName, dub = r.dub, mode = r.mode, status = status,
             source = r.linkSource ?: r.pinnedSource, quality = (r.linkQuality ?: r.pinnedQuality)?.let(Mapper::qualityLabel),
             bytesDone = p?.done ?: r.bytesDone, bytesTotal = p?.total ?: r.bytesTotal, speed = p?.speed ?: 0, eta = p?.eta,
-            error = r.error ?: held.takeIf { status == DownloadRow.PENDING }, fileName = r.filePath?.let { File(it).name },
+            error = r.error ?: held.takeIf { status == DownloadRow.PENDING }, fileName = r.filePath?.let { if (elsewhere?.owns(it) == true) elsewhere.nameOf(it) else File(it).name },
             // A row that finished after the look isn't among those it is about.
             missing = status == DownloadRow.DONE && r.id in files.gone && r.updated < files.at,
             position = r.position, created = r.created, updated = r.updated,
@@ -946,6 +1097,7 @@ class DownloadManager(
             files = FileCheck(now, store.all().filter { it.status == DownloadRow.DONE && fileOf(it) == null }.mapTo(HashSet()) { it.id })
             publish(force = true)
         }
+        mover.trySend(Unit)
     }
 
     /** Rows with NSFW ones left out unless [showNsfw]. */
@@ -974,12 +1126,15 @@ class DownloadManager(
             }
             val rows = store.all()
             nsfwIds = rows.filter { it.nsfw }.mapTo(HashSet()) { it.id }
+            // Before the items, so that whoever keeps the process alive for the queue never sees nothing to do between the two.
+            _moving.value = if (elsewhere?.chosen == true) rows.count { it.leaving != null && it.status == DownloadRow.DONE && it.id !in stuck } else 0
             _items.value = rows.map(::dto)
         }
     }
 
     companion object {
         const val MAX_SUBTITLES = 3
+        private const val MOVE_TRIES = 3
         private const val NO_SPACE = "Not enough disk space"
         /** With less than this left on the disk nothing new starts: a full one breaks more than the downloads. */
         private const val MIN_FREE = 100L shl 20
