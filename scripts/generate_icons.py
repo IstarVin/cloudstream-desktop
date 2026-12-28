@@ -15,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "web/static"
 EXTENSION_ICONS = ROOT / "extension/public/icon"
 RES = ROOT / "android/src/main/res"
+# The debug app installs beside a release, so its mark is another colour.
+DEBUG_RES = ROOT / "android/src/debug/res"
+DEBUG_MARK = "#4cb8ff"
 SVG_NS = "{http://www.w3.org/2000/svg}"
 
 
@@ -62,23 +65,30 @@ def main():
                 check=True,
             )
 
-        banner = Path(temporary) / "banner.svg"
-        banner.write_text(f'''<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
-  <rect width="320" height="180" fill="{background.attrib['fill']}"/>
+        for res, colour in ((RES, mark.attrib["fill"]), (DEBUG_RES, DEBUG_MARK)):
+            android_icons(res, colour, background.attrib["fill"], mark.attrib["d"], Path(temporary))
+
+
+def android_icons(res, colour, background, path, temporary):
+    """Write one build type's TV banner and launcher foreground."""
+    banner = temporary / "banner.svg"
+    banner.write_text(f'''<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
+  <rect width="320" height="180" fill="{background}"/>
   <g transform="translate(117 10) scale(0.8)">
-    <path fill="{mark.attrib['fill']}" fill-rule="evenodd" d="{mark.attrib['d']}"/>
+    <path fill="{colour}" fill-rule="evenodd" d="{path}"/>
   </g>
   <text x="160" y="131" text-anchor="middle" font-family="DejaVu Sans" font-size="24" fill="#eceef3">Cloudstream</text>
 </svg>
 ''')
-        subprocess.run(
-            [
-                "magick", "-background", "none", "-density", "384",
-                str(banner), "-resize", "320x180", "-strip",
-                f"PNG32:{RES / 'drawable-nodpi/tv_banner.png'}",
-            ],
-            check=True,
-        )
+    (res / "drawable-nodpi").mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "magick", "-background", "none", "-density", "384",
+            str(banner), "-resize", "320x180", "-strip",
+            f"PNG32:{res / 'drawable-nodpi/tv_banner.png'}",
+        ],
+        check=True,
+    )
 
     # Keep the same silhouette inside Android's central 66dp safe zone.
     # The transparent play cutout also works as the themed monochrome layer.
@@ -95,14 +105,14 @@ def main():
         android:scaleX="0.72"
         android:scaleY="0.72">
         <path
-            android:fillColor="{mark.attrib['fill']}"
+            android:fillColor="{colour}"
             android:fillType="evenOdd"
-            android:pathData="{mark.attrib['d']}" />
+            android:pathData="{path}" />
     </group>
 </vector>
 '''
-    (RES / "drawable/ic_launcher_foreground.xml").write_text(vector)
-
+    (res / "drawable").mkdir(parents=True, exist_ok=True)
+    (res / "drawable/ic_launcher_foreground.xml").write_text(vector)
 
 if __name__ == "__main__":
     main()
