@@ -159,7 +159,7 @@ fun Route.apiRoutes(s: Services) {
 
         get("/load") {
             val provider = call.param("provider")
-            call.respond(s.catalog.details(provider, call.param("url"), call.showNsfwFor(s, provider)))
+            call.respond(s.catalog.details(provider, call.param("url"), call.showNsfwFor(s, provider), play = call.request.queryParameters["play"]))
         }
 
         get("/links") {

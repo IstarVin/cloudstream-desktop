@@ -242,15 +242,30 @@ class Catalog(
         return rows.any { it.nsfw }
     }
 
+    /**
+     * The title for playing the downloaded [data] of it at once, without waiting for the source, which can take half a
+     * minute to fail when there is no internet: [offlineDetails], marked [Details.partial]. Null when [data] isn't
+     * downloaded or is hidden from the caller, and when the source's answer is still at hand.
+     */
+    fun downloadedDetails(name: String, url: String, data: String, nsfw: Boolean): Details? {
+        if (loadCache[name to url]?.let { System.currentTimeMillis() - it.at < LOAD_TTL } == true) return null
+        if (!nsfw && lookup(name)?.nsfw == true) return null
+        if (offlineRow(name, data, nsfw) == null) return null
+        return offlineDetails(name, url, nsfw)
+            ?.takeIf { d -> d.movieData == data || d.episodes.any { it.data == data } }
+            ?.copy(plot = null, partial = true)
+    }
+
     /** Whether [name] is loaded (visibility aside). */
     fun isLoaded(name: String) = lookup(name) != null
 
     /**
      * Details through [loadRaw]; when the provider isn't loaded or its `load()` fails, a minimal title from the finished
      * downloads ([offlineDetails]) if there are any and [offline] allows it, else the original error. The fallback isn't cached.
+     * A caller about to [play] a downloaded episode (its data) is answered from the downloads at once ([downloadedDetails]).
      */
-    suspend fun details(name: String, url: String, nsfw: Boolean, offline: Boolean = true): Details {
-        val d = try {
+    suspend fun details(name: String, url: String, nsfw: Boolean, offline: Boolean = true, play: String? = null): Details {
+        val d = play?.let { downloadedDetails(name, url, it, nsfw) } ?: try {
             val (p, r) = loadRaw(name, url, nsfw)
             Mapper.details(p.id, r, p.nsfw, nsfw)
         } catch (e: CancellationException) {

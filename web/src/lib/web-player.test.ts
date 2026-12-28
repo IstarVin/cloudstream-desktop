@@ -326,6 +326,28 @@ describe("starting", () => {
     ]);
   });
 
+  it("fills in a title that started from its download, without loading it again", async () => {
+    const whole = deferred<Details>();
+    const saved = details({ partial: true, episodes: [details().episodes[0]] });
+    server.details.mockImplementation((_p, _u, _s, play) =>
+      play ? Promise.resolve(saved) : whole.promise,
+    );
+    await watch([link("d", "Downloaded")], 100);
+    expect(server.details).toHaveBeenCalledWith("P", "u", undefined, "e1");
+    expect(p.hasNext).toBe(false);
+    whole.resolve(details());
+    await pass(0);
+    expect(p.hasNext).toBe(true);
+    expect(attached).toHaveLength(1);
+  });
+
+  it("plays a downloaded copy with auto-play off, without asking", async () => {
+    server.settings.mockResolvedValue({ source_profiles: [], autoplay_best: false });
+    await watch([link("d", "Downloaded"), link("a")]);
+    expect(playing().link).toBe("d");
+    expect(p.pickSource).toBe(false);
+  });
+
   it("looks for links before the details are in", () => {
     server.details.mockReturnValue(new Promise(() => {}));
     void p.start(target);

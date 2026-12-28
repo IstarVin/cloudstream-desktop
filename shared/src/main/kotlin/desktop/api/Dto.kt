@@ -193,6 +193,8 @@ data class Details(
     val aniListId: Int? = null,
     /** IMDb id (tt…), when the provider sets it; used for IntroDB on TV shows. */
     val imdbId: String? = null,
+    /** Put together from the downloads so it could be played at once: `/load` without `play` has the rest. */
+    val partial: Boolean = false,
 )
 
 @Serializable

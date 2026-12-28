@@ -72,7 +72,7 @@ class Item(
 /** How far a subtitle has come in the loaded file. */
 private enum class SubtitleLoad { LOADING, LOADED, FAILED }
 
-private class Session(val item: Item, set: LinkSet, val generation: Int, var startAt: Double?) {
+private class Session(var item: Item, set: LinkSet, val generation: Int, var startAt: Double?) {
     /** The episode's links. A newer list can take its place: resolved again after they expired, or by the sources sheet. */
     @Volatile var set: LinkSet = set
     /** The connection to the mpv this item plays in, once that runs. */
@@ -206,25 +206,66 @@ class Playback internal constructor(
         val request = ++requests
         // The route already checked visibility. When the plugin can't deliver, a downloaded episode still plays from disk.
         var localOnly = false
-        val details = try {
-            val (p, r) = catalog.loadRaw(req.provider, req.url, nsfw = true)
-            Mapper.details(p.id, r, p.nsfw, true)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            localOnly = true
-            catalog.offlinePlayable(req.provider, req.url, req.data) ?: throw e
-        }
+        // A downloaded episode plays at once; the source is asked about the title afterwards (see [complete]).
+        val details = catalog.downloadedDetails(req.provider, req.url, req.data, nsfw = true)
+            ?.also { localOnly = !catalog.isLoaded(req.provider) }
+            ?: try {
+                val (p, r) = catalog.loadRaw(req.provider, req.url, nsfw = true)
+                Mapper.details(p.id, r, p.nsfw, true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                localOnly = true
+                catalog.offlinePlayable(req.provider, req.url, req.data) ?: throw e
+            }
         if (request != requests) return@withContext
-        if (localOnly) log.info("Playing {} from its download: {} couldn't load it", req.data, req.provider)
-        val item = if (details.movieData == req.data || details.episodes.isEmpty()) {
-            Item(details, emptyList(), -1, req.data, localOnly)
-        } else {
-            val target = details.episodes.firstOrNull { it.data == req.data } ?: throw IllegalArgumentException("Episode not found")
-            val list = details.episodes.filter { it.dub == target.dub }
-            Item(details, list, list.indexOf(target), req.data, localOnly)
-        }
+        if (localOnly) log.info("Playing {} from its download alone: {} isn't there to ask", req.data, req.provider)
+        val item = itemOf(details, req.data, localOnly) ?: throw IllegalArgumentException("Episode not found")
         start(item, req.linkId, req.subtitleIds, req.startAt)
+    }
+
+    /** [data] of a title, among the episodes of its dub; null when the title has episodes and none is [data]. */
+    private fun itemOf(details: Details, data: String, localOnly: Boolean): Item? {
+        if (details.movieData == data || details.episodes.isEmpty()) return Item(details, emptyList(), -1, data, localOnly)
+        val target = details.episodes.firstOrNull { it.data == data } ?: return null
+        val list = details.episodes.filter { it.dub == target.dub }
+        return Item(details, list, list.indexOf(target), data, localOnly)
+    }
+
+    /**
+     * Asks the source about a title that started from its download alone, for the rest of its episodes and what skip
+     * times need. Playback doesn't wait, and goes on as it is when the source can't be asked.
+     */
+    private fun complete(s: Session) {
+        if (!s.item.details.partial) return
+        launch {
+            val found = try {
+                val (p, r) = catalog.loadRaw(s.item.provider, s.item.url, nsfw = true)
+                Mapper.details(p.id, r, p.nsfw, true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.debug("Couldn't complete {}: {}", s.item.details.name, e.toString())
+                return@launch
+            }
+            if (!isCurrent(s)) return@launch
+            // It stays the title the download names, or history and progress would be kept twice.
+            val d = found.copy(provider = s.item.provider, url = s.item.url)
+            val item = itemOf(d, s.item.data, localOnly = false) ?: return@launch
+            if (s.item.index >= 0 && item.index < 0) return@launch
+            s.item = item
+            s.nextSet = null
+            store.touchHistory(d.provider, d.url, d.name, d.poster, d.type, d.nsfw, d.background)
+            _state.update {
+                it.copy(
+                    title = d.name, episodeLabel = item.label, poster = d.poster, hasNext = item.hasNext, hasPrev = item.hasPrev,
+                    next = if (item.hasNext) NextEpisode(item.at(item.index + 1).label, "waiting") else null,
+                )
+            }
+            // Looked for without the title's ids, which found nothing.
+            val duration = _state.value.duration
+            if (s.skipsRequested && s.skips.isEmpty() && duration > 0) loadSkips(s, duration)
+        }
     }
 
     private suspend fun start(
@@ -249,6 +290,7 @@ class Playback internal constructor(
                 next = if (item.hasNext) NextEpisode(item.at(item.index + 1).label, if (item.localOnly) "ready" else "waiting") else null,
             )
         }
+        complete(s)
         val ipc = try {
             mpv.ensureRunning()
         } catch (e: CancellationException) {
@@ -279,8 +321,13 @@ class Playback internal constructor(
             s.pickToken > 0 -> {}
             settings.bool(Settings.AUTOPLAY_BEST) -> startAutoPick(s, fallback = false)
             else -> {
-                _state.update { it.copy(message = "Pick a source") }
-                script("pick-source", null)
+                // A downloaded copy plays also when auto-play is off.
+                val saved = s.set.links.firstOrNull { it.playable && it.link.source == SourceProfile.DOWNLOADED_SOURCE }
+                if (saved != null) playLink(s, saved, newPick(s))
+                else {
+                    _state.update { it.copy(message = "Pick a source") }
+                    script("pick-source", null)
+                }
             }
         }
     }

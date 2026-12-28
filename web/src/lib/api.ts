@@ -166,8 +166,9 @@ export const api = {
     get<HomeSection[]>(`/api/providers/${encodeURIComponent(provider)}/home`),
   homeRow: (provider: string, section: number, page = 1) =>
     get<HomePage>(`/api/providers/${encodeURIComponent(provider)}/home/${section}?page=${page}`),
-  details: (provider: string, url: string, signal?: AbortSignal) =>
-    get<Details>(`/api/load?${q({ provider, url })}`, signal),
+  /** With `play`, the data of what's about to be played, a downloaded episode is answered at once (`partial`). */
+  details: (provider: string, url: string, signal?: AbortSignal, play?: string) =>
+    get<Details>(`/api/load?${q({ provider, url, ...(play ? { play } : {}) })}`, signal),
 
   play: (body: PlayRequest) => post("/api/play", body),
   player: (cmd: string, body: Record<string, unknown> = {}) => post(`/api/player/${cmd}`, body),

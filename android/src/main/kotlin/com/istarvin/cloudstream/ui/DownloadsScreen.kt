@@ -467,7 +467,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         playingId = d.id
         scope.launch {
             try {
-                val details = api.details(d.provider, d.url)
+                val details = api.details(d.provider, d.url, d.data)
                 playEpisode(context, scope, details, d.data) { show(it) }
             } catch (e: CancellationException) {
                 throw e

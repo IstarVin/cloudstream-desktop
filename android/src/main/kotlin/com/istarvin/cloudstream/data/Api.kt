@@ -310,7 +310,9 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
     fun search(q: String, providers: List<String>?): Flow<SseEvent> =
         sse("/api/search", mapOf("q" to q, "providers" to providers?.joinToString(",")))
 
-    suspend fun details(provider: String, url: String): Details = get("/api/load", mapOf("provider" to provider, "url" to url))
+    /** With [play], the data of what's about to be played, a downloaded episode is answered at once ([Details.partial]). */
+    suspend fun details(provider: String, url: String, play: String? = null): Details =
+        get("/api/load", mapOf("provider" to provider, "url" to url, "play" to play))
 
     /** [fresh] makes the server run the plugin's `loadLinks` again instead of reusing its cached set. */
     fun links(provider: String, data: String, fresh: Boolean = false): Flow<SseEvent> =

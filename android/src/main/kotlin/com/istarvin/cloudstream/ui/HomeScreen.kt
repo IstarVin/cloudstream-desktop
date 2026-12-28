@@ -332,7 +332,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
         resuming = entry.provider + entry.url
         scope.launch {
             try {
-                val details = context.app.api.details(entry.provider, entry.url)
+                val details = context.app.api.details(entry.provider, entry.url, entry.episodeData)
                 playEpisode(context, scope, details, entry.episodeData) { snackbar.showSnackbar(it) }
                 resuming = null
             } catch (e: CancellationException) {

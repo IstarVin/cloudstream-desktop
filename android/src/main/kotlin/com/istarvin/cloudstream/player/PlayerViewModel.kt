@@ -164,6 +164,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
 
     private var linksJob: Job? = null
     private var pickJob: Job? = null
+    private var completeJob: Job? = null
     /** Fetches the current link's stream and hands it to the player (see [play]). */
     private var playJob: Job? = null
     /** The player holds the current link's stream. While [play] still fetches it, the previous one stays loaded and its events say nothing about the current link. */
@@ -316,8 +317,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         _loadError.value = null
         fun Details.matches() = provider == req.provider && url == req.url
         requestJob = viewModelScope.launch {
-            val details = known?.takeIf { it.matches() } ?: _session.value.item?.details?.takeIf { it.matches() } ?: try {
-                api.details(req.provider, req.url)
+            val details = known?.takeIf { it.matches() } ?: _session.value.item?.details?.takeIf { it.matches() && !it.partial } ?: try {
+                api.details(req.provider, req.url, req.data)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -377,6 +378,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         startAt = at
         chosenSubs.addAll(subtitleIds)
         _session.value = Session(item = item, status = "resolving", message = "Finding links…")
+        completeJob?.cancel()
+        if (item.details.partial) completeJob = viewModelScope.launch { complete(item.details) }
 
         linksJob = viewModelScope.launch {
             if (startAt == null && !item.isLive) startAt = resumePosition(item)
@@ -385,7 +388,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         when {
             linkId != null -> pickWhenFound(linkId)
             settings.autoplayBest -> autoPick(fallback = false)
-            else -> _session.update { it.copy(message = "Choose a source", pickSource = true) }
+            else -> offerSources()
+        }
+    }
+
+    /**
+     * Asks the source about a title that started from its download alone, for the rest of its episodes and what skip times
+     * need. Playback doesn't wait, and goes on as it is when the source can't be asked.
+     */
+    private suspend fun complete(partial: Details) {
+        val found = try {
+            api.details(partial.provider, partial.url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return
+        }
+        val now = _session.value.item ?: return
+        // It stays the title the download names, or history and progress would be kept twice.
+        val item = Item.of(found.copy(provider = partial.provider, url = partial.url), now.data)
+        if (now.index >= 0 && item.index < 0) return
+        _session.update { it.copy(item = item) }
+        prefetchedAt = null
+        // Looked for without the title's ids, which found nothing.
+        if (_session.value.skips.isEmpty()) skipsRequested = false
+    }
+
+    /**
+     * Asks the viewer to pick, except that a downloaded copy plays by itself. The server names that one at once, so the
+     * picker waits a moment for the first link.
+     */
+    private fun offerSources() {
+        _session.update { it.copy(message = "Choose a source") }
+        pickJob?.cancel()
+        pickJob = viewModelScope.launch {
+            withTimeoutOrNull(SAVED_WAIT_MS) { _session.first { it.links.isNotEmpty() || it.linksDone } }
+            val saved = _session.value.links.firstOrNull { it.source == SourceProfile.DOWNLOADED_SOURCE && it.playable }
+            if (saved != null) load(saved) else _session.update { it.copy(pickSource = true) }
         }
     }
 
@@ -495,9 +534,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             return null
         }
         if (now.linksDone) reloadLinks(fresh = false)
+        // By its data: the title's details can be filled in meanwhile (see [complete]).
         return viewModelScope.launch {
-            val s = _session.first { it.item !== now.item || it.linksDone || find(it) != null }
-            if (s.item === now.item) find(s)?.let(use)
+            val s = _session.first { it.item?.data != now.item?.data || it.linksDone || find(it) != null }
+            if (s.item?.data == now.item?.data) find(s)?.let(use)
         }
     }
 
@@ -1405,6 +1445,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         private const val SUB_PREFIX = "cs-sub-"
         /** How long a link's start waits for its subtitles once the stream is known. */
         private const val SUBTITLE_WAIT_MS = 3_000L
+        /** How long the source picker waits for a downloaded copy to be listed. */
+        private const val SAVED_WAIT_MS = 1_000L
         private const val CONNECTION_RETRY_MS = 3_000L
         /** The first wait for a server that doesn't answer, and the longest. */
         private val SERVER_RETRY_MS = 2_000L..15_000L

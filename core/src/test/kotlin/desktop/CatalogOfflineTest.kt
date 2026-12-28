@@ -61,6 +61,31 @@ class CatalogOfflineTest {
         }
 
     @Test
+    fun `a downloaded episode about to be played is answered without asking the source`() = runBlocking {
+        val api = FlakyApi().apply { failing = false }
+        val row = episode(1).copy(provider = "Flaky")
+        val c = catalog(provider(api), rows = listOf(row))
+        val d = c.details("Flaky", row.url, nsfw = false, play = "ep1")
+        assertTrue(d.partial)
+        assertNull(d.plot)
+        assertEquals(listOf("ep1"), d.episodes.map { it.data })
+        assertEquals(0, api.calls.get())
+        // Once the source has answered, that is at hand and better.
+        assertFalse(c.details("Flaky", row.url, nsfw = false).partial)
+        assertEquals("Live title", c.details("Flaky", row.url, nsfw = false, play = "ep1").name)
+        assertEquals(1, api.calls.get())
+    }
+
+    @Test
+    fun `an episode that isn't downloaded waits for the source`() = runBlocking {
+        val api = FlakyApi().apply { failing = false }
+        val row = episode(1).copy(provider = "Flaky")
+        val c = catalog(provider(api), rows = listOf(row))
+        assertFalse(c.details("Flaky", row.url, nsfw = false, play = "ep2").partial)
+        assertEquals(1, api.calls.get())
+    }
+
+    @Test
     fun `cached details never ask the source`() = runBlocking {
         val api = FlakyApi().apply { failing = false }
         val c = catalog(provider(api))

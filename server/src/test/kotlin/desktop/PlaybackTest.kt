@@ -18,7 +18,9 @@ import desktop.config.Config
 import desktop.config.Settings
 import desktop.db.Database
 import desktop.db.Store
+import desktop.download.DownloadRow
 import desktop.links.LinkService
+import desktop.links.LocalMedia
 import desktop.links.StreamProxy
 import desktop.player.LinkExpiry
 import desktop.player.MpvError
@@ -227,9 +229,10 @@ class PlaybackTest {
     private var silenceMs = 15_000L
     /** mpv is there once this has passed. */
     private var starting: suspend () -> Unit = {}
+    private val catalog = Catalog({ listOf(provider) }, { provider }, { _, _ -> }, { null }, store)
     private val playback by lazy {
         Playback(
-            scope, { provider }, Catalog({ listOf(provider) }, { provider }, { _, _ -> }, { null }, store), links, StreamProxy(),
+            scope, { provider }, catalog, links, StreamProxy(),
             object : MpvManager(config, settings) {
                 override val available get() = true
                 override fun checkAvailable() {}
@@ -350,6 +353,40 @@ class PlaybackTest {
         command("next")
         untilLoads(3)
         assertEquals(2, mpv.commands.count { it == unpause })
+    }
+
+    /** Has ep1 of the test's show on disk, as the server's downloads would offer it. */
+    private fun download() {
+        val row = DownloadRow(
+            id = 1, provider = "Prov", url = "https://prov.example/show", data = "ep1", title = "Show", poster = null,
+            type = "Anime", nsfw = false, season = null, episode = 1, episodeName = null, status = DownloadRow.DONE,
+        )
+        catalog.downloadsForTitle = { _, _ -> listOf(row) }
+        catalog.downloadFor = { _, data -> row.takeIf { data == "ep1" } }
+        links.local = { _, data -> if (data == "ep1") LocalMedia("http://127.0.0.1:1/saved.mp4", 1080, emptyMap()) else null }
+    }
+
+    @Test
+    fun `a downloaded episode plays before the source answers, and the rest of the title follows`() {
+        download()
+        val answer = CompletableDeferred<Unit>()
+        api.beforeTitle = { answer.await() }
+        runBlocking { withTimeout(10_000) { playback.play(PlayRequest("Prov", "https://prov.example/show", "ep1")) } }
+        untilLoads(1)
+        assertEquals("http://127.0.0.1:1/saved.mp4", mpv.urls.single())
+        assertEquals(false, playback.state.value.hasNext)
+        answer.complete(Unit)
+        until("the next episode is known") { playback.state.value.hasNext }
+        assertEquals(1, mpv.urls.size, "the file goes on playing")
+    }
+
+    @Test
+    fun `a downloaded copy plays when auto-play is off`() {
+        settings.update(JsonObject(mapOf(Settings.AUTOPLAY_BEST to JsonPrimitive(false))))
+        download()
+        play()
+        untilLoads(1)
+        assertEquals("http://127.0.0.1:1/saved.mp4", mpv.urls.single())
     }
 
     @Test

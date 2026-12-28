@@ -32,6 +32,7 @@ import {
   SUCCESS_AFTER_SECONDS,
 } from "./player/rules";
 import { srtToVtt } from "./player/srt-to-vtt";
+import { DOWNLOADED_SOURCE } from "./ranking";
 import {
   assLines,
   delayTo,
@@ -107,6 +108,8 @@ const HAVE_FUTURE_DATA = 3;
 /** `HTMLMediaElement.NETWORK_IDLE`: the browser has stopped fetching. */
 const NETWORK_IDLE = 1;
 
+/** How long the source picker waits for a downloaded copy to be listed. */
+const SAVED_WAIT_MS = 1000;
 /** How long starting waits to hear where the episode was left. */
 const RESUME_WAIT_MS = 5000;
 /** A link the server doesn't know although its list is this new is a bad link, not a forgotten one. */
@@ -452,7 +455,7 @@ class WebPlayer {
     );
     try {
       const [details, settings] = await Promise.all([
-        target.details ?? api.details(target.provider, target.url),
+        target.details ?? api.details(target.provider, target.url, undefined, target.data),
         api.settings(),
       ]);
       if (session !== this.session) return;
@@ -484,6 +487,7 @@ class WebPlayer {
       this.silentSources.clear();
     }
     this.item = item;
+    void this.complete(item);
     this.startAt = at;
     this.position = at ?? 0;
     this.status = "resolving";
@@ -513,13 +517,51 @@ class WebPlayer {
     } else this.choose();
   }
 
+  /**
+   * Has the source asked about a title that started from its download alone, for the rest of its episodes and what skip
+   * times need. Playback doesn't wait, and goes on as it is when the source can't be asked.
+   */
+  private async complete({ details }: Item) {
+    if (!details.partial) return;
+    const session = this.session;
+    const { provider, url } = details;
+    const found = await api.details(provider, url).catch(() => null);
+    const now = this.item;
+    if (!found || !now || session !== this.session) return;
+    // It stays the title the download names, or history and progress would be kept twice.
+    const item = itemOf({ ...found, provider, url }, now.data);
+    if (now.index >= 0 && item.index < 0) return;
+    this.item = item;
+    this.prefetchedAt = 0;
+    // Looked for without the title's ids, which found nothing.
+    if (!this.skips.length) this.skipsRequested = false;
+    this.updateMediaSession();
+  }
+
   /** Lets auto-play choose a link, or the viewer when it's off. */
   private choose() {
     if (this.settings?.autoplay_best ?? true) this.autoPick(false);
-    else {
-      this.message = "Choose a source";
+    else this.offerSources();
+  }
+
+  /**
+   * Asks the viewer to pick, except that a downloaded copy plays by itself. The server names that one at once, so the
+   * picker waits a moment for the first link.
+   */
+  private offerSources() {
+    clearInterval(this.pickTimer);
+    this.message = "Choose a source";
+    const list = this.list;
+    const since = Date.now();
+    const run = () => {
+      const saved = list?.links.find((l) => l.source === DOWNLOADED_SOURCE && l.playable);
+      if (saved) return void this.play(saved);
+      if (!list?.links.length && !list?.done && Date.now() - since < SAVED_WAIT_MS) return;
+      clearInterval(this.pickTimer);
       this.pickSource = true;
-    }
+    };
+    this.pickTimer = setInterval(run, 100);
+    run();
   }
 
   /** Has the episode's links looked up. A list from a while ago will do if a link from it was [picked]. */

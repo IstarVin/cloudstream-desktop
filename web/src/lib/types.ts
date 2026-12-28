@@ -167,6 +167,8 @@ export interface Details {
   malId?: number | null;
   aniListId?: number | null;
   imdbId?: string | null;
+  /** Put together from the downloads so it could be played at once; loaded without `play` it has the rest. */
+  partial?: boolean;
 }
 
 export interface Link {
