@@ -62,7 +62,8 @@
         onchange={(download_source_profile) => store.save({ download_source_profile })}
       >
         {#snippet help()}
-          Decides which link is downloaded. Its priorities are set in Source priority.
+          Decides which link is downloaded. Its priorities are set in Source priority. To pick a
+          link yourself, right-click or hold a download button.
         {/snippet}
       </SelectRow>
       <SwitchRow

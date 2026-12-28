@@ -5,6 +5,9 @@ package com.istarvin.cloudstream.player
 import com.istarvin.cloudstream.ui.AnswerShape
 import com.istarvin.cloudstream.ui.SheetShape
 import com.istarvin.cloudstream.ui.answerStyle
+import com.istarvin.cloudstream.ui.downloadable
+import com.istarvin.cloudstream.data.alreadyRunning
+import com.istarvin.cloudstream.data.running
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -79,10 +82,8 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
-import desktop.api.DownloadDto
 import desktop.api.LinkDto
 import desktop.api.SubtitleDto
-import desktop.player.SourceProfile
 import desktop.player.SubtitlePreference
 import kotlinx.coroutines.CancellationException
 import com.istarvin.cloudstream.app
@@ -210,10 +211,6 @@ private fun Choice(
     }
 }
 
-/** Cloudstream's "download mirror": plain files and HLS without DRM can be downloaded. */
-private fun LinkDto.downloadable() =
-    playable && !drm && source != SourceProfile.DOWNLOADED_SOURCE && (type == "VIDEO" || type == "M3U8")
-
 /**
  * Cloudstream's source picker: links on the left (ranked as auto-play tries them, filling in while they resolve),
  * subtitles on the right, applied together.
@@ -245,9 +242,6 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
     /** The download waiting for a yes to replace the file that's already there. Not once the player has moved on to another episode. */
     var replacing by remember(item?.details?.provider, item?.data) { mutableStateOf<Pair<Item, LinkDto>?>(null) }
     fun say(text: String) = Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show()
-    /** The server leaves a running download on the link it has; one that is still waiting changes to the one picked. */
-    fun running(d: DownloadDto) = d.status == "resolving" || d.status == "downloading"
-    fun sayRunning(d: DownloadDto) = say("Already downloading" + (d.source?.takeIf { it.isNotEmpty() }?.let { " from $it" } ?: "") + ". Stop it first to switch.")
     fun send(target: Item, l: LinkDto, replace: Boolean = false) {
         downloads.launch {
             try {
@@ -255,7 +249,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                 when {
                     // Finished before the list here had heard of it: the server kept the file, so ask now.
                     d.status == "done" && !replace -> replacing = target to l
-                    running(d) -> sayRunning(d)
+                    d.running() -> say(d.alreadyRunning())
                     else -> say(if (context.app.api.onDevice) "Downloading to this device" else "Downloading on the server")
                 }
             } catch (e: CancellationException) {
@@ -269,7 +263,7 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
         val target = item ?: return
         val d = downloads.current(target.details.provider, target.data)
         when {
-            d != null && running(d) -> sayRunning(d)
+            d != null && d.running() -> say(d.alreadyRunning())
             d != null && d.status == "done" && !d.missing -> replacing = target to l
             else -> send(target, l)
         }

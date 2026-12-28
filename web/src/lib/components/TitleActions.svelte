@@ -152,6 +152,7 @@
                 data={download}
                 label={d.name}
                 size={22}
+                menu
               />
             </div>
           {/if}

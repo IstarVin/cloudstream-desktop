@@ -132,7 +132,7 @@ private fun EpisodeCard(
     val meta = (listOfNotNull("Watched".takeIf { watched }, episodeLeft(e)) + episodeFacts(e)).joinToString(" · ")
     val facts = listOfNotNull(next, meta.ifEmpty { null }).joinToString(" · ")
     val description = listOfNotNull(title, facts.ifEmpty { null }, plot).joinToString(", ")
-    val download = downloadUi?.let { rememberDownloadControl(d.provider, d.url, e.data, it) }
+    val download = downloadUi?.let { rememberDownloadControl(d.provider, d.url, e.data, "${d.name} · $title", it) }
     val played = p?.takeIf { !it.watched && it.duration > 0 && it.position > 0 }?.let { (it.position / it.duration).toFloat().coerceIn(0f, 1f) }
     var options by remember { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.medium
@@ -160,6 +160,7 @@ private fun EpisodeCard(
                         CustomAccessibilityAction("Play") { onPlay(); true },
                         CustomAccessibilityAction(watchedAction(watched)) { onWatched(); true },
                         download?.takeIf { it.enabled }?.let { c -> CustomAccessibilityAction(c.action) { c.click(); true } },
+                        download?.choose?.let { choose -> CustomAccessibilityAction(CHOOSE_SOURCE) { choose(); true } },
                     )
                 },
         ) {
@@ -212,9 +213,7 @@ private fun EpisodeCard(
         if (tv) {
             // Only told: what can be done about it is among the options.
             if (download?.status != null) Box(corner.clearAndSetSemantics { }, contentAlignment = Alignment.Center) { circle { DownloadIcon(download, EpisodeIconSize) } }
-        } else if (download != null) IconButton(
-            onClick = download.click, enabled = download.enabled, colors = colors, modifier = corner.downloadSemantics(download, title),
-        ) { circle { DownloadIcon(download, EpisodeIconSize) } }
+        } else if (download != null) DownloadPress(download, download.enabled, corner.downloadSemantics(download, title), Palette.onImage) { circle { DownloadIcon(download, EpisodeIconSize) } }
         else IconButton(
             onClick = onWatched, colors = colors, modifier = corner.semantics { stateDescription = if (watched) "Watched" else "Not watched" },
         ) {

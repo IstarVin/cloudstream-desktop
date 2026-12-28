@@ -1,14 +1,17 @@
 <script lang="ts">
   import { Ellipsis } from "@lucide/svelte";
-  import type { Component } from "svelte";
+  import type { Component, Snippet } from "svelte";
 
   // A "…" button with a short list of actions. The popover closes on Escape and outside clicks by itself.
   let {
     label,
     items,
     quiet = false,
+    trigger,
   }: {
     label: string;
+    /** A button of the caller's own in place of "…"; it takes the menu's id as its `popovertarget`. */
+    trigger?: Snippet<[string]>;
     /** Without a frame, for a button inside a row or beside a heading. */
     quiet?: boolean;
     items: ({
@@ -22,10 +25,11 @@
 
   const id = $props.id();
   let menu = $state<HTMLElement>();
-  let button = $state<HTMLButtonElement>();
+  const opener = () => document.querySelector<HTMLElement>(`[popovertarget="${id}-menu"]`);
 
   /** Under the button and flush with its right edge; popovers sit in the top layer, so it is placed by hand. */
   function place(open: boolean) {
+    const button = opener();
     if (!open || !menu || !button) return;
     const r = button.getBoundingClientRect();
     const below = r.bottom + 4 + menu.offsetHeight <= window.innerHeight;
@@ -36,19 +40,22 @@
 
   function onfocusout(e: FocusEvent) {
     const to = e.relatedTarget as Node | null;
-    if (to && to !== button && !menu?.contains(to)) menu?.hidePopover();
+    if (to && to !== opener() && !menu?.contains(to)) menu?.hidePopover();
   }
 </script>
 
 <svelte:window onscroll={() => menu?.hidePopover()} onresize={() => menu?.hidePopover()} />
 
-<button
-  bind:this={button}
-  class={["trigger", { btn: !quiet, quiet }]}
-  popovertarget="{id}-menu"
-  aria-label={label}
-  title={label}><Ellipsis size={20} strokeWidth={1.8} aria-hidden="true" /></button
->
+{#if trigger}
+  {@render trigger(`${id}-menu`)}
+{:else}
+  <button
+    class={["trigger", { btn: !quiet, quiet }]}
+    popovertarget="{id}-menu"
+    aria-label={label}
+    title={label}><Ellipsis size={20} strokeWidth={1.8} aria-hidden="true" /></button
+  >
+{/if}
 <div
   bind:this={menu}
   id="{id}-menu"

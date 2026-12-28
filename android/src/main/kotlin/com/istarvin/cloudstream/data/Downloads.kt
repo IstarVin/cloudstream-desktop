@@ -41,6 +41,13 @@ import kotlin.time.TimeSource
 /** Statuses where the download is still going, or waiting its turn. */
 val ActiveDownloadStatuses = setOf("pending", "resolving", "downloading")
 
+/** Whether it has settled on a link, which the server leaves it on; one that is still waiting changes to the one picked. */
+fun DownloadDto.running(): Boolean = status == "resolving" || status == "downloading"
+
+/** Why another source can't be picked for a [running] download. */
+fun DownloadDto.alreadyRunning(): String =
+    "Already downloading" + (source?.takeIf { it.isNotEmpty() }?.let { " from $it" } ?: "") + ". Stop it first to switch."
+
 /** Bytes as KB/MB/GB. */
 fun formatBytes(n: Long): String {
     if (n < 1024) return "$n B"

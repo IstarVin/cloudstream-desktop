@@ -1,12 +1,15 @@
 package com.istarvin.cloudstream.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,7 +17,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -23,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.fraction
 import com.istarvin.cloudstream.data.label
+import com.istarvin.cloudstream.data.running
 import com.istarvin.cloudstream.data.statusName
 import com.istarvin.cloudstream.data.statusText
 import desktop.api.DownloadDto
@@ -50,7 +57,11 @@ private fun DownloadDto?.describe(available: Boolean, reason: String): String = 
 }
 
 /** One episode's or movie's download as its controls show it, and what pressing one does now. */
-class DownloadControl(private val download: DownloadDto?, val available: Boolean, val description: String, val click: () -> Unit) {
+class DownloadControl(
+    private val download: DownloadDto?, val available: Boolean, val description: String, val click: () -> Unit,
+    /** Opens the sources, to pick the one that is downloaded; null while there is nothing to pick. */
+    val choose: (() -> Unit)?,
+) {
     private val idle get() = download.downloadable()
     val status: String? get() = download?.status?.takeUnless { idle }
     val fraction: Float? get() = download?.fraction()
@@ -68,8 +79,9 @@ class DownloadControl(private val download: DownloadDto?, val available: Boolean
     }
 }
 
+/** Also shows the sources of what is called [label] once [DownloadControl.choose] has asked for them. */
 @Composable
-fun rememberDownloadControl(provider: String, url: String, data: String, ui: DownloadUi): DownloadControl {
+fun rememberDownloadControl(provider: String, url: String, data: String, label: String, ui: DownloadUi): DownloadControl {
     val context = LocalContext.current
     val downloads = context.app.downloads
     val tools by downloads.tools.collectAsState()
@@ -108,7 +120,12 @@ fun rememberDownloadControl(provider: String, url: String, data: String, ui: Dow
         }
     }
 
-    return DownloadControl(d, available, d.describe(available, downloads.unavailableReason()), ::click)
+    var choosing by remember(provider, data) { mutableStateOf(false) }
+    if (choosing) DownloadSourcesSheet(provider, url, data, label, ui) { choosing = false }
+    return DownloadControl(
+        d, available, d.describe(available, downloads.unavailableReason()), ::click,
+        choose = if (available && d?.running() != true) ({ choosing = true }) else null,
+    )
 }
 
 /** The icons on episode rows, cards and their heading: Lucide's fill their box, so Material's 24 looks too big there. */
@@ -116,21 +133,39 @@ internal val EpisodeIconSize = 18.dp
 
 /**
  * Downloads one episode or movie on the server and shows how that is going: a progress ring while it downloads, a check
- * once it's done. Tapping pauses, resumes or retries; a finished one opens the Downloads screen.
+ * once it's done. Tapping pauses, resumes or retries; a finished one opens the Downloads screen. Holding it opens the
+ * sources, as in Cloudstream.
  */
-@Composable
-fun DownloadButton(provider: String, url: String, data: String, label: String, ui: DownloadUi, modifier: Modifier = Modifier) =
-    DownloadButton(rememberDownloadControl(provider, url, data, ui), label, modifier)
-
 @Composable
 fun DownloadButton(control: DownloadControl, label: String, modifier: Modifier = Modifier) {
     // A remote loses its place on a control that turns disabled, so the TV keeps it and the press says why.
     val enabled = LocalTv.current || control.enabled
-    IconButton(
-        onClick = control.click, enabled = enabled,
-        modifier = modifier.downloadSemantics(control, label).tvFocusIndicator(),
-        colors = IconButtonDefaults.iconButtonColors(contentColor = Palette.muted),
-    ) { Box(contentAlignment = Alignment.Center) { DownloadIcon(control, EpisodeIconSize) } }
+    DownloadPress(control, enabled, modifier.size(48.dp).downloadSemantics(control, label).tvFocusIndicator(), Palette.muted) {
+        DownloadIcon(control, EpisodeIconSize)
+    }
+}
+
+/** An icon button that can be held too, which Material's can't. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun DownloadPress(control: DownloadControl, enabled: Boolean, modifier: Modifier, color: Color, icon: @Composable () -> Unit) {
+    Box(
+        modifier.clip(CircleShape).combinedClickable(
+            enabled = enabled, role = Role.Button, onClick = control.click,
+            onLongClickLabel = CHOOSE_SOURCE.takeIf { control.choose != null }, onLongClick = control.choose,
+        ),
+        contentAlignment = Alignment.Center,
+    ) { CompositionLocalProvider(LocalContentColor provides if (enabled) color else color.copy(alpha = 0.38f), icon) }
+}
+
+/** Cloudstream's "download mirror" in the app's words. */
+internal const val CHOOSE_SOURCE = "Choose download source"
+
+/** What a press on a movie's download offers while its source can be picked; an episode has it among its options. */
+@Composable
+internal fun DownloadMenu(control: DownloadControl, expanded: Boolean, onDismiss: () -> Unit) = AppMenu(expanded, onDismiss) {
+    AppMenuItem(control.action, onClick = { onDismiss(); control.click() }, icon = Lucide.Download)
+    AppMenuItem("Choose source", onClick = { onDismiss(); control.choose?.invoke() }, icon = Lucide.Layers)
 }
 
 /** What a screen reader calls a download control for [label], and what it says of it. */

@@ -48,6 +48,9 @@ data class ServerSettings(
 ) {
     val activeProfile: SourceProfile get() = sourceProfiles.firstOrNull { it.id == sourceProfile } ?: SourceProfile(sourceProfile)
 
+    /** What ranks links for downloads. */
+    val downloadProfile: SourceProfile get() = sourceProfiles.firstOrNull { it.id == downloadSourceProfile } ?: SourceProfile(downloadSourceProfile)
+
     /** Without the source profile [id], as the server would have it: what it was chosen for goes on with the first one left. */
     fun withoutProfile(id: Int): ServerSettings {
         val left = sourceProfiles.filter { it.id != id }

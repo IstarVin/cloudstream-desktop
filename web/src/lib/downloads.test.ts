@@ -3,6 +3,7 @@ import { api, ApiError } from "./api";
 import {
   bulkActions,
   bulkTargets,
+  canChooseSource,
   downloadFraction,
   downloadLabel,
   downloads,
@@ -386,6 +387,27 @@ describe("Downloads store", () => {
       expect.anything(),
       expect.anything(),
     );
+  });
+
+  it("has the toast after all when whoever asked has gone", async () => {
+    vi.mocked(api.download).mockResolvedValue({ ...base, status: "pending" });
+    await downloads.start({ provider: "P", url: "u", data: "d" }, "link-1", false, () => false);
+    expect(toast.show).toHaveBeenCalledWith(
+      "Downloading on the server",
+      false,
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it("lets a source be picked unless the download is running", () => {
+    const allowed = (status?: Download["status"]) =>
+      canChooseSource(status ? { ...base, status } : undefined);
+    expect([allowed(), allowed("pending"), allowed("paused"), allowed("failed")]).toEqual(
+      Array(4).fill(true),
+    );
+    expect(allowed("done")).toBe(true);
+    expect([allowed("resolving"), allowed("downloading")]).toEqual([false, false]);
   });
 
   it("gives a failure to whoever asked, without a toast", async () => {

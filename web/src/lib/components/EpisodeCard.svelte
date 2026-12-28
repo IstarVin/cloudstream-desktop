@@ -22,7 +22,7 @@
     playing: boolean;
     /** The title's, for an episode without a picture of its own. */
     background: string | null;
-    downloadFrom?: { provider: string; url: string };
+    downloadFrom?: { provider: string; url: string; title: string };
     onplay: () => void;
     onwatched: () => void;
   } = $props();
@@ -95,6 +95,7 @@
       <DownloadButton
         provider={downloadFrom.provider}
         url={downloadFrom.url}
+        title={downloadFrom.title}
         data={e.data}
         label={name}
       />

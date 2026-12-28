@@ -71,10 +71,8 @@ import androidx.media3.common.util.Util
 import coil3.compose.AsyncImage
 import desktop.api.DeviceInfo
 import desktop.api.DeviceKind
-import desktop.api.LinkDto
 import desktop.api.PlayRequest
 import desktop.api.PlayerCommand
-import desktop.api.SubtitleDto
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.PlayTargets
 import com.istarvin.cloudstream.data.ServerSettings
@@ -451,33 +449,15 @@ private fun TrackMenu(label: String, kind: String, icon: ImageVector, tracks: Li
 private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: String, s: PlayerState, command: (String, PlayerCommand) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val api = context.app.api
-    var links by remember { mutableStateOf(emptyList<LinkDto>()) }
-    var subtitles by remember { mutableStateOf(emptyList<SubtitleDto>()) }
-    var done by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val found = rememberLinkList(provider, data)
+    val links = found.links
+    val subtitles = found.subtitles
+    val done = found.done
+    val error = found.error
     val scope = rememberCoroutineScope()
     val saver = remember { SettingsSaver(api::updateSettings) }
     val profiles = remember { ProfileEditor(saver, api::settings, scope, { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }) }
-    // Bumped by the reload button; the server then runs the plugin's loadLinks again.
-    var reloads by remember(provider, data) { mutableStateOf(0) }
     LaunchedEffect(provider, data) { runCatching { saver.load(api::settings) }; profiles.rebase() }
-    LaunchedEffect(provider, data, reloads) {
-        links = emptyList(); subtitles = emptyList(); error = null; done = false
-        try {
-            api.links(provider, data, fresh = reloads > 0).collect { ev ->
-                when (ev.event) {
-                    "link" -> links = links + ev.link()
-                    "subtitle" -> subtitles = subtitles + ev.subtitle()
-                    "error" -> error = ev.error()
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.userMessage()
-        }
-        done = true
-    }
     val profile = (saver.shown ?: ServerSettings()).activeProfile
     val ranked = links.filter { it.playable }.sortedWith(LinkRanking.comparator(profile))
     AdaptiveSheet(onDismiss) {
@@ -490,7 +470,7 @@ private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: Strin
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = { reloads++ }, enabled = done, modifier = Modifier.tvFocusIndicator()) {
+            IconButton(onClick = found::reload, enabled = done, modifier = Modifier.tvFocusIndicator()) {
                 Icon(Lucide.RefreshCw, "Reload links")
             }
             IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
@@ -534,13 +514,17 @@ private fun RemoteSourcesSheet(device: DeviceInfo, provider: String, data: Strin
     }
 }
 
+/** A link or a subtitle in a sheet. One with a [quality] is among those that one is playing of, unless pressing it is an [action], whose icon it has. */
 @Composable
-private fun SourceRow(title: String, detail: String?, selected: Boolean, dim: Boolean, quality: String? = null, onClick: () -> Unit) {
+internal fun SourceRow(
+    title: String, detail: String?, selected: Boolean, dim: Boolean, quality: String? = null, action: (@Composable () -> Unit)? = null,
+    badge: String? = null, detailLines: Int = 2, onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).tvFocusIndicator(shape)
             .background(if (selected) ChosenFill else Color.Transparent)
-            .then(if (quality != null) Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .then(if (quality != null && action == null) Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
                 else Modifier.clickable(role = Role.Button, onClick = onClick))
             .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -549,6 +533,9 @@ private fun SourceRow(title: String, detail: String?, selected: Boolean, dim: Bo
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = if (dim) Palette.muted else Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (badge != null) Surface(color = Palette.accentSoft, contentColor = Palette.accent, shape = CircleShape) {
+                    Text(badge, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                }
                 if (quality != null) Surface(
                     color = if (selected) Palette.accent else SheetFill,
                     contentColor = if (selected) Palette.accentInk else Palette.muted,
@@ -557,10 +544,11 @@ private fun SourceRow(title: String, detail: String?, selected: Boolean, dim: Bo
                     Text(quality, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                 }
                 if (quality != null) Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                    if (selected) Icon(Lucide.Check, null, Modifier.size(20.dp), tint = Palette.accent)
+                    if (action != null) action()
+                    else if (selected) Icon(Lucide.Check, null, Modifier.size(20.dp), tint = Palette.accent)
                 }
             }
-            if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = if (selected) Palette.text.copy(alpha = 0.8f) else Palette.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!detail.isNullOrBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = if (selected) Palette.text.copy(alpha = 0.8f) else Palette.muted, maxLines = detailLines, overflow = TextOverflow.Ellipsis)
         }
     }
 }

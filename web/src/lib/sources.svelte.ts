@@ -120,6 +120,8 @@ export class SourceList {
  */
 class Sources {
   open = $state(false);
+  /** What a link picked in the sheet is for. */
+  purpose = $state<"play" | "download">("play");
   target = $state<Target | null>(null);
   list = $state.raw<SourceList | null>(null);
 
@@ -164,6 +166,14 @@ class Sources {
 
   /** Opens the sheet for an episode without starting playback (e.g. from the now-playing bar). */
   show(t: Target) {
+    this.purpose = "play";
+    this.load(t);
+    this.open = true;
+  }
+
+  /** Opens the sheet to pick the link that an episode or movie is downloaded from: Cloudstream's "download mirror". */
+  chooseDownload(t: Target) {
+    this.purpose = "download";
     this.load(t);
     this.open = true;
   }

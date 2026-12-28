@@ -97,7 +97,7 @@ internal fun TitleActions(
     val movie = d.movieData?.takeIf { episodes.isEmpty() && d.kind != "live" && !torrent }
     val extras = listOfNotNull<@Composable () -> Unit>(
         { LibraryCircle(d.bookmarked) { onOpen(false); onBookmark(it) } },
-        if (downloadUi != null && movie != null) ({ DownloadCircle(rememberDownloadControl(d.provider, d.url, movie, downloadUi), d.name) }) else null,
+        if (downloadUi != null && movie != null) ({ DownloadCircle(rememberDownloadControl(d.provider, d.url, movie, d.name, downloadUi), d.name) }) else null,
         onOpenPage?.let { { CircleButton(it) { Icon(Lucide.ExternalLink, "Open source page") } } },
     )
     val shown by animateFloatAsState(if (open) 1f else 0f, tween(240), label = "actions")
@@ -184,9 +184,13 @@ internal fun TvTitleActions(
             }
             LibraryPill(d.bookmarked, if (hasMain) Modifier else Modifier.tvInitialFocus(), onBookmark)
             if (downloadUi != null && movie != null) {
-                val control = rememberDownloadControl(d.provider, d.url, movie, downloadUi)
+                val control = rememberDownloadControl(d.provider, d.url, movie, d.name, downloadUi)
                 // It keeps the remote's place when nothing can be downloaded, and the press says why.
-                NamedPill(control.action, control.click, Modifier.downloadSemantics(control, d.name)) { DownloadIcon(control) }
+                var choosing by remember { mutableStateOf(false) }
+                Box {
+                    NamedPill(control.action, { if (control.choose != null) choosing = true else control.click() }, Modifier.downloadSemantics(control, d.name)) { DownloadIcon(control) }
+                    DownloadMenu(control, choosing) { choosing = false }
+                }
             }
         }
         if (progress != null && resumes(progress)) ResumeLine(progress, Modifier.widthIn(max = 640.dp))
@@ -302,7 +306,11 @@ private fun LibraryCircle(current: String?, onPick: (String?) -> Unit) {
 
 @Composable
 private fun DownloadCircle(control: DownloadControl, label: String) {
-    CircleButton(control.click, Modifier.downloadSemantics(control, label), enabled = control.enabled) {
-        Box(contentAlignment = Alignment.Center) { DownloadIcon(control) }
+    var choosing by remember { mutableStateOf(false) }
+    Box {
+        CircleButton({ if (control.choose != null) choosing = true else control.click() }, Modifier.downloadSemantics(control, label), enabled = control.enabled) {
+            Box(contentAlignment = Alignment.Center) { DownloadIcon(control) }
+        }
+        DownloadMenu(control, choosing) { choosing = false }
     }
 }

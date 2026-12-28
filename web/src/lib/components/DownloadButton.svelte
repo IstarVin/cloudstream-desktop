@@ -1,19 +1,39 @@
 <script lang="ts">
-  import { CircleAlert, CircleCheck, Download, LoaderCircle, Pause } from "@lucide/svelte";
+  import { CircleAlert, CircleCheck, Download, Layers, LoaderCircle, Pause } from "@lucide/svelte";
   import { goto } from "$app/navigation";
-  import { downloadFraction, downloads, downloadStatusText } from "../downloads.svelte";
+  import {
+    canChooseSource,
+    downloadFraction,
+    downloads,
+    downloadStatusText,
+  } from "../downloads.svelte";
+  import { sources } from "../sources.svelte";
+  import ActionMenu from "./ActionMenu.svelte";
 
   /**
    * Downloads one episode or movie on the server, and shows how that is going: a progress ring while it downloads,
    * a check once it's done. Clicking pauses, resumes or retries; a queued, resolving or finished one opens the Downloads page.
+   * Holding it, a right click or the menu key opens the sources to pick the one to download, as in Cloudstream.
    */
   let {
     provider,
     url,
     data,
     label,
+    title: of,
     size = 19,
-  }: { provider: string; url: string; data: string; label: string; size?: number } = $props();
+    menu = false,
+  }: {
+    provider: string;
+    url: string;
+    data: string;
+    label: string;
+    /** The title an episode is of; without one [label] is the title. */
+    title?: string;
+    size?: number;
+    /** A click offers the choice of a source too, where there is room to say so. */
+    menu?: boolean;
+  } = $props();
 
   const d = $derived(downloads.find(provider, data));
   const fraction = $derived(d ? downloadFraction(d) : null);
@@ -56,17 +76,72 @@
           : `${d!.status === "pending" && d!.error ? "Waiting" : WORD[d!.status]} (${hint})`,
   );
   const ariaLabel = $derived(`${label}: ${name}`);
+  const choosable = $derived(downloads.available && canChooseSource(d));
+  /** What a click does, as the menu words it. */
+  const action = $derived(
+    gone
+      ? "Download again"
+      : idle
+        ? "Download"
+        : d!.status === "paused"
+          ? "Resume download"
+          : d!.status === "failed"
+            ? "Retry download"
+            : "Open Downloads",
+  );
   /** The tooltip carries the live progress. */
   const title = $derived(
-    idle || unavailable ? ariaLabel : `${label}: ${downloadStatusText(d!)} (${hint})`,
+    (idle || unavailable ? ariaLabel : `${label}: ${downloadStatusText(d!)} (${hint})`) +
+      (choosable && !menu ? "\nRight-click or hold to choose the source" : ""),
   );
 
   /** True while a request is in flight, so a double tap doesn't send it twice. */
   let busy = $state(false);
   const working = $derived(busy || downloads.isStarting(provider, data));
 
-  async function click() {
-    if (working) return;
+  function choose() {
+    if (!choosable || working) return;
+    sources.chooseDownload({
+      provider,
+      url,
+      data,
+      title: of ?? label,
+      label: of ? label : null,
+    });
+  }
+
+  // iOS sends no `contextmenu` for a held button, so touches are timed here.
+  const HOLD_MS = 500;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The press on the button has opened the sources already, so what follows from it does nothing. */
+  let held = false;
+  function press(e: PointerEvent) {
+    held = false;
+    release();
+    if (e.pointerType === "mouse" || !choosable) return;
+    timer = setTimeout(hold, HOLD_MS);
+  }
+  function release() {
+    clearTimeout(timer);
+  }
+  function hold() {
+    release();
+    if (held) return;
+    held = true;
+    choose();
+  }
+  function contextmenu(e: MouseEvent) {
+    if (!choosable) return;
+    e.preventDefault();
+    hold();
+  }
+  $effect(() => release);
+
+  async function click(e?: MouseEvent) {
+    // A key press comes without a pointer before it.
+    const opened = held && !!e?.detail;
+    held = false;
+    if (working || opened) return;
     busy = true;
     try {
       if (!d || idle) await downloads.start({ provider, url, data });
@@ -80,14 +155,7 @@
   }
 </script>
 
-<button
-  class={["download", !gone && d?.status]}
-  onclick={click}
-  disabled={unavailable}
-  aria-label={ariaLabel}
-  aria-busy={working}
-  {title}
->
+{#snippet icon()}
   {#if !d || idle}
     <Download {size} strokeWidth={1.8} aria-hidden="true" />
   {:else if d.status === "done"}
@@ -111,7 +179,41 @@
   {:else}
     <span class="spin"><LoaderCircle {size} strokeWidth={1.8} aria-hidden="true" /></span>
   {/if}
-</button>
+{/snippet}
+
+{#if menu && choosable}
+  <ActionMenu
+    label={ariaLabel}
+    items={[
+      { label: action, icon: Download, onclick: () => void click() },
+      { label: "Choose source", icon: Layers, onclick: choose },
+    ]}
+  >
+    {#snippet trigger(target)}
+      <button
+        class={["download", !gone && d?.status]}
+        popovertarget={target}
+        aria-label={ariaLabel}
+        aria-busy={working}
+        {title}>{@render icon()}</button
+      >
+    {/snippet}
+  </ActionMenu>
+{:else}
+  <button
+    class={["download", !gone && d?.status]}
+    onclick={click}
+    onpointerdown={press}
+    onpointerup={release}
+    onpointercancel={release}
+    onpointerleave={release}
+    oncontextmenu={contextmenu}
+    disabled={unavailable}
+    aria-label={ariaLabel}
+    aria-busy={working}
+    {title}>{@render icon()}</button
+  >
+{/if}
 
 <style>
   .download {
@@ -122,6 +224,9 @@
     height: 44px;
     border-radius: var(--radius-control);
     color: var(--muted);
+    /* Holding it is ours. */
+    -webkit-touch-callout: none;
+    user-select: none;
     transition:
       background-color 150ms ease,
       color 150ms ease;

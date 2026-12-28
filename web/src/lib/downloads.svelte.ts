@@ -22,6 +22,10 @@ function sameRow(a: Download, b: Download): boolean {
 /** Statuses where the download is still going (or waiting its turn). */
 export const ACTIVE: ReadonlySet<DownloadStatus> = new Set(["pending", "resolving", "downloading"]);
 
+/** Whether a source can be picked for an item: the server leaves a running download on the link it has. */
+export const canChooseSource = (d: Download | undefined) =>
+  d?.status !== "resolving" && d?.status !== "downloading";
+
 /** What can be asked before acting on one download: delete a finished one, stop an unfinished one, remove a failed or stopped one. */
 export type Question = "delete" | "cancel" | "remove";
 
@@ -395,20 +399,21 @@ class Downloads {
    * Starts downloading; only the identifying fields are sent, not the episode list a target may carry along. A second
    * call for the same item while one is in flight is ignored, and an item the server already has is reported as such,
    * unless `replace` asks to download a finished one again. The outcome is a toast, or goes to `say` when given (a
-   * toast is dimmed and out of reach behind a modal).
+   * toast is dimmed and out of reach behind a modal), which may answer `false` to have the toast after all.
    */
   async start(
     t: { provider: string; url: string; data: string },
     linkId?: string,
     replace = false,
-    say?: (text: string, failed: boolean) => void,
+    say?: (text: string, failed: boolean) => boolean | void,
   ) {
     const k = keyOf(t.provider, t.data);
     if (this.starting.has(k)) return;
     this.starting.add(k);
     const before = this.find(t.provider, t.data);
     // Enqueueing a paused or failed row restarts it, so only a running or waiting one was "already queued".
-    const existed = !!before && ACTIVE.has(before.status);
+    // One that waits changes to the link that was picked.
+    const existed = !!before && !linkId && ACTIVE.has(before.status);
     try {
       const request: DownloadRequest = {
         provider: t.provider,
@@ -429,8 +434,7 @@ class Downloads {
             : existed
               ? "Already queued"
               : "Downloading on the server";
-      if (say) say(text, false);
-      else
+      if (!say || say(text, false) === false)
         toasts.show(text, false, viewAction(), {
           detail:
             [d.title, d.episode != null ? downloadLabel(d) : ""].filter(Boolean).join(" · ") ||
@@ -439,8 +443,7 @@ class Downloads {
         });
       this.catchUp();
     } catch (e) {
-      if (say) say(e instanceof Error ? e.message : String(e), true);
-      else toasts.error(e);
+      if (!say || say(e instanceof Error ? e.message : String(e), true) === false) toasts.error(e);
     } finally {
       this.starting.delete(k);
     }

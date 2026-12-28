@@ -321,7 +321,9 @@ loaded. Edit the profiles in **Settings → Source priority** or in the **Source
 
 - Downloads are saved on the server, with subtitles in your language beside the video.
 - They rank links with their own profile, chosen in **Settings → Downloads**. To download one particular
-  link, use its button in the **Sources** sheet.
+  link, hold the download button (or right-click it on the web) and choose a source. A movie's download button
+  offers it on a press, and on Android so does holding an episode. While something plays, each link in the
+  **Sources** sheet has a download button too.
 - Plain video files and HLS without DRM can be downloaded. Live streams can't.
 - After a network, site, or disk problem, a download tries again after 1, 3, 10, 30, and 60 minutes. It
   fails only when none of those tries gets any further.

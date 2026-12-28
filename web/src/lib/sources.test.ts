@@ -205,6 +205,16 @@ describe("the lists of the sheet and the browser player", () => {
     expect(closed).toEqual(["b", "a"]);
   });
 
+  it("open to pick a download without asking the server again, and back to play", () => {
+    const list = open(a);
+    answer("Alpha");
+    sources.chooseDownload(a);
+    expect([sources.open, sources.purpose, sources.list]).toEqual([true, "download", list]);
+    expect(loads()).toBe(1);
+    sources.show(a);
+    expect(sources.purpose).toBe("play");
+  });
+
   it("tell the player only about its own subtitles", () => {
     const subtitle = () =>
       vi.mocked(streamLinks).mock.lastCall![2].subtitle({ id: "s", lang: "English", url: "" });

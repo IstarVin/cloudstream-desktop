@@ -29,8 +29,15 @@
     enabled: sources.open,
     refetchInterval: sources.open ? 3000 : false,
   }));
+  /** Open to pick what to download rather than what to play. */
+  const downloading = $derived(sources.purpose === "download");
+  // Downloads rank by a profile of their own.
   const profile = $derived(
-    settings.data?.source_profiles.find((p) => p.id === settings.data?.source_profile),
+    settings.data?.source_profiles.find(
+      (p) =>
+        p.id ===
+        (downloading ? settings.data?.download_source_profile : settings.data?.source_profile),
+    ),
   );
 
   const t = $derived(sources.target);
@@ -40,33 +47,59 @@
     !!t && player.state.provider === t.provider && player.state.data === t.data,
   );
   const activeLink = $derived(
-    inBrowser ? webPlayer.current : playingThis ? player.state.link : null,
+    downloading ? null : inBrowser ? webPlayer.current : playingThis ? player.state.link : null,
   );
   const currentLink = $derived(activeLink?.id);
   const subtitles = $derived(orderSubtitles(sources.subtitles, activeLink, true));
   const failed = $derived(
-    new Set(inBrowser ? webPlayer.failed : playingThis ? (player.state.failedLinks ?? []) : []),
+    new Set(
+      downloading
+        ? []
+        : inBrowser
+          ? webPlayer.failed
+          : playingThis
+            ? (player.state.failedLinks ?? [])
+            : [],
+    ),
   );
   const statusMessage = $derived(
-    inBrowser
-      ? webPlayer.status === "resolving" && !sources.list?.away
-        ? webPlayer.message
-        : null
-      : playingThis && player.state.status === "resolving"
-        ? player.state.message
-        : null,
+    downloading
+      ? null
+      : inBrowser
+        ? webPlayer.status === "resolving" && !sources.list?.away
+          ? webPlayer.message
+          : null
+        : playingThis && player.state.status === "resolving"
+          ? player.state.message
+          : null,
   );
   // What auto-play would pick next: the best link that hasn't failed.
   const ranked = $derived([...sources.links].sort((a, b) => compareLinks(a, b, profile)));
-  const visible = $derived(ranked.filter((l) => linkVisible(l, profile, failed, currentLink)));
+  // The server takes a link that is picked for a download even when the profile hides it, so there all of them show.
+  const visible = $derived(
+    ranked.filter((l) =>
+      downloading ? downloadable(l) : linkVisible(l, profile, failed, currentLink),
+    ),
+  );
+  /** Those a download can't be made of, less the copy that is one already. */
+  const unusable = $derived(
+    downloading
+      ? ranked.filter((l) => !downloadable(l) && l.source !== DOWNLOADED_SOURCE).length
+      : 0,
+  );
   const groups = $derived(groupLinks(visible));
-  const best = $derived(visible.find((l) => l.playable && !failed.has(l.id))?.id);
+  /** What would be taken if nobody chose. */
+  const best = $derived(
+    downloading
+      ? visible.find((l) => linkVisible(l, profile, failed))?.id
+      : visible.find((l) => l.playable && !failed.has(l.id))?.id,
+  );
   let subsOpen = $state(false);
   // A live stream has no end to download. A target that didn't bring its details has them asked for here.
   const details = createQuery(() => ({
     queryKey: ["details", t?.provider, t?.url],
     queryFn: () => api.details(t!.provider, t!.url),
-    enabled: sources.open && !!t && !t.details && downloads.available,
+    enabled: sources.open && !!t && !downloading && !t.details && downloads.available,
   }));
   const kind = $derived(t?.details?.kind ?? details.data?.kind);
   // Offered when the details can't be had too: the server refuses a live one anyway.
@@ -74,6 +107,8 @@
   // Cloudstream's "download mirror": these links can be downloaded on the server (plain files and HLS, no DRM).
   $effect(() => (sources.open ? untrack(() => downloads.useWhileVisible()) : undefined));
   /** The download waiting for a yes to replace the file that's already there. */
+  /** The link whose download is being asked for. */
+  let starting = $state<string | null>(null);
   let replacing = $state<{ target: NonNullable<typeof sources.target>; linkId: string } | null>(
     null,
   );
@@ -86,14 +121,26 @@
     void sources.open;
     note = null;
     replacing = null;
+    starting = null;
   });
   function start(t: NonNullable<typeof sources.target>, linkId: string, replace = false) {
     const from = item;
     // Emptied first, so the same answer twice is announced twice.
     note = null;
-    void downloads.start(t, linkId, replace, (text, failed) => {
-      if (from === item) note = { text, failed };
-    });
+    starting = linkId;
+    void downloads
+      .start(t, linkId, replace, (text, failed) => {
+        if (from === item && sources.open && (failed || !downloading)) {
+          note = { text, failed };
+          return;
+        }
+        // Picked, which was all the sheet was open for; or it has gone by itself, and the answer would be lost.
+        if (from === item && downloading) sources.hide();
+        return false;
+      })
+      .finally(() => {
+        if (starting === linkId) starting = null;
+      });
   }
   /** Downloads one link; when the item is already downloaded, replaces the file only after asking. */
   function downloadLink(t: NonNullable<typeof sources.target>, linkId: string) {
@@ -123,7 +170,7 @@
     const key = s.provider && s.data ? `${s.provider}\n${s.data}` : null;
     if (key === followed) return;
     followed = key;
-    if (!untrack(() => sources.open) || !s.provider || !s.url || !s.data) return;
+    if (!untrack(() => sources.open && !downloading) || !s.provider || !s.url || !s.data) return;
     if (untrack(() => webPlayer.playing(s.provider!, s.data!))) return;
     untrack(() =>
       sources.load({
@@ -150,7 +197,7 @@
 {#if sources.open && t}
   <dialog
     class="sheet floating"
-    aria-label="Sources"
+    aria-label={downloading ? "Download from" : "Sources"}
     {@attach modal}
     oncancel={() => sources.hide()}
     onclick={(event) => {
@@ -168,10 +215,10 @@
     <div class="grab"></div>
     <header>
       <div class="head-text">
-        <h2>Sources</h2>
+        <h2>{downloading ? "Download from" : "Sources"}</h2>
         <div class="muted ellipsis">
           {t.title}{t.label ? ` · ${t.label}` : ""}
-          {playTarget.remote ? ` · on ${playTarget.label}` : ""}
+          {playTarget.remote && !downloading ? ` · on ${playTarget.label}` : ""}
         </div>
       </div>
       <button
@@ -193,28 +240,28 @@
     </header>
     <p class={["note", { err: note?.failed }]} role="status">{note?.text}</p>
     <div class="list">
-      <div class="profile-controls">
-        {#if settings.data}
-          <SourceProfiles
-            settings={settings.data}
-            knownSources={sources.links.map((l) => l.source)}
-            inSheet
-          />
-        {:else if settings.isError}
-          <p class="err">
-            Could not load source profiles. <button class="btn" onclick={() => settings.refetch()}
-              >Retry</button
-            >
-          </p>
-        {:else}<p class="muted">Loading source profiles…</p>{/if}
-      </div>
+      {#if !downloading}<div class="profile-controls">
+          {#if settings.data}
+            <SourceProfiles
+              settings={settings.data}
+              knownSources={sources.links.map((l) => l.source)}
+              inSheet
+            />
+          {:else if settings.isError}
+            <p class="err">
+              Could not load source profiles. <button class="btn" onclick={() => settings.refetch()}
+                >Retry</button
+              >
+            </p>
+          {:else}<p class="muted">Loading source profiles…</p>{/if}
+        </div>{/if}
       <div class="status">
         {#if !sources.done}
           <div class="spinner"></div>
           <span
             >{sources.list?.away
               ? SERVER_AWAY
-              : `Finding links… ${sources.links.length} so far`}</span
+              : `Finding links… ${downloading ? visible.length : sources.links.length} so far`}</span
           >
         {:else if sources.error && !sources.links.length}
           <TriangleAlert size={18} strokeWidth={1.8} aria-hidden="true" /><span class="err"
@@ -223,7 +270,8 @@
         {:else}
           <span>{count(visible.length, "link")} from {count(groups.length, "source")}</span>
         {/if}
-        {#if visible.length < sources.links.length}<span
+        {#if unusable}<span>· {unusable} can't be downloaded</span>
+        {:else if !downloading && visible.length < sources.links.length}<span
             >{sources.links.length - visible.length} hidden by profile</span
           >{/if}
         {#if statusMessage}
@@ -233,7 +281,9 @@
 
       {#if sources.done && sources.links.length && !visible.length}
         <p class="empty">
-          This profile hides every link. Choose another profile or edit its visibility settings.
+          {downloading
+            ? "None of these links can be downloaded. Only video files and HLS streams without DRM can."
+            : "This profile hides every link. Choose another profile or edit its visibility settings."}
         </p>
       {/if}
       {#each groups as g (g.source)}
@@ -256,7 +306,8 @@
                   },
                 ]}
                 disabled={!l.playable}
-                onclick={() => sources.pick(l, playingThis)}
+                aria-busy={downloading && starting === l.id}
+                onclick={() => (downloading ? downloadLink(t, l.id) : sources.pick(l, playingThis))}
               >
                 <span class="lname">
                   <span class="row-top">
@@ -290,9 +341,16 @@
                     size={20}
                     strokeWidth={2}
                     aria-hidden="true"
+                  />{:else if downloading && starting === l.id}<div
+                    class="spinner"
+                  ></div>{:else if downloading}<Download
+                    class="take"
+                    size={18}
+                    strokeWidth={1.8}
+                    aria-hidden="true"
                   />{/if}
               </button>
-              {#if t && downloads.available && canDownload && downloadable(l)}
+              {#if !downloading && downloads.available && canDownload && downloadable(l)}
                 <button
                   class="link-download"
                   onclick={() => downloadLink(t, l.id)}
@@ -309,7 +367,7 @@
       {/each}
     </div>
 
-    {#if sources.subtitles.length}
+    {#if sources.subtitles.length && !downloading}
       <div class="subs">
         <button class="subs-head" onclick={() => (subsOpen = !subsOpen)}>
           <Captions size={18} strokeWidth={1.8} aria-hidden="true" />
@@ -617,6 +675,9 @@
   }
   .link :global(svg) {
     flex-shrink: 0;
+  }
+  .link :global(.take) {
+    color: var(--muted);
   }
   .subs {
     border-top: 1px solid var(--line);

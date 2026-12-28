@@ -265,7 +265,9 @@
           onplay={(episode, index) => play(d, episode.data, episodeLabel(episode, index))}
           onwatched={toggleWatched}
           isPlaying={playing}
-          downloadFrom={downloads.tools?.enabled ? { provider: d.provider, url: d.url } : undefined}
+          downloadFrom={downloads.tools?.enabled
+            ? { provider: d.provider, url: d.url, title: d.name }
+            : undefined}
           background={d.background}
           version={activeDub}
           fresh={details.isFetchedAfterMount}

@@ -30,7 +30,12 @@ import com.istarvin.cloudstream.ui.LocalCatalogLayout
 import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.TitleScreen
 import desktop.api.Details
+import desktop.api.DownloadDto
+import desktop.api.DownloadRequest
+import desktop.api.DownloadToolsDto
 import desktop.api.Episode
+import desktop.api.LinkDto
+import desktop.api.StatusDto
 import kotlinx.serialization.json.Json
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -38,34 +43,57 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** A title's page: its episode cards, and what "…" keeps behind it on a touch screen. */
 class TitleLayoutTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     /** A short season whose episodes have pictures, which don't load. */
-    private class Server(private val name: String) : Dispatcher() {
+    private class Server(private val name: String, private val downloads: Boolean, private val movie: Boolean) : Dispatcher() {
+        /** What was asked to be downloaded. */
+        val asked = CopyOnWriteArrayList<DownloadRequest>()
+
+        private fun json(body: String) = MockResponse.Builder().setHeader("Content-Type", "application/json").body(body).build()
+        private fun link(id: String, source: String, quality: Int, type: String = "VIDEO") =
+            LinkDto(id, source, "$source · 2.1 GB", quality, "${quality}p", type, drm = false, playable = true, proxied = false, host = "${source.lowercase()}.test")
+
         private fun details() = Details(
             "Source", "https://source.test/show", name, "TvSeries", "series", null, null, null, null, null, null, emptyList(), null, null, null, null,
             emptyList(), emptyList(), emptyList(), emptyList(),
-            listOf("First", "Second").mapIndexed { i, name -> Episode("e${i + 1}", name, 1, i + 1, "/picture-$i.jpg", "Plot of the $name one.", null, 24) },
-            movieData = null, nsfw = false,
+            (if (movie) emptyList() else listOf("First", "Second")).mapIndexed { i, name -> Episode("e${i + 1}", name, 1, i + 1, "/picture-$i.jpg", "Plot of the $name one.", null, 24) },
+            movieData = "film".takeIf { movie }, nsfw = false,
         )
 
-        override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
-            "/api/load" -> MockResponse.Builder().setHeader("Content-Type", "application/json").body(Json.encodeToString(details())).build()
-            else -> MockResponse.Builder().code(404).build()
+        override fun dispatch(request: RecordedRequest): MockResponse = when (val path = request.url.encodedPath) {
+            "/api/load" -> json(Json.encodeToString(details()))
+            else -> if (!downloads) MockResponse.Builder().code(404).build() else when (path) {
+                "/api/status" -> json(Json.encodeToString(StatusDto(false, 1, 1, 1, mpvRunning = false, authed = true, loopback = false, downloads = DownloadToolsDto(true, "1", "1", "1"))))
+                "/api/links" -> MockResponse.Builder().setHeader("Content-Type", "text/event-stream").body(
+                    listOf(link("a", "Alpha", 1080), link("b", "Bravo", 720, "M3U8"), link("c", "Dash", 1080, "DASH"))
+                        .joinToString("") { "event: link\ndata: ${Json.encodeToString(it)}\n\n" } + "event: done\ndata: {}\n\n",
+                ).build()
+                "/api/downloads" -> if (request.method == "GET") json("[]") else {
+                    val wanted = Json.decodeFromString<DownloadRequest>(request.body!!.utf8())
+                    asked += wanted
+                    json(Json.encodeToString(DownloadDto(1, "Source", wanted.url, wanted.data, name, mode = "mirror", status = "pending", created = 1, updated = 1)))
+                }
+                else -> MockResponse.Builder().code(404).build()
+            }
         }
     }
 
-    private fun page(tv: Boolean = false, name: String = "Short season", test: () -> Unit) {
+    private fun page(tv: Boolean = false, name: String = "Short season", downloads: Boolean = false, movie: Boolean = false, test: (Server) -> Unit) {
         val app = compose.activity.app
         val previous = app.api.server
         try {
             MockWebServer().use { web ->
-                web.dispatcher = Server(name)
+                val server = Server(name, downloads, movie)
+                web.dispatcher = server
                 web.start()
                 app.api.server = ServerConfig.parse(web.url("/").toString(), "token")
+                // What the last test's server could do is still remembered.
+                app.downloads.retry()
                 compose.setContent {
                     AppTheme {
                         CompositionLocalProvider(LocalTv provides tv, LocalFocusMemory provides remember { FocusMemory() }, LocalCatalogLayout provides CatalogLayout(expanded = tv, television = tv, width = 360.dp)) {
@@ -73,8 +101,8 @@ class TitleLayoutTest {
                         }
                     }
                 }
-                compose.waitUntil(10_000) { compose.onAllNodes(if (tv) hasText("Play S1E1") else hasContentDescription("More actions")).fetchSemanticsNodes().isNotEmpty() }
-                test()
+                compose.waitUntil(10_000) { compose.onAllNodes(if (tv) hasText(if (movie) "Play" else "Play S1E1") else hasContentDescription("More actions")).fetchSemanticsNodes().isNotEmpty() }
+                test(server)
             }
         } finally {
             app.api.server = previous
@@ -148,6 +176,48 @@ class TitleLayoutTest {
         } finally {
             InstrumentationRegistry.getInstrumentation().removeMonitor(player)
         }
+    }
+
+    /** Picks Bravo in the open sheet, and sees it asked for. */
+    private fun picksBravo(server: Server, data: String, shot: String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Bravo").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Download from").assertIsDisplayed()
+        compose.onNodeWithText("Dash").assertDoesNotExist()
+        compose.onNodeWithText("1 link can't be downloaded").assertExists()
+        captureTvScreen(shot)
+        compose.onNode(hasText("Bravo") and hasClickAction()).performClick()
+        compose.waitUntil(10_000) { server.asked.isNotEmpty() }
+        assertEquals(listOf(data to "b"), server.asked.map { it.data to it.linkId })
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Download from").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun holdingADownloadButtonOffersItsSources() = page(downloads = true) { server ->
+        val button = hasContentDescription("Download S1E1 · First")
+        compose.waitUntil(10_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(firstCard)
+        compose.onNode(button).performTouchInput { longClick() }
+        picksBravo(server, "e1", "download-sources-touch")
+    }
+
+    @Test fun anEpisodesOptionsOfferItsSources() = page(tv = true, downloads = true) { server ->
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(firstCard)
+        compose.waitUntil(10_000) {
+            compose.onNode(firstCard).performSemanticsAction(SemanticsActions.OnLongClick)
+            compose.onAllNodesWithText("Choose download source").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Choose download source").performClick()
+        picksBravo(server, "e1", "download-sources-tv")
+    }
+
+    @Test fun aMoviesDownloadAsksWhichSource() = page(downloads = true, movie = true) { server ->
+        compose.onNodeWithContentDescription("More actions").performClick()
+        val button = hasContentDescription("Download Short season")
+        compose.waitUntil(10_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(button).performClick()
+        compose.onNodeWithText("Download").assertExists()
+        captureTvScreen("download-menu-touch")
+        compose.onNodeWithText("Choose source").performClick()
+        picksBravo(server, "film", "download-sources-movie")
     }
 
     @Test fun moreActionsShowsTheLibraryAndHidesItAgain() = page {

@@ -796,8 +796,8 @@ private fun EpisodesHeader(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     val watched = inSeason.count { it.progress?.watched == true }
                     val hint = when {
-                        // The only way to them there: a remote reaches no button on a card, and the list has its own beside it.
-                        tv -> "hold OK for options".takeIf { cards }
+                        // The only way to them there: a remote reaches no button on a card, and a list's don't offer the sources.
+                        tv -> "hold OK for options".takeIf { cards || downloadUi != null }
                         else -> "hold one for options".takeIf { episodes.none { it.progress?.watched == true } }
                     }
                     val finding = filter.isNotBlank()
@@ -980,13 +980,15 @@ private fun EpisodeRow(
     val meta = (episodeFacts(e) + listOfNotNull(episodeLeft(e))).joinToString(" · ")
     val next = nextLabel(isNext, p)
     val fontScale = LocalDensity.current.fontScale
-    val download = downloadUi?.let { rememberDownloadControl(d.provider, d.url, e.data, it) }
+    val download = downloadUi?.let { rememberDownloadControl(d.provider, d.url, e.data, "${d.name} · $title", it) }
     val cover = e.poster?.takeIf { it.isNotBlank() }
     val number = episodeNumber(e, index).toString()
     // Where the download button takes the only place beside the row, the row itself says it was watched.
     val tick = watched && !tv && download != null
     val played = p?.takeIf { !it.watched && it.duration > 0 }?.let { (it.position / it.duration).toFloat().coerceIn(0f, 1f) }
     var options by remember { mutableStateOf(false) }
+    // On a TV both buttons are beside the row, so only the sources are left to offer.
+    val more = !tv || download != null
     val focus = remember { FocusRequester() }
     if (takeFocus) LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -1014,7 +1016,7 @@ private fun EpisodeRow(
                     .tvFocusIndicator(EpisodeRowShape)
                     .combinedClickable(
                         role = Role.Button, onClickLabel = "Play $title", onClick = onPlay,
-                        onLongClickLabel = if (tv) null else "More options", onLongClick = if (tv) null else ({ options = true }),
+                        onLongClickLabel = if (more) "More options" else null, onLongClick = if (more) ({ options = true }) else null,
                     )
                     .semantics {
                         stateDescription = watchState(p)
@@ -1022,6 +1024,7 @@ private fun EpisodeRow(
                             CustomAccessibilityAction("Play") { onPlay(); true },
                             CustomAccessibilityAction(watchedAction(watched)) { onWatched(); true },
                             download?.takeIf { it.enabled }?.let { c -> CustomAccessibilityAction(c.action) { c.click(); true } },
+                            download?.choose?.let { choose -> CustomAccessibilityAction(CHOOSE_SOURCE) { choose(); true } },
                         )
                     }
                     .padding(start = EpisodeRowInset, top = 12.dp, bottom = 12.dp),
@@ -1102,6 +1105,7 @@ internal fun EpisodeOptions(
                         download.action, icon = Lucide.Download, help = if (download.enabled) null else download.description, enabled = download.enabled,
                     ) { onDismiss(); download.click() }
                 }
+                download?.choose?.let { choose -> row { ActionRow(CHOOSE_SOURCE, icon = Lucide.Layers) { onDismiss(); choose() } } }
             }
         }
     }

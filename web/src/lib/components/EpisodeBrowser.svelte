@@ -44,7 +44,7 @@
     isPlaying: (data: string) => boolean;
     audio?: Snippet<[resetFilters: () => void]>;
     /** The title to download episodes from, when the server can download; no download buttons without it. */
-    downloadFrom?: { provider: string; url: string };
+    downloadFrom?: { provider: string; url: string; title: string };
     /** The title's picture, for cards of episodes without one. */
     background: string | null;
     /** The audio version on screen. */
@@ -541,6 +541,7 @@
             <DownloadButton
               provider={downloadFrom.provider}
               url={downloadFrom.url}
+              title={downloadFrom.title}
               data={e.data}
               label={e.name ?? `Episode ${e.episode ?? index + 1}`}
             />
