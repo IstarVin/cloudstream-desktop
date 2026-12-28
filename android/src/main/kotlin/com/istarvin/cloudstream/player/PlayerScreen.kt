@@ -6,6 +6,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.media3.common.Format
+import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import desktop.player.SkipRange
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -618,24 +623,37 @@ fun scrubPosition(from: Long, fraction: Float, duration: Long, reach: Long = 180
 
 fun formatSpeed(speed: Float) = if (speed % 1f == 0f) "%.0f".format(speed) else "%.2f".format(speed).trimEnd('0')
 
-/** What of the video the controls say: its size, and whether there is more than one quality to pick. */
-internal data class VideoInfo(val size: VideoSize, val hasQualities: Boolean)
+/** What of the video the controls say: its size and [media] details, and whether there is more than one quality to pick. */
+internal data class VideoInfo(val size: VideoSize, val hasQualities: Boolean, val media: List<String>)
 
 @Composable
-internal fun rememberVideoInfo(player: Player): VideoInfo {
+internal fun rememberVideoInfo(player: ExoPlayer): VideoInfo {
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
     var videoSize by remember(player) { mutableStateOf(player.videoSize) }
+    // What goes into the decoders, which for an adaptive stream says more than its list of tracks does.
+    var videoFormat by remember(player) { mutableStateOf(player.videoFormat) }
+    var audioFormat by remember(player) { mutableStateOf(player.audioFormat) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onTracksChanged(currentTracks: Tracks) { tracks = currentTracks }
             override fun onVideoSizeChanged(size: VideoSize) { videoSize = size }
         }
+        val formats = object : AnalyticsListener {
+            override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, reuse: DecoderReuseEvaluation?) { videoFormat = format }
+            override fun onAudioInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, reuse: DecoderReuseEvaluation?) { audioFormat = format }
+            override fun onVideoDisabled(eventTime: AnalyticsListener.EventTime, decoderCounters: DecoderCounters) { videoFormat = null }
+            override fun onAudioDisabled(eventTime: AnalyticsListener.EventTime, decoderCounters: DecoderCounters) { audioFormat = null }
+        }
         player.addListener(listener)
-        onDispose { player.removeListener(listener) }
+        player.addAnalyticsListener(formats)
+        onDispose {
+            player.removeListener(listener)
+            player.removeAnalyticsListener(formats)
+        }
     }
     val hasQualities = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         .sumOf { group -> (0 until group.length).count { group.isTrackSupported(it) } } > 1
-    return VideoInfo(videoSize, hasQualities)
+    return VideoInfo(videoSize, hasQualities, mediaParts(videoFormat, audioFormat))
 }
 
 /** Under the title: the episode, the source and the size of the picture. */

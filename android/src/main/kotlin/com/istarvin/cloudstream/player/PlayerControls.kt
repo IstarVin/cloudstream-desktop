@@ -173,7 +173,7 @@ internal fun PlayerControls(
                         val density = LocalDensity.current
                         CompositionLocalProvider(LocalDensity provides if (low) density.capFontScale(LowFontScale) else density) {
                             TitleBlock(
-                                item?.details?.name.orEmpty(), message ?: subLine(s, video.size), waiting = message != null,
+                                item?.details?.name.orEmpty(), message ?: subLine(s, video.size), video.media.joinToString(" · "), waiting = message != null,
                                 large = large, ownRow = ownRow, open = titleOpen,
                                 onOpen = { onInteract(); onTitleOpen(it) }, modifier = modifier,
                             )
@@ -370,6 +370,8 @@ private fun Times(position: () -> Long, duration: Long, timeLeft: Boolean, onTog
 private fun TitleBlock(
     name: String,
     line: String,
+    /** What the picture and the sound are, under [line]; empty while unknown. */
+    media: String,
     /** The line says what is waited for, and is read out as it changes. */
     waiting: Boolean,
     large: Boolean,
@@ -400,6 +402,10 @@ private fun TitleBlock(
             if (line.isNotEmpty()) Text(
                 line, color = Color.White.copy(alpha = 0.75f), style = words, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = if (waiting) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+            )
+            if (media.isNotEmpty()) Text(
+                media, color = Color.White.copy(alpha = 0.75f), style = if (tv) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         // Over both rather than around them, so that they stay plain text. No ripple, as on the title page.
