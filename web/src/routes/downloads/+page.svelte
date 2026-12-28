@@ -732,8 +732,8 @@ no room there. -->
       <DownloadIcon size={32} strokeWidth={1.8} aria-hidden="true" />
       <h2>Nothing downloaded yet</h2>
       <p>
-        Use the download button on an episode, a movie or a source to save it on the server. Links
-        are picked with your download profile in Settings.
+        Use the download button on an episode or a movie to save it on the server. Links are picked
+        with your download profile in Settings.
       </p>
       <a class="btn" href="/">Browse titles</a>
     </div>

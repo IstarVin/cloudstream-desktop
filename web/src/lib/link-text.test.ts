@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { count, recordText, streamType, trackName } from "./link-text";
+import { count, linkLabel, recordText, streamType, trackName } from "./link-text";
 
 describe("link text", () => {
   it("names stream types in plain words", () => {
@@ -48,5 +48,12 @@ describe("link text", () => {
     expect(trackName(null, "es-419", 1)).toBe("Spanish (Latin America)");
     expect(trackName("Spanish", "es-ES", 1)).toBe("Spanish (Spain)");
     expect(trackName("English [SDH]", "en-US", 1)).toBe("English [SDH]");
+  });
+
+  it("labels a link by what its name adds to the source", () => {
+    const label = (name: string) => linkLabel({ source: "Vid", name });
+    expect(
+      ["Vid", "Vid Sub", "Vid · H.265 · 8.4 GB", "Vid - Dub", "VidCloud", "Server 1"].map(label),
+    ).toEqual(["", "Sub", "H.265 · 8.4 GB", "Dub", "VidCloud", "Server 1"]);
   });
 });

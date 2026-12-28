@@ -19,6 +19,13 @@ class LinkTextTest {
         assertEquals("Worked 2 of 5 times", recordText(2, 3))
     }
 
+    @Test fun labelsALinkByWhatItsNameAddsToTheSource() {
+        assertEquals(
+            listOf("", "Sub", "H.265 · 8.4 GB", "Dub", "VidCloud", "Server 1"),
+            listOf("Vid", "Vid Sub", "Vid · H.265 · 8.4 GB", "Vid - Dub", "VidCloud", "Server 1").map { linkLabel("Vid", it) },
+        )
+    }
+
     @Test fun usesTheSingularForOne() {
         assertEquals(listOf("1 link", "0 sources", "4 sources"), listOf(count(1, "link"), count(0, "source"), count(4, "source")))
     }

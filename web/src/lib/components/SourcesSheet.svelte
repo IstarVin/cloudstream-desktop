@@ -1,10 +1,18 @@
 <script lang="ts">
-  import { Captions, Check, Download, RefreshCw, TriangleAlert, X } from "@lucide/svelte";
+  import {
+    Captions,
+    Check,
+    ChevronDown,
+    Download,
+    RefreshCw,
+    TriangleAlert,
+    X,
+  } from "@lucide/svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
   import { api } from "../api";
   import { modal } from "../dialog";
-  import { count, recordText, streamType } from "../link-text";
+  import { count, linkLabel, recordText, streamType } from "../link-text";
   import { playTarget } from "../play-target.svelte";
   import { player } from "../player.svelte";
   import { orderSubtitles } from "../player/rules";
@@ -95,20 +103,11 @@
       : visible.find((l) => l.playable && !failed.has(l.id))?.id,
   );
   let subsOpen = $state(false);
-  // A live stream has no end to download. A target that didn't bring its details has them asked for here.
-  const details = createQuery(() => ({
-    queryKey: ["details", t?.provider, t?.url],
-    queryFn: () => api.details(t!.provider, t!.url),
-    enabled: sources.open && !!t && !downloading && !t.details && downloads.available,
-  }));
-  const kind = $derived(t?.details?.kind ?? details.data?.kind);
-  // Offered when the details can't be had too: the server refuses a live one anyway.
-  const canDownload = $derived(kind ? kind !== "live" : details.isError);
-  // Cloudstream's "download mirror": these links can be downloaded on the server (plain files and HLS, no DRM).
+  // Cloudstream's "download mirror": plain files and HLS without DRM can be downloaded.
   $effect(() => (sources.open ? untrack(() => downloads.useWhileVisible()) : undefined));
-  /** The download waiting for a yes to replace the file that's already there. */
   /** The link whose download is being asked for. */
   let starting = $state<string | null>(null);
+  /** The download waiting for a yes to replace the file that's already there. */
   let replacing = $state<{ target: NonNullable<typeof sources.target>; linkId: string } | null>(
     null,
   );
@@ -295,73 +294,49 @@
             >
           </div>
           {#each g.links as l (l.id)}
-            {@const detailAt = l.name.indexOf(" · ")}
-            <div class="link-row">
-              <button
-                class={[
-                  "link",
-                  {
-                    current: l.id === currentLink,
-                    failed: failed.has(l.id) && l.id !== currentLink,
-                  },
-                ]}
-                disabled={!l.playable}
-                aria-busy={downloading && starting === l.id}
-                onclick={() => (downloading ? downloadLink(t, l.id) : sources.pick(l, playingThis))}
+            {@const label = linkLabel(l)}
+            {@const stream = streamType(l.type)}
+            <button
+              class={[
+                "link",
+                {
+                  current: l.id === currentLink,
+                  failed: failed.has(l.id) && l.id !== currentLink,
+                },
+              ]}
+              disabled={!l.playable}
+              aria-current={l.id === currentLink ? "true" : undefined}
+              aria-busy={downloading && starting === l.id}
+              onclick={() => (downloading ? downloadLink(t, l.id) : sources.pick(l, playingThis))}
+            >
+              <span class={["q", { hd: l.quality >= 720 && l.quality !== AUTO_QUALITY }]}
+                >{l.qualityLabel}</span
               >
-                <span class="lname">
-                  <span class="row-top">
-                    <span class={["q", { hd: l.quality >= 720 && l.quality !== AUTO_QUALITY }]}
-                      >{l.qualityLabel}</span
-                    >
-                    <span class="type">{streamType(l.type)}</span>
-                    {#if failed.has(l.id) && l.id !== currentLink}
-                      <span class="tag bad">Failed</span>
-                    {:else if l.id === currentLink}
-                      <span class="tag selected">Playing</span>
-                    {:else if l.id === best}
-                      <span class="tag">Best</span>
-                    {/if}
-                  </span>
-                  <span class="link-name"
-                    >{detailAt === -1 ? l.name : l.name.slice(0, detailAt)}</span
-                  >
-                  {#if detailAt !== -1}
-                    <span class="details">{l.name.slice(detailAt + 3)}</span>
-                  {/if}
-                  <span class="host"
-                    >{l.host}{l.proxied ? " · proxied" : ""}{l.drm
-                      ? l.playable
-                        ? " · ClearKey"
-                        : " · DRM (unsupported)"
-                      : ""} · priority {linkPriority(l, profile)}</span
-                  >
-                </span>
-                {#if l.id === currentLink}<Check
-                    size={20}
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  />{:else if downloading && starting === l.id}<div
-                    class="spinner"
-                  ></div>{:else if downloading}<Download
-                    class="take"
-                    size={18}
-                    strokeWidth={1.8}
-                    aria-hidden="true"
-                  />{/if}
-              </button>
-              {#if !downloading && downloads.available && canDownload && downloadable(l)}
-                <button
-                  class="link-download"
-                  onclick={() => downloadLink(t, l.id)}
-                  aria-busy={downloads.isStarting(t.provider, t.data)}
-                  aria-label="Download this link on the server: {l.source} {l.qualityLabel}"
-                  title="Download this link on the server"
+              <span class="lname">
+                <span class="link-name">{label || stream}</span>
+                <span class="meta"
+                  >{label && label !== stream ? `${stream} · ` : ""}{l.host}{l.proxied
+                    ? " · proxied"
+                    : ""}{l.drm ? (l.playable ? " · ClearKey" : " · DRM (unsupported)") : ""} · priority&nbsp;{linkPriority(
+                    l,
+                    profile,
+                  )}</span
                 >
-                  <Download size={18} strokeWidth={1.8} aria-hidden="true" />
-                </button>
+              </span>
+              {#if failed.has(l.id) && l.id !== currentLink}
+                <span class="tag bad">Failed</span>
+              {:else if l.id === best && l.id !== currentLink}
+                <span class="tag">Best</span>
               {/if}
-            </div>
+              {#if l.id === currentLink}
+                <span class="sr-only">Playing</span>
+                <Check size={20} strokeWidth={2} aria-hidden="true" />
+              {:else if downloading && starting === l.id}
+                <div class="spinner"></div>
+              {:else if downloading}
+                <Download class="take" size={18} strokeWidth={1.8} aria-hidden="true" />
+              {/if}
+            </button>
           {/each}
         </div>
       {/each}
@@ -369,7 +344,7 @@
 
     {#if sources.subtitles.length && !downloading}
       <div class="subs">
-        <button class="subs-head" onclick={() => (subsOpen = !subsOpen)}>
+        <button class="subs-head" aria-expanded={subsOpen} onclick={() => (subsOpen = !subsOpen)}>
           <Captions size={18} strokeWidth={1.8} aria-hidden="true" />
           <span>Subtitles ({sources.subtitles.length})</span>
           <span class="muted"
@@ -377,6 +352,7 @@
               ? `${sources.chosenSubs.length} chosen`
               : "English added automatically"}</span
           >
+          <ChevronDown class="fold" size={18} strokeWidth={1.8} aria-hidden="true" />
         </button>
         {#if subsOpen}
           <div class="sub-list">
@@ -529,7 +505,11 @@
     padding: 12px;
     color: var(--muted);
   }
+  /* It stays over its own links, which no longer name their source. */
   .group-name {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     display: flex;
     align-items: baseline;
     justify-content: space-between;
@@ -537,7 +517,8 @@
     font-size: var(--fs-body-sm);
     font-weight: 600;
     color: var(--muted);
-    padding: 20px 12px 8px;
+    padding: 16px 12px 8px;
+    background: var(--panel, var(--surface));
   }
   .record {
     font-weight: 500;
@@ -550,9 +531,6 @@
     color: var(--danger);
   }
   .tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
     flex-shrink: 0;
     font-size: var(--fs-xs);
     font-weight: 700;
@@ -561,51 +539,26 @@
     background: var(--accent-soft);
     color: var(--accent);
   }
-  .tag.selected {
-    margin-left: auto;
-  }
   .tag.bad {
     background: transparent;
     color: var(--danger);
     border: 1px solid currentColor;
   }
-  .link.failed .lname {
+  .link.failed :is(.q, .lname) {
     opacity: 0.6;
-  }
-  .link-row {
-    display: flex;
-    gap: 4px;
-    margin-bottom: 4px;
-  }
-  .link-row .link {
-    margin-bottom: 0;
-  }
-  .link-download {
-    flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    width: 44px;
-    border-radius: var(--radius-control);
-    background: var(--surface-2);
-    color: var(--muted);
-    transition:
-      background-color 150ms ease,
-      color 150ms ease;
-  }
-  .link-download:hover {
-    background: var(--surface-3);
-    color: var(--text);
   }
   .link {
     width: 100%;
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 12px;
-    margin-bottom: 4px;
+    padding: 8px 12px;
+    margin-bottom: 2px;
     border-radius: var(--radius);
     text-align: left;
     min-height: 56px;
+    /* Keyboard focus must not stop under the source's name. */
+    scroll-margin-top: 48px;
     transition:
       background-color 150ms ease,
       color 150ms ease;
@@ -620,13 +573,15 @@
     opacity: 0.4;
     cursor: default;
   }
+  /* One width, so that names line up and qualities read down as a column. */
   .q {
     flex-shrink: 0;
-    min-width: 46px;
+    width: 56px;
     text-align: center;
     font-size: var(--fs-body-sm);
     font-weight: 700;
-    padding: 3px 6px;
+    font-variant-numeric: tabular-nums;
+    padding: 3px 0;
     border-radius: var(--radius-sm);
     background: var(--surface-3);
     color: var(--muted);
@@ -640,38 +595,17 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 3px;
-  }
-  .row-top {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 4px;
-  }
-  .row-top .tag:last-child {
-    margin-left: auto;
+    gap: 2px;
+    overflow-wrap: anywhere;
   }
   .link-name {
     font-weight: 600;
     line-height: 1.35;
   }
-  .link-name,
-  .details {
-    overflow-wrap: anywhere;
-  }
-  .details {
-    font-size: var(--fs-body-sm);
-    color: var(--muted);
-  }
-  .host {
-    font-size: var(--fs-sm);
-    color: var(--faint);
-    overflow-wrap: anywhere;
-  }
-  .type {
-    flex-shrink: 0;
+  .meta {
     font-size: var(--fs-sm);
     color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
   .link :global(svg) {
     flex-shrink: 0;
@@ -697,6 +631,14 @@
     font-weight: 400;
     font-size: var(--fs-body-sm);
   }
+  .subs-head :global(.fold) {
+    flex-shrink: 0;
+    color: var(--muted);
+    transition: rotate 150ms ease;
+  }
+  .subs-head[aria-expanded="true"] :global(.fold) {
+    rotate: 180deg;
+  }
   .sub-list {
     display: flex;
     flex-wrap: wrap;
@@ -704,7 +646,8 @@
     max-height: 160px;
     overflow-y: auto;
   }
-  @media (min-width: 900px) {
+  /* A phone on its side is too low for a sheet from below, so it has the panel at the side too. */
+  @media (min-width: 900px), (min-width: 600px) and (max-height: 500px) {
     .sheet {
       left: auto;
       right: 10px;

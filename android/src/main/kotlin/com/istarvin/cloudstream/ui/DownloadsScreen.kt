@@ -604,7 +604,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 else if (queue.isEmpty() && finished.isEmpty()) item {
                     EmptyState(
                         Lucide.Download, "Nothing downloaded yet",
-                        "Use the download button on an episode, a movie or a source to save it on $place. Links are picked with your download profile in Settings.",
+                        "Use the download button on an episode or a movie to save it on $place. Links are picked with your download profile in Settings.",
                         actionLabel = "Browse titles", onAction = onBrowse,
                     )
                 }

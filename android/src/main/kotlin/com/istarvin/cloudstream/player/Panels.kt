@@ -5,10 +5,6 @@ package com.istarvin.cloudstream.player
 import com.istarvin.cloudstream.ui.AnswerShape
 import com.istarvin.cloudstream.ui.SheetShape
 import com.istarvin.cloudstream.ui.answerStyle
-import com.istarvin.cloudstream.ui.downloadable
-import com.istarvin.cloudstream.data.alreadyRunning
-import com.istarvin.cloudstream.data.running
-import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.activity.compose.BackHandler
@@ -18,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
@@ -55,7 +52,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -71,23 +68,21 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import desktop.api.LinkDto
+import desktop.api.Quality
 import desktop.api.SubtitleDto
+import desktop.links.LinkRanking
 import desktop.player.SubtitlePreference
-import kotlinx.coroutines.CancellationException
-import com.istarvin.cloudstream.app
-import com.istarvin.cloudstream.ui.ConfirmDialog
 import com.istarvin.cloudstream.ui.ChosenFill
 import com.istarvin.cloudstream.ui.DialogButtons
 import com.istarvin.cloudstream.ui.LocalInSheet
@@ -99,7 +94,6 @@ import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.Lucide
 import com.istarvin.cloudstream.ui.tvFocusIndicator
 import com.istarvin.cloudstream.ui.episodeTitle
-import com.istarvin.cloudstream.ui.userMessage
 
 /** A panel over the right of the video, with a scrim that closes it. A remote starts on [initialFocus], the current choice. */
 @Composable
@@ -180,35 +174,80 @@ private fun Choice(
     selected: Boolean,
     badges: List<Pair<String, Color>> = emptyList(),
     dim: Boolean = false,
-    onDownload: (() -> Unit)? = null,
+    /** A link's quality, in a column of its own before the title. */
+    quality: String? = null,
+    hd: Boolean = false,
     onClick: () -> Unit,
 ) {
     // Lower where the window is, as on a phone on its side, so that more of a list shows.
     val height = if (with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp) 48.dp else 56.dp
-    // The download button sits beside the row, not inside it, so a remote reaches both.
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).then(modifier).heightIn(min = height).clip(SheetRowShape).tvFocusIndicator(SheetRowShape)
-                .background(if (selected) ChosenFill else Color.Transparent).clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = if (height < 56.dp) 6.dp else 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, color = if (dim) Palette.muted else Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    badges.forEach { (text, color) ->
-                        Text(text, style = MaterialTheme.typography.labelSmall, color = color,
-                            modifier = Modifier.background(color.copy(alpha = 0.15f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
-                    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).then(modifier).heightIn(min = height).clip(SheetRowShape).tvFocusIndicator(SheetRowShape)
+            .background(if (selected) ChosenFill else Color.Transparent).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = if (height < 56.dp) 6.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (quality != null) Text(
+            quality, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+            color = if (hd) Palette.accent else Palette.muted, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(end = 12.dp).alpha(if (dim) 0.6f else 1f).widthIn(min = 52.dp)
+                .background(if (hd) Palette.accentSoft else Palette.surface3, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 3.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            // The badges go under a title that leaves them no room, rather than squeeze it.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = if (dim) Palette.muted else Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                badges.forEach { (text, color) ->
+                    Text(text, style = MaterialTheme.typography.labelSmall, color = color,
+                        modifier = Modifier.background(color.copy(alpha = 0.15f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
                 }
-                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
-            if (selected) Icon(Lucide.Check, "Selected", Modifier.size(20.dp), tint = Palette.accent)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
         }
-        if (onDownload != null) IconButton(onClick = onDownload, modifier = Modifier.tvFocusIndicator()) {
-            Icon(Lucide.Download, "Download this link: $title", tint = Palette.muted)
-        }
+        if (selected) Icon(Lucide.Check, "Selected", Modifier.padding(start = 8.dp).size(20.dp), tint = Palette.accent)
     }
+}
+
+/** The name over a source's links, with how often it has worked. */
+@Composable
+private fun SourceHeader(link: LinkDto) {
+    Row(
+        // Solid: a header that stays put has its links pass under it.
+        Modifier.fillMaxWidth().background(Palette.surface).padding(start = PanelEdge, end = PanelEdge, top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            link.source, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = Palette.muted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        Text(
+            recordText(link.successes, link.failures), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+            color = when { link.score > 0.6 -> Palette.good; link.score < 0.4 -> Palette.danger; else -> Palette.muted },
+        )
+    }
+}
+
+/** A link's row under its source's header: what its name adds, else how it streams, and where it comes from. */
+@Composable
+private fun LinkChoice(
+    l: LinkDto,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    badges: List<Pair<String, Color>> = emptyList(),
+    dim: Boolean = false,
+    detail: List<String?> = emptyList(),
+    onClick: () -> Unit,
+) {
+    val label = linkLabel(l.source, l.name)
+    val stream = streamType(l.type)
+    Choice(
+        label.ifEmpty { stream },
+        modifier = modifier,
+        detail = (listOf(stream.takeIf { label.isNotEmpty() && label != stream }) + detail).filterNotNull().joinToString(" · ").ifEmpty { null },
+        selected = selected, badges = badges, dim = dim,
+        quality = l.qualityLabel, hd = l.quality >= 720 && l.quality != Quality.Unknown.value,
+        onClick = onClick,
+    )
 }
 
 /**
@@ -222,53 +261,13 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
     var subtitle by remember { mutableStateOf(if (s.subtitlesOff) OFF else s.subtitle) }
     val ranked = vm.ranked(s)
     val hidden = vm.hiddenCount(s)
-    val links = if (showHidden) s.links.filter { it.playable }.sortedWith(desktop.links.LinkRanking.comparator(vm.profile)) else ranked
+    val links = if (showHidden) s.links.filter { it.playable }.sortedWith(LinkRanking.comparator(vm.profile)) else ranked
     // The profiles can have been edited on another device since the title was opened.
     LaunchedEffect(Unit) { vm.loadSettings() }
     // Apply mustn't switch to a link that the profile chosen since has taken off the list.
     LaunchedEffect(vm.profile) { if (links.none { it.id == link }) link = s.current?.id }
     val unplayable = s.links.filter { !it.playable }
     val best = ranked.firstOrNull()?.id
-    val context = LocalContext.current
-    val downloads = context.app.downloads
-    val tools by downloads.tools.collectAsState()
-    val scope = rememberCoroutineScope()
-    // Followed while the panel is up, to know whether this already has a download.
-    LifecycleStartEffect(Unit) {
-        val release = downloads.use(scope)
-        onStopOrDispose { release() }
-    }
-    val item = s.item
-    /** The download waiting for a yes to replace the file that's already there. Not once the player has moved on to another episode. */
-    var replacing by remember(item?.details?.provider, item?.data) { mutableStateOf<Pair<Item, LinkDto>?>(null) }
-    fun say(text: String) = Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show()
-    fun send(target: Item, l: LinkDto, replace: Boolean = false) {
-        downloads.launch {
-            try {
-                val d = downloads.start(target.details.provider, target.details.url, target.data, l.id, replace)
-                when {
-                    // Finished before the list here had heard of it: the server kept the file, so ask now.
-                    d.status == "done" && !replace -> replacing = target to l
-                    d.running() -> say(d.alreadyRunning())
-                    else -> say(if (context.app.api.onDevice) "Downloading to this device" else "Downloading on the server")
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                say(e.userMessage())
-            }
-        }
-    }
-    fun download(l: LinkDto) {
-        val target = item ?: return
-        val d = downloads.current(target.details.provider, target.data)
-        when {
-            d != null && d.running() -> say(d.alreadyRunning())
-            d != null && d.status == "done" && !d.missing -> replacing = target to l
-            else -> send(target, l)
-        }
-    }
-
     val tv = LocalTv.current
     val current = remember { FocusRequester() }
     val entries = subtitleEntries(vm, s, selected = subtitle)
@@ -296,29 +295,29 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                         Text(if (showHidden) "Hide $hidden" else "Show $hidden hidden")
                     }
                 }
-                LazyColumn(Modifier.weight(1f), state = rememberListAt(links.indexOfFirst { it.id == link })) {
-                    items(links, key = { it.id }) { l ->
-                        val badges = buildList {
-                            if (l.id == s.current?.id) add("Playing" to Palette.accent)
-                            if (l.id == best) add("Best" to Palette.good)
-                            if (l.id in s.failed) add("Failed" to Palette.danger)
+                // Each source's links together, the sources in the order of their best link, as in the web player.
+                val groups = links.groupBy { it.source }
+                val rows = groups.values.flatMap { listOf(null) + it }
+                LazyColumn(Modifier.weight(1f), state = rememberListAt(rows.indexOfFirst { it?.id == link })) {
+                    groups.forEach { (source, sourceLinks) ->
+                        // Not on TV, where a header that stays put could lie over the focused row.
+                        if (tv) item(key = "h$source") { SourceHeader(sourceLinks.first()) }
+                        else stickyHeader(key = "h$source") { SourceHeader(sourceLinks.first()) }
+                        items(sourceLinks, key = { it.id }) { l ->
+                            LinkChoice(
+                                l,
+                                modifier = if (l.id == link) Modifier.focusRequester(current) else Modifier,
+                                selected = l.id == link,
+                                badges = buildList {
+                                    if (l.id == s.current?.id) add("Playing" to Palette.accent)
+                                    if (l.id == best) add("Best" to Palette.good)
+                                    if (l.id in s.failed) add("Failed" to Palette.danger)
+                                },
+                                dim = l.id in s.failed,
+                                detail = listOf(l.host.takeIf { it.isNotEmpty() }, "proxied".takeIf { l.proxied }, "ClearKey".takeIf { l.drm }, "priority\u00a0${vm.priority(l)}"),
+                                onClick = { link = l.id; toApply() },
+                            )
                         }
-                        Choice(
-                            "${l.source} · ${l.qualityLabel}",
-                            detail = listOfNotNull(
-                                l.name.takeIf { it != l.source },
-                                "${streamType(l.type)} · ${recordText(l.successes, l.failures)}",
-                                listOfNotNull(
-                                    l.host.takeIf { it.isNotEmpty() }, "proxied".takeIf { l.proxied }, "ClearKey".takeIf { l.drm }, "priority ${vm.priority(l)}",
-                                ).joinToString(" · "),
-                            ).joinToString("\n"),
-                            selected = l.id == link,
-                            badges = badges,
-                            dim = l.id in s.failed,
-                            onDownload = if (tools?.available == true && l.downloadable() && item != null && item.details.kind != "live") ({ download(l) }) else null,
-                            modifier = if (l.id == link) Modifier.focusRequester(current) else Modifier,
-                            onClick = { link = l.id; toApply() },
-                        )
                     }
                     if (!s.linksDone) item {
                         Row(Modifier.padding(horizontal = PanelEdge, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -329,7 +328,8 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                     if (unplayable.isNotEmpty()) {
                         item { Text("Can't play here", style = MaterialTheme.typography.labelMedium, color = Palette.muted, modifier = Modifier.padding(start = PanelEdge, top = 12.dp)) }
                         items(unplayable, key = { "u" + it.id }) { l ->
-                            Choice("${l.source} · ${l.qualityLabel}", detail = streamType(l.type) + if (l.drm) " · DRM (unsupported)" else "", selected = false, dim = true) {}
+                            // Under no header of its own, so its source is said here.
+                            LinkChoice(l, dim = true, detail = listOf(l.source, "DRM (unsupported)".takeIf { l.drm })) {}
                         }
                     }
                 }
@@ -360,12 +360,6 @@ fun SourcesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
                 Answer("Apply", Palette.accent, Palette.accentInk, ::applyChoices, Modifier.focusRequester(applyButton))
             }
         }
-    }
-    replacing?.let { (target, l) ->
-        ConfirmDialog(
-            "Replace the downloaded file?", "The current file is deleted before this source starts downloading.", "Replace file",
-            onDismiss = { replacing = null },
-        ) { replacing = null; send(target, l, replace = true) }
     }
 }
 

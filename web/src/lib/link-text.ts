@@ -18,6 +18,17 @@ export function recordText({ successes, failures }: { successes: number; failure
   return total ? `Worked ${successes} of ${total} times` : "Not tried yet";
 }
 
+/**
+ * What a link's name adds under its source's heading: the name without the source in front, or nothing when it is only
+ * the source.
+ */
+export function linkLabel({ source, name }: { source: string; name: string }): string {
+  if (!name.startsWith(source)) return name;
+  const rest = name.slice(source.length);
+  // A longer word that merely begins like the source stays whole.
+  return /^(?:$|[\s·:|-])/.test(rest) ? rest.replace(/^[\s·:|-]+/, "") : name;
+}
+
 /** "1 link", "3 links". */
 export const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
 

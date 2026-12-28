@@ -236,12 +236,12 @@ class SourceProfileTest {
 
     @Test fun choosingAProfileRanksTheLinksByItAndSavesIt() {
         val vm = openPanel()
-        compose.onNodeWithText("Alpha · 1080p").assertExists()
+        compose.onNodeWithText("mirror of Alpha").assertExists()
 
         choose("Everything", "No Alpha")
         shows("Show 1 hidden")
-        compose.onNodeWithText("Alpha · 1080p").assertDoesNotExist()
-        compose.onNodeWithText("Beta · 1080p").assertExists()
+        compose.onNodeWithText("mirror of Alpha").assertDoesNotExist()
+        compose.onNodeWithText("mirror of Beta").assertExists()
         compose.waitUntil(5_000) { saved.isNotEmpty() }
         assertEquals(listOf("""{"source_profile":2}"""), saved.toList())
         captureTvScreen("tv-source-profile")
@@ -254,7 +254,7 @@ class SourceProfileTest {
 
     @Test fun aRemoteGoesFromAPickStraightToApply() {
         openPanel(List(20) { link("Source $it") })
-        listOf("Source 0 · 1080p", "Off").forEach { row ->
+        listOf("mirror of Source 0", "Off").forEach { row ->
             compose.onNodeWithText(row).performSemanticsAction(SemanticsActions.RequestFocus)
             focused(hasText(row))
             key(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -296,7 +296,7 @@ class SourceProfileTest {
     }
 
     private fun link(source: String) =
-        LinkDto(source, source, source, 1080, "1080p", "M3U8", drm = false, playable = true, proxied = true, host = "")
+        LinkDto(source, source, "$source · mirror of $source", 1080, "1080p", "M3U8", drm = false, playable = true, proxied = true, host = "")
 
     private fun json(body: String, code: Int = 200) = MockResponse.Builder().code(code).setHeader("Content-Type", "application/json").body(body).build()
 }

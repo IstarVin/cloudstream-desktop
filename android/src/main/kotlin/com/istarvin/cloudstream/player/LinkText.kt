@@ -29,6 +29,18 @@ fun recordText(successes: Int, failures: Int): String {
     return if (total > 0) "Worked $successes of $total times" else "Not tried yet"
 }
 
+/**
+ * What a link's name adds under its source's heading: the name without the source in front, or nothing when it is only
+ * the source.
+ */
+fun linkLabel(source: String, name: String): String {
+    if (!name.startsWith(source)) return name
+    val rest = name.removePrefix(source)
+    val between = { c: Char -> c.isWhitespace() || c in "·:|-" }
+    // A longer word that merely begins like the source stays whole.
+    return if (rest.isEmpty() || between(rest.first())) rest.trimStart(between) else name
+}
+
 /** "1 link", "3 links". */
 fun count(n: Int, noun: String): String = "$n $noun${if (n == 1) "" else "s"}"
 
