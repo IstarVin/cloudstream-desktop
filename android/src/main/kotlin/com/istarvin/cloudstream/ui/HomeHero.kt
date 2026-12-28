@@ -207,12 +207,14 @@ internal class HomeHero(
 
     /**
      * Home shows [source] now, [picked] by the viewer or not, or is fetching it again. [items] waits for its first shelf
-     * and gives the titles to pick from, or null if it failed.
+     * and gives the titles to pick from, or null if it failed. [anew] is the viewer asking to refresh: what is shown
+     * makes way for the placeholder, and a page without a hero gets another try at one.
      */
-    fun choose(source: String, picked: Boolean = false, items: suspend () -> List<SearchItem>?) {
+    fun choose(source: String, picked: Boolean = false, anew: Boolean = false, items: suspend () -> List<SearchItem>?) {
         // A placeholder goes only where the page has room for one, or is drawn anew by the viewer's own choice.
-        val room = shown || picked && source != this.source
-        if (this.source != null && this.source != source) wait(false)
+        val room = anew || shown || picked && source != this.source
+        if (anew) settled = null
+        if (anew || this.source != null && this.source != source) wait(false)
         this.source = source
         this.items = items
         none = false
@@ -259,7 +261,7 @@ internal class HomeHero(
 
     private fun load(source: String, room: Boolean = false) {
         val items = items ?: return
-        // A refresh keeps what is shown until there is something new.
+        // Fetching it again unasked keeps what is shown until there is something new.
         val again = source == settled
         // Nothing has been drawn yet while deciding.
         val place = room || deciding

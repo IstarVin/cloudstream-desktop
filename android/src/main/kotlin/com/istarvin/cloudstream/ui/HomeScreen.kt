@@ -161,7 +161,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun load() = viewModelScope.launch {
+    /** [anew] when the viewer asked to refresh, which starts the hero over. */
+    fun load(anew: Boolean = false) = viewModelScope.launch {
         refreshing.value = true
         try {
             val list = api.providers()
@@ -169,7 +170,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val saved = prefs.homeProvider(server)
             val withHome = list.filter { it.hasMainPage }
             val chosen = withHome.firstOrNull { it.name == saved } ?: withHome.firstOrNull()
-            choose(chosen?.name, remember = false)
+            choose(chosen?.name, remember = false, anew = anew)
             if (chosen == null) checkPlugins()
         } catch (e: Exception) {
             providers.value = Load.Failed(e.userMessage())
@@ -213,7 +214,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         Load.Failed(e.userMessage())
     }
 
-    fun choose(name: String?, remember: Boolean = true) {
+    fun choose(name: String?, remember: Boolean = true, anew: Boolean = false) {
         sectionJob?.cancel()
         pageJobs.forEach { it.cancel() }
         pageJobs.clear()
@@ -229,7 +230,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         sections.value = Load.Loading
         sectionJob = viewModelScope.launch { sections.value = fetchSections(name) }
         // Only the viewer's own pick is remembered.
-        hero.choose(name, picked = remember, items = ::heroItems)
+        hero.choose(name, picked = remember, anew = anew, items = ::heroItems)
     }
 
     /** What the hero picks from, once the first shelf is in: it asks for that shelf as the shelf itself would. */
@@ -360,7 +361,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     @Composable
     fun TvActions() {
         if (!nothing) Pill(Modifier.pillGlass(null))
-        RefreshButton(refreshing) { vm.load() }
+        RefreshButton(refreshing) { vm.load(anew = true) }
         ServerButton(onSwitchServer)
     }
     // A remote starts on the featured titles. They take a moment, and until then something else has its focus, which keeps it
@@ -383,7 +384,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
         Glow(rememberGlow(remember(title?.picture) { listOfNotNull(title?.picture) }, title?.details?.posterHeaders), glow) {
             glowLeft(depth.of(list), window.containerSize.height)
         }
-        HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load() }, indicatorTop = bar.top + if (featured) statusBar else 0.dp) {
+        HomeRefreshContainer(isRefreshing = refreshing, onRefresh = { vm.load(anew = true) }, indicatorTop = bar.top + if (featured) statusBar else 0.dp) {
             LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = LocalRailSpace.current, top = if (featured) 0.dp else bar.top, bottom = 24.dp + bar.bottom)) {
                 // Either way the page could start would be a flash of the wrong one.
                 if (vm.hero.deciding) return@LazyColumn

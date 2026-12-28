@@ -219,6 +219,35 @@ class HomeHeroStateTest {
         assertFalse(hero.shown)
     }
 
+    @Test fun theViewersRefreshStartsTheHeroOver() {
+        val hero = hero()
+        hero.open()
+        hero.show("A", "a", "b")
+        answer("a")
+        answer("b")
+        hero.turn(1)
+        answers.clear()
+        hero.choose("A", anew = true) { listOf("a", "b").map(::shelfTitle) }
+        assertTrue(hero.waiting)
+        assertEquals(emptyList<String>(), hero.pages)
+        answer("a")
+        answer("b")
+        assertEquals(listOf("a", "b"), hero.pages)
+        assertEquals("a", hero.url)
+        assertFalse(hero.byHand)
+    }
+
+    @Test fun theViewersRefreshBringsAHeroThatCameTooLate() = runBlocking {
+        val hero = hero(patience = 1)
+        hero.open()
+        hero.show("A", "a")
+        while (hero.waiting) delay(5)
+        hero.choose("A", anew = true) { listOf(shelfTitle("a")) }
+        assertTrue(hero.waiting)
+        answer("a")
+        assertEquals(listOf("a"), hero.pages)
+    }
+
     @Test fun aRefreshWhoseShelfFailsLeavesTheHero() {
         val hero = hero()
         hero.open()
