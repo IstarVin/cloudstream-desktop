@@ -86,10 +86,12 @@
   const bulk = (action: Parameters<typeof downloads.bulk>[0], targets: Download[]) =>
     guard("bulk", () => downloads.bulk(action, targets));
 
-  /** The button that pauses or resumes a row; a failed or stopped one says "Retry download" in the row instead. */
+  /** The button that pauses, resumes or retries a row. */
   function primary(d: Download) {
     if (ACTIVE.has(d.status)) return { action: "pause", label: "Pause", Icon: Pause } as const;
     if (d.status === "paused") return { action: "resume", label: "Resume", Icon: Play } as const;
+    if (d.status === "failed" || d.status === "stopped")
+      return { action: "retry", label: "Retry download:", Icon: RotateCw } as const;
     return null;
   }
 
@@ -448,12 +450,13 @@
   >
 {/snippet}
 
-<!-- How far a download is, in the column beside the artwork, or `below` the whole row where a phone has no room there. -->
+<!-- How far a download is, or why it failed, in the column beside the artwork, or `below` the whole row where a phone has
+no room there. -->
 {#snippet progress(d: Download, below: boolean)}
   {@const fraction = downloadFraction(d)}
   <!-- Numbers that change never wrap, so the row keeps its height. Below the row, the link's name is left out: it is
   beside the artwork. -->
-  <span class={["status", { clip: d.status === "downloading" }]}
+  <span class={["status", { clip: d.status === "downloading", failure: d.status === "failed" }]}
     >{below ? downloadStatusText(d) : statusLine(d)}</span
   >
   {#if d.status === "downloading" || d.status === "paused" || d.status === "resolving"}
@@ -503,7 +506,7 @@
         {@const main = primary(d)}
         {@const canGoFirst = d.status === "pending" && pendingIds[0] !== d.id}
         {@const removable = d.status === "stopped" || d.status === "failed"}
-        {@const below = compact.current && hasBar(d)}
+        {@const below = compact.current && (hasBar(d) || d.status === "failed")}
         <li class={["row", d.status, { split: below, picked: selecting && selected.has(d.id) }]}>
           <div class="lead">
             {@render art(d.poster)}
@@ -516,15 +519,6 @@
             </a>
             {#if !below}{@render progress(d, false)}
             {:else if linkName(d)}<span class="status clip">{linkName(d)}</span>{/if}
-            {#if removable && !selecting}
-              <button
-                class="link-btn retry"
-                disabled={offline}
-                onclick={() => guard(rowKey(d), () => downloads.action(d, "retry"))}
-                aria-label="Retry download: {downloadLabel(d)}"
-                ><RotateCw size={16} strokeWidth={1.8} aria-hidden="true" /> Retry download</button
-              >
-            {/if}
           </div>
           {#if !selecting}<div class="actions">
               {#if canGoFirst && !compact.current}
@@ -543,7 +537,7 @@
                   disabled={offline}
                   onclick={() => guard(rowKey(d), () => downloads.action(d, main.action))}
                   aria-label="{main.label} {downloadLabel(d)}"
-                  title={main.label}
+                  title={main.action === "retry" ? "Retry download" : main.label}
                   ><main.Icon size={18} strokeWidth={1.8} aria-hidden="true" /></button
                 >
               {/if}
@@ -1003,16 +997,11 @@
     gap: 14px;
     padding: 12px 8px 12px 14px;
   }
-  .row.failed .status {
+  .status.failure {
     color: var(--danger);
   }
   .status.gone {
     color: var(--warning);
-  }
-  .retry {
-    justify-self: start;
-    margin-bottom: -8px;
-    font-size: var(--fs-body-sm);
   }
   /* The first column: artwork, what plays or what picks. */
   .lead {

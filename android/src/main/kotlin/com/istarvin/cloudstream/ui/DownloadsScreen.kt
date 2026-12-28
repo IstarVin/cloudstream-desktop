@@ -904,8 +904,8 @@ private fun QueueRow(
     val label = d.label()
     val fraction = d.fraction()
     val halted = d.status == "stopped" || d.status == "failed"
-    // A phone has no room for the numbers beside the artwork, so they go under the whole row.
-    val below = compact() && (d.status == "downloading" || d.status == "paused" || d.status == "resolving")
+    // A phone has no room for the numbers or a failure's reason beside the artwork, so they go under the whole row.
+    val below = compact() && d.status in setOf("downloading", "paused", "resolving", "failed")
     val interaction =
         if (selecting) Modifier.toggleable(picked, role = Role.Checkbox, onValueChange = { onPick() })
         else Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = onOpen).semantics { stateDescription = d.statusName() }
@@ -935,8 +935,14 @@ private fun QueueRow(
         if (!selecting) Row(Modifier.padding(end = 4.dp)) {
             val folded = canMoveFirst && compact()
             if (canMoveFirst && !folded) RowAction(Lucide.ArrowUp, "Download $label next", onClick = onFirst)
-            if (d.status in ActiveDownloadStatuses) RowAction(Lucide.Pause, "Pause $label") { onAction("pause") }
-            else if (d.status == "paused") RowAction(Lucide.Play, "Resume $label") { onAction("resume") }
+            // One button for all three, so a remote stays on it when the status changes.
+            val main = when {
+                d.status in ActiveDownloadStatuses -> Triple(Lucide.Pause, "Pause $label", "pause")
+                d.status == "paused" -> Triple(Lucide.Play, "Resume $label", "resume")
+                halted -> Triple(Lucide.RotateCw, "Retry download: $label", "retry")
+                else -> null
+            }
+            main?.let { (icon, description, action) -> RowAction(icon, description) { onAction(action) } }
             if (folded) MoreActions(
                 listOf(MenuAction("Download next", Lucide.ArrowUp, onClick = onFirst), MenuAction("Stop and delete", Lucide.X, danger = true, onClick = onStop)),
                 "More actions for ${d.pickLabel()}",
@@ -954,18 +960,7 @@ private fun QueueRow(
                 Column(Modifier.padding(horizontal = RowPadding), verticalArrangement = Arrangement.spacedBy(2.dp)) { progress() }
             }
         } else {
-            Column(Modifier.weight(1f)) {
-                Row { RowMain("q${d.id}", mainModifier, interaction, content = words) }
-                if (halted && !selecting) TextButton(
-                    onClick = { onAction("retry") },
-                    // Its icon starts under the row's text.
-                    modifier = Modifier.padding(start = RowTextStart - 12.dp, bottom = 4.dp).heightIn(min = 48.dp).semantics { contentDescription = "Retry download: $label" }.tvFocusIndicator(),
-                    shape = MaterialTheme.shapes.control,
-                ) {
-                    Icon(Lucide.RotateCw, null, Modifier.size(18.dp))
-                    Text("Retry download", Modifier.padding(start = 8.dp))
-                }
-            }
+            RowMain("q${d.id}", mainModifier, interaction, content = words)
             buttons()
         }
     }

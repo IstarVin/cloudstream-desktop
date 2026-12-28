@@ -167,7 +167,7 @@ class DownloadsTest {
     @Test fun theQueueOffersWhatFitsEachRow() = screen(queue() + series()) {
         captureTvScreen("downloads-touch-queue")
         show("Oldboy")
-        compose.onNodeWithText("Retry download").assertExists()
+        compose.onNodeWithContentDescription("Retry download: Oldboy", substring = true).assertExists()
     }
 
     private fun queue() = listOf(
