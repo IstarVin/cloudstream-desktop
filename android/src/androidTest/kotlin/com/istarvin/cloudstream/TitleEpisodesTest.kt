@@ -40,14 +40,14 @@ class TitleEpisodesTest {
 
     private val plot = "For as long as he can remember, Ichigo Kurosaki has been able to see ghosts. ".repeat(7).trim()
 
-    /** 20 episodes, all watched, then 50 of which 25 are. */
+    /** 20 episodes, all watched, then 50 of which 25 are, then 30 new ones. */
     private inner class Server : Dispatcher() {
         private fun details() = Details(
             "Source", "title", "Long show", "Anime", "anime", null, null, null, null, plot, null, emptyList(), null, null, null, null,
             emptyList(), emptyList(), emptyList(), emptyList(),
-            listOf(1 to 20, 2 to 50).flatMap { (season, count) ->
+            listOf(1 to 20, 2 to 50, 3 to 30).flatMap { (season, count) ->
                 (1..count).map { n ->
-                    val seen = season == 1 || n <= 25
+                    val seen = season == 1 || season == 2 && n <= 25
                     Episode("s$season-$n", "Part $n", season, n, null, null, null, 24, null, if (seen) Progress(1200.0, 1500.0, true, season * 100L + n) else null)
                 }
             },
@@ -150,6 +150,17 @@ class TitleEpisodesTest {
         compose.onNodeWithText("20 of 20 watched").assertExists()
         compose.onNodeWithText("Jump to next").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(10_000) { texts("25 of 50 watched") == 1 || compose.onAllNodesWithText("Part 26", substring = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The range control stays on screen through the change, and must turn the new season's pages. */
+    @Test fun theRangeTurnsThePagesOfAnotherSeason() = page {
+        scrollTo(hasText("25 of 50 watched"))
+        compose.onNodeWithText("Season 2").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Season 3").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Next episodes").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertTrue("it shows the second range", texts("21–30") > 0)
     }
 
     private fun focusedLabel(): String = compose.onAllNodes(isFocused()).fetchSemanticsNodes().joinToString("|") { n ->

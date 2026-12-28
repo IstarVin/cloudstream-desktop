@@ -429,6 +429,8 @@ private fun TitleContent(
         val index = shown.indexOfFirst { it.value.data == target }
         if (index >= 0) page = index / EpisodesPerPage
     }
+    // Pass these on as lambdas, never as `::changePage`: two references to a local function are equal whatever they capture,
+    // so a control that stays through a change of season would keep turning the pages of the last one.
     fun changePage(value: Int) {
         jumpTo = null
         page = value.coerceIn(0, pageCount - 1)
@@ -506,8 +508,8 @@ private fun TitleContent(
                 canJump = episodes.size > 12 && episodes.indexOf(next) > 0,
                 onDub = onDub,
                 onSeason = { season = it },
-                onFilter = ::find,
-                onPage = ::changePage,
+                onFilter = { find(it) },
+                onPage = { changePage(it) },
                 onJump = {
                     next?.let { n ->
                         filter = ""
@@ -521,7 +523,7 @@ private fun TitleContent(
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("Page ${currentPage + 1} of $pageCount", style = MaterialTheme.typography.bodySmall, color = Palette.muted)
-                EpisodeRange(currentPage, shown.size, ::changePage)
+                EpisodeRange(currentPage, shown.size, { changePage(it) })
             }
             Part.EpisodesEmpty -> EmptyState(
                 Lucide.Search,
@@ -826,7 +828,7 @@ private fun EpisodesHeader(
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 8.dp else 0.dp),
             ) {
                 if (tv && dubs.size > 1) versions()
-                if (tv && canJump) HeaderButton(Lucide.ArrowRight, "Jump to next", words = true, onClick = ::jump)
+                if (tv && canJump) HeaderButton(Lucide.ArrowRight, "Jump to next", words = true, onClick = { jump() })
                 if (canFind && !wide) HeaderButton(if (searching) Lucide.X else Lucide.Search, if (searching) "Close episode search" else "Find an episode") {
                     if (searching) {
                         opened = false
