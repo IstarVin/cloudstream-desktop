@@ -2,10 +2,13 @@ package desktop.player
 
 import desktop.api.LinkDto
 import desktop.api.Quality
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
 
 /** Cloudstream's source + nearest-quality priority model. Source names are exact, case-sensitive labels. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SourceProfile(
     val id: Int = 1,
@@ -16,6 +19,12 @@ data class SourceProfile(
     val keywordPriorities: Map<String, Int> = emptyMap(),
     val hideFailedSources: Boolean = false,
     val hideNegativeSources: Boolean = false,
+    /**
+     * The total at which a link is auto-played without waiting for the others. Left out of the JSON at its default: servers from
+     * before it refuse a profile with a field they don't know.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val autoPlayPriority: Int = AUTO_PLAY_PRIORITY,
 ) {
     fun priority(source: String, quality: Int, name: String = ""): Int {
         if (source == DOWNLOADED_SOURCE) return DOWNLOADED_PRIORITY
@@ -35,18 +44,21 @@ data class SourceProfile(
         id == current || ((!hideNegativeSources || priority >= 0) && (!hideFailedSources || id !in failed))
 
     fun validate() {
-        require(id in 1..COUNT) { "Profile id must be between 1 and $COUNT" }
+        require(id >= 1) { "Profile id must be at least 1" }
         require(name.trim().length in 1..80) { "Profile name must contain 1 to 80 characters" }
         require(sourcePriorities.keys.all { it.isNotBlank() && it.length <= 200 }) { "Invalid source name" }
         require(keywordPriorities.size <= MAX_KEYWORDS) { "At most $MAX_KEYWORDS keywords" }
         require(keywordPriorities.keys.all { it.isNotBlank() && it.length <= 100 }) { "Invalid keyword" }
         require(qualityPriorities.keys.all { q -> Quality.entries.any { it.value == q } }) { "Unknown quality" }
-        require((sourcePriorities.values + qualityPriorities.values + keywordPriorities.values).all { it in -1000..1000 }) { "Priority must be between -1000 and 1000" }
+        require((sourcePriorities.values + qualityPriorities.values + keywordPriorities.values + autoPlayPriority).all { it in -1000..1000 }) { "Priority must be between -1000 and 1000" }
     }
 
     companion object {
-        const val COUNT = 7
+        /** How many profiles there are to begin with. More can be added, up to [MAX_COUNT]. */
+        const val INITIAL_COUNT = 3
+        const val MAX_COUNT = 20
         const val MAX_KEYWORDS = 50
+        /** The usual [autoPlayPriority], as in Cloudstream. */
         const val AUTO_PLAY_PRIORITY = 10
 
         /** The source of the link the server adds for an episode it has downloaded; plays from disk, not a remote host. */
@@ -54,6 +66,9 @@ data class SourceProfile(
 
         /** Beats any profile (source priorities stop at 1000), so a downloaded copy is tried first and auto-play takes it at once. */
         const val DOWNLOADED_PRIORITY = 10_000
-        fun defaults() = (1..COUNT).map { SourceProfile(id = it) }
+        fun defaults() = (1..INITIAL_COUNT).map { SourceProfile(id = it) }
+
+        /** A new profile to add to [profiles], with the usual priorities. */
+        fun new(profiles: List<SourceProfile>) = SourceProfile(id = (profiles.maxOfOrNull { it.id } ?: 0) + 1)
     }
 }

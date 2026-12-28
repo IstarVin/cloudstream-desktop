@@ -389,6 +389,8 @@ export interface SourceProfile {
   keywordPriorities: Record<string, number>;
   hideFailedSources: boolean;
   hideNegativeSources: boolean;
+  /** The total at which a link is auto-played without waiting for the others. Left out at its default (`autoPlayPriority`). */
+  autoPlayPriority?: number;
 }
 
 export type SkipMode = "prompt" | "auto" | "off";

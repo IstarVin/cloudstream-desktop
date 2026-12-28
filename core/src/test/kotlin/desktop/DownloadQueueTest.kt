@@ -82,7 +82,7 @@ class DownloadQueueTest {
         assertEquals(1, settings.activeSourceProfile().id)
         assertEquals(JsonPrimitive(3), settings.all()[Settings.DOWNLOAD_SOURCE_PROFILE])
         assertFailsWith<IllegalArgumentException> {
-            settings.update(JsonObject(mapOf(Settings.DOWNLOAD_SOURCE_PROFILE to JsonPrimitive(SourceProfile.COUNT + 1))))
+            settings.update(JsonObject(mapOf(Settings.DOWNLOAD_SOURCE_PROFILE to JsonPrimitive(SourceProfile.INITIAL_COUNT + 1))))
         }
         assertFailsWith<IllegalArgumentException> { settings.update(JsonObject(mapOf(Settings.DOWNLOAD_CONCURRENT to JsonPrimitive(0)))) }
         assertFailsWith<IllegalArgumentException> { settings.update(JsonObject(mapOf(Settings.DOWNLOAD_CONNECTIONS to JsonPrimitive(64)))) }

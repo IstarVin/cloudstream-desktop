@@ -47,6 +47,16 @@ data class ServerSettings(
     @SerialName("enabled_plugins") val enabledPlugins: List<String> = emptyList(),
 ) {
     val activeProfile: SourceProfile get() = sourceProfiles.firstOrNull { it.id == sourceProfile } ?: SourceProfile(sourceProfile)
+
+    /** Without the source profile [id], as the server would have it: what it was chosen for goes on with the first one left. */
+    fun withoutProfile(id: Int): ServerSettings {
+        val left = sourceProfiles.filter { it.id != id }
+        val first = left.firstOrNull()?.id ?: return this
+        return copy(
+            sourceProfiles = left, sourceProfile = if (sourceProfile == id) first else sourceProfile,
+            downloadSourceProfile = if (downloadSourceProfile == id) first else downloadSourceProfile,
+        )
+    }
 }
 
 /** How the phone's player behaves; kept on the phone, not the server. */

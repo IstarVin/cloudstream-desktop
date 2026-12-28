@@ -37,7 +37,7 @@ internal class SettingsSaver(private val send: suspend (JsonObject) -> ServerSet
     }
 
     /** Sends [value] for the setting [key], showing [change] meanwhile. Throws when the server refuses it. */
-    suspend fun save(key: String, value: JsonElement, change: (ServerSettings) -> ServerSettings) = submit(key, change) { value }
+    suspend fun save(key: String, value: JsonElement, change: (ServerSettings) -> ServerSettings) = submit(change) { JsonObject(mapOf(key to value)) }
 
     /**
      * The same for a setting that is sent whole when [change] is about a part of it, such as one of the profiles. [value]
@@ -45,15 +45,19 @@ internal class SettingsSaver(private val send: suspend (JsonObject) -> ServerSet
      */
     suspend fun savePart(
         key: String, read: suspend () -> ServerSettings, value: (ServerSettings) -> JsonElement, change: (ServerSettings) -> ServerSettings,
-    ) = submit(key, change) { value(change(read())) }
+    ) = savePart(read, { JsonObject(mapOf(key to value(it))) }, change)
 
-    private suspend fun submit(key: String, change: (ServerSettings) -> ServerSettings, value: suspend () -> JsonElement) {
+    /** The same for several settings that have to change together, as the [patch] made of the changed settings. */
+    suspend fun savePart(read: suspend () -> ServerSettings, patch: (ServerSettings) -> JsonObject, change: (ServerSettings) -> ServerSettings) =
+        submit(change) { patch(change(read())) }
+
+    private suspend fun submit(change: (ServerSettings) -> ServerSettings, patch: suspend () -> JsonObject) {
         saves++
         pending += change
         show()
         try {
             // One at a time: answers carry every setting, so an earlier one arriving late would undo a later change.
-            turn.withLock { stored = send(JsonObject(mapOf(key to value()))) }
+            turn.withLock { stored = send(patch()) }
         } finally {
             saves++
             pending -= change

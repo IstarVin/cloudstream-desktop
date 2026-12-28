@@ -123,6 +123,24 @@ class Database(private val sql: SqlConnection) {
             // The finished file that still has to be moved to the folder picked for downloads (desktop.download.FinishedFolder), or
             // that was copied there and has yet to be deleted. Only the server in the Android app moves any.
             listOf("ALTER TABLE downloads ADD COLUMN leaving TEXT"),
+            // There used to be exactly seven source profiles; now there are three, and people add their own. Of the last four, the
+            // ones nobody has named, changed or chosen go. Values at their default may have been left out, id 1 too.
+            listOf(
+                """UPDATE settings SET value = (
+                        SELECT json_group_array(json(p.value)) FROM json_each(settings.value) p
+                        WHERE NOT (
+                            coalesce(json_extract(p.value, '$.id'), 1) > 3
+                            AND coalesce(json_extract(p.value, '$.name'), '') IN ('', 'Profile ' || coalesce(json_extract(p.value, '$.id'), 1))
+                            AND coalesce(json_extract(p.value, '$.sourcePriorities'), '{}') = '{}'
+                            AND coalesce(json_extract(p.value, '$.qualityPriorities'), '{}') = '{}'
+                            AND coalesce(json_extract(p.value, '$.keywordPriorities'), '{}') = '{}'
+                            AND NOT coalesce(json_extract(p.value, '$.hideFailedSources'), 0)
+                            AND NOT coalesce(json_extract(p.value, '$.hideNegativeSources'), 0)
+                            AND coalesce(json_extract(p.value, '$.id'), 1) NOT IN (
+                                SELECT CAST(c.value AS INTEGER) FROM settings c WHERE c.key IN ('source_profile', 'download_source_profile'))
+                        ))
+                    WHERE key = 'source_profiles' AND CASE WHEN json_valid(value) THEN json_type(value) = 'array' ELSE 0 END""",
+            ),
         )
 
         /** The schema version of a fully migrated database. */

@@ -32,6 +32,7 @@ import desktop.api.LinkDto
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import mockwebserver3.Dispatcher
@@ -68,7 +69,12 @@ class SourceProfileTest {
                     saved += body
                     val sent = Json.parseToJsonElement(body).jsonObject
                     sent["source_profile"]?.let { active = it.jsonPrimitive.int }
-                    sent["source_profiles"]?.let { profiles = it.toString() }
+                    sent["source_profiles"]?.let { sources ->
+                        profiles = sources.toString()
+                        // Like the server: a choice of a profile that is gone goes to the first one.
+                        val ids = sources.jsonArray.map { it.jsonObject["id"]?.jsonPrimitive?.int ?: 1 }
+                        if (active !in ids) active = ids.first()
+                    }
                 }
                 return json("""{"source_profile":$active,"source_profiles":$profiles}""")
             }
@@ -170,6 +176,62 @@ class SourceProfileTest {
         gone("Source priority")
         assertNull(vm.profiles.draft)
         assertEquals(emptyList<String>(), saved.toList())
+    }
+
+    @Test fun theAutoPlayScoreIsSetForTheProfile() {
+        val vm = openPanel()
+        press("Edit Everything")
+        shows("Source priority")
+        toRow("Raise the auto-play score")
+        press("Raise the auto-play score")
+        press("Raise the auto-play score")
+        shows("1 unsaved change")
+        shows("Was 10")
+        captureTvScreen("tv-source-profile-autoplay")
+        click("Save")
+        gone("Source priority")
+        assertEquals(12, vm.profile.autoPlayPriority)
+        assertEquals(10, vm.profiles.settings!!.sourceProfiles[1].autoPlayPriority)
+    }
+
+    @Test fun aProfileIsAddedFilledFromAnotherAndDeleted() {
+        val vm = openPanel()
+        press("Edit Everything")
+        shows("Add a profile")
+        click("Add a profile")
+        compose.waitUntil(5_000) { vm.profile.id == 3 && saved.isNotEmpty() }
+        assertEquals(listOf(1, 2, 3), vm.profiles.settings!!.sourceProfiles.map { it.id })
+        // Both in one request, so it can't be left half done.
+        assertEquals(setOf("source_profiles", "source_profile"), Json.parseToJsonElement(saved.single()).jsonObject.keys)
+
+        click("Copy from another profile")
+        shows("Copy from")
+        captureTvScreen("tv-source-profile-copy")
+        click("No Alpha")
+        shows("Undo the copy")
+        captureTvScreen("tv-source-profile-copied")
+        click("Undo the copy")
+        shows("Copy from another profile")
+        assertNull(vm.profiles.draft)
+        click("Copy from another profile")
+        shows("Copy from")
+        click("No Alpha")
+        shows("Undo the copy")
+        click("Save")
+        gone("Source priority")
+        assertEquals("Profile 3", vm.profile.name)
+        assertEquals(mapOf("Alpha" to -50), vm.profile.sourcePriorities)
+        shows("Show 1 hidden")
+
+        press("Edit Profile 3")
+        shows("Source priority")
+        compose.onNodeWithTag("settings-content").performScrollToNode(hasAnyDescendant(hasText("Delete this profile")) or hasText("Delete this profile"))
+        click("Delete this profile")
+        shows("Delete Profile 3?")
+        captureTvScreen("tv-source-profile-delete")
+        click("Delete")
+        compose.waitUntil(5_000) { vm.profile.id == 1 && saved.size == 3 }
+        assertEquals(listOf(1, 2), vm.profiles.settings!!.sourceProfiles.map { it.id })
     }
 
     @Test fun choosingAProfileRanksTheLinksByItAndSavesIt() {

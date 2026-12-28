@@ -35,7 +35,7 @@ The server comes with no content of its own. Everything you browse comes from th
 
 **Play**
 - Auto-play picks a good source while others are still loading, and moves on to another if one fails.
-- Seven editable [source profiles](docs/SOURCE_PROFILES.md) rank links by source, quality, and keywords.
+- Editable [source profiles](docs/SOURCE_PROFILES.md) rank links by source, quality, and keywords.
 - Styled ASS subtitles, audio and subtitle selection, and automatic next episode.
 - Subtitles out of step? Under **Audio & subs → Sync**, tap the line you hear, or nudge them earlier or later (web and Android).
 - Prompts or automatic skips for anime openings and endings, where AniSkip has timings.

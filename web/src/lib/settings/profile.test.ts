@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { SourceProfile } from "../types";
 import {
+  entriesOf,
   isUsualProfile,
+  newProfile,
   priorityLevels,
   rebaseProfile,
   setSourcePriority,
@@ -35,6 +37,11 @@ describe("sourceProfileChanges", () => {
     ).toBe(5);
   });
 
+  it("takes no auto-play priority for the usual one", () => {
+    expect(sourceProfileChanges(profile({ autoPlayPriority: 10 }), profile())).toBe(0);
+    expect(sourceProfileChanges(profile({ autoPlayPriority: 12 }), profile())).toBe(1);
+  });
+
   it("ignores a quality set back to its default", () => {
     const draft = profile({ qualityPriorities: { 1080: 99 } });
     expect(sourceProfileChanges(draft, profile())).toBe(1);
@@ -51,7 +58,12 @@ describe("rebaseProfile", () => {
   });
 
   it("follows the saved profile where nothing was edited", () => {
-    expect(rebaseProfile(profile(), profile(), saved)).toEqual(saved);
+    expect(rebaseProfile(profile(), profile(), saved)).toEqual({ ...saved, autoPlayPriority: 10 });
+    const set = { ...saved, autoPlayPriority: 14 };
+    expect(rebaseProfile(profile(), profile(), set)).toEqual(set);
+    expect(rebaseProfile(profile({ autoPlayPriority: 8 }), profile(), set).autoPlayPriority).toBe(
+      8,
+    );
   });
 
   it("keeps the edits and takes everything else", () => {
@@ -64,6 +76,7 @@ describe("rebaseProfile", () => {
       ...saved,
       sourcePriorities: { Vidstream: 9, Doodstream: 2, Mixdrop: 5 },
       hideFailedSources: true,
+      autoPlayPriority: 10,
     });
     expect(sourceProfileChanges(rebased, saved)).toBe(2);
   });
@@ -115,6 +128,32 @@ describe("setSourcePriority", () => {
   });
 });
 
+describe("newProfile", () => {
+  it("takes an id above all others, even after one in between was deleted", () => {
+    const added = newProfile([profile({ id: 1 }), profile({ id: 3 })]);
+    expect(added).toMatchObject({ id: 4, name: "Profile 4" });
+    expect(isUsualProfile(added)).toBe(true);
+  });
+});
+
+describe("entriesOf", () => {
+  it("copies everything but the id and the name", () => {
+    const from = profile({
+      id: 2,
+      name: "Anime",
+      qualityPriorities: { 1080: 9 },
+      keywordPriorities: { x265: 5 },
+      hideNegativeSources: true,
+    });
+    const copy = { ...profile({ sourcePriorities: { Mixdrop: 2 } }), ...entriesOf(from) };
+    expect(copy).toEqual({ ...from, id: 1, name: "Default", autoPlayPriority: 10 });
+    // A usual one takes the place of another, although the server leaves it out.
+    expect({ ...profile({ autoPlayPriority: 15 }), ...entriesOf(from) }.autoPlayPriority).toBe(10);
+    copy.sourcePriorities.Vidstream = 8;
+    expect(from.sourcePriorities).toEqual({ Vidstream: 3 });
+  });
+});
+
 describe("isUsualProfile", () => {
   it("ignores the name and values that are written out but usual", () => {
     const usual = profile({ name: "Anime", sourcePriorities: {} });
@@ -122,6 +161,8 @@ describe("isUsualProfile", () => {
     expect(isUsualProfile({ ...usual, qualityPriorities: { 1080: 6 } })).toBe(true);
     expect(isUsualProfile({ ...usual, qualityPriorities: { 1080: 7 } })).toBe(false);
     expect(isUsualProfile({ ...usual, hideFailedSources: true })).toBe(false);
+    expect(isUsualProfile({ ...usual, autoPlayPriority: 10 })).toBe(true);
+    expect(isUsualProfile({ ...usual, autoPlayPriority: 12 })).toBe(false);
     expect(isUsualProfile(profile())).toBe(false);
   });
 });

@@ -55,6 +55,7 @@
     { active: active && !disabled, iconic: !!(Icon || lead), disabled, stacked, compact },
     className,
   ]}
+  disabled={(as === "button" && disabled) || undefined}
   {...rest}
 >
   {#if Icon}<span class="row-tile"><Icon size={20} strokeWidth={1.8} aria-hidden="true" /></span

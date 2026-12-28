@@ -368,7 +368,7 @@ class Playback internal constructor(
             }
             val profile = settings.activeSourceProfile()
             val candidates = ranked(s, profile).filter { it.id !in s.tried }
-            val ready = AutoPlay.ready(fallback, done, candidates.firstOrNull()?.let { profile.priority(it.link.source, it.link.quality, it.link.name) } ?: 0)
+            val ready = AutoPlay.ready(fallback, done, candidates.firstOrNull()?.let { profile.priority(it.link.source, it.link.quality, it.link.name) } ?: 0, profile)
             if (ready && candidates.isNotEmpty()) {
                 playLink(s, candidates.first(), token)
                 return

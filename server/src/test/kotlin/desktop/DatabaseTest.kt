@@ -6,6 +6,8 @@ import desktop.db.DatabaseException
 import desktop.db.Store
 import desktop.download.DownloadRow
 import desktop.download.DownloadStore
+import desktop.player.SourceProfile
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
@@ -22,8 +24,9 @@ class DatabaseTest {
     private fun Database.version() = query("PRAGMA user_version") { it.getInt(1) }.single()
     private fun Database.tables() = query("SELECT name FROM sqlite_master WHERE type = 'table'") { it.getString(1) }.toSet()
 
-    /** The history and progress tables as first released, which every database since has. */
+    /** The settings, history and progress tables as first released, which every database since has. */
     private fun java.sql.Statement.createWatchTables() {
+        execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         execute(
             """CREATE TABLE history(
                 provider TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, poster TEXT, type TEXT,
@@ -159,6 +162,40 @@ class DatabaseTest {
         assertNull(entry.episodeImage)
         assertEquals("poster", entry.wideImages.single(), "the poster stands in until the title is played again")
         assertTrue(Store(db).wantingUpNext(0).isEmpty(), "nothing is finished yet")
+    }
+
+    /** The settings of a database from when there were seven source profiles, once it is migrated. */
+    private fun migratedProfiles(vararg stored: Pair<String, String>): Settings {
+        val file = tempFile()
+        Database(file).run {
+            for ((key, value) in stored) update("INSERT INTO settings(key, value) VALUES(?, ?)", key, value)
+            update("PRAGMA user_version = 7")
+        }
+        return Settings(Database(file), emptyMap())
+    }
+
+    @Test
+    fun sourceProfilesNobodyUsedGoWithTheMigration() {
+        val seven = (1..7).map { SourceProfile(it) }
+        val used = seven.map {
+            when (it.id) {
+                2 -> it.copy(sourcePriorities = mapOf("A" to 4))
+                5 -> it.copy(name = "Anime")
+                6 -> it.copy(keywordPriorities = mapOf("x265" to 5))
+                else -> it
+            }
+        }
+        val spelledOut = Json { encodeDefaults = true }
+        for (json in listOf(Json, spelledOut)) {
+            assertEquals(used.filter { it.id !in setOf(4, 7) }, migratedProfiles("source_profiles" to json.encodeToString(used)).sourceProfiles())
+            assertEquals(seven.take(3), migratedProfiles("source_profiles" to json.encodeToString(seven)).sourceProfiles())
+        }
+        val chosen = migratedProfiles("source_profiles" to Json.encodeToString(seven), "source_profile" to "7", "download_source_profile" to "4")
+        assertEquals(listOf(1, 2, 3, 4, 7), chosen.sourceProfiles().map { it.id })
+        assertEquals(7, chosen.activeSourceProfile().id)
+        assertEquals(4, chosen.downloadSourceProfile().id)
+        // Chosen but never edited, so never stored: it was the same as the first.
+        assertEquals(1, migratedProfiles("source_profile" to "7").activeSourceProfile().id)
     }
 
     @Test

@@ -579,7 +579,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             while (isActive) {
                 val s = _session.value
                 val candidates = ranked(s).filter { it.id !in tried }
-                val ready = AutoPlay.ready(fallback, s.linksDone, candidates.firstOrNull()?.let(profile::priority) ?: 0)
+                val ready = AutoPlay.ready(fallback, s.linksDone, candidates.firstOrNull()?.let(profile::priority) ?: 0, profile)
                 if (ready && candidates.isNotEmpty()) {
                     load(candidates.first())
                     return@launch

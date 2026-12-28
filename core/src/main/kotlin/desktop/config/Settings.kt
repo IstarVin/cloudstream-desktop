@@ -53,15 +53,17 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         Json.decodeFromString<List<SourceProfile>>(it.toString())
     } ?: SourceProfile.defaults()
 
-    fun activeSourceProfile(): SourceProfile {
-        val id = (stored(SOURCE_PROFILE) as? JsonPrimitive)?.longOrNull?.toInt() ?: 1
-        return sourceProfiles().first { it.id == id }
-    }
+    fun activeSourceProfile(): SourceProfile = chosenProfile(SOURCE_PROFILE)
 
     /** The profile that ranks links for downloads: Cloudstream's profile of the Download type. */
-    fun downloadSourceProfile(): SourceProfile {
-        val id = (stored(DOWNLOAD_SOURCE_PROFILE) as? JsonPrimitive)?.longOrNull?.toInt() ?: 1
-        return sourceProfiles().first { it.id == id }
+    fun downloadSourceProfile(): SourceProfile = chosenProfile(DOWNLOAD_SOURCE_PROFILE)
+
+    private fun storedProfileId(key: String): Int = (stored(key) as? JsonPrimitive)?.longOrNull?.toInt() ?: 1
+
+    /** The profile the setting [key] names, or the first one when there is no such profile. */
+    private fun chosenProfile(key: String): SourceProfile {
+        val id = storedProfileId(key)
+        return sourceProfiles().let { all -> all.firstOrNull { it.id == id } ?: all.first() }
     }
 
     /** Every setting as JSON, for the Settings page. */
@@ -82,23 +84,14 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
     @Synchronized
     fun update(values: JsonObject) {
         // Validate the entire patch before writing: a malformed profile must not change the active selection.
+        val profiles = values[SOURCE_PROFILES]?.let(::readProfiles)
+        val profileIds = (profiles ?: sourceProfiles()).map { it.id }
         for ((key, v) in values) {
             if (key == SOURCE_PROFILE || key == DOWNLOAD_SOURCE_PROFILE) {
-                require(v is JsonPrimitive && !v.isString && v.longOrNull in 1L..SourceProfile.COUNT.toLong()) { "Unknown source profile" }
+                require(v is JsonPrimitive && !v.isString && v.longOrNull in profileIds.map(Int::toLong)) { "Unknown source profile" }
                 continue
             }
-            if (key == SOURCE_PROFILES) {
-                val profiles = try {
-                    Json.decodeFromString<List<SourceProfile>>(v.toString())
-                } catch (e: Exception) {
-                    throw IllegalArgumentException("Invalid source profiles", e)
-                }
-                require(profiles.size == SourceProfile.COUNT && profiles.map { it.id }.toSet() == (1..SourceProfile.COUNT).toSet()) {
-                    "Exactly seven unique source profiles are required"
-                }
-                profiles.forEach { it.validate() }
-                continue
-            }
+            if (key == SOURCE_PROFILES) continue
             val d = defaults[key] ?: throw IllegalArgumentException("Unknown setting $key")
             val ok = when (d) {
                 is Boolean -> (v as? JsonPrimitive)?.booleanOrNull != null
@@ -114,6 +107,12 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
             if (key == PLUGIN_REPO_URLS) {
                 JsonArray((v as JsonArray).map { repoUrl((it as JsonPrimitive).content)!! }.distinct().map(::JsonPrimitive))
             } else v
+        }.toMutableMap()
+        // Without the profile it names, a choice goes to the first one. That is stored, or a profile added later could take
+        // over the id and be chosen unasked.
+        if (profiles != null) for (key in listOf(SOURCE_PROFILE, DOWNLOAD_SOURCE_PROFILE)) if (key !in saved) {
+            val id = chosenProfile(key).id.takeIf { it in profileIds } ?: profileIds.first()
+            if (id != storedProfileId(key)) saved[key] = JsonPrimitive(id)
         }
         db.transaction {
             for ((key, v) in saved) {
@@ -123,6 +122,20 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         // Only after the commit: a failed write leaves the cache, like the database, unchanged.
         cache = cache + saved
         for (key in saved.keys) listeners.forEach { it(key) }
+    }
+
+    /** The profiles in a patch. Throws when they can't be stored. */
+    private fun readProfiles(value: JsonElement): List<SourceProfile> {
+        val profiles = try {
+            Json.decodeFromString<List<SourceProfile>>(value.toString())
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Invalid source profiles", e)
+        }
+        require(profiles.isNotEmpty()) { "At least one source profile is required" }
+        require(profiles.size <= SourceProfile.MAX_COUNT) { "At most ${SourceProfile.MAX_COUNT} source profiles" }
+        require(profiles.distinctBy { it.id }.size == profiles.size) { "Source profile ids must be unique" }
+        profiles.forEach { it.validate() }
+        return profiles
     }
 
     companion object {

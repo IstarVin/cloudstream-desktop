@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { autoPlayPriority } from "#lib/player/rules";
   import { useSettings } from "#lib/settings/store.svelte";
   import type { SkipMode } from "#lib/types";
   import Group from "../ui/Group.svelte";
@@ -19,7 +20,9 @@
     <Group label="Auto-play">
       <SwitchRow
         label="Play the best link automatically"
-        help="Starts as soon as a link has priority 10 or more. The rest keep loading in the background."
+        help="Starts as soon as a link reaches the auto-play score of your source profile, now {autoPlayPriority(
+          s.source_profiles.find((p) => p.id === s.source_profile),
+        )}. The rest keep loading in the background."
         checked={s.autoplay_best}
         onchange={(autoplay_best) => store.save({ autoplay_best })}
       />

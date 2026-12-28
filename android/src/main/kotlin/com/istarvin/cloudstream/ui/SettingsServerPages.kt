@@ -33,7 +33,7 @@ internal fun AutoplayPage(vm: SettingsViewModel) {
                     row {
                         SwitchRow(
                             "Play the best link automatically", s.autoplayBest,
-                            help = "Starts as soon as a link has priority 10 or more. The rest keep loading in the background.",
+                            help = "Starts as soon as a link reaches the auto-play score of your source profile, now ${s.activeProfile.autoPlayPriority}. The rest keep loading in the background.",
                         ) { on -> vm.save("autoplay_best", on) { it.copy(autoplayBest = on) } }
                     }
                     row { SwitchRow("Play the next episode automatically", s.autoplayNext) { on -> vm.save("autoplay_next", on) { it.copy(autoplayNext = on) } } }

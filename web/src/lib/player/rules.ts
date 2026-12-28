@@ -2,8 +2,12 @@ import { compareLinks, linkPriority, linkVisible } from "../ranking";
 import type { Link, SkipRange, SourceProfile, Subtitle } from "../types";
 import { normalizeLanguage } from "./audio";
 
-/** The priority at which auto-play stops waiting for more links (`SourceProfile.AUTO_PLAY_PRIORITY`). */
+/** The priority at which auto-play usually stops waiting for more links (`SourceProfile.AUTO_PLAY_PRIORITY`). */
 export const AUTO_PLAY_PRIORITY = 10;
+
+/** The same in a profile, which can set its own. */
+export const autoPlayPriority = (profile: Pick<SourceProfile, "autoPlayPriority"> | undefined) =>
+  profile?.autoPlayPriority ?? AUTO_PLAY_PRIORITY;
 
 /** Progress rules shared with the mpv session and the phone's player (`Watched` in Rules.kt). */
 export const WATCHED_FRACTION = 0.9;
@@ -28,8 +32,12 @@ export const sameSource = (a: Link, b: Link) =>
   a.source === b.source && a.name === b.name && a.quality === b.quality;
 
 /** As in Cloudstream: on fallback, once every link is in, or as soon as one reaches the auto-play priority. */
-export const autoPlayReady = (fallback: boolean, done: boolean, bestPriority: number) =>
-  fallback || done || bestPriority >= AUTO_PLAY_PRIORITY;
+export const autoPlayReady = (
+  fallback: boolean,
+  done: boolean,
+  bestPriority: number,
+  profile: SourceProfile | undefined,
+) => fallback || done || bestPriority >= autoPlayPriority(profile);
 
 /** Playable links the profile shows, best first. */
 export function rankedLinks(
@@ -54,7 +62,7 @@ export function autoPick(
 ): Link | null | "none" {
   const candidates = rankedLinks(links, profile, failed).filter((l) => !tried.has(l.id));
   const best = candidates[0];
-  if (best && autoPlayReady(fallback, done, linkPriority(best, profile))) return best;
+  if (best && autoPlayReady(fallback, done, linkPriority(best, profile), profile)) return best;
   return done && !best ? "none" : null;
 }
 

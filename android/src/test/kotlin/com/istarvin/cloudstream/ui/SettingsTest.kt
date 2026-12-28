@@ -2,6 +2,7 @@ package com.istarvin.cloudstream.ui
 
 import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.data.ServerSettings
+import com.istarvin.cloudstream.data.json
 import desktop.api.BrowserStatusDto
 import desktop.api.DownloadToolsDto
 import desktop.api.PluginDto
@@ -112,6 +113,16 @@ class SettingsTest {
         assertEquals(0, profileChanges(edited, emptyList()))
     }
 
+    @Test fun theAutoPlayScoreIsAnEditLikeAnyOther() {
+        val edited = profile.copy(autoPlayPriority = 15)
+        assertEquals(1, profileChanges(edited, listOf(profile)))
+        assertFalse(SourceProfile(autoPlayPriority = 15).isUsual)
+        assertEquals(15, rebaseProfile(edited, profile, profile.copy(name = "Renamed")).autoPlayPriority)
+        assertEquals(8, rebaseProfile(profile.copy(name = "Renamed"), profile, profile.copy(autoPlayPriority = 8)).autoPlayPriority)
+        // Older servers refuse a profile with a field they don't know, so the usual score isn't sent.
+        assertFalse("autoPlayPriority" in json.encodeToString(profile))
+    }
+
     @Test fun aQualityPutBackToItsUsualPriorityIsNoChange() {
         val hd = Quality.entries.first { it.value == 1080 }
         assertEquals(1, profileChanges(profile.copy(qualityPriorities = mapOf(1080 to hd.defaultPriority + 1)), listOf(profile)))
@@ -209,16 +220,47 @@ class SettingsTest {
         draft.vidstream(9)
         draft.reset(profile)
         assertTrue(draft.profile!!.isUsual)
-        assertTrue(draft.canUndoReset)
+        assertEquals(null, draft.replaced!!.from)
         // What another device changes meanwhile isn't undone with it.
         draft.rebase(listOf(profile.copy(hideNegativeSources = true)))
-        draft.undoReset(profile)
+        draft.undo(profile)
         assertEquals(9, draft.profile.vidstream)
         assertTrue(draft.profile!!.hideNegativeSources)
-        assertFalse(draft.canUndoReset)
+        assertNull(draft.replaced)
         draft.reset(profile)
         draft.vidstream(2)
-        assertFalse(draft.canUndoReset)
+        assertNull(draft.replaced)
+    }
+
+    @Test fun aCopyTakesEverythingButTheNameAndCanBeUndone() {
+        val anime = SourceProfile(2, "Anime", mapOf("Mixdrop" to 4), mapOf(1080 to 9), mapOf("x265" to 5), hideFailedSources = true, autoPlayPriority = 15)
+        val draft = ProfileDraft()
+        draft.edit(profile) { it.copy(name = "Movies") }
+        draft.copy(profile, anime)
+        assertEquals(anime.copy(id = 1, name = "Movies"), draft.profile)
+        assertEquals("Anime", draft.replaced!!.from)
+        draft.undo(profile)
+        assertEquals(profile.copy(name = "Movies"), draft.profile)
+        assertNull(draft.replaced)
+        draft.copy(profile, anime)
+        assertEquals(listOf(anime.copy(id = 1, name = "Movies"), anime), draft.send()!!(listOf(profile, anime)))
+    }
+
+    @Test fun editsGoWithAProfileThatIsDeletedElsewhere() {
+        val draft = ProfileDraft()
+        draft.vidstream(9)
+        draft.rebase(emptyList())
+        assertEquals("not read yet", 9, draft.profile.vidstream)
+        draft.rebase(listOf(SourceProfile(2)))
+        assertNull(draft.profile)
+    }
+
+    @Test fun choicesOfADeletedProfileGoToTheFirstOneLeft() {
+        val s = ServerSettings(sourceProfile = 3, downloadSourceProfile = 1)
+        assertEquals(listOf(2, 3) to (3 to 2), s.withoutProfile(1).let { it.sourceProfiles.map { p -> p.id } to (it.sourceProfile to it.downloadSourceProfile) })
+        assertEquals(1 to 1, s.withoutProfile(3).let { it.sourceProfile to it.downloadSourceProfile })
+        val last = ServerSettings(sourceProfiles = listOf(SourceProfile(1)))
+        assertEquals("the last one stays", last, last.withoutProfile(1))
     }
 
     /** A server whose answers are released by hand, so a test decides what arrives when. */

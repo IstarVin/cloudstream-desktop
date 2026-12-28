@@ -3,12 +3,12 @@ package desktop.player
 import kotlinx.serialization.Serializable
 
 /**
- * When auto-play picks a link, as in Cloudstream: as soon as a link reaches [SourceProfile.AUTO_PLAY_PRIORITY], or
+ * When auto-play picks a link, as in Cloudstream: as soon as a link reaches the profile's [SourceProfile.autoPlayPriority], or
  * right away on fallback. Otherwise it keeps waiting while links resolve, and takes the best one once they're all in.
  */
 object AutoPlay {
-    fun ready(fallback: Boolean, done: Boolean, bestPriority: Int): Boolean =
-        fallback || done || bestPriority >= SourceProfile.AUTO_PLAY_PRIORITY
+    fun ready(fallback: Boolean, done: Boolean, bestPriority: Int, profile: SourceProfile): Boolean =
+        fallback || done || bestPriority >= profile.autoPlayPriority
 }
 
 /** Source labels are supplied by some aggregate providers as a suffix, e.g. "English (Reanime)". */

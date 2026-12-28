@@ -1,3 +1,4 @@
+import { AUTO_PLAY_PRIORITY, autoPlayPriority } from "../player/rules";
 import { QUALITIES } from "../ranking";
 import type { SourceProfile } from "../types";
 
@@ -44,9 +45,41 @@ export function setSourcePriority(
 export const isUsualProfile = (p: SourceProfile): boolean =>
   !p.hideFailedSources &&
   !p.hideNegativeSources &&
+  autoPlayPriority(p) === AUTO_PLAY_PRIORITY &&
   !Object.keys(p.sourcePriorities).length &&
   !Object.keys(p.keywordPriorities ?? {}).length &&
   QUALITIES.every((q) => (p.qualityPriorities[q.value] ?? q.priority) === q.priority);
+
+/** The profile's entries: all of it but which profile it is and what it is called. */
+export const entriesOf = ({
+  id: _id,
+  name: _name,
+  ...entries
+}: SourceProfile): Omit<SourceProfile, "id" | "name"> => ({
+  ...entries,
+  sourcePriorities: { ...entries.sourcePriorities },
+  qualityPriorities: { ...entries.qualityPriorities },
+  keywordPriorities: { ...entries.keywordPriorities },
+  // Spelled out, or it wouldn't replace another one.
+  autoPlayPriority: autoPlayPriority(entries),
+});
+
+/** The most profiles the server keeps (`SourceProfile.MAX_COUNT`). */
+export const MAX_PROFILES = 20;
+
+/** A new profile to add to [profiles], with the usual priorities (`SourceProfile.new`). */
+export function newProfile(profiles: SourceProfile[]): SourceProfile {
+  const id = Math.max(0, ...profiles.map((p) => p.id)) + 1;
+  return {
+    id,
+    name: `Profile ${id}`,
+    sourcePriorities: {},
+    qualityPriorities: {},
+    keywordPriorities: {},
+    hideFailedSources: false,
+    hideNegativeSources: false,
+  };
+}
 
 /** How many values of [draft] differ from [base], the saved profile it started from. */
 export function sourceProfileChanges(draft: SourceProfile, base: SourceProfile): number {
@@ -56,6 +89,7 @@ export function sourceProfileChanges(draft: SourceProfile, base: SourceProfile):
     Number(draft.name.trim() !== base.name) +
     Number(draft.hideFailedSources !== base.hideFailedSources) +
     Number(draft.hideNegativeSources !== base.hideNegativeSources) +
+    Number(autoPlayPriority(draft) !== autoPlayPriority(base)) +
     differing(draft.keywordPriorities, base.keywordPriorities ?? {}) +
     differing(draft.sourcePriorities, base.sourcePriorities) +
     QUALITIES.filter(
@@ -107,6 +141,11 @@ export function rebaseProfile(
       draft.hideNegativeSources,
       base.hideNegativeSources,
       saved.hideNegativeSources,
+    ),
+    autoPlayPriority: pick(
+      autoPlayPriority(draft),
+      autoPlayPriority(base),
+      autoPlayPriority(saved),
     ),
   };
 }

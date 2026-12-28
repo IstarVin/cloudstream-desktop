@@ -78,6 +78,27 @@
         { "id": "none", "source": "Other", "name": "1080p", "quality": 1080, "priority": 7 }
       ],
       "expected": ["both", "source", "none"]
+    },
+    {
+      "name": "a total of 10 starts auto-play when the profile doesn't say",
+      "profile": { "sourcePriorities": { "A": 4 } },
+      "links": [{ "id": "a", "source": "A", "quality": 1080, "priority": 10 }],
+      "expected": ["a"],
+      "autoPlay": true
+    },
+    {
+      "name": "a profile that asks for more than 10 goes on waiting",
+      "profile": { "sourcePriorities": { "A": 4 }, "autoPlayPriority": 11 },
+      "links": [{ "id": "a", "source": "A", "quality": 1080, "priority": 10 }],
+      "expected": ["a"],
+      "autoPlay": false
+    },
+    {
+      "name": "a profile that asks for less than 10 starts sooner",
+      "profile": { "autoPlayPriority": 7 },
+      "links": [{ "id": "a", "source": "A", "quality": 1080, "priority": 7 }],
+      "expected": ["a"],
+      "autoPlay": true
     }
   ]
 }

@@ -3,9 +3,13 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import { tick, untrack } from "svelte";
   import { api } from "../api";
+  import { AUTO_PLAY_PRIORITY, autoPlayPriority } from "../player/rules";
   import { DOWNLOADED_SOURCE, QUALITIES } from "../ranking";
   import {
+    entriesOf,
     isUsualProfile,
+    MAX_PROFILES,
+    newProfile,
     rebaseProfile,
     setSourcePriority,
     sourceProfileChanges,
@@ -13,6 +17,7 @@
   } from "../settings/profile";
   import { toasts } from "../toast.svelte";
   import type { Settings, SourceProfile } from "../types";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import PriorityTable from "./settings/PriorityTable.svelte";
   import Group from "./settings/ui/Group.svelte";
   import Row from "./settings/ui/Row.svelte";
@@ -44,11 +49,17 @@
   const shown = $derived(draft ?? active);
   const changeCount = $derived(draft && base ? sourceProfileChanges(draft, base) : 0);
   const profiles = $derived(settings.source_profiles.map((p) => ({ value: p.id, label: p.name })));
+  const otherProfiles = $derived(settings.source_profiles.filter((p) => p.id !== shown?.id));
+  /** Counted up to put the list of profiles to copy from back to its first line. */
+  let copies = $state(0);
+  let root = $state<HTMLElement>();
   let opened = $state(false);
   let saving = $state(false);
   let error = $state<string | null>(null);
   let announcement = $state("");
-  let resetBackup = $state<SourceProfile | null>(null);
+  /** The profile as it was before all of it was replaced, by a reset or by the entries of the profile named [from]. */
+  let backup = $state<{ profile: SourceProfile; from?: string } | null>(null);
+  let deleting = $state(false);
 
   let query = $state("");
   let keywordText = $state("");
@@ -97,6 +108,21 @@
 
   /** Links that don't say their quality come last. */
   const bestFirst = [...QUALITIES].reverse();
+  const wasReset = $derived(!!backup && backup.from === undefined);
+  /** What is ranked by the profile [id] now, and by which one once it is gone. */
+  function fallback(id: number) {
+    const uses = [
+      settings.source_profile === id && "Playback",
+      settings.download_source_profile === id && "Downloads",
+    ].filter(Boolean);
+    if (!uses.length) return "";
+    const next = settings.source_profiles.find((p) => p.id !== id)?.name;
+    const [what, verb] =
+      uses.length > 1
+        ? ["Playback and downloads", "switch"]
+        : [uses[0], uses[0] === "Playback" ? "switches" : "switch"];
+    return `${what} ${verb} to ${next}.`;
+  }
   const keywords = $derived(
     Object.keys(shown?.keywordPriorities ?? {}).sort((a, b) => a.localeCompare(b)),
   );
@@ -114,7 +140,7 @@
       if (!draft || !base || !sourceProfileChanges(saved, base)) return;
       const from = $state.snapshot(base);
       const rebased = rebaseProfile($state.snapshot(draft), from, saved);
-      if (resetBackup) resetBackup = rebaseProfile($state.snapshot(resetBackup), from, saved);
+      if (backup) backup.profile = rebaseProfile($state.snapshot(backup.profile), from, saved);
       base = saved;
       draft = sourceProfileChanges(rebased, saved) ? rebased : null;
     });
@@ -129,7 +155,7 @@
     const edited = structuredClone($state.snapshot(draft ?? active));
     edited.keywordPriorities ??= {};
     change(edited, from);
-    resetBackup = null;
+    backup = null;
     error = null;
     base = from;
     draft = sourceProfileChanges(edited, from) ? edited : null;
@@ -140,26 +166,67 @@
     });
   }
 
-  function resetProfile() {
+  /** Puts the entries of [source] in the place of the profile's own. */
+  function replaceEntries(source: SourceProfile, from?: string) {
     if (!shown) return;
-    const backup = $state.snapshot(shown);
-    edit((d) => {
-      d.sourcePriorities = {};
-      d.qualityPriorities = {};
-      d.keywordPriorities = {};
-      d.hideFailedSources = false;
-      d.hideNegativeSources = false;
-    });
+    const before = $state.snapshot(shown);
+    edit((d) => Object.assign(d, entriesOf(source)));
     held = 0;
-    resetBackup = backup;
+    backup = { profile: before, from };
+  }
+
+  function resetProfile() {
+    replaceEntries(newProfile([]));
     announcement = "Priorities and hidden links reset. Save to apply, or undo the reset.";
   }
 
-  function undoReset() {
-    const backup = $state.snapshot(resetBackup);
-    if (!backup) return;
-    edit((d) => Object.assign(d, backup));
-    announcement = "Reset undone.";
+  function copyFrom(id: number) {
+    const source = $state.snapshot(otherProfiles.find((p) => p.id === id));
+    if (!source || !shown) return;
+    if (!sourceProfileChanges({ ...shown, ...entriesOf(source) }, shown)) {
+      copies++;
+      toasts.show(`Already the same as ${source.name}`);
+      return;
+    }
+    replaceEntries(source, source.name);
+    announcement = `Copied from ${source.name}. Save to apply, or undo the copy.`;
+    void tick().then(() => root?.querySelector<HTMLElement>("[data-undo-copy]")?.focus());
+  }
+
+  function undoReplace() {
+    const before = $state.snapshot(backup);
+    if (!before) return;
+    edit((d) => Object.assign(d, { name: before.profile.name, ...entriesOf(before.profile) }));
+    announcement = before.from === undefined ? "Reset undone." : "Copy undone.";
+    if (before.from !== undefined) void leaveBar();
+  }
+
+  /** Adds a profile and switches to it, as the active one is the one that is edited. */
+  async function addProfile() {
+    let name = "";
+    const added = await save(async () => {
+      const { source_profiles } = await api.settings();
+      const profile = newProfile(source_profiles);
+      name = profile.name;
+      return { source_profiles: [...source_profiles, profile], source_profile: profile.id };
+    });
+    if (!added) return;
+    toasts.show(`${name} added`);
+    await leaveBar();
+  }
+
+  /** The server goes on with the first profile where this one was chosen. */
+  async function deleteProfile() {
+    if (!active) return;
+    const { id, name } = active;
+    const deleted = await save(async () => {
+      const { source_profiles } = await api.settings();
+      return { source_profiles: source_profiles.filter((p) => p.id !== id) };
+    });
+    deleting = false;
+    if (!deleted) return;
+    toasts.show(`${name} deleted`);
+    await leaveBar();
   }
 
   /** Goes on to the number of what was just added, ready to be typed over. */
@@ -227,6 +294,8 @@
     const saved = await save(async () => {
       // The whole list is sent, so start from what the server has now: an old copy would undo changes made elsewhere.
       const { source_profiles } = await api.settings();
+      if (!source_profiles.some((p) => p.id === edited.id))
+        throw new Error("this profile was deleted on another device.");
       return {
         source_profiles: source_profiles.map((p) =>
           p.id === edited.id ? rebaseProfile(edited, from, p) : p,
@@ -253,7 +322,7 @@
     draft = null;
     error = null;
     announcement = "";
-    resetBackup = null;
+    backup = null;
     addedNames = [];
   }
 
@@ -276,13 +345,16 @@
     /** It has its usual value. */
     usual?: boolean;
     action?: { icon: "reset" | "remove"; label: string; title: string; run: () => void };
+    /** What the number is, for screen readers. */
+    spoken?: string;
   },
 )}
+  {@const spoken = opts.spoken ?? `priority for ${label}`}
   <Row {label} compact help={opts.was || opts.note ? note : undefined}>
     <span class={["stepper", { usual: opts.usual, negative: value < 0 }]}>
       <button
         type="button"
-        aria-label="Lower priority for {label}"
+        aria-label="Lower {spoken}"
         disabled={value <= -1000}
         onclick={() => update(Math.max(-1000, value - 1))}
         ><Minus size={16} aria-hidden="true" /></button
@@ -294,7 +366,7 @@
         step="1"
         required
         data-for={label}
-        aria-label="Priority for {label}"
+        aria-label={spoken[0].toUpperCase() + spoken.slice(1)}
         {value}
         onfocus={(event) => event.currentTarget.select()}
         oninput={(event) => {
@@ -307,7 +379,7 @@
       />
       <button
         type="button"
-        aria-label="Raise priority for {label}"
+        aria-label="Raise {spoken}"
         disabled={value >= 1000}
         onclick={() => update(Math.min(1000, value + 1))}
         ><Plus size={16} aria-hidden="true" /></button
@@ -356,7 +428,42 @@
   )}
 {/snippet}
 
-<div class={["profiles", { "in-sheet": inSheet }]}>
+<!-- What a new profile starts with. -->
+{#snippet manage()}
+  {#if backup?.from !== undefined}
+    <Row label="Copied from {backup.from}" help="Nothing is saved until you save this profile.">
+      <button class="btn" type="button" data-undo-copy disabled={saving} onclick={undoReplace}
+        >Undo</button
+      >
+    </Row>
+  {:else if otherProfiles.length}
+    {#key copies}
+      <SelectRow
+        label="Copy from another profile"
+        help="Replaces everything in this profile but its name."
+        value={0}
+        options={[
+          { value: 0, label: "Choose", disabled: true },
+          ...otherProfiles.map((p) => ({ value: p.id, label: p.name })),
+        ]}
+        disabled={saving || !active}
+        onchange={copyFrom}
+      />
+    {/key}
+  {/if}
+  {#if settings.source_profiles.length < MAX_PROFILES}
+    <Row
+      as="button"
+      type="button"
+      active
+      label="Add a profile"
+      disabled={saving || changeCount > 0}
+      onclick={addProfile}><span class="chevron"><Plus size={18} aria-hidden="true" /></span></Row
+    >
+  {/if}
+{/snippet}
+
+<div bind:this={root} class={["profiles", { "in-sheet": inSheet }]}>
   {#if inSheet}
     <!-- One row, so the links stay in view. -->
     <div class="picker">
@@ -392,6 +499,7 @@
         disabled={saving || changeCount > 0}
         onchange={(source_profile) => save(() => ({ source_profile }))}
       />
+      {@render manage()}
     </Group>
   {/if}
 
@@ -403,7 +511,9 @@
       onsubmit={saveProfile}
     >
       <fieldset disabled={saving}>
-        {#if !inSheet}
+        {#if inSheet}
+          <Group>{@render manage()}</Group>
+        {:else}
           <Group
             label="What plays first"
             note="A link's source and quality are added together, and its keywords on top. The highest total plays first."
@@ -417,6 +527,34 @@
             </div>
           </Group>
         {/if}
+
+        <Group
+          note={settings.autoplay_best
+            ? "The first link to reach this total plays right away. If none does, the best one plays once all links are in."
+            : "Has no effect while playing the best link automatically is off."}
+        >
+          {@const startsAt = autoPlayPriority(shown)}
+          {@const usual = startsAt === AUTO_PLAY_PRIORITY}
+          {@render priority(
+            "Auto-play score",
+            startsAt,
+            (next) => edit((d) => (d.autoPlayPriority = next)),
+            {
+              was: before(startsAt, active && autoPlayPriority(active)),
+              note: usual ? undefined : `Normally ${AUTO_PLAY_PRIORITY}`,
+              usual,
+              spoken: "auto-play score",
+              action: usual
+                ? undefined
+                : {
+                    icon: "reset",
+                    label: "Reset auto-play score",
+                    title: `Back to ${AUTO_PLAY_PRIORITY}`,
+                    run: () => edit((d) => (d.autoPlayPriority = AUTO_PLAY_PRIORITY)),
+                  },
+            },
+          )}
+        </Group>
 
         <div class="columns" bind:this={columns}>
           <Group label="Sources" note="Sources that aren't listed count as {USUAL_SOURCE}.">
@@ -567,13 +705,13 @@
             oninput={(name) => edit((d) => (d.name = name))}
           />
           <Row
-            label={resetBackup ? "Priorities were reset" : "Start over"}
-            help={resetBackup
+            label={wasReset ? "Priorities were reset" : "Start over"}
+            help={wasReset
               ? "Nothing is saved until you save this profile."
               : "Puts every priority and hidden-link setting back to normal."}
           >
-            {#if resetBackup}
-              <button class="btn" type="button" onclick={undoReset}>Undo</button>
+            {#if wasReset}
+              <button class="btn" type="button" onclick={undoReplace}>Undo</button>
             {:else}
               <button
                 class="btn"
@@ -583,6 +721,16 @@
               >
             {/if}
           </Row>
+          {#if otherProfiles.length && active}
+            <Row
+              as="button"
+              type="button"
+              active
+              tone="danger"
+              label="Delete this profile"
+              onclick={() => (deleting = true)}
+            />
+          {/if}
         </Group>
       </fieldset>
       {#if changeCount}
@@ -602,6 +750,24 @@
   {/if}
   {#if error && !changeCount}<p class="error" role="alert">Couldn't save: {error}</p>{/if}
 </div>
+
+{#if deleting && active}
+  <ConfirmDialog
+    title="Delete {active.name}?"
+    confirm="Delete"
+    busyLabel="Deleting…"
+    busy={saving}
+    onconfirm={deleteProfile}
+    oncancel={() => (deleting = false)}
+  >
+    <p>
+      Its priorities are lost on every device{changeCount
+        ? ", and so are your unsaved changes"
+        : ""}.
+      {fallback(active.id)}
+    </p>
+  </ConfirmDialog>
+{/if}
 
 <style>
   .profiles {

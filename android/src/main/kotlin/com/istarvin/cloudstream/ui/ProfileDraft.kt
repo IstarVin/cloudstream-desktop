@@ -18,23 +18,28 @@ internal class ProfileDraft {
     private var base: SourceProfile? = null
     /** What is on its way to the server. Edits made meanwhile start from it once it is stored. */
     private var sent by mutableStateOf<SourceProfile?>(null)
-    /** The profile as it was before [reset], until the next edit. */
-    private var beforeReset by mutableStateOf<SourceProfile?>(null)
-    val canUndoReset: Boolean get() = beforeReset != null
+    /** What [undo] takes back, until the next edit. */
+    var replaced by mutableStateOf<Replaced?>(null)
+        private set
     val saving: Boolean get() = sent != null
 
     /** Edits the profile being edited, or [active] when there is none. */
     fun edit(active: SourceProfile, change: (SourceProfile) -> SourceProfile) = set(change(profile ?: active), base ?: active)
 
     /** Puts everything but the name back to normal. */
-    fun reset(active: SourceProfile) {
+    fun reset(active: SourceProfile) = replace(active, SourceProfile(), from = null)
+
+    /** Puts everything in [source] but its name in the place of the profile's own. */
+    fun copy(active: SourceProfile, source: SourceProfile) = replace(active, source, from = source.name)
+
+    private fun replace(active: SourceProfile, source: SourceProfile, from: String?) {
         val before = profile ?: active
-        edit(active) { SourceProfile(it.id, it.name) }
-        if (profile != null) beforeReset = before
+        edit(active) { source.copy(id = it.id, name = it.name) }
+        if (profile != null) replaced = Replaced(before, from)
     }
 
-    fun undoReset(active: SourceProfile) {
-        val before = beforeReset ?: return
+    fun undo(active: SourceProfile) {
+        val before = replaced?.before ?: return
         edit(active) { before }
     }
 
@@ -45,11 +50,16 @@ internal class ProfileDraft {
         if (saving) return
         val edited = profile ?: return
         val from = base ?: return
-        val now = stored.firstOrNull { it.id == edited.id } ?: return
+        val now = stored.firstOrNull { it.id == edited.id }
+        // Deleted on another device, and the edits with it.
+        if (now == null) {
+            if (stored.isNotEmpty()) set(null, null)
+            return
+        }
         if (now == from) return
-        val before = beforeReset?.let { rebaseProfile(it, from, now) }
+        val before = replaced?.let { it.copy(before = rebaseProfile(it.before, from, now)) }
         set(rebaseProfile(edited, from, now), now)
-        if (profile != null) beforeReset = before
+        if (profile != null) replaced = before
     }
 
     /** Starts a save: the edits as a change to the stored profiles, or null when there is nothing to send. */
@@ -74,9 +84,12 @@ internal class ProfileDraft {
     private fun set(edited: SourceProfile?, from: SourceProfile?) {
         profile = edited?.takeIf { saving || (from != null && profileChanges(it, listOf(from)) > 0) }
         base = from.takeIf { profile != null }
-        beforeReset = null
+        replaced = null
     }
 }
+
+/** The profile as it was [before] all of it was replaced: by the entries of the profile named [from], or by a reset when that is null. */
+internal data class Replaced(val before: SourceProfile, val from: String?)
 
 /** What a source counts as when the profile doesn't list it. */
 internal const val UsualSource = 1
@@ -108,6 +121,7 @@ internal fun SourceProfile.withSource(name: String, value: Int, saved: SourcePro
 /** Whether the profile has nothing but usual values, whatever its name. */
 internal val SourceProfile.isUsual: Boolean
     get() = sourcePriorities.isEmpty() && keywordPriorities.isEmpty() && !hideFailedSources && !hideNegativeSources &&
+        autoPlayPriority == SourceProfile.AUTO_PLAY_PRIORITY &&
         Quality.entries.all { priorityOf(it) == it.defaultPriority }
 
 /** The priority a quality has in this profile, its own or the usual one. */
@@ -124,6 +138,7 @@ internal fun profileChanges(edited: SourceProfile, saved: List<SourceProfile>): 
             edited.name.trim() != old.name,
             edited.hideFailedSources != old.hideFailedSources,
             edited.hideNegativeSources != old.hideNegativeSources,
+            edited.autoPlayPriority != old.autoPlayPriority,
         ).count { it }
 }
 
@@ -143,5 +158,6 @@ internal fun rebaseProfile(edited: SourceProfile, base: SourceProfile, saved: So
         keywordPriorities = merge(edited.keywordPriorities, base.keywordPriorities, saved.keywordPriorities),
         hideFailedSources = pick(edited.hideFailedSources, base.hideFailedSources, saved.hideFailedSources),
         hideNegativeSources = pick(edited.hideNegativeSources, base.hideNegativeSources, saved.hideNegativeSources),
+        autoPlayPriority = pick(edited.autoPlayPriority, base.autoPlayPriority, saved.autoPlayPriority),
     )
 }

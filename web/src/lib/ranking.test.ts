@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import shared from "../../../testdata/ranking-cases.json";
 import priorities from "../../../testdata/source-priority-cases.json";
 import { compareLinks, linkPriority, linkVisible } from "./ranking";
+import { autoPlayReady } from "./player/rules";
 import type { Link, SourceProfile } from "./types";
 
 const link = (l: (typeof shared.cases)[number]["links"][number]): Link => ({
@@ -40,6 +41,11 @@ describe("link ranking", () => {
       expect(links.sort((a, b) => compareLinks(a, b, profile)).map((l) => l.id)).toEqual(
         c.expected,
       );
+      const { autoPlay } = c as { autoPlay?: boolean };
+      if (autoPlay !== undefined) {
+        const best = Math.max(...links.map((l) => linkPriority(l, profile)));
+        expect(autoPlayReady(false, false, best, profile)).toBe(autoPlay);
+      }
       const drm = { ...links[0], id: "drm", playable: false };
       expect([...links, drm].sort((a, b) => compareLinks(a, b, profile)).at(-1)?.id).toBe("drm");
     });

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AUTO_PLAY_PRIORITY } from "#lib/player/rules";
+  import { autoPlayPriority } from "#lib/player/rules";
   import { QUALITIES } from "#lib/ranking";
   import { priorityLevels, type PriorityLevel } from "#lib/settings/profile";
   import type { SourceProfile } from "#lib/types";
@@ -28,6 +28,7 @@
   /** How many levels show before the ones in the middle are folded away. */
   const ROWS = 5;
 
+  const startsAt = $derived(autoPlayPriority(profile));
   const levels = $derived(priorityLevels(profile));
   let all = $state(false);
   /** The best, the unlisted sources and the worst say the most. */
@@ -65,11 +66,7 @@
             {@const total = level.value + quality(c.value)}
             {@const hidden = total < 0 && profile.hideNegativeSources}
             <td class={{ wide: c.wide }}>
-              <span
-                class={[
-                  "total",
-                  { now: autoplay && total >= AUTO_PLAY_PRIORITY, below: total < 0 },
-                ]}
+              <span class={["total", { now: autoplay && total >= startsAt, below: total < 0 }]}
                 >{#if hidden}<s>{minus(total)}</s><span class="sr-only">, hidden</span
                   >{:else}{minus(total)}{/if}</span
               >
@@ -92,7 +89,7 @@
   {/if}
   {#if autoplay}
     <p class="legend">
-      <span class="total now" aria-hidden="true">{AUTO_PLAY_PRIORITY}</span>
+      <span class="total now" aria-hidden="true">{minus(startsAt)}</span>
       or more starts auto-play right away
     </p>
   {/if}

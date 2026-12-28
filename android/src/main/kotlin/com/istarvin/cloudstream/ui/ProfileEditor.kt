@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 
@@ -52,9 +54,19 @@ internal class ProfileEditor(
         addedSources = addedSources + name
     }
 
-    val canUndoReset: Boolean get() = edits.canUndoReset
+    /** The last edit, when it replaced the whole profile and can be undone. */
+    val replaced: Replaced? get() = edits.replaced
     fun reset() { edits.reset(settings?.activeProfile ?: return) }
-    fun undoReset() { edits.undoReset(settings?.activeProfile ?: return) }
+    fun undo() { edits.undo(settings?.activeProfile ?: return) }
+
+    /** Copies everything but the name from the profile [id]. It is an edit like any other, to be saved. */
+    fun copyFrom(id: Int) {
+        val all = settings ?: return
+        val source = all.sourceProfiles.firstOrNull { it.id == id } ?: return
+        val shown = draft ?: all.activeProfile
+        if (profileChanges(source.copy(id = shown.id, name = shown.name), listOf(shown)) == 0) tell("Already the same as ${source.name}")
+        else edits.copy(all.activeProfile, source)
+    }
 
     fun discard() {
         if (saving) return
@@ -68,13 +80,37 @@ internal class ProfileEditor(
         submit("Couldn't switch profile.") { saver.save("source_profile", JsonPrimitive(id)) { it.copy(sourceProfile = id) } }
     }
 
+    /** Adds a profile and makes it the active one, as that is the one that is edited. */
+    fun add() {
+        if (saving || draft != null) return
+        submit("Couldn't add a profile.", done = { if (it) tell("${settings?.activeProfile?.name} added") }) {
+            saver.savePart(read, { patch("source_profiles" to json.encodeToJsonElement(it.sourceProfiles), "source_profile" to JsonPrimitive(it.sourceProfile)) }) {
+                val added = SourceProfile.new(it.sourceProfiles)
+                it.copy(sourceProfiles = it.sourceProfiles + added, sourceProfile = added.id)
+            }
+        }
+    }
+
+    /** Deletes the profile [id] with the edits to it. What it was chosen for goes on with the first one left. */
+    fun delete(id: Int) {
+        if (saving) return
+        val name = settings?.sourceProfiles?.firstOrNull { it.id == id }?.name ?: return
+        submit("Couldn't delete the profile.", done = { if (it) tell("$name deleted") }) {
+            saver.savePart("source_profiles", read, { json.encodeToJsonElement(it.sourceProfiles) }) { it.withoutProfile(id) }
+        }
+    }
+
+    private fun patch(vararg values: Pair<String, JsonElement>) = JsonObject(mapOf(*values))
+
     /** Saves the edits. [onSaved] isn't called when the server refuses them: they are still there then. */
     fun save(onSaved: () -> Unit = {}) {
         val apply = edits.send() ?: return
+        val id = draft?.id
         val name = draft?.name
         submit("Couldn't save the change.", done = { saved ->
             edits.finish(saved, stored)
-            if (saved) {
+            if (saved && stored.none { it.id == id }) tell("$name was deleted on another device")
+            else if (saved) {
                 addedSources = emptySet()
                 tell("$name saved")
                 onSaved()

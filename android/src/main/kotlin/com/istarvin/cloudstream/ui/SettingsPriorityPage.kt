@@ -105,6 +105,7 @@ internal fun PriorityPage(
     val changes = profiles.draft?.let { draft -> s?.let { profileChanges(draft, it.sourceProfiles) } } ?: 0
     val unsaved = changes > 0 || profiles.saving
     var adding by rememberSaveable { mutableStateOf<Adding?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<Int?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var othersOpen by rememberSaveable { mutableStateOf(false) }
     var allLevels by rememberSaveable { mutableStateOf(false) }
@@ -147,6 +148,29 @@ internal fun PriorityPage(
                             help = if (unsaved) "Save or discard your changes to switch." else null, enabled = !unsaved,
                         ) { id -> profiles.select(id) }
                     }
+                    val others = settings.sourceProfiles.filter { it.id != shown.id }
+                    if (others.isNotEmpty()) row {
+                        // One row for both, so that a remote stays on it.
+                        val from = profiles.replaced?.from
+                        var choosing by rememberSaveable { mutableStateOf(false) }
+                        ActionRow(
+                            if (from != null) "Undo the copy" else "Copy from another profile",
+                            help = if (from != null) "Copied from $from. Nothing is saved until you save this profile."
+                            else "Replaces everything in this profile but its name.",
+                        ) {
+                            tableHeight = 0
+                            if (from != null) profiles.undo() else choosing = true
+                        }
+                        if (choosing) ChoiceSheet(
+                            "Copy from", others.map { it.id }, null, { id -> others.firstOrNull { it.id == id }?.name.orEmpty() }, onDismiss = { choosing = false },
+                        ) { id ->
+                            choosing = false
+                            id?.let(profiles::copyFrom)
+                        }
+                    }
+                    if (settings.sourceProfiles.size < SourceProfile.MAX_COUNT) row {
+                        ActionRow("Add a profile", enabled = !unsaved) { profiles.add() }
+                    }
                 }
             }
 
@@ -170,6 +194,24 @@ internal fun PriorityPage(
                             tableHeight = 0
                             allLevels = !allLevels
                         }
+                    }
+                }
+            }
+
+            block("autoplay") {
+                SettingsGroup(
+                    note = if (settings.autoplayBest) "The first link to reach this total plays right away. If none does, the best one plays once all links are in."
+                    else "Has no effect while playing the best link automatically is off.",
+                ) {
+                    row {
+                        val usual = shown.autoPlayPriority == SourceProfile.AUTO_PLAY_PRIORITY
+                        PriorityRow(
+                            "Auto-play score", shown.autoPlayPriority, plain = usual, was = was(shown.autoPlayPriority, saved.autoPlayPriority),
+                            note = if (usual) null else "Normally ${SourceProfile.AUTO_PLAY_PRIORITY}", spoken = "the auto-play score",
+                            extra = if (usual) null else Extra(Lucide.RotateCcw, "Put the auto-play score back to ${SourceProfile.AUTO_PLAY_PRIORITY}") {
+                                edit("autoplay") { it.copy(autoPlayPriority = SourceProfile.AUTO_PLAY_PRIORITY) }
+                            },
+                        ) { n -> edit("autoplay") { it.copy(autoPlayPriority = n) } }
                     }
                 }
             }
@@ -271,19 +313,30 @@ internal fun PriorityPage(
                     row { TextRow("Name", shown.name, placeholder = "Profile ${shown.id}", maxLength = 80, accept = { true }) { name -> profiles.edit { it.copy(name = name) } } }
                     row {
                         // One row for both, so that a remote stays on it.
-                        val undo = profiles.canUndoReset
+                        val undo = profiles.replaced?.let { it.from == null } == true
                         ActionRow(
                             if (undo) "Undo the reset" else "Start over",
                             help = if (undo) "Nothing is saved until you save this profile." else "Puts every priority and hidden-link setting back to normal.",
                             enabled = undo || !shown.isUsual,
                         ) {
                             tableHeight = 0
-                            if (undo) profiles.undoReset() else profiles.reset()
+                            if (undo) profiles.undo() else profiles.reset()
                         }
+                    }
+                    if (settings.sourceProfiles.size > 1) row {
+                        ActionRow("Delete this profile", tone = Tone.Danger, enabled = !profiles.saving) { deleting = shown.id }
                     }
                 }
             }
         }
+    }
+
+    val leaving = s?.sourceProfiles?.firstOrNull { it.id == deleting }
+    if (leaving != null) ConfirmDialog(
+        "Delete ${leaving.name}?", deletionText(leaving.id, s, unsaved), "Delete", onDismiss = { deleting = null },
+    ) {
+        deleting = null
+        profiles.delete(leaving.id)
     }
 
     when (adding) {
@@ -304,6 +357,19 @@ internal fun PriorityPage(
         }
         null -> Unit
     }
+}
+
+/** What deleting the profile [id] of [settings] comes to. */
+private fun deletionText(id: Int, settings: ServerSettings, unsaved: Boolean): String {
+    val after = settings.withoutProfile(id)
+    val next = after.sourceProfiles.first().name
+    val moves = when ((after.sourceProfile != settings.sourceProfile) to (after.downloadSourceProfile != settings.downloadSourceProfile)) {
+        true to true -> " Playback and downloads switch to $next."
+        true to false -> " Playback switches to $next."
+        false to true -> " Downloads switch to $next."
+        else -> ""
+    }
+    return "Its priorities are lost on every device${if (unsaved) ", and so are your unsaved changes" else ""}.$moves"
 }
 
 private fun minus(n: Int) = "$n".replace('-', '−')
@@ -385,7 +451,7 @@ private fun PriorityTable(profile: SourceProfile, rows: List<PriorityLevel>, mis
                         if (more > 0) Text("and $more more", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal), color = Palette.muted)
                     }
                     totals.forEach { total ->
-                        val now = autoplay && total >= SourceProfile.AUTO_PLAY_PRIORITY
+                        val now = autoplay && total >= profile.autoPlayPriority
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             Text(
                                 minus(total),
@@ -406,7 +472,7 @@ private fun PriorityTable(profile: SourceProfile, rows: List<PriorityLevel>, mis
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "${SourceProfile.AUTO_PLAY_PRIORITY}", Modifier.clip(TotalShape).background(Palette.accentSoft).padding(horizontal = 8.dp, vertical = 2.dp),
+                    minus(profile.autoPlayPriority), Modifier.clip(TotalShape).background(Palette.accentSoft).padding(horizontal = 8.dp, vertical = 2.dp),
                     style = legend.merge(TabularNumbers).copy(fontWeight = FontWeight.SemiBold), color = Palette.accent,
                 )
                 Text("or more starts auto-play right away", style = legend, color = Palette.muted)
@@ -433,6 +499,8 @@ private fun PriorityRow(
     note: String? = null,
     /** Its place is kept when there is none, so that the numbers of all rows line up. */
     extra: Extra? = null,
+    /** What the number is, for screen readers. */
+    spoken: String = "the priority of $label",
     onChange: (Int) -> Unit,
 ) {
     // The name needs room of its own next to the controls; with a narrow screen or large text they go below it.
@@ -442,7 +510,7 @@ private fun PriorityRow(
     val controls: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onChange((value - 1).coerceAtLeast(-1000)) }, enabled = value > -1000, modifier = Modifier.tvFocusIndicator()) {
-                Icon(Lucide.Minus, "Lower the priority of $label")
+                Icon(Lucide.Minus, "Lower $spoken")
             }
             Text(
                 minus(value), Modifier.widthIn(min = 32.dp), textAlign = TextAlign.Center,
@@ -450,7 +518,7 @@ private fun PriorityRow(
                 color = if (value < 0) Palette.danger else if (plain) Palette.muted else Palette.text,
             )
             IconButton(onClick = { onChange((value + 1).coerceAtMost(1000)) }, enabled = value < 1000, modifier = Modifier.tvFocusIndicator()) {
-                Icon(Lucide.Plus, "Raise the priority of $label")
+                Icon(Lucide.Plus, "Raise $spoken")
             }
             if (extra != null) IconButton(onClick = extra.onClick, modifier = Modifier.tvFocusIndicator()) {
                 Icon(extra.icon, extra.label, Modifier.size(20.dp), tint = Palette.muted)
