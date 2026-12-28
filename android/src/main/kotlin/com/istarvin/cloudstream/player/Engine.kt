@@ -15,6 +15,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -143,6 +144,11 @@ class Engine(context: Context, private val http: OkHttpClient) {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) impatient = false
+            }
+
+            // libass was told no size if the subtitles were there before the picture, as when an episode starts in the background.
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) ass.render?.setStorageSize(videoSize.width, videoSize.height)
             }
         })
     }

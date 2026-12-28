@@ -119,6 +119,8 @@ data class Session(
     val upNext: Int? = null,
     /** Asks the screen to open the source picker (auto-play is off, or every link failed). */
     val pickSource: Boolean = false,
+    /** Nothing plays until the viewer picks a source, whether or not the picker is still open. */
+    val viewerPicks: Boolean = false,
 )
 
 /** The subtitle on screen and how many milliseconds [delay] it is shown after the times in its file. */
@@ -424,7 +426,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         pickJob = viewModelScope.launch {
             withTimeoutOrNull(SAVED_WAIT_MS) { _session.first { it.links.isNotEmpty() || it.linksDone } }
             val saved = _session.value.links.firstOrNull { it.source == SourceProfile.DOWNLOADED_SOURCE && it.playable }
-            if (saved != null) load(saved) else _session.update { it.copy(pickSource = true) }
+            if (saved != null) load(saved) else _session.update { it.copy(pickSource = true, viewerPicks = true) }
         }
     }
 
@@ -625,7 +627,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         recordedSuccess = recordedSuccess && s.current?.id == link.id
         pickedByHand = byHand
         _session.update {
-            it.copy(current = link, failed = it.failed - link.id, status = "loading", message = "Loading ${link.source} ${link.qualityLabel}…", pickSource = false, upNext = null)
+            it.copy(current = link, failed = it.failed - link.id, status = "loading", message = "Loading ${link.source} ${link.qualityLabel}…", pickSource = false, viewerPicks = false, upNext = null)
         }
         playJob = viewModelScope.launch {
             try {
@@ -1272,20 +1274,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
         open(item, currentPosition().takeIf { it > 5 } ?: startAt)
     }
 
+    /**
+     * Whether [s] can stay as it is for long: it is the viewer's turn, with something to pick from, or the server is away. Not
+     * while another device controls this one and may be where the pick is made: asleep, this one couldn't be reached.
+     */
+    fun waits(s: Session): Boolean = s.message == serverAway ||
+        s.viewerPicks && (s.linksDone || s.links.any { it.playable }) && cast.devices.value.none { it.id == cast.id && it.controller != null }
+
     fun dismissPicker() = _session.update { it.copy(pickSource = false) }
 
     fun onStart() {
         hidden = false
+        decodeVideo(true)
     }
 
     /** The screen is gone; [hide] when the sound goes with it (no background playback, or the player is closing). */
     fun onStop(hide: Boolean) {
         saveProgress(force = true)
-        if (!hide) return
+        if (!hide) return decodeVideo(false)
         hidden = true
         // A video paused here stays paused; a link still on its way plays if the screen is back by then.
         if (linkLoaded) playWanted = false
         player.pause()
+    }
+
+    /** Without a screen only the sound goes on. The player would decode the picture all the same, and throw it away. */
+    private fun decodeVideo(on: Boolean) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !on).build()
     }
 
     override fun onCleared() {

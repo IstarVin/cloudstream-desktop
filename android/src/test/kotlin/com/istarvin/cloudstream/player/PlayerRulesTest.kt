@@ -74,12 +74,16 @@ class PlayerRulesTest {
     }
 
     @Test fun `the screen stays awake only while the video plays or is about to`() {
-        assertTrue(keepScreenOn("resolving", countingDown = false, playWhenReady = false))
-        assertTrue(keepScreenOn("loading", countingDown = false, playWhenReady = false))
-        assertTrue(keepScreenOn("playing", countingDown = false, playWhenReady = true))
-        assertFalse(keepScreenOn("playing", countingDown = false, playWhenReady = false))
-        assertTrue(keepScreenOn("ended", countingDown = true, playWhenReady = true))
-        assertFalse(keepScreenOn("ended", countingDown = false, playWhenReady = true))
-        assertFalse(keepScreenOn("error", countingDown = false, playWhenReady = true))
+        assertTrue(keepScreenOn("resolving", countingDown = false, playWhenReady = false, waits = false))
+        assertTrue(keepScreenOn("loading", countingDown = false, playWhenReady = false, waits = false))
+        assertFalse(keepScreenOn("resolving", countingDown = false, playWhenReady = true, waits = true))
+        assertFalse(keepScreenOn("loading", countingDown = false, playWhenReady = true, waits = true))
+        assertTrue(keepScreenOn("playing", countingDown = false, playWhenReady = true, waits = false))
+        // What already plays goes on while its list of links can't be had.
+        assertTrue(keepScreenOn("playing", countingDown = false, playWhenReady = true, waits = true))
+        assertFalse(keepScreenOn("playing", countingDown = false, playWhenReady = false, waits = false))
+        assertTrue(keepScreenOn("ended", countingDown = true, playWhenReady = true, waits = false))
+        assertFalse(keepScreenOn("ended", countingDown = false, playWhenReady = true, waits = false))
+        assertFalse(keepScreenOn("error", countingDown = false, playWhenReady = true, waits = false))
     }
 }

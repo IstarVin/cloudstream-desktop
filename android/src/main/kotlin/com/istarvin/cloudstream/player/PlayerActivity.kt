@@ -64,7 +64,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onVideoSizeChanged(videoSize: VideoSize) = updatePip()
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = updateScreenOn()
         })
-        lifecycleScope.launch { merge(vm.session, vm.loadError).collect { updateScreenOn() } }
+        lifecycleScope.launch { merge(vm.session, vm.loadError, app.cast.devices).collect { updateScreenOn() } }
 
         // A recreated activity keeps what is running or loading.
         if (!vm.requested) openIntent()
@@ -114,7 +114,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun updateScreenOn() {
         val s = vm.session.value
-        if (vm.loadError.value == null && keepScreenOn(s.status, s.upNext != null, vm.player.playWhenReady)) {
+        if (vm.loadError.value == null && keepScreenOn(s.status, s.upNext != null, vm.player.playWhenReady, vm.waits(s))) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -219,9 +219,12 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
-/** Whether the screen stays awake: while the video plays or is about to; it may sleep when paused, ended or failed. */
-internal fun keepScreenOn(status: String, countingDown: Boolean, playWhenReady: Boolean): Boolean = when (status) {
-    "resolving", "loading" -> true
+/**
+ * Whether the screen stays awake: while the video plays or is about to. It may sleep when paused, ended or failed, and when
+ * the player [waits] for the viewer or the server, which can take all night.
+ */
+internal fun keepScreenOn(status: String, countingDown: Boolean, playWhenReady: Boolean, waits: Boolean): Boolean = when (status) {
+    "resolving", "loading" -> !waits
     "playing" -> playWhenReady
     "ended" -> countingDown
     else -> false
