@@ -115,16 +115,17 @@ class Engine(context: Context, private val http: OkHttpClient) {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
         // Keep recent samples for backward seeks, including the keyframe needed to decode them.
-        // Buffer ahead without delaying startup; high-bitrate streams hit the byte target sooner.
+        // Buffer ahead without delaying startup; high-bitrate streams hit the byte target sooner. What is kept behind
+        // counts toward that target too, so it has to be short, or a 4K stream has next to nothing ahead.
         val loadControl = DefaultLoadControl.Builder()
-            .setBackBuffer(30_000, true)
+            .setBackBuffer(BACK_BUFFER_MS, true)
             .setBufferDurationsMs(
                 60_000,
                 120_000,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
             )
-            .setTargetBufferBytes(128 * 1024 * 1024)
+            .setTargetBufferBytes(bufferBytes(Runtime.getRuntime().maxMemory()))
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         player = ExoPlayer.Builder(context)
@@ -270,6 +271,15 @@ class Engine(context: Context, private val http: OkHttpClient) {
         val EBML_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
     }
 }
+
+/** How much of what was played stays loaded: one double tap back by default. Media3 can't change it later on. */
+internal const val BACK_BUFFER_MS = 10_000
+
+/**
+ * How many bytes of the video may be loaded in an app that may use [maxHeap]. They are on the Java heap, which the app
+ * and, on "This device", the plugins need as well.
+ */
+internal fun bufferBytes(maxHeap: Long): Int = (maxHeap / 3).coerceIn(32L shl 20, 128L shl 20).toInt()
 
 /** Whether a load that failed after [durationMs] says that the host doesn't answer at all: a long wait, and not a byte. */
 internal fun silentHost(bytesLoaded: Long, durationMs: Long) = bytesLoaded == 0L && durationMs > 5_000

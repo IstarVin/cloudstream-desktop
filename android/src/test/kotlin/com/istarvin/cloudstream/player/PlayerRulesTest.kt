@@ -36,6 +36,22 @@ class PlayerRulesTest {
         assertFalse(silentHost(bytesLoaded = 40_000, durationMs = 10_050))
     }
 
+    @Test fun `the video takes a third of the app's memory at most`() {
+        val mb = 1L shl 20
+        assertEquals(128 * mb, bufferBytes(512 * mb).toLong())
+        assertEquals(256 * mb / 3, bufferBytes(256 * mb).toLong())
+        assertEquals(64 * mb, bufferBytes(192 * mb).toLong())
+        assertEquals(32 * mb, bufferBytes(64 * mb).toLong())
+        // Without a limit, or a very large one.
+        assertEquals(128 * mb, bufferBytes(Long.MAX_VALUE).toLong())
+    }
+
+    @Test fun `a 4K stream has more loaded ahead than what is kept behind takes`() {
+        // 25 Mbit/s on a phone that gives an app 256 MB.
+        val seconds = bufferBytes(256L shl 20) * 8L / 25_000_000
+        assertTrue("$seconds s in all", seconds - BACK_BUFFER_MS / 1000 > BACK_BUFFER_MS / 1000)
+    }
+
     private fun link(id: String, source: String = "A", name: String = "A", quality: Int = 1080, playable: Boolean = true) =
         LinkDto(id, source, name, quality, "${quality}p", "M3U8", drm = false, playable = playable, proxied = false, host = "")
 
