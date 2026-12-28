@@ -33,6 +33,16 @@
     queryFn: api.status,
     refetchInterval: 4000,
   }));
+  // Plugins can be installed or removed with this page open (from another tab or device, or finishing late), and the
+  // status says how many sources there are now.
+  $effect(() => {
+    const count = status.data?.providers;
+    const listed = providers.data?.length;
+    if (count === undefined || listed === undefined || count === listed) return;
+    untrack(
+      () => void client.invalidateQueries({ queryKey: ["providers"] }, { cancelRefetch: false }),
+    );
+  });
   const continueQ = createQuery(() => ({ queryKey: ["continue"], queryFn: api.continueWatching }));
   // Something can be resumed from here, so progress moves while this page stays open. Derived, so that position
   // ticks don't refetch.

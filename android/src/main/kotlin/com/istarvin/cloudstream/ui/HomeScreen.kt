@@ -88,6 +88,7 @@ import com.istarvin.cloudstream.data.SavedServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -115,6 +116,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val provider = MutableStateFlow<String?>(null)
     val categories = MutableStateFlow<Set<String>>(emptySet())
     private var sectionJob: Job? = null
+    private var watching: Job? = null
     private val pageJobs = mutableListOf<Job>()
     val sections = MutableStateFlow<Load<List<HomeSection>>>(Load.Loading)
     internal val pages = mutableStateMapOf<Int, HomeSectionPager>()
@@ -145,19 +147,46 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 load()
             }
         }
-        // Plugins build in the background after the server starts; show the progress and reload when they're in.
-        viewModelScope.launch {
+        watchServer()
+    }
+
+    /**
+     * Looks at the server now and keeps looking, so plugins installed since the sources were listed show up. Called again
+     * each time Home is come back to.
+     */
+    fun watchServer() {
+        watching?.cancel()
+        watching = viewModelScope.launch {
+            syncProviders()
+            // Plugins build in the background after the server starts; show the progress and reload when they're in.
             while (true) {
                 val s = runCatching { api.status() }.getOrNull()
+                ensureActive()
                 val wasBuilding = status.value?.building == true
                 status.value = s
+                val listed = (providers.value as? Load.Ok)?.value?.size
                 if (s != null && wasBuilding && !s.building) load()
+                else if (s != null && listed != null && s.providers != listed) syncProviders()
                 // Keeps looking while there is nothing to show, so plugins appear as they load.
                 else if (nothingToBrowse) {
                     if (runCatching { api.providers() }.getOrNull()?.any { it.hasMainPage } == true) load() else checkPlugins()
                 }
                 delay(if (s?.building == true || providers.value !is Load.Ok || provider.value == null) 4000 else 30_000)
             }
+        }
+    }
+
+    /** Lists the sources again. The page stays as it is unless its source is gone or it had none. */
+    private suspend fun syncProviders() {
+        if (providers.value !is Load.Ok) return
+        val list = runCatching { api.providers() }.getOrNull() ?: return
+        providers.value = Load.Ok(list)
+        val withHome = list.filter { it.hasMainPage }
+        if (withHome.none { it.name == provider.value }) {
+            val saved = prefs.homeProvider(server)
+            val chosen = withHome.firstOrNull { it.name == saved } ?: withHome.firstOrNull()
+            if (chosen?.name != provider.value) choose(chosen?.name, remember = false)
+            if (chosen == null) checkPlugins()
         }
     }
 
@@ -292,7 +321,10 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     var resuming by remember { mutableStateOf<String?>(null) }
     val returned = rememberReturnedServer()
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshContinue() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.watchServer()
+        vm.refreshContinue()
+    }
 
     /** Plays where the episode was left, without going through the title's page. */
     fun resume(entry: ContinueEntry) {
