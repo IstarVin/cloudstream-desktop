@@ -487,7 +487,8 @@ fun PlayerScreen(
                     // Clear of the control bar, or a swipe's timeline, while it shows. Only Media3's text subtitles can be raised: libass places ASS
                     // ones by their script, and moving its overlay would take signs off the things they label.
                     val below = if (swiping) trackHeight else if (controls && !locked) barHeight else 0
-                    val bar = if (!inPip && screenHeight > 0) (below.toFloat() / screenHeight).coerceAtMost(0.5f) else 0f
+                    val blank = (BlankAboveTimes.value * view.resources.displayMetrics.density).toInt()
+                    val bar = if (!inPip && screenHeight > 0) ((below - blank).toFloat() / screenHeight).coerceIn(0f, 0.5f) else 0f
                     view.setSubtitleBottomPaddingFraction(maxOf(bar, prefs.subtitleBottom))
                     setApplyEmbeddedStyles(true)
                 }

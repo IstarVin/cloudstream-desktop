@@ -254,6 +254,12 @@ internal fun PlayerControls(
 private val AboveTimeline = 56.dp
 
 /**
+ * The empty top of the foot, and of a swipe's timeline: the times are low in a row as high as a finger needs. Subtitles
+ * come down into it, to stand just above the times' text.
+ */
+internal val BlankAboveTimes = 36.dp
+
+/**
  * The top row, the middle and the foot, in the order a keyboard goes through them. The middle stands at the window's
  * centre whatever the top row holds, so that opening a long title doesn't move it; only a window too low for that
  * pushes it up, clear of the timeline.
