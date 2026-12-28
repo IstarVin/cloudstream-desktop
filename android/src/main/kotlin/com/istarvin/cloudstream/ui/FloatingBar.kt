@@ -138,6 +138,11 @@ internal fun Modifier.backdropSource(backdrop: Backdrop?): Modifier = if (backdr
 internal fun Modifier.litEdge(shape: Shape = CircleShape): Modifier =
     border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.27f), Color.White.copy(alpha = 0.02f))), shape)
 
+/** Clear glass, for what stands on the page: only the page's glow is behind it, which is blurred already. */
+internal val ClearGlass = Color.White.copy(alpha = 0.08f)
+
+internal fun Modifier.clearGlass(shape: Shape = CircleShape): Modifier = clip(shape).background(ClearGlass).litEdge(shape)
+
 /** How much of its tint glass has where nothing is blurred behind it. */
 internal const val GlassAlone = 0.92f
 

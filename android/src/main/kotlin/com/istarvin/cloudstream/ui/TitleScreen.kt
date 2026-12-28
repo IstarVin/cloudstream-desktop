@@ -72,6 +72,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -766,7 +767,7 @@ private fun EpisodesHeader(
         RemoteTextField(
             filter, onFilter,
             placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { Icon(Lucide.Search, null, tint = Palette.muted) },
+            leadingIcon = { Icon(Lucide.Search, null, tint = Palette.onGlass) },
             // A phone's button beside the heading closes and clears, and a remote can't reach a button in the field.
             trailingIcon = if (tv || !wide || filter.isEmpty()) null else ({
                 IconButton(onClick = { onFilter("") }) { Icon(Lucide.X, "Clear episode search") }
@@ -774,7 +775,17 @@ private fun EpisodesHeader(
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide() }),
-            modifier = modifier.focusRequester(field).semantics { contentDescription = "Find an episode" },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = ClearGlass,
+                unfocusedContainerColor = ClearGlass,
+                focusedPlaceholderColor = Palette.onGlass,
+                unfocusedPlaceholderColor = Palette.onGlass,
+                unfocusedBorderColor = Color.Transparent,
+                focusedBorderColor = Palette.accent,
+            ),
+            modifier = modifier.litEdge(MaterialTheme.shapes.control).focusRequester(field).semantics { contentDescription = "Find an episode" },
+            // Beside the season and the range, and as high. On touch it keeps the height of a field.
+            compact = tv,
         )
     }
 
@@ -837,7 +848,7 @@ private fun EpisodesHeader(
         if (searching) search(Modifier.fillMaxWidth())
         else if (seasons.size > 1 || canFind || pages) Row(
             // As tall as the field, which stands in its place on a phone: a line of text between Material's paddings of 16.
-            Modifier.fillMaxWidth().heightIn(min = if (canFind) fieldHeight else 48.dp),
+            Modifier.fillMaxWidth().heightIn(min = if (canFind && !tv) fieldHeight else 48.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp),
         ) {
             if (seasons.size > 1) Box(if (wide) Modifier.widthIn(max = 260.dp) else Modifier.weight(1f)) {
@@ -862,8 +873,7 @@ private fun SeasonPicker(seasons: List<Pair<Int?, String>>, season: Int?, onSeas
     var choosing by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.heightIn(min = 48.dp).tvFocusIndicator().clip(MaterialTheme.shapes.control)
-                .background(Palette.surface2).border(1.dp, Palette.line, MaterialTheme.shapes.control)
+            Modifier.heightIn(min = 48.dp).tvFocusIndicator().clearGlass(MaterialTheme.shapes.control)
                 .clickable(onClickLabel = "Choose season", role = Role.DropdownList) { choosing = true }
                 .padding(start = 16.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -872,7 +882,7 @@ private fun SeasonPicker(seasons: List<Pair<Int?, String>>, season: Int?, onSeas
                 seasons.firstOrNull { it.first == season }?.second.orEmpty(),
                 Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Icon(Lucide.ChevronDown, null, Modifier.size(18.dp), tint = Palette.muted)
+            Icon(Lucide.ChevronDown, null, Modifier.size(18.dp), tint = Palette.onGlass)
         }
         ChoiceMenu(choosing, { choosing = false }, seasons.map { it.second }, seasons.indexOfFirst { it.first == season }, "Current season") { onSeason(seasons[it].first) }
     }
@@ -926,10 +936,7 @@ private fun EpisodeRange(page: Int, total: Int, onPage: (Int) -> Unit) {
             Icon(icon, name, Modifier.size(20.dp), tint = if (on) Palette.text else Palette.muted.copy(alpha = 0.5f))
         }
     }
-    Row(
-        Modifier.clip(MaterialTheme.shapes.control).background(Palette.surface).border(1.dp, Palette.line, MaterialTheme.shapes.control),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(Modifier.clearGlass(MaterialTheme.shapes.control), verticalAlignment = Alignment.CenterVertically) {
         Step(Lucide.ChevronLeft, "Previous episodes", page - 1)
         Box {
             Row(
@@ -940,7 +947,7 @@ private fun EpisodeRange(page: Int, total: Int, onPage: (Int) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(ranges.getOrElse(page) { "" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Icon(Lucide.ChevronDown, null, Modifier.size(16.dp), tint = Palette.muted)
+                Icon(Lucide.ChevronDown, null, Modifier.size(16.dp), tint = Palette.onGlass)
             }
             ChoiceMenu(choosing, { choosing = false }, ranges, page, "Current episodes", onPage)
         }

@@ -71,7 +71,7 @@ internal val PillFill = PillGlass.copy(alpha = GlassAlone)
 internal fun Modifier.pillGlass(backdrop: Backdrop?): Modifier = glass(backdrop, PillGlass)
 
 /** How it looks on the page: clear glass. Only the page's glow is behind it, which is blurred already. */
-internal fun Modifier.pillPlain(): Modifier = clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).litEdge()
+internal fun Modifier.pillPlain(): Modifier = clearGlass()
 
 /**
  * The source Home shows and the search of it: one pill made like the navigation's. [surface] is its background and edge.

@@ -298,7 +298,10 @@
 </script>
 
 {#snippet pagination(bottom = false)}
-  <nav class="pagination" aria-label={bottom ? "Episode pages, bottom" : "Episode pages"}>
+  <nav
+    class="pagination glass lit-edge"
+    aria-label={bottom ? "Episode pages, bottom" : "Episode pages"}
+  >
     <button
       class="page-button"
       aria-label="Previous episode page"
@@ -405,7 +408,7 @@
   {#if seasonNumbers.length > 1 || canFind || filtered.length > PAGE_SIZE}
     <div class={["toolbar", { searching }]}>
       {#if seasonNumbers.length > 1}
-        <label class="season-picker">
+        <label class="season-picker lit-edge">
           <span class="sr-only">Season</span>
           <select
             aria-label="Season"
@@ -423,7 +426,7 @@
         </label>
       {/if}
       {#if canFind}
-        <div class="episode-search">
+        <div class="episode-search glass lit-edge">
           <Search size={17} strokeWidth={1.8} aria-hidden="true" />
           <input
             type="search"
@@ -637,6 +640,32 @@
     gap: 12px;
     margin-top: 16px;
   }
+  /*
+   * Clear glass, as the source selector on Home: only the page's glow is behind, which is blurred already. The words on
+   * it are lighter for the lighter ground.
+   */
+  .season-picker,
+  .glass {
+    --muted: var(--on-glass);
+    position: relative;
+    border-radius: var(--radius-control);
+  }
+  .season-picker select,
+  .glass {
+    border: 1px solid transparent;
+    background-color: rgb(255 255 255 / 0.08);
+  }
+  /* Over the border rather than inside it. */
+  .glass::before {
+    inset: -1px;
+  }
+  .season-picker select:hover {
+    border-color: transparent;
+    background-color: rgb(255 255 255 / 0.12);
+  }
+  .season-picker select:focus-visible {
+    border-color: var(--accent);
+  }
   .season-picker {
     display: flex;
     min-width: 0;
@@ -656,9 +685,6 @@
     align-items: center;
     gap: 9px;
     padding: 0 12px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    border-radius: var(--radius-control);
     color: var(--muted);
     flex: 1;
     min-width: 190px;
@@ -744,9 +770,6 @@
   /* One control: the arrows step through the ranges that the list between them picks from. */
   .pagination {
     flex-shrink: 0;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-control);
-    background: var(--surface);
     font-variant-numeric: tabular-nums;
   }
   .toolbar .pagination:not(:first-child) {
@@ -761,7 +784,7 @@
   }
   .page-button:hover:not(:disabled) {
     color: var(--accent);
-    background: var(--surface-2);
+    background: rgb(255 255 255 / 0.08);
   }
   .page-button:disabled {
     opacity: 0.35;
@@ -775,6 +798,13 @@
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     background-color: transparent;
+  }
+  .range-picker select:hover {
+    border-color: transparent;
+    background-color: rgb(255 255 255 / 0.08);
+  }
+  .range-picker select:focus-visible {
+    border-color: var(--accent);
   }
   .page-total {
     margin-inline: 4px;
