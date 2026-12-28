@@ -115,6 +115,7 @@ import desktop.api.Details
 import desktop.api.Episode
 import desktop.api.Progress
 import desktop.api.ProgressRequest
+import desktop.api.ProviderDto
 import desktop.player.NextUp
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.BulkResult
@@ -391,6 +392,10 @@ private fun TitleContent(
     onBookmark: (String?) -> Unit,
     onWatched: (Episode) -> Unit,
 ) {
+    // For the source's logo; the page does without it if the list can't be had.
+    val api = LocalContext.current.app.api
+    var source by remember(d.provider) { mutableStateOf<ProviderDto?>(null) }
+    LaunchedEffect(d.provider) { source = runCatching { api.providers() }.getOrNull()?.find { it.name == d.provider } }
     // Sub first, whichever the source lists first.
     val dubs = d.episodes.mapNotNull { it.dub }.distinct().sortedByDescending { it == "Subbed" }
     val seasons = episodes.map { it.season }.distinct()
@@ -489,7 +494,7 @@ private fun TitleContent(
             ) else TitleActions(
                 d, episodes, next, actionsOpen, { actionsOpen = it }, actionsPress, onPlay, onBookmark, downloadUi, onSearch, onOpenPage,
             )
-            Part.Facts -> TitleFacts(d)
+            Part.Facts -> TitleFacts(d, source)
             Part.Cards -> EpisodeCards(shown, cardRow, d, next?.data, downloadUi, focusEpisode, { focusEpisode = null }, onPlay, onWatched)
             Part.Plot -> Overview(plot, d.provider + d.url)
             Part.EpisodesHeader -> EpisodesHeader(

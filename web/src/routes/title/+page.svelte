@@ -4,6 +4,7 @@
   import HomeShelf from "#lib/components/HomeShelf.svelte";
   import LoadingSkeleton from "#lib/components/LoadingSkeleton.svelte";
   import Poster from "#lib/components/Poster.svelte";
+  import SourceBadge from "#lib/components/SourceBadge.svelte";
   import TitleActions from "#lib/components/TitleActions.svelte";
   import TitleHeader from "#lib/components/TitleHeader.svelte";
   import TitleHero from "#lib/components/TitleHero.svelte";
@@ -219,7 +220,7 @@
           {d.score.toFixed(1)}
         </span>{/if}
       {#if d.showStatus}<span class="muted">{d.showStatus}</span>{/if}
-      <span class="muted">{d.provider}</span>
+      <SourceBadge provider={d.provider} />
     </div>
 
     {#if plot}

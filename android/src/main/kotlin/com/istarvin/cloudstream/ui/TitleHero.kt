@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import coil3.Image
 import coil3.compose.AsyncImage
 import desktop.api.Details
+import desktop.api.ProviderDto
 import kotlin.coroutines.coroutineContext
 
 /*
@@ -324,7 +326,7 @@ internal fun TitleHeader(d: Details, art: TitleArt, shown: Boolean, bar: Boolean
 /** Year, length, rating, score, state and source, on one wrapping line. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TitleFacts(d: Details) {
+internal fun TitleFacts(d: Details, source: ProviderDto?) {
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -345,8 +347,18 @@ internal fun TitleFacts(d: Details) {
                 Text("%.1f".format(score), style = MaterialTheme.typography.labelLarge)
             }
         }
-        listOfNotNull(d.showStatus?.takeIf { it.isNotBlank() }, d.provider).forEach {
+        d.showStatus?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
+        }
+        // The source, with its logo, as Home's pill shows it.
+        Row(
+            Modifier.pillPlain().padding(start = 4.dp, top = 4.dp, end = 12.dp, bottom = 4.dp)
+                .semantics(mergeDescendants = true) { contentDescription = "Source: ${d.provider}" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SourceIcon(source, size = 20.dp, round = true)
+            Text(d.provider, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

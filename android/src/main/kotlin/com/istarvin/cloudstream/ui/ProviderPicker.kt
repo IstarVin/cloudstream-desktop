@@ -75,7 +75,7 @@ internal fun SourceIcon(provider: ProviderDto?, size: Dp = 40.dp, round: Boolean
         contentAlignment = Alignment.Center,
     ) {
         val fallback: @Composable () -> Unit = {
-            Icon(Lucide.Layers, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(if (round) 18.dp else 22.dp))
+            Icon(Lucide.Layers, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(if (round) size * 0.64f else 22.dp))
         }
         val request = imageRequest(provider?.iconUrl)
         if (request == null) fallback() else SubcomposeAsyncImage(
