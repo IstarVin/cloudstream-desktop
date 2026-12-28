@@ -15,6 +15,8 @@ import io.ktor.http.CacheControl
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.install
+import io.ktor.server.http.HttpRequestLifecycle
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.cacheControl
@@ -23,6 +25,7 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.RoutingHandler
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -99,7 +102,15 @@ private fun ApplicationCall.showNsfwFor(s: Services, provider: String): Boolean 
 fun ApplicationCall.param(name: String): String =
     request.queryParameters[name] ?: throw IllegalArgumentException("Missing parameter $name")
 
-/** Server-sent events with serialized writes (several coroutines may emit at once). */
+/**
+ * A `get` for [sse], cancelled as soon as the client leaves. Otherwise that shows only when an event can't be written, and until
+ * then the server keeps the connection. On Android a dead one wakes Ktor's selector without end, which takes two cores.
+ */
+fun Route.getEvents(path: String, body: RoutingHandler) {
+    get(path, body).install(HttpRequestLifecycle) { cancelCallOnClose = true }
+}
+
+/** Server-sent events with serialized writes (several coroutines may emit at once). For a route made with [getEvents]. */
 suspend fun ApplicationCall.sse(block: suspend (emit: suspend (event: String, data: String) -> Unit) -> Unit) {
     response.cacheControl(CacheControl.NoCache(null))
     response.headers.append("X-Accel-Buffering", "no")
@@ -145,7 +156,7 @@ fun Route.apiRoutes(s: Services) {
             call.respond(s.catalog.home(call.parameters["name"]!!, call.parameters["section"]!!.toInt(), page, call.showNsfw(s)))
         }
 
-        get("/search") {
+        getEvents("/search") {
             val q = call.param("q")
             val only = call.request.queryParameters["providers"]?.split(',')?.filter { it.isNotBlank() }?.toSet()
             call.sse { emit ->
@@ -162,7 +173,7 @@ fun Route.apiRoutes(s: Services) {
             call.respond(s.catalog.details(provider, call.param("url"), call.showNsfwFor(s, provider), play = call.request.queryParameters["play"]))
         }
 
-        get("/links") {
+        getEvents("/links") {
             val name = call.param("provider")
             val data = call.param("data")
             val nsfw = call.showNsfwFor(s, name)

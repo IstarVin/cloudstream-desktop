@@ -14,6 +14,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -130,6 +131,8 @@ class Catalog(
                     onSuccess = { list -> emit(p.id, list.filter { nsfw || !Mapper.isNsfw(it) }.map { Mapper.searchItem(p.id, it) }, null) },
                     onFailure = { e ->
                         if (e is VirtualMachineError) throw e
+                        // Whoever searched has left, which is no failure of the provider.
+                        ensureActive()
                         noteFailure(p, e)
                         emit(p.id, null, describe(e))
                     },

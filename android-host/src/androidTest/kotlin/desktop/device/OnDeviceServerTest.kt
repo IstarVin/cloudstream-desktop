@@ -26,6 +26,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -40,6 +41,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.net.Socket
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -130,6 +132,24 @@ class OnDeviceServerTest {
     private fun events(text: String, kind: String) = Regex("event: $kind\ndata: (.*)").findAll(text).map { JSONObject(it.groupValues[1]) }.toList()
     private fun q(value: String) = URLEncoder.encode(value, "UTF-8")
     private fun plugin(address: OnDeviceServer.Address) = JSONArray(ok(address, "/api/plugins")).getJSONObject(0)
+
+    /** The app stops listening whenever its last screen with downloads goes. The next ping, 15 s on, would be the first to notice. */
+    @Test
+    fun anEventStreamThatIsLeftClosesAtOnce() = runBlocking<Unit> {
+        val server = OnDeviceServer.start(context)
+        val address = server.url.toHttpUrl()
+        Socket(address.host, address.port).use { client ->
+            client.soTimeout = 5_000
+            client.getOutputStream().apply {
+                write("GET /api/downloads/events?delta=1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${server.token}\r\n\r\n".toByteArray())
+                flush()
+            }
+            val lines = client.getInputStream().bufferedReader()
+            while ("event: downloads" !in checkNotNull(lines.readLine())) Unit
+            client.shutdownOutput()
+            lines.readText()
+        }
+    }
 
     @Test
     fun aPluginFromARepoGivesAStreamThroughTheProxy() = runBlocking<Unit> {

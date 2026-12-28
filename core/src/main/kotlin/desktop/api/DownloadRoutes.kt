@@ -86,7 +86,7 @@ fun Route.downloadRoutes(
     }
     // The whole list, then again whenever it changes (at most once a second while downloads report progress); for a client
     // that asks for them (`delta=1`) only the changes, since a long list is mostly finished rows that never change.
-    get("/events") {
+    getEvents("/events") {
         val delta = call.request.queryParameters["delta"] == "1"
         downloads.checkFiles()
         call.sse { emit ->
