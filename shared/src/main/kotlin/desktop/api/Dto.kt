@@ -440,9 +440,12 @@ data class ConvertTrackDto(
     val auxiliary: Boolean = false,
 )
 
-/** A file whose audio the server can convert to AAC. [offset] is how many seconds the converted stream's times run ahead. */
+/**
+ * A file whose audio the server can convert to AAC. [offset] is how many seconds the converted stream's times run ahead.
+ * [videoRange] is DOLBY_VISION, HDR10 or HLG, and null for SDR or unknown.
+ */
 @Serializable
-data class ConvertInfoDto(val duration: Double, val offset: Int, val audio: List<ConvertTrackDto>)
+data class ConvertInfoDto(val duration: Double, val offset: Int, val audio: List<ConvertTrackDto>, val videoRange: String? = null)
 
 /** A text subtitle track muxed into a Matroska stream. [header] is the ASS script header for an ASS/SSA track. */
 @Serializable

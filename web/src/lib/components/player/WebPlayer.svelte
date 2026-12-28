@@ -1083,6 +1083,9 @@
             {:else if subtitleLine}
               <div class="sub">{subtitleLine}</div>
             {/if}
+            {#if p.media.length}
+              <div class="sub media">{p.media.join(" · ")}</div>
+            {/if}
             {#if cut || wholeName}
               <button
                 class="expand"
@@ -1488,6 +1491,9 @@
   .titles .sub {
     font-size: var(--fs-body);
     line-height: 20px;
+  }
+  .titles .sub.media {
+    font-size: var(--fs-body-sm);
   }
   .titles .title.whole {
     white-space: normal;

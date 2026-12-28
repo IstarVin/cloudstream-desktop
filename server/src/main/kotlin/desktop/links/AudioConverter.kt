@@ -48,10 +48,11 @@ class AudioConverter(
     /** The conversion each player has running, by the id it made up for itself. */
     private val running = ConcurrentHashMap<String, Process>()
 
-    /** Length and audio tracks of the file behind the proxied path [stream]. */
+    /** Length, video range and audio tracks of the file behind the proxied path [stream]. */
     suspend fun info(stream: String): ConvertInfoDto {
         val command = listOf(ffprobe, "-v", "error") + INPUT_LIMITS + listOf(
-            "-show_entries", "format=duration:stream=codec_type,codec_name,channels:stream_tags=language,title" +
+            "-show_entries", "format=duration:stream=codec_type,codec_name,codec_tag_string,color_transfer,channels" +
+                ":stream_side_data=side_data_type:stream_tags=language,title" +
                 ":stream_disposition=default,comment,visual_impaired,attached_pic",
             "-of", "json", source(stream),
         )
@@ -77,7 +78,7 @@ class AudioConverter(
                 ConvertTrackDto(i, s.codec.orEmpty(), s.channels, s.tags["language"]?.takeIf { it != "und" }, s.tags["title"],
                     default = s.flag("default"), auxiliary = s.flag("comment") || s.flag("visual_impaired"))
             }
-            return ConvertInfoDto(duration, OFFSET_SECONDS, audio)
+            return ConvertInfoDto(duration, OFFSET_SECONDS, audio, probe.streams.first { it.isPicture }.videoRange)
         } finally {
             process.destroyForcibly()
         }
@@ -201,12 +202,27 @@ class AudioConverter(
         @kotlinx.serialization.SerialName("codec_type") val type: String? = null,
         @kotlinx.serialization.SerialName("codec_name") val codec: String? = null,
         val channels: Int? = null,
+        @kotlinx.serialization.SerialName("codec_tag_string") val codecTag: String? = null,
+        @kotlinx.serialization.SerialName("color_transfer") val transfer: String? = null,
+        @kotlinx.serialization.SerialName("side_data_list") val sideData: List<SideData> = emptyList(),
         val tags: Map<String, String> = emptyMap(),
         val disposition: Map<String, Int> = emptyMap(),
     ) {
         fun flag(name: String) = disposition[name] == 1
         val isPicture get() = type == "video" && !flag("attached_pic")
+
+        /** DOLBY_VISION, HDR10 or HLG; null for SDR and for a file that doesn't say. */
+        val videoRange get() = when {
+            // Matroska says Dolby Vision in the side data, an MP4 possibly only in the sample entry's name.
+            sideData.any { it.type == "DOVI configuration record" } || codecTag in DOLBY_VISION_TAGS -> "DOLBY_VISION"
+            transfer == "smpte2084" -> "HDR10"
+            transfer == "arib-std-b67" -> "HLG"
+            else -> null
+        }
     }
+
+    @Serializable
+    private class SideData(@kotlinx.serialization.SerialName("side_data_type") val type: String? = null)
 
     companion object {
         /** Added to every time, so nothing before zero (audio priming, reordered frames) has to be written; the player takes it off. */
@@ -216,6 +232,7 @@ class AudioConverter(
          * and gets them wrong, so those must come before anything that's shown.
          */
         private const val LEAD_IN = 1.0
+        private val DOLBY_VISION_TAGS = setOf("dvh1", "dvhe", "dva1", "dvav", "dav1")
         private const val IDLE_MS = 30 * 60_000L
         private val json = Json { ignoreUnknownKeys = true }
         private val STREAM = Regex("/proxy/([A-Za-z0-9_-]+)/(~?[A-Za-z0-9_-]+)(?:/[^/?#]*)?")

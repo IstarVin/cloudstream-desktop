@@ -513,7 +513,11 @@ export interface ConvertInfo {
   /** Seconds the converted stream's times run ahead of the file's. */
   offset: number;
   audio: ConvertTrack[];
+  videoRange?: VideoRange | null;
 }
+
+/** A picture with more than standard dynamic range. */
+export type VideoRange = "DOLBY_VISION" | "HDR10" | "HLG";
 
 export interface ConvertTrack {
   index: number;

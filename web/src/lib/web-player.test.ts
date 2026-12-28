@@ -834,7 +834,8 @@ describe("sound the server converts", () => {
     expect(video.play).not.toHaveBeenCalled();
     p.onVideoEvent("canplay");
     expect([video.play.mock.calls.length, p.status]).toEqual([1, "playing"]);
-    expect(server.convertInfo).not.toHaveBeenCalled();
+    // Asked about for what it is made of, but not converted.
+    expect(attached.map((a) => a.link)).toEqual(["a"]);
   });
 
   it("isn't asked for when the browser is late counting the sound", async () => {
@@ -848,7 +849,8 @@ describe("sound the server converts", () => {
     Object.assign(video, { webkitAudioDecodedByteCount: 100, webkitVideoDecodedByteCount: 100 });
     await pass(500);
     expect([playing().link, video.play.mock.calls.length]).toEqual(["a", 1]);
-    expect(server.convertInfo).not.toHaveBeenCalled();
+    // Asked about for what it is made of, but not converted.
+    expect(attached.map((a) => a.link)).toEqual(["a"]);
   });
 
   it("stays paused when paused before it could start", async () => {
@@ -863,6 +865,20 @@ describe("sound the server converts", () => {
       0,
       true,
     ]);
+  });
+
+  it("words what a file that plays by itself is made of", async () => {
+    video.webkitAudioDecodedByteCount = 100;
+    server.convertInfo.mockResolvedValue({
+      videoRange: "DOLBY_VISION",
+      audio: [{ index: 0, codec: "eac3", channels: 6, lang: "eng" }],
+    });
+    await watch([link("a")], 100);
+    p.onVideoEvent("playing");
+    await pass(0);
+    expect(p.media).toEqual(["Dolby Vision", "English", "5.1", "E-AC3"]);
+    p.onVideoEvent("playing");
+    expect(server.convertInfo).toHaveBeenCalledOnce();
   });
 
   it("plays a file that has no sound to convert", async () => {

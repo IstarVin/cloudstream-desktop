@@ -28,7 +28,7 @@ const LANGUAGES = new Intl.DisplayNames(["en"], {
 });
 
 /** The language a tag stands for; one nobody has named is shown as it came. */
-function languageName(tag: string): string {
+export function languageName(tag: string): string {
   try {
     return LANGUAGES.of(tag.replaceAll("_", "-")) ?? tag;
   } catch {

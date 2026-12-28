@@ -12,6 +12,7 @@ import {
   type Level,
 } from "./player/engine";
 import { normalizeLanguage, originalLanguage, pickAudio, pickEmbeddedSub } from "./player/audio";
+import { type MediaDetails, mediaParts, probedDetails } from "./player/media";
 import { redrawWith } from "./player/mkv-subs";
 import { prefs } from "./player/prefs.svelte";
 import {
@@ -43,6 +44,7 @@ import {
 import { awaitServer, SERVER_AWAY } from "./reconnect";
 import { sources, type SourceList, type Target } from "./sources.svelte";
 import type {
+  ConvertInfo,
   Details,
   Episode,
   Link,
@@ -198,6 +200,12 @@ class WebPlayer {
   levels = $state<Level[]>([]);
   level = $state(-1);
   embeddedSubs = $state<EmbeddedSub[]>([]);
+  /** The picture's range and the sound's language, speakers and codec, as far as they're known. */
+  media = $state<string[]>([]);
+  /** The same, of a plain file, which only the server can tell. */
+  private fileDetails: MediaDetails | null = null;
+  private described = false;
+  private probe: { url: string; info: Promise<ConvertInfo> } | null = null;
 
   private reached = $state(0);
   duration = $state(0);
@@ -379,6 +387,7 @@ class WebPlayer {
           this.message = null;
         }
         if (this.status === "playing") this.pictured = true;
+        void this.describeFile();
         break;
       case "loadeddata":
         // Not one that arrives late, after its stream was let go of. One held back may yet make way for its conversion.
@@ -639,6 +648,7 @@ class WebPlayer {
     this.tried.clear();
     this.silentLinks = [];
     this.unconvertible.clear();
+    this.probe = null;
     this.noSound = false;
     this.pickSource = false;
   }
@@ -657,6 +667,9 @@ class WebPlayer {
     this.embeddedSubs = [];
     this.embeddedSub = -1;
     this.embeddedTrack = null;
+    this.media = [];
+    this.fileDetails = null;
+    this.described = false;
     this.buffering = false;
   }
 
@@ -944,12 +957,41 @@ class WebPlayer {
     if (!this.stayPaused) this.playVideo(v);
   }
 
+  /** What the server reads in the file at [url], asked once however many want to know. */
+  private fileInfo(url: string): Promise<ConvertInfo> {
+    if (this.probe?.url === url) return this.probe.info;
+    const info = api.convertInfo(url);
+    const probe = { url, info };
+    this.probe = probe;
+    // Asked again after a failure, which may have been the server's.
+    info.catch(() => {
+      if (this.probe === probe) this.probe = null;
+    });
+    return info;
+  }
+
+  /** Asks about a plain file once it plays. Without ffmpeg, or for a downloaded file, there is just nothing to show. */
+  private async describeFile() {
+    const url = this.stream?.proxied ? this.stream.url : null;
+    if (this.described || !url || this.engine?.kind !== "native") return;
+    this.described = true;
+    const load = this.loads;
+    try {
+      const info = await this.fileInfo(url);
+      if (load !== this.loads) return;
+      this.fileDetails = probedDetails(info);
+      this.syncTracks();
+    } catch {
+      // Playback doesn't depend on it.
+    }
+  }
+
   /** Swaps the silent file for the same one with its audio converted to AAC by the server, from the current position. */
   private async convertSound(link: Link, stream: Stream) {
     const silent = this.engine;
     let info;
     try {
-      info = await api.convertInfo(stream.url);
+      info = await this.fileInfo(stream.url);
     } catch (e) {
       if (this.engine === silent)
         void this.convertFailed(link, e instanceof Error ? e.message : String(e));
@@ -1045,6 +1087,8 @@ class WebPlayer {
     this.levels = e.levels();
     this.level = e.level();
     this.embeddedSubs = e.embeddedSubs();
+    const details = e.details?.() ?? this.fileDetails;
+    this.media = details ? mediaParts(details) : [];
     if (this.audioTracks.length > 1 && !this.audioPicked) {
       this.audioPicked = true;
       this.pickAudio();

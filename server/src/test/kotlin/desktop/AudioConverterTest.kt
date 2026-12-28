@@ -126,6 +126,26 @@ class AudioConverterTest {
         }
     }
 
+    @Test
+    fun tellsAPicturesRange() = runBlocking<Unit> {
+        assumeTrue(File("/bin/sh").canExecute(), "needs sh")
+        val dir = kotlin.io.path.createTempDirectory("convert").toFile()
+        try {
+            suspend fun range(video: String): String? {
+                val json = """{"streams":[{"codec_type":"video"$video}],"format":{"duration":"5"}}"""
+                File(dir, "ffprobe").apply { writeText("#!/bin/sh\necho '$json'\n"); setExecutable(true) }
+                return AudioConverter(File(dir, "ffmpeg").path, 1).info("/proxy/a/b").videoRange
+            }
+            assertEquals(null, range(""","color_transfer":"bt709""""))
+            assertEquals("HDR10", range(""","color_transfer":"smpte2084""""))
+            assertEquals("HLG", range(""","color_transfer":"arib-std-b67""""))
+            assertEquals("DOLBY_VISION", range(""","codec_tag_string":"dvh1","color_transfer":"smpte2084""""))
+            assertEquals("DOLBY_VISION", range(""","side_data_list":[{"side_data_type":"DOVI configuration record"}]"""))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // ---- with ffmpeg -----------------------------------------------------------------------------------------------
 
     private fun run(vararg command: String): String {

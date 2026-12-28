@@ -5,6 +5,7 @@ import { ConvertedStream } from "./converted";
 import { stopsDash } from "./dash-errors";
 import { clearKeyHls } from "./hls-clearkey";
 import { SegmentFailures } from "./hls-errors";
+import { type MediaDetails, probedDetails, streamRange } from "./media";
 import { type MkvSubs, watchMkvSubs } from "./mkv-subs";
 import type { SubtitleLine } from "./subtitle-lines";
 
@@ -62,6 +63,8 @@ export interface Engine {
   setAssDelay?(delay: number): void;
   /** What the embedded ASS subtitle on screen says so far; null for any other. */
   assLines?(): SubtitleLine[] | null;
+  /** The picture and the sound playing now, as far as the stream says; a plain file says nothing here. */
+  details?(): MediaDetails;
   destroy(): void;
 }
 
@@ -209,6 +212,8 @@ export function attachConverted(
     levels: () => [],
     level: () => -1,
     setLevel: () => {},
+    // The file's own sound, not the AAC it's heard as.
+    details: () => probedDetails(info, selected),
     ...mkvEngine(mkv),
     destroy() {
       off();
@@ -377,6 +382,20 @@ function attachHls(
       hls.nextLevel = id;
       cb.onTracks();
     },
+    details() {
+      const level = hls.levels[hls.currentLevel];
+      const track = hls.audioTracks[hls.audioTrack];
+      const transfer = level?.videoRange;
+      return {
+        range: streamRange(
+          `${level?.videoCodec ?? ""},${level?.attrs["SUPPLEMENTAL-CODECS"] ?? ""}`,
+          transfer === "SDR" ? null : transfer,
+        ),
+        lang: track?.lang,
+        channels: track?.channels,
+        codec: track?.audioCodec ?? level?.audioCodec,
+      };
+    },
     embeddedSubs: () =>
       hls.subtitleTracks.map((t, i) => ({
         id: i,
@@ -396,6 +415,12 @@ function attachHls(
       video.load();
     },
   };
+}
+
+/** A descriptor of a DASH manifest. */
+interface DashProperty {
+  schemeIdUri?: string;
+  value?: string;
 }
 
 /** Reads the content's key id from the manifest, for a ClearKey link that doesn't name one. */
@@ -496,6 +521,28 @@ function attachDash(
       });
       if (id >= 0) player.setRepresentationForTypeByIndex("video", id, true);
       cb.onTracks();
+    },
+    details() {
+      const video = player.getCurrentTrackFor("video");
+      const sound = player.getCurrentTrackFor("audio");
+      // HDR is told by the manifest's transfer characteristics: 16 is PQ, 18 is HLG.
+      const properties = [
+        ...((video?.essentialProperties ?? []) as DashProperty[]),
+        ...((video?.supplementalProperties ?? []) as DashProperty[]),
+      ];
+      const transfer = properties.find((p) =>
+        p.schemeIdUri?.endsWith(":TransferCharacteristics"),
+      )?.value;
+      return {
+        range: streamRange(
+          player.getCurrentRepresentationForType("video")?.codecs,
+          transfer === "16" ? "PQ" : transfer === "18" ? "HLG" : null,
+        ),
+        lang: sound?.lang,
+        // Dolby writes a bit mask here instead of a count, which is left out.
+        channels: Number(sound?.audioChannelConfiguration?.[0]?.value),
+        codec: sound?.codec,
+      };
     },
     embeddedSubs: () =>
       texts().map((t, i) => ({
