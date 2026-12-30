@@ -12,6 +12,7 @@
   import TileSkeleton from "#lib/components/TileSkeleton.svelte";
   import { episodeLine, timeLeft, watchedAgo, wideImages } from "#lib/history-format";
   import { entryKey, HistoryRemovals } from "#lib/history-removal.svelte";
+  import { sources } from "#lib/sources.svelte";
   import { toasts } from "#lib/toast.svelte";
   import { BOOKMARK_LISTS, type HistoryEntry } from "#lib/types";
   import { Bookmark, History, Search, Trash2, X } from "@lucide/svelte";
@@ -77,6 +78,16 @@
       .filter((part) => part != null)
       .map((part) => part.replaceAll(" ", "\u00a0"))
       .join("\u00a0· ");
+
+  function play(h: HistoryEntry, data: string) {
+    void sources.play({
+      provider: h.provider,
+      url: h.url,
+      data,
+      title: h.title,
+      label: h.episodeLabel ?? null,
+    });
+  }
 
   async function forget(entry: HistoryEntry, index: number) {
     removals.add(entry);
@@ -163,6 +174,7 @@
       <div class="history-grid" bind:this={historyGrid}>
         {#each watched as h, i (entryKey(h))}
           {@const episode = episodeLine(h.episodeLabel)}
+          {@const data = h.episodeData}
           <div class="cell">
             <Poster
               provider={h.provider}
@@ -176,6 +188,7 @@
               progress={h.duration ? (h.position ?? 0) / h.duration : null}
               horizontal
               row
+              onplay={data ? () => play(h, data) : undefined}
             />
             <button
               class="forget"

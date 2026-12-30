@@ -969,6 +969,22 @@ h3 {
   transform: scale(1.04);
 }
 
+/* A card whose text plays, beside the link on its artwork. */
+.tile-play {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.tile-play:hover {
+  background: var(--surface-2);
+}
+
+.tile.split:hover .tile-link:not(:hover) .tile-art {
+  transform: none;
+}
+
 /* The ring goes around the artwork: around the whole link, the picture would cover it. */
 .tile-link:focus-visible {
   outline: none;
@@ -1041,6 +1057,17 @@ h3 {
   }
   .tile.row .tile-art {
     flex: 0 0 128px;
+  }
+  .tile.row.split {
+    display: flex;
+    gap: 12px;
+  }
+  .tile.row .tile-play {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
   }
   .tile.row:hover .tile-art {
     transform: none;

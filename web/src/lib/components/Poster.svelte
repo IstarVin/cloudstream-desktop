@@ -16,6 +16,7 @@
     progress = null,
     showProvider = false,
     badge = true,
+    onplay,
   }: {
     provider: string;
     url: string;
@@ -34,6 +35,8 @@
     showProvider?: boolean;
     /** Marks a title that is in the library. */
     badge?: boolean;
+    /** Makes the text a play button of its own, so that only the artwork opens the title. */
+    onplay?: () => void;
   } = $props();
 
   let failed = $state<string[]>([]);
@@ -46,51 +49,73 @@
   const saved = $derived(savedList());
 </script>
 
-<div class="tile" class:horizontal class:row>
-  <a class="tile-link" href={titleHref(provider, url)} title={name}>
-    <div class="tile-art">
-      {#if picture}
-        <img
-          src={picture}
-          alt=""
-          loading="lazy"
-          referrerpolicy="no-referrer"
-          onerror={() => failed.push(picture)}
-        />
-      {:else}
-        <!-- Hidden from screen readers, which get the name from under the artwork. -->
-        <span class="untitled" aria-hidden="true"><span>{name}</span></span>
-      {/if}
-      {#if saved}
-        <span
-          class="badge"
-          role="img"
-          aria-label={saved === "completed" ? "Completed" : "In your library"}
-        >
-          {#if saved === "completed"}
-            <Check size={12} strokeWidth={3} aria-hidden="true" />
-          {:else}
-            <Bookmark size={12} fill="currentColor" aria-hidden="true" />
-          {/if}
-        </span>
-      {/if}
-      {#if progress != null}
-        <div class="progress"><div style="width: {Math.min(100, progress * 100)}%"></div></div>
-      {/if}
-    </div>
-    <div class="tile-text">
-      <div class="tile-name">{name}</div>
-      <!-- An empty line keeps cards level, but would part a title from its note. -->
-      {#if lead || details || !note}
-        <div class="tile-meta">
-          {#if lead}<b>{lead}</b>{/if}
-          {lead && details ? "·" : ""}
-          {details}
-        </div>
-      {/if}
-      {#if note}<div class="tile-meta note">{note}</div>{/if}
-    </div>
-  </a>
+{#snippet art()}
+  <div class="tile-art">
+    {#if picture}
+      <img
+        src={picture}
+        alt=""
+        loading="lazy"
+        referrerpolicy="no-referrer"
+        onerror={() => failed.push(picture)}
+      />
+    {:else}
+      <!-- Hidden from screen readers, which get the name from under the artwork. -->
+      <span class="untitled" aria-hidden="true"><span>{name}</span></span>
+    {/if}
+    {#if saved}
+      <span
+        class="badge"
+        role="img"
+        aria-label={saved === "completed" ? "Completed" : "In your library"}
+      >
+        {#if saved === "completed"}
+          <Check size={12} strokeWidth={3} aria-hidden="true" />
+        {:else}
+          <Bookmark size={12} fill="currentColor" aria-hidden="true" />
+        {/if}
+      </span>
+    {/if}
+    {#if progress != null}
+      <div class="progress"><div style="width: {Math.min(100, progress * 100)}%"></div></div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet text()}
+  <div class="tile-text">
+    <div class="tile-name">{name}</div>
+    <!-- An empty line keeps cards level, but would part a title from its note. -->
+    {#if lead || details || !note}
+      <div class="tile-meta">
+        {#if lead}<b>{lead}</b>{/if}
+        {lead && details ? "·" : ""}
+        {details}
+      </div>
+    {/if}
+    {#if note}<div class="tile-meta note">{note}</div>{/if}
+  </div>
+{/snippet}
+
+<div class="tile" class:horizontal class:row class:split={onplay}>
+  {#if onplay}
+    <a class="tile-link" href={titleHref(provider, url)} title={name} aria-label="Open {name}">
+      {@render art()}
+    </a>
+    <button
+      class="tile-play"
+      type="button"
+      aria-label={[`Play ${name}`, lead, details, note].filter(Boolean).join(", ")}
+      onclick={onplay}
+    >
+      {@render text()}
+    </button>
+  {:else}
+    <a class="tile-link" href={titleHref(provider, url)} title={name}>
+      {@render art()}
+      {@render text()}
+    </a>
+  {/if}
 </div>
 
 <style>

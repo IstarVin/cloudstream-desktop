@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -53,8 +55,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -191,6 +195,28 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         }
     }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var starting by remember { mutableStateOf<String?>(null) }
+
+    /** Plays the entry's episode or film where it was left, without going through the title's page. */
+    fun play(entry: HistoryEntry, data: String) {
+        if (starting != null) return
+        starting = entry.key
+        scope.launch {
+            try {
+                val details = context.app.api.details(entry.provider, entry.url, data)
+                playEpisode(context, scope, details, data) { snackbar.showSnackbar(it) }
+                starting = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                starting = null
+                snackbar.showSnackbar("Couldn't play ${entry.title}: ${e.userMessage()}")
+            }
+        }
+    }
+
     val bar = LocalBarSpace.current
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
@@ -234,6 +260,8 @@ fun LibraryScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                             takeFocus = focusNext == e.key,
                             onFocusTaken = { focusNext = null },
                             onOpen = { onTitle(e.provider, e.url) },
+                            onPlay = e.episodeData?.let { data -> { play(e, data) } },
+                            playBusy = starting == e.key,
                             onRemove = {
                                 if (tv) removing = e
                                 else vm.removals.add(e)
@@ -327,9 +355,20 @@ private fun BookmarkFilters(saved: List<Bookmark>, list: String?, onList: (Strin
     }
 }
 
-/** A thumbnail with its progress, what was watched and when; the remove button is beside it, where a remote reaches it. */
+/**
+ * A thumbnail with its progress, which opens the title, then what was watched and when, which plays it ([onPlay] is null
+ * when there is nothing to play, and then opens the title too); the remove button is beside them, where a remote reaches it.
+ */
 @Composable
-private fun HistoryRow(entry: HistoryEntry, takeFocus: Boolean, onFocusTaken: () -> Unit, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun HistoryRow(
+    entry: HistoryEntry,
+    takeFocus: Boolean,
+    onFocusTaken: () -> Unit,
+    onOpen: () -> Unit,
+    onPlay: (() -> Unit)?,
+    playBusy: Boolean,
+    onRemove: () -> Unit,
+) {
     val arrival = remember { FocusRequester() }
     if (takeFocus) LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -341,26 +380,44 @@ private fun HistoryRow(entry: HistoryEntry, takeFocus: Boolean, onFocusTaken: ()
     val small = MaterialTheme.typography.bodySmall
     val noteStyle = (if (LocalCatalogLayout.current.television) small else small.copy(fontSize = 12.sp)).merge(TabularNumbers)
     val progress = watchedFraction(entry.position, entry.duration)
+    val pictureWidth = historyPictureWidth()
+    val shape = MaterialTheme.shapes.medium
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).focusRequester(arrival).tvRemembersFocus("history:${entry.key}")
-                .clip(MaterialTheme.shapes.medium).tvFocusIndicator(MaterialTheme.shapes.medium)
+        Box(
+            Modifier.focusRequester(arrival).tvRemembersFocus("history:${entry.key}")
+                .clip(shape).tvFocusIndicator(shape)
                 .clickable(role = Role.Button, onClickLabel = "Open ${entry.title}", onClick = onOpen)
-                .semantics(mergeDescendants = true) { progress?.let { stateDescription = "${(it * 100).toInt()}% watched" } }
+                .semantics {
+                    contentDescription = "Open ${entry.title}"
+                    progress?.let { stateDescription = "${(it * 100).toInt()}% watched" }
+                }
                 // The card's inset at the sides, so the picture starts at the gutter.
                 .padding(horizontal = CardInset, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Artwork(entry.title, entry.wideImages, Modifier.width(historyPictureWidth()).aspectRatio(16f / 9f), progress = progress)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(entry.title, style = entryTitleStyle(), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                episode?.let { Text(it, style = small, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                Text(
-                    historyNote(entry), style = noteStyle, color = Palette.muted, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { contentDescription = spokenHistoryNote(entry) },
-                )
+            Artwork(entry.title, entry.wideImages, Modifier.width(pictureWidth).aspectRatio(16f / 9f).clearAndSetSemantics { }, progress = progress) {
+                if (playBusy) CircularProgressIndicator(Modifier.align(Alignment.Center).size(22.dp), color = Palette.onImage, strokeWidth = 2.dp)
             }
+        }
+        Column(
+            Modifier.weight(1f).tvRemembersFocus("history-play:${entry.key}")
+                .clip(shape).tvFocusIndicator(shape)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (onPlay != null) "Play ${entry.title}" else "Open ${entry.title}",
+                    onClick = onPlay ?: onOpen,
+                )
+                .semantics(mergeDescendants = true) { }
+                // As tall as the picture's side, so that all of it takes a finger.
+                .heightIn(min = pictureWidth * 9f / 16f + 16.dp)
+                .padding(horizontal = CardInset, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
+            Text(entry.title, style = entryTitleStyle(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            episode?.let { Text(it, style = small, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(
+                historyNote(entry), style = noteStyle, color = Palette.muted, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = spokenHistoryNote(entry) },
+            )
         }
         IconButton(onClick = onRemove, modifier = Modifier.tvFocusIndicator(CircleShape)) {
             Icon(Lucide.X, "Remove ${entry.title} from history", Modifier.size(20.dp), tint = Palette.muted)

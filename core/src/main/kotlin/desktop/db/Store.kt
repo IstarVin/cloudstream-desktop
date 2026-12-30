@@ -30,7 +30,7 @@ class Store(private val db: Database) {
     fun history(limit: Int = 200): List<HistoryEntry> =
         db.query(
             """SELECT h.provider, h.url, h.title, h.poster, h.type, h.last_watched,
-                      p.label, COALESCE(p.position, 0), COALESCE(p.duration, 0), h.background, p.image
+                      p.label, COALESCE(p.position, 0), COALESCE(p.duration, 0), h.background, p.image, p.episode_data
                FROM history h LEFT JOIN progress p ON p.rowid = (
                    SELECT q.rowid FROM progress q WHERE q.provider = h.provider AND q.url = h.url
                    ORDER BY q.updated DESC, q.rowid DESC LIMIT 1
@@ -40,7 +40,7 @@ class Store(private val db: Database) {
             limit,
         ) {
             HistoryEntry(it.getString(1), it.getString(2), it.getString(3), it.getStringOrNull(4), it.getStringOrNull(5),
-                it.getLong(6), it.getStringOrNull(7), it.getDouble(8), it.getDouble(9), it.getStringOrNull(10), it.getStringOrNull(11))
+                it.getLong(6), it.getStringOrNull(7), it.getDouble(8), it.getDouble(9), it.getStringOrNull(10), it.getStringOrNull(11), it.getStringOrNull(12))
         }
 
     fun deleteHistory(provider: String, url: String) {

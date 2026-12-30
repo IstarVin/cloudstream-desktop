@@ -328,6 +328,8 @@ export interface HistoryEntry {
   background?: string | null;
   /** The picture of the episode in `episodeLabel`. */
   episodeImage?: string | null;
+  /** What to hand the player for that episode, or the film; missing when nothing of it was saved. */
+  episodeData?: string | null;
 }
 
 export interface ContinueEntry {

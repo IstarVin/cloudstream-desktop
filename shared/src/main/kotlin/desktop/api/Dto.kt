@@ -246,6 +246,8 @@ data class HistoryEntry(
     val background: String? = null,
     /** The picture of the episode in [episodeLabel]. */
     val episodeImage: String? = null,
+    /** What to hand the player for the episode in [episodeLabel], or the film; null when nothing of it was saved. */
+    val episodeData: String? = null,
 ) {
     /** What to show in a wide frame, best first: the next stands in when one doesn't load. */
     val wideImages: List<String> get() = listOfNotNull(episodeImage, background, poster).distinct()
