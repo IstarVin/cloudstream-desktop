@@ -2,6 +2,8 @@
   import { titleHref } from "../api";
   import { useSavedList } from "../saved";
   import { Bookmark, Check } from "@lucide/svelte";
+  import type { Snippet } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
 
   let {
     provider,
@@ -35,7 +37,10 @@
     showProvider?: boolean;
     /** Marks a title that is in the library. */
     badge?: boolean;
-    /** Makes the text a play button of its own, so that only the artwork opens the title. */
+    /**
+     * Gives the card two targets: one plays and the other opens the title. The artwork plays where the text is under it;
+     * in the compact row of a phone the text does.
+     */
     onplay?: () => void;
   } = $props();
 
@@ -47,6 +52,9 @@
     () => badge,
   );
   const saved = $derived(savedList());
+  // The width under which `.tile.row` in app.css lays the card out as a row.
+  const narrow = new MediaQuery("max-width: 599px");
+  const textPlays = $derived(row && narrow.current);
 </script>
 
 {#snippet art()}
@@ -97,19 +105,27 @@
   </div>
 {/snippet}
 
+{#snippet opens(part: string, content: Snippet)}
+  <a class={part} href={titleHref(provider, url)} title={name} aria-label="Open {name}">
+    {@render content()}
+  </a>
+{/snippet}
+
+{#snippet plays(part: string, content: Snippet)}
+  <button
+    class={part}
+    type="button"
+    aria-label={[`Play ${name}`, lead, details, note].filter(Boolean).join(", ")}
+    onclick={onplay}
+  >
+    {@render content()}
+  </button>
+{/snippet}
+
 <div class="tile" class:horizontal class:row class:split={onplay}>
   {#if onplay}
-    <a class="tile-link" href={titleHref(provider, url)} title={name} aria-label="Open {name}">
-      {@render art()}
-    </a>
-    <button
-      class="tile-play"
-      type="button"
-      aria-label={[`Play ${name}`, lead, details, note].filter(Boolean).join(", ")}
-      onclick={onplay}
-    >
-      {@render text()}
-    </button>
+    {@render (textPlays ? opens : plays)("tile-link", art)}
+    {@render (textPlays ? plays : opens)("tile-words", text)}
   {:else}
     <a class="tile-link" href={titleHref(provider, url)} title={name}>
       {@render art()}

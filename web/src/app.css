@@ -1134,20 +1134,35 @@ h3 {
   transform: scale(1.04);
 }
 
-/* A card whose text plays, beside the link on its artwork. */
-.tile-play {
+/* A card with two targets: its artwork, which is `.tile-link`, and its text. Either may be the one that plays. */
+.tile.split .tile-link,
+.tile-words {
   display: block;
   width: 100%;
-  border-radius: var(--radius-sm);
   text-align: left;
 }
 
-.tile-play:hover {
+.tile-words {
+  /* Keeps the space above the title inside its hover and focus. */
+  display: flow-root;
+  border-radius: var(--radius-sm);
+}
+
+.tile-words:hover {
   background: var(--surface-2);
 }
 
 .tile.split:hover .tile-link:not(:hover) .tile-art {
   transform: none;
+}
+
+/* Under the artwork, the highlight and ring reach past the words, which stay lined up with it. */
+@media (min-width: 600px) {
+  .tile.split .tile-words {
+    width: auto;
+    margin: 0 -8px;
+    padding: 0 8px 6px;
+  }
 }
 
 /* The ring goes around the artwork: around the whole link, the picture would cover it. */
@@ -1213,7 +1228,8 @@ h3 {
   .tile.row {
     width: 100%;
   }
-  .tile.row .tile-link {
+  .tile.row .tile-link,
+  .tile.row.split .tile-link {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -1227,7 +1243,10 @@ h3 {
     display: flex;
     gap: 12px;
   }
-  .tile.row .tile-play {
+  .tile.row.split .tile-link {
+    width: auto;
+  }
+  .tile.row .tile-words {
     display: flex;
     flex: 1;
     flex-direction: column;
