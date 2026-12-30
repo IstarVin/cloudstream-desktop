@@ -986,7 +986,29 @@ private fun Modifier.presses(s: Saved): Modifier =
     if (s.selecting) toggleable(s.picked, role = Role.Checkbox, onValueChange = { s.onPick() })
     else clickable(role = Role.Button, onClickLabel = s.mainLabel(), onClick = s.onMain)
 
-/** A title with several downloads: pressing it shows them, or hides them again. */
+/**
+ * A title's row on a touch screen, as two targets side by side: the poster, and the words with the rest of the row.
+ * [modifier] and [interaction] are the latter's.
+ */
+@Composable
+private fun RowScope.PosterAndRest(
+    d: DownloadDto, poster: Modifier.() -> Modifier, mark: (@Composable () -> Unit)?, modifier: Modifier, interaction: Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val small = MaterialTheme.shapes.small
+    Box(Modifier.padding(start = RowPadding, top = 12.dp, bottom = 12.dp).clip(small).rowFocus(small).poster()) { ArtLead(d, mark) }
+    val shape = LocalRowShape.current
+    Row(
+        modifier.weight(1f).clip(shape).rowFocus(shape).then(interaction)
+            .heightIn(min = 96.dp).padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), content = content,
+    )
+}
+
+/**
+ * A title with several downloads: pressing it shows them, or hides them again. On a touch screen its poster opens the
+ * title's page instead; a remote finds the page behind "…".
+ */
 @Composable
 private fun GroupHead(
     items: List<DownloadDto>, open: Boolean, selecting: Boolean, picked: Int,
@@ -998,21 +1020,27 @@ private fun GroupHead(
     val change = if (open) "Hide the downloads" else "Show the downloads"
     val turn by animateFloatAsState(if (open) 180f else 0f, tween(200), label = "arrow")
     val arrow: @Composable (String?) -> Unit = { Icon(Lucide.ChevronDown, it, Modifier.size(20.dp).rotate(turn), tint = Palette.muted) }
-    CardRow(modifier, picked = selecting && state == ToggleableState.On) {
-        RowMain(
-            "g${head.provider} ${head.url}", mainModifier,
-            if (selecting) Modifier.triStateToggleable(state, role = Role.Checkbox, onClick = onPick)
-            else Modifier.clickable(role = Role.Button, onClickLabel = change, onClick = onToggle).semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
-        ) {
-            ArtLead(head, if (selecting) ({ CheckMark(state, "All ${items.size} downloads of ${head.title}") }) else null)
-            RowWords {
-                NameText(head.title)
-                NoteText(groupLine(items))
-                val gone = items.count { it.missing }
-                if (gone > 0) NoteText("$gone can't be found", Palette.warning)
-            }
-            if (!selecting) arrow(null)
+    val press =
+        if (selecting) Modifier.triStateToggleable(state, role = Role.Checkbox, onClick = onPick)
+        else Modifier.clickable(role = Role.Button, onClickLabel = change, onClick = onToggle).semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+    val words: @Composable RowScope.() -> Unit = {
+        RowWords {
+            NameText(head.title)
+            NoteText(groupLine(items))
+            val gone = items.count { it.missing }
+            if (gone > 0) NoteText("$gone can't be found", Palette.warning)
         }
+        if (!selecting) arrow(null)
+    }
+    CardRow(modifier, picked = selecting && state == ToggleableState.On) {
+        if (selecting || LocalTv.current) RowMain("g${head.provider} ${head.url}", mainModifier, press) {
+            ArtLead(head, if (selecting) ({ CheckMark(state, "All ${items.size} downloads of ${head.title}") }) else null)
+            words()
+        } else PosterAndRest(
+            head,
+            poster = { clickable(role = Role.Button, onClickLabel = "Open ${head.title}", onClick = onOpen).semantics { contentDescription = "Open ${head.title}" } },
+            mark = null, modifier = mainModifier, interaction = press, content = words,
+        )
         // While selecting, pressing the row picks the title, so the arrow is a button of its own.
         Box(Modifier.padding(end = 4.dp)) {
             if (selecting) IconButton(onClick = onToggle, modifier = Modifier.tvFocusIndicator()) { arrow("$change of ${head.title}") }
@@ -1060,19 +1088,12 @@ private fun SavedTitle(s: Saved, modifier: Modifier, mainModifier: Modifier) {
         if (s.selecting || LocalTv.current) RowMain("d${d.id}", mainModifier, Modifier.presses(s)) {
             ArtLead(d) { if (s.selecting) CheckMark(ToggleableState(s.picked), d.pickLabel()) else PlayMark(s, onArt = true) }
             words()
-        } else {
-            val small = MaterialTheme.shapes.small
-            Box(
-                Modifier.padding(start = RowPadding, top = 12.dp, bottom = 12.dp).clip(small).rowFocus(small).presses(s)
-                    .semantics { contentDescription = s.mainLabel() },
-            ) { ArtLead(d) { PlayMark(s, onArt = true) } }
-            val shape = LocalRowShape.current
-            Row(
-                mainModifier.weight(1f).clip(shape).rowFocus(shape).clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = s.onOpen)
-                    .heightIn(min = 96.dp).padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically, content = words,
-            )
-        }
+        } else PosterAndRest(
+            d,
+            poster = { presses(s).semantics { contentDescription = s.mainLabel() } },
+            mark = { PlayMark(s, onArt = true) }, modifier = mainModifier,
+            interaction = Modifier.clickable(role = Role.Button, onClickLabel = "Open ${d.title}", onClick = s.onOpen), content = words,
+        )
         if (!s.selecting) SavedActions(s, alone = true)
     }
 }

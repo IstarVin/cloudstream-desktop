@@ -645,8 +645,13 @@ no room there. -->
                   ><ChevronDown size={20} strokeWidth={1.8} aria-hidden="true" /></button
                 >
               {:else}
+                <a
+                  class="lead poster"
+                  href={titleHref(head.provider, head.url)}
+                  aria-label="Open {head.title}"
+                  title="Open title page">{@render art(head.poster)}</a
+                >
                 <button class="group-head" aria-expanded={open} onclick={() => toggleGroup(key)}>
-                  <span class="lead">{@render art(head.poster)}</span>
                   <span class="text">{@render groupText(items)}</span>
                   <span class="arrow"
                     ><ChevronDown size={20} strokeWidth={1.8} aria-hidden="true" /></span
@@ -1196,6 +1201,16 @@ no room there. -->
   }
   .group-head:hover .arrow {
     color: var(--text);
+  }
+  /* As high as the poster beside it, so that all of the row but the poster opens the episodes. */
+  .group-head {
+    align-self: stretch;
+  }
+  .poster .art {
+    transition: opacity 150ms;
+  }
+  .poster:hover .art {
+    opacity: 0.75;
   }
   .arrow > :global(svg) {
     transition: transform 200ms ease;
