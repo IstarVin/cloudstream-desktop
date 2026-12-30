@@ -57,7 +57,7 @@ Sessions last 30 days. Web uses a host-only HttpOnly cookie; Android uses a bear
 
 ## Sync between servers
 
-Servers can share the history, watched episodes and library, whichever way they sign devices in. In **Settings → Sync** of a server, enter the Worker's address and an API key of its own. Connect the server whose data you want everywhere first: it fills the empty hub, and the others are asked whether to take that data or merge. Or set `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` before starting it; how to join is still chosen in Settings. See [docs/SYNC.md](../docs/SYNC.md).
+Servers can share the history, watched episodes, library, plugin repos, plugins, source profiles and playback settings, whichever way they sign devices in. In **Settings → Sync** of a server, enter the Worker's address and an API key of its own. Connect the server whose data you want everywhere first: it fills the empty hub, and the others are asked whether to take that data or merge. Or set `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` before starting it; how to join is still chosen in Settings. See [docs/SYNC.md](../docs/SYNC.md).
 
 ## Local checks
 

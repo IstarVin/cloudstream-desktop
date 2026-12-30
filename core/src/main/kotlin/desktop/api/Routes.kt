@@ -370,8 +370,7 @@ fun Route.apiRoutes(s: Services) {
             val ref = call.parameters["name"]!!
             val r = s.host.plugin(ref) ?: throw NotFound("No plugin $ref")
             val enabled = call.receive<EnabledRequest>().enabled
-            val selected = s.settings.enabledPlugins.let { if (enabled) it + r.id else it - r.id }
-            s.settings.update(JsonObject(mapOf(Settings.ENABLED_PLUGINS to JsonArray(selected.sorted().map { JsonPrimitive(it) }))))
+            s.settings.setPluginEnabled(r.id, enabled)
             call.respond(mapOf("ok" to true))
         }
         syncRoutes(s.sync)

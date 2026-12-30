@@ -11,7 +11,7 @@ services:
       # Unset, the first sign-in link is printed in `docker logs`.
       CLOUDSTREAM_AUTH_URL: ${CLOUDSTREAM_AUTH_URL:-}
       CLOUDSTREAM_AUTH_SECRET: ${CLOUDSTREAM_AUTH_SECRET:-}
-      # Optional: share history and library with other servers through that Worker. Or connect in Settings → Sync.
+      # Optional: share history, library, plugins and more with other servers through that Worker. Or connect in Settings → Sync.
       CLOUDSTREAM_SYNC_URL: ${CLOUDSTREAM_SYNC_URL:-}
       CLOUDSTREAM_SYNC_KEY: ${CLOUDSTREAM_SYNC_KEY:-}
       CLOUDSTREAM_SERVER_NAME: ${CLOUDSTREAM_SERVER_NAME:-Cloudstream server}

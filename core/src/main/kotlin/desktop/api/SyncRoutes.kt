@@ -1,5 +1,6 @@
 package desktop.api
 
+import desktop.sync.SyncKind
 import desktop.sync.SyncService
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
@@ -19,7 +20,7 @@ internal fun Route.syncRoutes(sync: SyncService) = route("/sync") {
     post("/join") {
         val req = call.receive<SyncJoinRequest>()
         require(req.use == "hub" || req.use == "merge") { "use must be hub or merge" }
-        sync.join(merge = req.use == "merge")
+        sync.join(merge = req.use == "merge", prefer = if (req.keepProfiles) setOf(SyncKind.PROFILES) else emptySet())
         call.respond(sync.describe())
     }
     post("/now") {

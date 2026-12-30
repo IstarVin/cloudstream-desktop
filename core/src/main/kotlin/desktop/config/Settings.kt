@@ -21,11 +21,28 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         listeners.add(listener)
     }
 
-    /** The saved values, loaded once; [update] is the only writer, so this never goes stale. */
-    @Volatile private var cache: Map<String, JsonElement> = buildMap {
+    /** The saved values as they are in the database. */
+    fun saved(): Map<String, JsonElement> = buildMap {
         db.query("SELECT key, value FROM settings") { it.getString(1) to it.getString(2) }.forEach { (key, value) ->
             runCatching { Json.parseToJsonElement(value) }.onSuccess { put(key, it) }
         }
+    }
+
+    /** The saved values, loaded once. Whoever writes them other than by [update] has to call [reload]. */
+    @Volatile private var cache: Map<String, JsonElement> = saved()
+
+    /** Called by [update] in the transaction that saves something, with all saved values before and after it. */
+    @Volatile var onSaving: (before: Map<String, JsonElement>, after: Map<String, JsonElement>) -> Unit = { _, _ -> }
+
+    /** Takes over what was written to the database directly, and tells the listeners what is different. */
+    @Synchronized
+    fun reload() {
+        val before = cache
+        val now = saved()
+        cache = now
+        // The repos first: turning on a plugin needs the repo it is from.
+        val changed = (before.keys + now.keys).filter { before[it] != now[it] }.sortedByDescending { it == PLUGIN_REPO_URLS }
+        for (key in changed) listeners.forEach { it(key) }
     }
 
     private fun stored(key: String): JsonElement? = cache[key]
@@ -34,15 +51,20 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
     fun long(key: String): Long = (stored(key) as? JsonPrimitive)?.longOrNull ?: (defaults[key] as Number).toLong()
     fun string(key: String): String = (stored(key) as? JsonPrimitive)?.takeIf { it.isString }?.content ?: defaults[key].toString()
 
+    /** As the [saved] values have it, by default the current ones. */
     @Suppress("UNCHECKED_CAST")
-    fun strings(key: String): List<String> =
-        (stored(key) as? JsonArray)?.map { (it as JsonPrimitive).content } ?: defaults[key] as List<String>
+    fun strings(key: String, saved: Map<String, JsonElement> = cache): List<String> =
+        (saved[key] as? JsonArray)?.map { (it as JsonPrimitive).content } ?: defaults[key] as List<String>
 
     /** The plugin repo URLs, in priority order. Falls back to a single URL saved before the setting became a list. */
-    fun repoUrls(): List<String> {
-        val urls = if (stored(PLUGIN_REPO_URLS) == null) (stored(PLUGIN_REPO_URL) as? JsonPrimitive)?.takeIf { it.isString }?.let { listOf(it.content) } else null
-        return (urls ?: strings(PLUGIN_REPO_URLS)).distinct()
+    fun repoUrls(saved: Map<String, JsonElement> = cache): List<String> {
+        val urls = if (saved[PLUGIN_REPO_URLS] == null) (saved[PLUGIN_REPO_URL] as? JsonPrimitive)?.takeIf { it.isString }?.let { listOf(it.content) } else null
+        return (urls ?: strings(PLUGIN_REPO_URLS, saved)).distinct()
     }
+
+    /** The repos config.toml names. They are used until a list is saved. */
+    @Suppress("UNCHECKED_CAST")
+    val defaultRepoUrls get() = defaults[PLUGIN_REPO_URLS] as? List<String> ?: emptyList()
 
     /** NSFW visibility for a client that hasn't made its own choice (older apps, or a device that never changed it). */
     val showNsfw get() = bool(SHOW_NSFW)
@@ -83,6 +105,7 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
     /** Saves the known keys from [values], checking each against its default's type. All keys are written in one transaction. */
     @Synchronized
     fun update(values: JsonObject) {
+        reload()
         // Validate the entire patch before writing: a malformed profile must not change the active selection.
         val profiles = values[SOURCE_PROFILES]?.let(::readProfiles)
         val profileIds = (profiles ?: sourceProfiles()).map { it.id }
@@ -92,16 +115,7 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
                 continue
             }
             if (key == SOURCE_PROFILES) continue
-            val d = defaults[key] ?: throw IllegalArgumentException("Unknown setting $key")
-            val ok = when (d) {
-                is Boolean -> (v as? JsonPrimitive)?.booleanOrNull != null
-                is Number -> (v as? JsonPrimitive)?.longOrNull != null
-                is List<*> -> v is JsonArray && v.all { it is JsonPrimitive && it.isString } &&
-                    (key != PLUGIN_REPO_URLS || v.all { repoUrl((it as JsonPrimitive).content) != null })
-                else -> v is JsonPrimitive && v.isString && choices[key].let { it == null || v.content in it }
-            }
-            require(ok) { "Setting $key has the wrong type or value" }
-            ranges[key]?.let { range -> require((v as JsonPrimitive).longOrNull in range) { "Setting $key must be between ${range.first} and ${range.last}" } }
+            check(key, v)
         }
         val saved = values.mapValues { (key, v) ->
             if (key == PLUGIN_REPO_URLS) {
@@ -118,16 +132,39 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
             for ((key, v) in saved) {
                 db.update("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, v.toString())
             }
+            onSaving(cache, cache + saved)
         }
         // Only after the commit: a failed write leaves the cache, like the database, unchanged.
         cache = cache + saved
         for (key in saved.keys) listeners.forEach { it(key) }
     }
 
+    /** Turns one plugin on or off, leaving what somebody else may have changed about the others. */
+    @Synchronized
+    fun setPluginEnabled(id: String, enabled: Boolean) {
+        reload()
+        val selected = if (enabled) enabledPlugins + id else enabledPlugins - id
+        update(JsonObject(mapOf(ENABLED_PLUGINS to JsonArray(selected.sorted().map(::JsonPrimitive)))))
+    }
+
+    /** Throws unless [value] can be what the setting [key] is set to. */
+    fun check(key: String, value: JsonElement) {
+        val d = defaults[key] ?: throw IllegalArgumentException("Unknown setting $key")
+        val ok = when (d) {
+            is Boolean -> (value as? JsonPrimitive)?.booleanOrNull != null
+            is Number -> (value as? JsonPrimitive)?.longOrNull != null
+            is List<*> -> value is JsonArray && value.all { it is JsonPrimitive && it.isString } &&
+                (key != PLUGIN_REPO_URLS || value.all { repoUrl((it as JsonPrimitive).content) != null })
+            else -> value is JsonPrimitive && value.isString && choices[key].let { it == null || value.content in it }
+        }
+        require(ok) { "Setting $key has the wrong type or value" }
+        ranges[key]?.let { range -> require((value as JsonPrimitive).longOrNull in range) { "Setting $key must be between ${range.first} and ${range.last}" } }
+    }
+
     /** The profiles in a patch. Throws when they can't be stored. */
-    private fun readProfiles(value: JsonElement): List<SourceProfile> {
+    fun readProfiles(value: JsonElement, json: Json = Json): List<SourceProfile> {
         val profiles = try {
-            Json.decodeFromString<List<SourceProfile>>(value.toString())
+            json.decodeFromString<List<SourceProfile>>(value.toString())
         } catch (e: Exception) {
             throw IllegalArgumentException("Invalid source profiles", e)
         }

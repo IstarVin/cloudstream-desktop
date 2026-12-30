@@ -160,7 +160,8 @@ export const api = {
   sync: () => get<SyncStatus>("/api/sync"),
   syncConnect: (url: string, key: string) => post<SyncStatus>("/api/sync/connect", { url, key }),
   /** `hub`: its data in place of this server's; `merge`: both together. */
-  syncJoin: (use: "hub" | "merge") => post<SyncStatus>("/api/sync/join", { use }),
+  syncJoin: (use: "hub" | "merge", keepProfiles = false) =>
+    post<SyncStatus>("/api/sync/join", { use, keepProfiles }),
   syncNow: () => post<SyncStatus>("/api/sync/now"),
   syncReplaceHub: () => post<SyncStatus>("/api/sync/replace-hub"),
   syncRestore: (id: string) => post<SyncStatus>("/api/sync/restore", { id }),

@@ -22,8 +22,11 @@ interface SyncPart {
     /** Puts what came from the hub in place, within a transaction and without noting it as a change made here. */
     fun apply(change: Change, journal: SyncJournal)
 
-    /** Deletes everything in [all], within a transaction. */
-    fun clear()
+    /** Deletes everything in [all], within a transaction, as [coming] is put in its place. */
+    fun clear(coming: List<Change>)
+
+    /** What is here is about to be put together with [theirs] from the hub, within the same transaction. */
+    fun merging(theirs: List<Change>) = Unit
 
     /** Changes to [kinds] were applied and saved. */
     fun applied(kinds: Set<String>) = Unit
@@ -135,7 +138,7 @@ class WatchPart(private val db: Database, private val onWatched: () -> Unit) : S
         db.update("DELETE FROM progress WHERE provider = ? AND episode_data = ? AND watched = 0 AND position = 0 AND duration = 0", provider, data)
     }
 
-    override fun clear() {
+    override fun clear(coming: List<Change>) {
         for (table in listOf("history", "progress", "up_next")) db.update("DELETE FROM $table")
     }
 
@@ -184,7 +187,7 @@ class LibraryPart(private val db: Database) : SyncPart {
         )
     }
 
-    override fun clear() {
+    override fun clear(coming: List<Change>) {
         db.update("DELETE FROM bookmarks")
     }
 

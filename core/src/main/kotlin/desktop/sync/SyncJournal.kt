@@ -13,6 +13,10 @@ object SyncKind {
     const val POSITION = "position"
     const val WATCHED = "watched"
     const val BOOKMARK = "bookmark"
+    const val REPO = "repo"
+    const val PLUGIN = "plugin"
+    const val PROFILES = "profiles"
+    const val SETTING = "setting"
 }
 
 /** One shared thing as it goes to the hub and comes from it. */

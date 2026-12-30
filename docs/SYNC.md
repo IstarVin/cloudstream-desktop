@@ -1,7 +1,7 @@
 # Sync between servers
 
-Status: planned 2026-12-30. Steps 1 to 3 are done, and the hub is not deployed yet: the history, watched episodes and library
-sync between servers.
+Status: planned 2026-12-30. Steps 1 to 4 are done, and the hub is not deployed yet. Everything below but plugin settings syncs
+between servers.
 
 ## Goal
 
@@ -34,11 +34,11 @@ Each row is a kind of item. An item has a key, a value, the time it was changed,
 | `position` | provider, episode data | Position, duration, label, picture |
 | `watched` | provider, episode data | Separate from `position`, see [below](#watched-marks) |
 | `bookmark` | provider, url | The library |
-| `repo` | URL | With its place in the list: that decides which provider keeps its bare name when two repos have the same one. Repos on a local address stay on their server. A default from `config.toml` that was never saved isn't uploaded |
-| `plugin` | plugin id | On or off. Each server downloads and updates its own copy; versions and rollbacks aren't synced |
+| `repo` | URL | With its place in the list: that decides which provider keeps its bare name when two repos have the same one. Repos on a local address stay on their server, and so does one from `config.toml` as long as no plugin is on from it: every container comes with that |
+| `plugin` | plugin id | That it is on; turned off, it is deleted. Not one from a repo that isn't shared. Each server downloads and updates its own copy; versions and rollbacks aren't synced |
 | `plugin-setting` | preference file, key | See [below](#plugin-settings) |
-| `profiles` | one item | The whole list: profile ids are plain numbers, so two servers can give the same one to different profiles |
-| `setting` | name | `autoplay_best`, `autoplay_next`, `skip_segments`, `auto_update_plugins`: what the app's "Copy from …" copies |
+| `profiles` | one item | The whole list: profile ids are plain numbers, so two servers can give the same one to different profiles. Not while it is as it was in the beginning |
+| `setting` | name | `autoplay_best`, `autoplay_next`, `skip_segments`, `auto_update_plugins`: what the app's "Copy from …" copies. Only those somebody has set |
 
 **Stays on each server:** which profile is chosen (also for downloads), downloads, how well sources did (`link_stats`), next
 episodes (`up_next`, looked up again), mpv, Chromium and download settings, NSFW visibility, sessions. What only a client keeps,
@@ -47,7 +47,8 @@ such as recent searches and subtitle looks, isn't on the server at all.
 NSFW titles are never in the history. Their bookmarks and episode marks are stored on every server today and sync like the rest,
 hidden by the same rules.
 
-**A server in dev mode** knows plugins by name only, so it neither sends nor takes `repo` and `plugin`.
+**A server in dev mode** knows plugins by name only, so it neither sends nor takes `repo` and `plugin`. When it leaves dev mode, they
+are merged as when joining.
 
 ### Watched marks
 
@@ -113,7 +114,9 @@ A change is `{kind, key, value, changed}`, with `value` null for a deletion. A r
 3. **Otherwise it asks**, and says what is at stake ("12 history titles, 2 library titles, 3 repos"):
    - **Use the hub's data** (preselected): everything under [What syncs](#what-syncs) is replaced. Plugins from repos the hub
      doesn't have are removed with them.
-   - **Merge:** both together, the newest where both have the same item. If both have changed profiles, it asks which to keep.
+   - **Merge:** both together, the newest where both have the same item. The hub's repos come first, or a provider could change its
+     name on every other server. Nobody noted when a setting was changed before, so the hub's stay; if both have changed profiles,
+     it asks which to keep.
 4. Before either, everything that syncs is saved to a backup (`sync-backups/`, the last five are kept). Restoring one puts it back
    and leaves the hub, which would only replace it again. A backup is also made before a restore, and when another server replaced
    the hub's data.
@@ -142,6 +145,7 @@ deleted in between can come back with "Merge".
 3. **History and library** (done 2026-12-30). `sync_items`, the hooks in `Store`, joining, the backup, "Replace the hub's data", and Settings → Sync
    on the web; `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` for Docker. Useful on its own. Test: two servers with their own
    data folders against a local Worker, one of them offline for a while.
-4. **Repos, plugins, profiles, playback settings.** Applying them must not send them back (`Settings.onChange`).
+4. **Repos, plugins, profiles, playback settings** (done 2026-12-30), in `SettingsPart`. Applying them must not send them back
+   (`Settings.onSaving` is only called for changes made here).
 5. **Plugin settings**, with the switch to leave them out.
 6. **The app:** Settings → Sync on "This device", emulator tests, then docs and release.

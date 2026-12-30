@@ -393,6 +393,7 @@ class SyncService(
     /** Puts [theirs] and what is here of [kinds] together, within a transaction. */
     private fun mergeLocked(theirs: List<Change>, kinds: Set<String>, prefer: Set<String>) {
         val hub = theirs.associateBy { it.kind to it.key }
+        parts.forEach { p -> p.merging(theirs.filter { it.kind in p.kinds }) }
         for (item in all().filter { it.kind in kinds }) {
             val known = hub[item.kind to item.key]
             // Without a time the hub's stays, but what it once deleted doesn't delete what is here.
@@ -403,10 +404,12 @@ class SyncService(
         if (journal.pending() > 0) journal.onMarked(SyncKind.HISTORY)
     }
 
+    private fun clear(coming: List<Change>) = parts.forEach { p -> p.clear(coming.filter { it.kind in p.kinds }) }
+
     private fun takeOver(all: List<Change>, generation: String, since: Long, reason: String) {
         backup(reason)
         db.transaction {
-            parts.forEach(SyncPart::clear)
+            clear(all)
             begin(generation, since)
             all.forEach(::take)
         }
@@ -505,7 +508,7 @@ class SyncService(
             }
             backup("restore")
             db.transaction {
-                parts.forEach(SyncPart::clear)
+                clear(backup.items)
                 backup.items.forEach { c -> part(c.kind)?.let { applySafely(it, c) } }
             }
             tellApplied(kinds())

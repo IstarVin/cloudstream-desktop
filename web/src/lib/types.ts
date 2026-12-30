@@ -445,7 +445,12 @@ export interface Status {
 }
 
 /** Counts of what servers share, by kind, see `SyncStatusDto`. */
-export type SyncCounts = Partial<Record<"history" | "position" | "watched" | "bookmark", number>>;
+export type SyncCounts = Partial<
+  Record<
+    "history" | "position" | "watched" | "bookmark" | "repo" | "plugin" | "profiles" | "setting",
+    number
+  >
+>;
 
 /** Sharing with other servers through a hub, see `SyncStatusDto`. */
 export interface SyncStatus {

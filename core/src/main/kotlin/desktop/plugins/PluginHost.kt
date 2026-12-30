@@ -121,7 +121,8 @@ class PluginHost(
     private fun pickSource(): PluginSource =
         dev?.takeUnless { repoMode() } ?: settings.repoUrls().let { urls -> RepoSource(urls, RepoSource.dirFor(repoBase, urls), packages) }
 
-    private fun repoMode() = dev == null || settings.string(Settings.PLUGIN_SOURCE) == "repo"
+    /** Plugins come from repos, not from a developer's folder. */
+    fun repoMode() = dev == null || settings.string(Settings.PLUGIN_SOURCE) == "repo"
 
     /** The settings still name [source], which is then kept with its state. */
     private fun isCurrent(source: PluginSource) =
@@ -171,6 +172,7 @@ class PluginHost(
     }
 
     private suspend fun startLoading(scope: CoroutineScope) {
+        val enabledBefore = settings.enabledPlugins
         discover()
         source.error?.let { log.warn("Plugin source: {}", it) }
         when (val src = source) {
@@ -197,6 +199,12 @@ class PluginHost(
                     sourceChanged.trySend(Unit)
                 }
             }
+        }
+        // Changed while the plugins loaded, say by another server: nobody was listening yet.
+        if (!isCurrent(source)) scope.launch { switchSource() }
+        else if (settings.enabledPlugins != enabledBefore) scope.launch {
+            (source as? RepoSource)?.let { installEnabled(it) }
+            mutex.withLock { syncAll() }
         }
     }
 

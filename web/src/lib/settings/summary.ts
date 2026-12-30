@@ -140,6 +140,10 @@ export function syncCounts(c: SyncCounts): string {
     c.history && `${count(c.history, "title")} in the history`,
     c.watched && count(c.watched, "watched episode"),
     c.bookmark && `${c.bookmark} in the library`,
+    c.repo && count(c.repo, "plugin repo"),
+    c.plugin && `${count(c.plugin, "plugin")} turned on`,
+    c.profiles && "source profiles",
+    c.setting && "playback settings",
   ].filter((part) => typeof part === "string");
   return parts.join(", ") || "nothing yet";
 }

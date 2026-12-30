@@ -20,6 +20,7 @@
     queryFn: api.sync,
     refetchInterval: 5000,
   }));
+  const source = createQuery(() => ({ queryKey: ["plugin-source"], queryFn: api.pluginSource }));
   const s = $derived(sync.data);
   const host = $derived(s?.url ? new URL(s.url).host : "");
   const hubEmpty = $derived(!!s?.hub && !Object.values(s.hub).some(Boolean));
@@ -36,6 +37,9 @@
     | { action: "hub" | "merge" | "replace" | "disconnect" }
     | { action: "restore"; backup: SyncBackup };
   let asking = $state<Question | null>(null);
+  /** With "Merge": this server's source profiles instead of the hub's. They are numbered, so both lists can't be put together. */
+  let keepProfiles = $state(false);
+  const bothProfiles = $derived(!!s?.hub?.profiles && !!s.local.profiles);
   let busy = $state(false);
   let checking = $state(false);
 
@@ -75,7 +79,7 @@
     switch (q.action) {
       case "hub":
       case "merge":
-        return api.syncJoin(q.action);
+        return api.syncJoin(q.action, q.action === "merge" && bothProfiles && keepProfiles);
       case "replace":
         return api.syncReplaceHub();
       case "disconnect":
@@ -148,8 +152,9 @@
     >
       <form onsubmit={connect}>
         <p>
-          Servers on the same hub share their history, watched episodes and library. The hub is a
-          Cloudflare Worker you deploy yourself.
+          Servers on the same hub share their history, watched episodes, library, plugin repos,
+          which plugins are on, source profiles and playback settings. The hub is a Cloudflare
+          Worker you deploy yourself.
         </p>
         <label
           >Hub address<input
@@ -210,6 +215,15 @@
         >
       </Row>
     </Group>
+
+    {#if source.data?.mode === "dev"}
+      <Notice>
+        <p>
+          This server uses local plugins (developer mode), so its plugins and repos aren't shared.
+          Everything else is.
+        </p>
+      </Notice>
+    {/if}
 
     {#if s.state === "choose" && s.hub}
       <Group
@@ -315,6 +329,16 @@
         Every connected server gets what this one has ({syncCounts(s.local)}), and this one gets
         what the hub has ({syncCounts(s.hub ?? {})}).
       </p>
+      {#if bothProfiles}
+        <label class="choice">
+          <input type="checkbox" role="switch" bind:checked={keepProfiles} disabled={busy} />
+          <span
+            >Keep this server's source profiles<small
+              >Otherwise the hub's take their place. Only one list can stay.</small
+            ></span
+          >
+        </label>
+      {/if}
       <p>A backup of this server is saved first.</p>
     {:else if asking.action === "replace"}
       <p>
@@ -372,6 +396,18 @@
   form .error {
     color: var(--danger);
     font-size: var(--fs-body-sm);
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: none;
+    margin-block: 12px;
+    color: var(--text);
+  }
+  .choice span {
+    display: grid;
+    gap: 2px;
   }
   .actions {
     display: flex;
