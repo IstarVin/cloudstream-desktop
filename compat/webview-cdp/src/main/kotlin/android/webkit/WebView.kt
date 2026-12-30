@@ -34,7 +34,7 @@ import java.util.logging.Level
 import java.util.logging.Logger
 
 /**
- * The slice of Android's WebView that StreamCorner uses, backed by a tab of the shared Chromium. Each WebView is one
+ * The slice of Android's WebView that StreamCorner and PPVst use, backed by a tab of the shared Chromium. Each WebView is one
  * tab, opened on creation and closed by [destroy].
  *
  * - [loadUrl], [evaluateJavascript], [stopLoading] and [layout] are queued and sent in call order, as on Android,
@@ -74,6 +74,8 @@ open class WebView(@Suppress("UNUSED_PARAMETER") context: Context) {
     }
 
     fun getWebViewClient(): WebViewClient = client
+
+    fun setWebChromeClient(@Suppress("UNUSED_PARAMETER") client: WebChromeClient?) {}
 
     fun getUrl(): String? = url
 

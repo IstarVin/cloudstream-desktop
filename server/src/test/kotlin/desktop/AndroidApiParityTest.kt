@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * The Android classes the desktop emulates (android.webkit for StreamCorner, android.net.Uri) must declare their
+ * The Android classes the desktop emulates (android.webkit, android.net.Uri, android.os) must declare their
  * members with android.jar's exact signatures, or plugins compiled against the SDK fail to link. Members the desktop
  * leaves out simply don't exist. Skipped without an Android SDK.
  */
@@ -22,7 +22,10 @@ class AndroidApiParityTest {
         "android.webkit.WebResourceResponse",
         "android.webkit.ValueCallback",
         "android.webkit.CookieManager",
+        "android.webkit.WebChromeClient",
         "android.net.Uri",
+        "android.os.Handler",
+        "android.os.Looper",
     )
 
     @Test
