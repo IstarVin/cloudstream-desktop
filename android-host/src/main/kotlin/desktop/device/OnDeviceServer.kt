@@ -41,6 +41,7 @@ import desktop.links.StreamProxy
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.plugins.PluginHost
+import desktop.plugins.Slots
 import desktop.sync.FileHubAccess
 import desktop.sync.LibraryPart
 import desktop.sync.PluginSettingsPart
@@ -251,7 +252,7 @@ object OnDeviceServer {
         val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage, updatesAfterMs = UPDATES_AFTER_MS)
         val journal = SyncJournal(db)
         val store = Store(db, journal)
-        val catalog = Catalog(host, store)
+        val catalog = Catalog(host, store, Slots(SEARCHES, SEARCH_SLOT_MS))
         val links = LinkService(scope, store, host)
         val proxy = StreamProxy(scope)
         val clientStreams = ClientStreams(links, proxy)
@@ -337,6 +338,9 @@ object OnDeviceServer {
     private const val PLUGINS_MS = 10_000L
     private const val ADDRESS_MS = 30_000L
     private const val UPDATES_AFTER_MS = 30_000L
+    /** A search mostly waits for its site, so more can go at once than there are processors: 8 on a TV box, 12 on most phones. */
+    private val SEARCHES = (Runtime.getRuntime().availableProcessors() * 2).coerceIn(4, 12)
+    private const val SEARCH_SLOT_MS = 2_000L
     private val DOWNLOADS = DownloadToolsDto(enabled = true, builtIn = true)
 
     /** A value for every key [Settings] reads, also for what this server doesn't do. */

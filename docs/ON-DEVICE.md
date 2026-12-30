@@ -12,7 +12,9 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 
 ### In the first version
 
-- Home, search, titles, links, playback, the stream proxy and subtitles.
+- Home, search, titles, links, playback, the stream proxy and subtitles. A search starts with twice as many
+  providers as there are processors (4 to 12), and the next one gets its turn when one has answered or taken 2 seconds; at most two
+  browser checks start at once (`Slots`).
 - Installing, updating, rolling back and configuring plugins from repos.
 - History, bookmarks, resume, up next and skip times, kept on the device.
 - Phone and TV.
