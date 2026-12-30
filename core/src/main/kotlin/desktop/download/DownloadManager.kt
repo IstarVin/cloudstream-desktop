@@ -602,6 +602,10 @@ class DownloadManager(
         } catch (e: CancellationException) {
             cancelled = true
             throw e
+        } catch (e: OutOfMemoryError) {
+            // It would still be queued without this, but start again at once, and run out of memory again.
+            runCatching { giveUp(id, listOf(Outcome.Failed("There wasn't enough memory", transient = true))) }
+            throw e
         } catch (e: Throwable) {
             if (e is VirtualMachineError) throw e
             log.warn("Download {} failed", id, e)

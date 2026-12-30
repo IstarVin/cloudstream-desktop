@@ -1083,4 +1083,21 @@ class DownloadManagerTest {
         assertEquals(2, runBlocking { m.bulk(DownloadManager.CLEAR, ids) })
         assertTrue(m.items.value.isEmpty())
     }
+
+    @Test
+    fun oneThatRanOutOfMemoryWaitsBeforeItsNextTry() {
+        val runs = java.util.concurrent.atomic.AtomicInteger()
+        val engine = DownloadEngine { req, _ ->
+            if (runs.incrementAndGet() == 1) throw OutOfMemoryError("test")
+            Outcome.Success(File(req.dir, "${req.baseName}.mp4").apply { writeText("video") })
+        }
+        val (m, _) = manager(FakeLinks(listOf(link("a"))), engine, retryDelaysMs = listOf(1_000))
+        val id = m.enqueueBlocking().id
+        val waiting = m.await(id) { it.status == "pending" && it.error != null }
+        assertEquals("There wasn't enough memory", waiting.error)
+        Thread.sleep(300)
+        assertEquals(1, runs.get(), "it isn't tried again at once")
+        m.await(id) { it.status == "done" }
+        assertEquals(2, runs.get())
+    }
 }
