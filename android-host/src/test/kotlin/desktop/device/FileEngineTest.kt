@@ -3,11 +3,13 @@ package desktop.device
 import desktop.device.download.DevicePartials
 import desktop.device.download.FileEngine
 import desktop.device.download.Meter
+import desktop.device.download.Turns
 import desktop.download.EngineRequest
 import desktop.download.Outcome
 import desktop.download.ToolProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,6 +95,16 @@ class FileEngineTest {
         assertContentEquals(film, assertIs<Outcome.Success>(download()).file.readBytes())
         assertEquals(null, asked[0])
         assertTrue(asked.drop(1).all { it != null && it != "bytes=0-" }, "$asked")
+    }
+
+    @Test fun twoFilesTakeTurnsWhileAVideoPlays() = runBlocking {
+        val films = listOf(film(10, 11_000_000), film(11, 9_000_000))
+        host = { from, r -> whole(films[r.url.queryParameter("n")!!.toInt()], from).build() }
+        val engine = FileEngine({ http }, waitsMs = listOf(1, 1), turns = Turns { true })
+        val saved = films.indices.map { n ->
+            async(Dispatchers.Default) { withTimeout(20_000) { engine.download(request.copy(url = site.url("/film?n=$n").toString(), baseName = "ab$n")) {} } }
+        }.awaitAll()
+        films.forEachIndexed { n, film -> assertContentEquals(film, assertIs<Outcome.Success>(saved[n]).file.readBytes()) }
     }
 
     @Test fun startsOverWhenThereIsAnotherFileNow() {

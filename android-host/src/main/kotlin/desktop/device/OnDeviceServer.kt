@@ -29,6 +29,7 @@ import desktop.device.download.DownloadNetwork
 import desktop.device.download.FileEngine
 import desktop.device.download.HlsEngine
 import desktop.device.download.PickedFolder
+import desktop.device.download.Turns
 import desktop.download.DownloadManager
 import desktop.download.DownloadStore
 import desktop.download.PluginDownloadLinks
@@ -40,6 +41,7 @@ import desktop.links.StreamProxy
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.plugins.PluginHost
+import desktop.plugins.Slots
 import desktop.sync.FileHubAccess
 import desktop.sync.LibraryPart
 import desktop.sync.PluginSettingsPart
@@ -88,6 +90,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -130,8 +133,29 @@ object OnDeviceServer {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val downloading: Flow<DownloadWork?> = queue.filterNotNull()
-        .flatMapLatest { q -> combine(q.items, q.moving, wifiOnly) { all, moving, wifi -> DownloadWork.of(all, q.list(showNsfw = false), wifi, moving) } }
+        .flatMapLatest { q -> combine(q.items, q.moving, wifiOnly, q.resting) { all, moving, wifi, resting -> DownloadWork.of(all, q.list(showNsfw = false), wifi, moving, resting) } }
         .distinctUntilChanged()
+
+    /** The app's players that show a video now, from this server or another. */
+    private val players: MutableSet<Any> = ConcurrentHashMap.newKeySet()
+
+    val isPlaying: Boolean get() = players.isNotEmpty()
+
+    /** Says whether [player] is showing a video, which downloads then leave most of the device to. */
+    fun playing(player: Any, on: Boolean) {
+        if (on) players += player else players -= player
+    }
+
+    /** Whether the server has been started since the process began, and so goes on with its downloads. */
+    val hasQueue: Boolean get() = queue.value != null
+
+    /** Looks at the queue again. Its own timer stands still while the device sleeps. */
+    fun checkDownloads() {
+        queue.value?.refresh()
+    }
+
+    /** Whether downloads could use the network the device is on, and each time that changes. Doesn't need the server. */
+    fun networkFits(context: Context, wifiOnly: Boolean): Flow<Boolean> = DownloadNetwork.fits(context, wifiOnly)
 
     /** Pauses everything that is running or waiting its turn. */
     suspend fun pauseDownloads() {
@@ -236,10 +260,10 @@ object OnDeviceServer {
         val scope = background
         val db = Database(BundledSqlite(File(dir, "cloudstream.db")))
         val settings = Settings(db, DEFAULTS)
-        val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage)
+        val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage, updatesAfterMs = UPDATES_AFTER_MS)
         val journal = SyncJournal(db)
         val store = Store(db, journal)
-        val catalog = Catalog(host, store)
+        val catalog = Catalog(host, store, Slots(SEARCHES, SEARCH_SLOT_MS))
         val links = LinkService(scope, store, host)
         val proxy = StreamProxy(scope)
         val clientStreams = ClientStreams(links, proxy)
@@ -285,8 +309,9 @@ object OnDeviceServer {
         val root = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: File(context.filesDir, "downloads")
         // Without the library's cache: a film would push everything else out of it.
         val http by lazy { app.baseClient.newBuilder().cache(null).callTimeout(0, TimeUnit.SECONDS).connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build() }
-        val files = FileEngine({ http })
-        val streams = HlsEngine({ http })
+        val turns = Turns(::isPlaying)
+        val files = FileEngine({ http }, turns = turns)
+        val streams = HlsEngine({ http }, turns = turns)
         val network = DownloadNetwork(context, { settings.bool(Settings.DOWNLOAD_WIFI_ONLY) }) { queue.value?.refresh() }
         network.watch()
         return DownloadManager(
@@ -323,6 +348,10 @@ object OnDeviceServer {
     private const val LOOPBACK = "127.0.0.1"
     private const val PLUGINS_MS = 10_000L
     private const val ADDRESS_MS = 30_000L
+    private const val UPDATES_AFTER_MS = 30_000L
+    /** A search mostly waits for its site, so more can go at once than there are processors: 8 on a TV box, 12 on most phones. */
+    private val SEARCHES = (Runtime.getRuntime().availableProcessors() * 2).coerceIn(4, 12)
+    private const val SEARCH_SLOT_MS = 2_000L
     private val DOWNLOADS = DownloadToolsDto(enabled = true, builtIn = true)
 
     /** A value for every key [Settings] reads, also for what this server doesn't do. */

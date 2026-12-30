@@ -19,6 +19,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -397,5 +398,19 @@ class RepoSourceTest {
         assertNotNull(again.error)
         assertTrue(again.error!!.startsWith("Couldn't check for updates"), again.error)
         assertEquals("jar v1", again.jar("Dulo")!!.readText(), "a failed refresh keeps what's installed")
+    }
+
+    @Test
+    fun aCheckIsDueAfterAWhileAndForARepoThatGaveNothing() = runBlocking {
+        val hour = 3600_000L
+        assertTrue(source().checkDue(hour), "never read")
+        source().refresh()
+        assertFalse(source().checkDue(hour), "read just now, also after a restart")
+        assertTrue(source().checkDue(0))
+        assertTrue(RepoSource(listOf("${server.url}/repo.json", "${server.url}/gone.json"), dir, JarPackage).checkDue(hour), "one was never read")
+        val state = File(dir, "state.json")
+        val ahead = System.currentTimeMillis() + 10 * hour
+        state.writeText(state.readText().replace(Regex(""""checkedAt":\s*\d+"""), """"checkedAt":$ahead"""))
+        assertTrue(source().checkDue(hour), "the clock was set back")
     }
 }

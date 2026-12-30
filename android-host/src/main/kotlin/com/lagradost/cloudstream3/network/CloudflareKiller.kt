@@ -7,6 +7,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.lagradost.api.getContext
+import desktop.plugins.Slots
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -86,6 +87,8 @@ class CloudflareKiller : Interceptor {
         private const val TIMEOUT_MS = 45_000L
         private val clearances = ConcurrentHashMap<String, Map<String, String>>()
         private val passing = ConcurrentHashMap<String, Mutex>()
+        /** A search can meet the checks of many sites at once, and each page is a browser's work. Most pass within seconds. */
+        private val pages = Slots(2, 15_000)
         /** When a host's last check gave up. */
         private val failed = ConcurrentHashMap<String, Long>()
 
@@ -110,7 +113,7 @@ class CloudflareKiller : Interceptor {
                 clearances[url.host]?.takeIf { it[CLEARANCE] != refused }?.let { return@withLock it }
                 failed[url.host]?.takeIf { it > asked }?.let { return@withLock null }
                 val started = System.nanoTime()
-                val cookies = withContext(Dispatchers.Main) { open(url.toString(), refused) }
+                val cookies = pages.use { withContext(Dispatchers.Main) { open(url.toString(), refused) } }
                 log.info("The check of {} {} after {} s", url.host, if (cookies == null) "didn't pass" else "passed", (System.nanoTime() - started) / 1_000_000_000)
                 if (cookies == null) failed[url.host] = System.nanoTime() else clearances[url.host] = cookies
                 cookies

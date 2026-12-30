@@ -150,6 +150,10 @@ internal class HomeHero(
     /** The viewer has turned a page, so they no longer turn by themselves. */
     var byHand by mutableStateOf(false)
         private set
+    /** The pages went around [HeroRounds] times with nobody doing anything, see [stir]. */
+    var unattended by mutableStateOf(false)
+        private set
+    private var turned = 0
 
     /** The open page. */
     val page get() = titles.firstOrNull { it.item.url == url } ?: titles.firstOrNull()
@@ -251,12 +255,21 @@ internal class HomeHero(
         byHand = true
     }
 
+    /** Somebody is there: a key was pressed, or Home came back on screen. */
+    fun stir() {
+        turned = 0
+        unattended = false
+    }
+
     /** To the next page by itself, once its picture is there. */
     suspend fun advance() {
         val from = url
         val next = heroStep(titles.map { it.item.url }, from, 1) ?: return
         val title = titles.firstOrNull { it.item.url == next } ?: return
-        if (picture(title.details, title.picture) != null && !byHand && url == from) url = next
+        if (picture(title.details, title.picture) != null && !byHand && url == from) {
+            url = next
+            if (++turned >= HeroRounds * titles.size) unattended = true
+        }
     }
 
     private fun load(source: String, room: Boolean = false) {
@@ -481,7 +494,7 @@ private fun HeroPages(
     val explored = rememberTouchExploration()
     // A sheet or a dialog over the page takes the window's focus.
     val focusedWindow = LocalWindowInfo.current.isWindowFocused
-    val turning = titles.size > 1 && !hero.byHand && inView && !hovered && !focused && !reduced && !explored && focusedWindow
+    val turning = titles.size > 1 && !hero.byHand && inView && !hovered && !focused && !reduced && !explored && focusedWindow && !(tv && hero.unattended)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(hero, hero.url, turning, lifecycle) {
         if (turning) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

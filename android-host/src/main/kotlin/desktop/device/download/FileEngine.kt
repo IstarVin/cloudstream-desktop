@@ -29,6 +29,7 @@ class FileEngine(
     private val client: () -> OkHttpClient,
     private val waitsMs: List<Long> = listOf(2_000, 4_000, 8_000, 15_000, 15_000),
     private val minimumBytes: Long = 64L shl 10,
+    private val turns: Turns = Turns(),
 ) : DownloadEngine {
     /** There is another file at the address than the one some of is here. */
     private class Replaced : IOException()
@@ -85,7 +86,7 @@ class FileEngine(
         }
     }
 
-    private fun goOn(res: Response, file: File, size: File, from: Long, had: Long, meter: Meter) {
+    private suspend fun goOn(res: Response, file: File, size: File, from: Long, had: Long, meter: Meter) {
         val (start, total) = res.header("Content-Range")?.let(CONTENT_RANGE::find)?.destructured ?: throw Stop(Outcome.Failed(NOT_THE_REST))
         if (start.toLong() != from) throw Stop(Outcome.Failed(NOT_THE_REST))
         val whole = total.toLongOrNull() ?: 0
@@ -100,7 +101,7 @@ class FileEngine(
     }
 
     /** Writes what [res] still has to [file] from [at] on. */
-    private fun save(res: Response, file: File, size: File, at: Long, total: Long, meter: Meter) {
+    private suspend fun save(res: Response, file: File, size: File, at: Long, total: Long, meter: Meter) {
         if (total > 0) size.writeText("$total") else size.delete()
         RandomAccessFile(file, "rw").use { out ->
             out.setLength(at)
@@ -108,12 +109,16 @@ class FileEngine(
             var done = at
             val input = res.body.byteStream()
             val chunk = ByteArray(128 shl 10)
-            while (true) {
-                val n = input.read(chunk)
-                if (n < 0) break
-                out.write(chunk, 0, n)
-                done += n
-                meter.add(n.toLong(), done, total)
+            var more = true
+            while (more) turns.transfer {
+                val end = done + SLICE
+                while (more && done < end) {
+                    val n = input.read(chunk)
+                    if (n < 0) { more = false; break }
+                    out.write(chunk, 0, n)
+                    done += n
+                    meter.add(n.toLong(), done, total)
+                }
             }
             if (total > 0 && done != total) throw IOException("cut off")
         }
@@ -133,6 +138,8 @@ class FileEngine(
 
     private companion object {
         const val OVERLAP = 64L shl 10
+        /** How much is fetched before another download may have its turn. */
+        const val SLICE = 4L shl 20
         const val NOT_THE_REST = "The host sent something else than the rest of the video"
         val CONTENT_RANGE = Regex("""bytes (\d+)-\d+/(\d+|\*)""")
     }

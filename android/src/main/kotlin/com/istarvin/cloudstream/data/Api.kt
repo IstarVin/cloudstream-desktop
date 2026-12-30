@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -63,6 +64,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -114,6 +116,9 @@ class ApiException(val code: Int, message: String) : IOException(message)
  */
 internal const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+
+/** How many requests to the server may be under way, see `Api.calls`. */
+private const val CALLS_AT_ONCE = 16
 
 /** One server-sent event. */
 data class SseEvent(val event: String, val data: String)
@@ -167,6 +172,13 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
         .build()
 
     /**
+     * [http] for the server's own answers. Many of them wait for a plugin, and streams of events last as long as they are listened
+     * to: with OkHttp's five at a time, a title would wait until Home's rows have loaded. Pictures and video keep that limit, and
+     * aren't held up by these.
+     */
+    private val calls: OkHttpClient = http.newBuilder().dispatcher(Dispatcher().apply { maxRequestsPerHost = CALLS_AT_ONCE }).build()
+
+    /**
      * The headers that say who this device is and what it wants shown. Every request to [to] needs them, including one
      * made outside [http], such as the system downloader's.
      */
@@ -190,7 +202,7 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
     private val authHttp = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).addInterceptor(toThisDevice(thisDevice)).build()
 
-    private suspend fun call(request: Request, client: OkHttpClient = http): String = suspendCancellableCoroutine { cont ->
+    private suspend fun call(request: Request, client: OkHttpClient = calls): String = suspendCancellableCoroutine { cont ->
         val call = client.newCall(request)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -211,8 +223,11 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
     private fun errorMessage(body: String): String? =
         runCatching { json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
 
-    private suspend inline fun <reified T> get(path: String, query: Map<String, Any?> = emptyMap()): T =
-        json.decodeFromString(call(Request.Builder().url(url(path, query)).build()))
+    private suspend inline fun <reified T> get(path: String, query: Map<String, Any?> = emptyMap()): T {
+        val body = call(Request.Builder().url(url(path, query)).build())
+        // Screens ask from the main thread, and a show with a thousand episodes would hold up their frames.
+        return withContext(Dispatchers.Default) { json.decodeFromString<T>(body) }
+    }
 
     private fun body(value: String): RequestBody = value.toRequestBody("application/json".toMediaType())
 
@@ -238,7 +253,7 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
     /** Server-sent events from [path], until the server sends `done` or the collector stops. */
     fun sse(path: String, query: Map<String, Any?>): Flow<SseEvent> = callbackFlow {
         val request = Request.Builder().url(url(path, query)).header("Accept", "text/event-stream").build()
-        val client = http.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
+        val client = calls.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
         val source = EventSources.createFactory(client).newEventSource(request, object : EventSourceListener() {
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
                 trySend(SseEvent(type ?: "message", data))

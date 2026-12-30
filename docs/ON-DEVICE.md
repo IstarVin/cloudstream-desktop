@@ -12,7 +12,9 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 
 ### In the first version
 
-- Home, search, titles, links, playback, the stream proxy and subtitles.
+- Home, search, titles, links, playback, the stream proxy and subtitles. A search starts with twice as many
+  providers as there are processors (4 to 12), and the next one gets its turn when one has answered or taken 2 seconds; at most two
+  browser checks start at once (`Slots`).
 - Installing, updating, rolling back and configuring plugins from repos.
 - History, bookmarks, resume, up next and skip times, kept on the device.
 - Phone and TV.
@@ -180,6 +182,8 @@ as long as the process does, because loaded plugins can't be unloaded; stopping 
   app turns on core library desugaring with `desugar_jdk_libs_nio`. Rhino calls `BigInteger.intValueExact` (Android 12); see on
   Android 8 whether a plugin gets there.
 - **Background.** In repo mode `PluginHost.watch()` wakes every 2 s to see whether 6 hours have passed. Make it sleep until then.
+  A start counts too: Android ends the app many times a day, so the app's server reads the repos at a start only when the last
+  time was 6 hours ago or a repo has given nothing yet, and installs updates 30 s later. The desktop does both at every start.
 - **Logging.** `:core` logs through SLF4J, which says nothing on Android without a binding to `Log`.
 - **Access.** Listen on `127.0.0.1` only, on a free port the system picks. Make a new random token at each start, keep it in
   memory, and refuse every request without it: any app on the phone can reach the port.
@@ -306,6 +310,14 @@ needs no programs of its own, and a way to keep going in the background.
    asked for while the app is on screen. The queue holds while there is no Wi-Fi (`DownloadNetwork`), as it does for a full disk; a
    cable counts as Wi-Fi. On the Android 14 emulator a download waited for Wi-Fi with mobile data on, and finished after its process
    was killed, also with the app on a desktop server.
+   A TV box is slow and has little memory, so since 2026-12-30 the downloads share it (`Turns`): segments go straight to the disk and all
+   downloads together have as many under way as "Connections per download" says (at least 4), one video is put together at a time, and
+   while the app plays a video they fetch one thing at a time between them. One that runs out of memory waits like after a lost connection.
+   Downloads that only wait for their next try, or for room on the disk, keep nothing awake: the job ends after 10 seconds of that and
+   the system starts it again after a minute, then two, four and so on. (The service before Android 14 has to stay, since it couldn't be
+   started again from the background, but it lets the device sleep.) What a killed process left is no reason to load all plugins whenever
+   the app opens on a desktop server: the server starts for it once there is the network it needs, through the job or the service. Tried
+   on 2026-12-30 on Android 14 (no Wi-Fi, a full disk, killed while waiting) and on an Android 11 TV image (no Wi-Fi).
 5. **The app** (done 2026-12-27). The tab, the buttons and the settings page show on "This device" too, with "Download only on Wi-Fi"
    there alone. `DownloadToolsDto.builtIn` says that no tools are needed. "Save to Downloads" copies the file itself (`SavedCopy.kt`):
    the system's downloader can't reach `this-device.invalid`. Deleting always deletes the files, which nothing else would list. With the

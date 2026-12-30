@@ -57,11 +57,11 @@ internal fun trouble(e: IOException, dir: File): Outcome = when {
 private const val LITTLE_SPACE = 20L shl 20
 
 /** Runs [request] and [read]s the answer on a thread that may block. Cancelling closes the connection, which ends a read that waits. */
-internal suspend fun <T> OkHttpClient.fetch(request: Request, read: (Response) -> T): T = coroutineScope {
+internal suspend fun <T> OkHttpClient.fetch(request: Request, read: suspend (Response) -> T): T = coroutineScope {
     val call = newCall(request)
     val watch = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
     try {
-        withContext(Dispatchers.IO) { call.execute().use(read) }
+        withContext(Dispatchers.IO) { call.execute().use { read(it) } }
     } catch (e: IOException) {
         // Closed because of a cancellation, it looks as if the host had cut it off.
         ensureActive()

@@ -5,6 +5,7 @@ import com.lagradost.cloudstream3.MainPageRequest
 import desktop.db.Store
 import desktop.download.DownloadRow
 import desktop.plugins.PluginHost
+import desktop.plugins.Slots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -35,11 +36,13 @@ class Catalog(
     private val store: Store,
     /** Whether the plugins were loaded for the first time, see [awaitProvider]. */
     private val started: () -> Boolean = { true },
+    /** How many providers may start searching at once. Null when the host can take them all. */
+    private val searches: Slots? = null,
 ) {
-    constructor(host: PluginHost, store: Store) : this(
+    constructor(host: PluginHost, store: Store, searches: Slots? = null) : this(
         host::providers, host::provider, host::noteFailure,
         { id -> (host.source as? desktop.plugins.RepoSource)?.installed(id)?.since }, store,
-        { host.ready.isCompleted },
+        { host.ready.isCompleted }, searches,
     )
 
     /**
@@ -112,7 +115,7 @@ class Catalog(
         return HomePage(res.items.map { Mapper.homeRow(p.id, it, nsfw) }, res.hasNext)
     }
 
-    /** Searches every visible provider (or [only]) in parallel, calling [emit] as each one finishes. */
+    /** Searches every visible provider (or [only]) in parallel, as far as [searches] lets it, calling [emit] as each one finishes. */
     suspend fun search(
         query: String,
         only: Set<String>?,
@@ -122,11 +125,13 @@ class Catalog(
         visibleProviders(nsfw).filter { only == null || it.id in only }.map { p ->
             async {
                 val api = p.api
-                val result = runCatching {
+                val ask = suspend {
                     withTimeout(api.searchTimeoutMs ?: 20_000) {
                         api.search(query, 1)?.items ?: api.search(query).orEmpty()
                     }
                 }
+                // The time a provider gets starts with its turn.
+                val result = runCatching { if (searches == null) ask() else searches.use(ask) }
                 result.fold(
                     onSuccess = { list -> emit(p.id, list.filter { nsfw || !Mapper.isNsfw(it) }.map { Mapper.searchItem(p.id, it) }, null) },
                     onFailure = { e ->

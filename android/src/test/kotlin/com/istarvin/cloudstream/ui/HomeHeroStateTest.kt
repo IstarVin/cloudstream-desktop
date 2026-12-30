@@ -309,4 +309,20 @@ class HomeHeroStateTest {
         hero.open()
         assertFalse(hero.byHand)
     }
+
+    @Test fun afterTwoRoundsWithNobodyThereThePagesWaitForSomebody() = runBlocking {
+        val hero = hero()
+        hero.open()
+        hero.show("A", "a", "b", "c")
+        listOf("a", "b", "c").forEach(::answer)
+        repeat(5) { hero.advance() }
+        assertFalse(hero.unattended)
+        hero.stir()
+        repeat(5) { hero.advance() }
+        assertFalse("a key press starts the count over", hero.unattended)
+        hero.advance()
+        assertTrue(hero.unattended)
+        hero.stir()
+        assertFalse(hero.unattended)
+    }
 }

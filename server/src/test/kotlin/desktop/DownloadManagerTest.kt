@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -1082,5 +1083,40 @@ class DownloadManagerTest {
         ids.forEach { id -> m.await(id) { it.status == DownloadRow.FAILED } }
         assertEquals(2, runBlocking { m.bulk(DownloadManager.CLEAR, ids) })
         assertTrue(m.items.value.isEmpty())
+    }
+
+    @Test
+    fun oneThatRanOutOfMemoryWaitsBeforeItsNextTry() {
+        val runs = java.util.concurrent.atomic.AtomicInteger()
+        val engine = DownloadEngine { req, _ ->
+            if (runs.incrementAndGet() == 1) throw OutOfMemoryError("test")
+            Outcome.Success(File(req.dir, "${req.baseName}.mp4").apply { writeText("video") })
+        }
+        val (m, _) = manager(FakeLinks(listOf(link("a"))), engine, retryDelaysMs = listOf(1_000))
+        val id = m.enqueueBlocking().id
+        val waiting = m.await(id) { it.status == "pending" && it.error != null }
+        assertEquals("There wasn't enough memory", waiting.error)
+        Thread.sleep(300)
+        assertEquals(1, runs.get(), "it isn't tried again at once")
+        assertTrue(m.resting.value, "nothing has to stay awake for one that waits for its next try")
+        m.await(id) { it.status == "done" }
+        assertEquals(2, runs.get())
+    }
+
+    @Test
+    fun restsWhileTheDiskIsFullAndNotWhileSomethingRuns() {
+        val room = java.util.concurrent.atomic.AtomicLong(0)
+        val engine = ScriptedEngine(mapOf("A" to listOf("ok"))).apply { gates["A"] = CompletableDeferred() }
+        val (m, _) = manager(FakeLinks(listOf(link("A"))), engine, space = { room.get() })
+        assertFalse(m.resting.value, "there is nothing to do")
+        val id = m.enqueueBlocking().id
+        m.await(id) { it.error != null }
+        runBlocking { withTimeout(5_000) { m.resting.first { it } } }
+        room.set(Long.MAX_VALUE)
+        m.refresh()
+        runBlocking { withTimeout(5_000) { m.resting.first { !it } } }
+        engine.gates["A"]!!.complete(Unit)
+        m.await(id) { it.status == "done" }
+        assertFalse(m.resting.value)
     }
 }
