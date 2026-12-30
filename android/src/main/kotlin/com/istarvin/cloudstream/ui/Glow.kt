@@ -69,16 +69,22 @@ private const val GlowStrength = 0.5f
 internal fun glowPixels(pixels: IntArray, width: Int, height: Int): IntArray =
     blurred(pixels, width, height) { red, green, blue -> tinted(red, green, blue, GlowGrey.toFloat(), GlowStrength) }
 
-/** How dark and how light a sheet's glass gets, over a black page and a white one. Muted text is readable on both. */
-private const val FrostDark = 0x16
-private const val FrostLight = 0x2A
-/** More of the page's colour than the glow has: here it is what makes it glass. */
-private const val FrostStrength = 0.7f
+/**
+ * How dark and how light glass gets, over a black page and a white one, and how much of the page's colour it has: more
+ * than the glow, for here the colour is what makes it glass.
+ */
+internal class FrostTone(val dark: Int, val light: Int, val strength: Float)
 
-/** The colours of a sheet's glass over a page so [width] and [height], from its opaque [pixels]. */
-internal fun frostPixels(pixels: IntArray, width: Int, height: Int): IntArray =
+/** Muted text is readable on a sheet over either. */
+internal val SheetTone = FrostTone(0x16, 0x2A, 0.7f)
+
+/** A menu is small and has no scrim of its own around it: in a sheet's tone it looks solid. It has no muted text. */
+internal val MenuTone = FrostTone(0x1E, 0x40, 0.85f)
+
+/** The colours of the glass over a page so [width] and [height], from its opaque [pixels]. */
+internal fun frostPixels(pixels: IntArray, width: Int, height: Int, tone: FrostTone = SheetTone): IntArray =
     blurred(pixels, width, height) { red, green, blue ->
-        tinted(red, green, blue, FrostDark + (FrostLight - FrostDark) * lightness(red, green, blue) / 255f, FrostStrength)
+        tinted(red, green, blue, tone.dark + (tone.light - tone.dark) * lightness(red, green, blue) / 255f, tone.strength)
     }
 
 private fun blurred(pixels: IntArray, width: Int, height: Int, color: (Float, Float, Float) -> Int): IntArray {

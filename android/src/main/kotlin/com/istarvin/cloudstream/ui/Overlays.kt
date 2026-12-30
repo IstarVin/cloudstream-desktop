@@ -33,22 +33,27 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
@@ -61,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
@@ -113,6 +119,8 @@ internal fun FloatingSheet(onDismissRequest: () -> Unit, gestures: Boolean, cont
     val dismissed by rememberUpdatedState(onDismissRequest)
     val view = LocalView.current
     val frost = rememberFrost(LocalPageBackdrop.current)
+    // For the menus that open from the sheet.
+    val behind = rememberBackdrop()
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) dismissed() } }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -132,7 +140,9 @@ internal fun FloatingSheet(onDismissRequest: () -> Unit, gestures: Boolean, cont
                 .padding(start = SheetMargin, end = SheetMargin, top = SheetHeadroom, bottom = SheetMargin),
         ) {
             Column(
-                Modifier.fillMaxWidth().clip(SheetShape).sheetGlass(frost, view).edgeLine(SheetShape)
+                Modifier.fillMaxWidth().backdropSource(behind).clip(SheetShape)
+                    .sheetGlass(frost, { IntArray(2).also(view::getLocationOnScreen).let { Offset(it[0].toFloat(), it[1].toFloat()) } })
+                    .edgeLine(SheetShape)
                     .pointerInput(Unit) { detectTapGestures { } },
             ) {
                 // No handle where a swipe doesn't close.
@@ -145,7 +155,7 @@ internal fun FloatingSheet(onDismissRequest: () -> Unit, gestures: Boolean, cont
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .size(36.dp, 4.dp).background(Color.White.copy(alpha = 0.25f), CircleShape),
                 )
-                CompositionLocalProvider(LocalInSheet provides true) { content() }
+                CompositionLocalProvider(LocalInSheet provides true, LocalMenuBackdrop provides behind) { content() }
             }
         }
     }
@@ -281,7 +291,7 @@ internal fun DialogButtons(modifier: Modifier = Modifier, content: @Composable (
 private val MenuShape = RoundedCornerShape(20.dp)
 private val MenuItemShape = RoundedCornerShape(14.dp)
 
-/** A menu at the control that opens it. */
+/** A menu at the control that opens it, of glass like a sheet but lighter. */
 @Composable
 internal fun AppMenu(
     expanded: Boolean,
@@ -290,12 +300,24 @@ internal fun AppMenu(
     scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // The menu stays on screen while it closes, and keeps its glass until it has gone.
+    var shown by remember { mutableStateOf(false) }
+    if (expanded) shown = true
+    val page = LocalMenuBackdrop.current
+    val frost = rememberFrost(page.takeIf { expanded || shown }, MenuTone)
+    val from = { page?.coordinates?.takeIf { it.isAttached }?.positionOnScreen() ?: Offset.Zero }
     DropdownMenu(
         expanded, onDismissRequest,
         // Material pads a menu 8 above and below; 2 of each are taken off again.
-        Modifier.widthIn(min = 180.dp).edgeLine(MenuShape).trimVertical(2.dp).then(modifier),
-        scrollState = scrollState, shape = MenuShape, containerColor = Palette.surface2, content = content,
-    )
+        Modifier.widthIn(min = 180.dp).sheetGlass(frost, from, solid = Palette.surface2, still = true)
+            .edgeLine(MenuShape).trimVertical(2.dp).then(modifier),
+        scrollState = scrollState, shape = MenuShape,
+        // The glass is the ground. A shadow would show through a clear one, so it goes with the colour.
+        containerColor = Color.Transparent, shadowElevation = if (page == null) MenuDefaults.ShadowElevation else 0.dp,
+    ) {
+        DisposableEffect(Unit) { onDispose { shown = false } }
+        content()
+    }
 }
 
 private fun Modifier.trimVertical(by: Dp) = layout { measurable, constraints ->

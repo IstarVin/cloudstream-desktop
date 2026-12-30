@@ -26,7 +26,6 @@
   --selected: color-mix(in srgb, var(--accent) 8%, transparent);
   /* Behind a sheet. */
   --scrim: rgb(0 0 0 / 0.56);
-  --menu: #222222;
   /* The lit line inside the edge of what floats over the page. */
   --edge: linear-gradient(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.04));
 
@@ -66,6 +65,10 @@
   /* Dark enough that the names on it stay readable over a white poster. */
   --glass: rgb(28 28 30 / 0.7);
   --on-glass: #c3c8cd;
+  /* Behind a menu's glass, dimmed so that its red and muted words stay readable over a white picture. */
+  --menu-blur: blur(24px) saturate(1.4) brightness(0.6);
+  /* What is pointed at on glass. */
+  --glass-hover: rgb(255 255 255 / 0.12);
   --bar-h: 68px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   /* The page's side padding. */
@@ -314,7 +317,9 @@ select option {
     /* The lit edge can't be drawn on a picker. */
     border: 1px solid rgb(255 255 255 / 0.1);
     border-radius: var(--radius-menu);
-    background: var(--menu);
+    background: var(--glass);
+    -webkit-backdrop-filter: var(--menu-blur);
+    backdrop-filter: var(--menu-blur);
     box-shadow: 0 16px 36px rgb(0 0 0 / 0.48);
     scrollbar-color: var(--surface-3) transparent;
   }
@@ -344,7 +349,7 @@ select option {
 
   select option:hover,
   select option:focus-visible {
-    background: var(--surface-3);
+    background: var(--glass-hover);
   }
 
   select option:checked {
@@ -601,9 +606,15 @@ h3 {
   color: var(--text);
 }
 
-/* A popover menu and its items. */
+/* A popover menu and its items, in the navigation's glass. The edge is the .floating one, without its solid ground. */
 .popup {
-  --panel: var(--menu);
+  --muted: var(--on-glass);
+  --surface-3: var(--glass-hover);
+  background:
+    linear-gradient(var(--glass), var(--glass)) padding-box,
+    var(--edge) border-box;
+  -webkit-backdrop-filter: var(--menu-blur);
+  backdrop-filter: var(--menu-blur);
   position: fixed;
   inset: auto;
   min-width: 180px;

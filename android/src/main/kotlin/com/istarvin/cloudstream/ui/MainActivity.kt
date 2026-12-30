@@ -388,7 +388,9 @@ private fun MainScaffold(
     Box(Modifier.fillMaxSize().onFocusChanged { anyFocus = it.hasFocus }) {
         Row(
             Modifier.fillMaxSize()
-                .then(if (tv) Modifier else Modifier.nestedScroll(labels).backdropSource(backdrop))
+                .then(if (tv) Modifier else Modifier.nestedScroll(labels))
+                // For the glass of the bar and of what opens over the page.
+                .backdropSource(backdrop)
                 // The top is each screen's to keep clear of ([Screen]): a title's page and Home's hero draw under the status bar.
                 .windowInsetsPadding(if (tv) WindowInsets.systemBars else WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
                 // The keyboard's height includes the bar at the bottom, so it comes before that is taken out: the bar is
@@ -408,6 +410,7 @@ private fun MainScaffold(
                     LocalBarSpace provides if (checks) space.copy(top = 0.dp) else space,
                     LocalStatusBar provides if (checks) 0.dp else statusBar,
                     LocalPageBackdrop provides backdrop.takeUnless { tv },
+                    LocalMenuBackdrop provides backdrop,
                 ) {
                     Column(Modifier.widthIn(max = 1400.dp).fillMaxSize()) {
                         Box(if (tv) Modifier.padding(start = RailSpace) else Modifier) { BrowserChecks(top = statusBar + space.top, onShown = { checks = it }) }
@@ -493,7 +496,7 @@ private fun MainScaffold(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.widthIn(max = 760.dp).onSizeChanged { nowPlaying = with(density) { it.height.toDp() } }) {
-                CompositionLocalProvider(LocalPageBackdrop provides backdrop) { NowPlayingBar(onTitle = toTitle) }
+                CompositionLocalProvider(LocalPageBackdrop provides backdrop, LocalMenuBackdrop provides backdrop) { NowPlayingBar(onTitle = toTitle) }
             }
             if (!wide) FloatingBar(tabs, tab, activeDownloads, labels, backdrop, ::choose, Modifier.padding(bottom = BarGap))
         }

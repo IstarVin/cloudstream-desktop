@@ -40,6 +40,13 @@ class GlowTest {
         assertTrue("$black $white", white - black >= 16)
     }
 
+    @Test fun aMenuIsReadableOverAnyPage() {
+        val (text, danger) = listOf(0xFFF5F5F5, 0xFFE36A8A).map { luminance(it.toInt()) }
+        val white = luminance(frostPixels(IntArray(60 * 120) { -1 }, 60, 120, MenuTone).first())
+        assertTrue((text + 0.05) / (white + 0.05) >= 7)
+        assertTrue((danger + 0.05) / (white + 0.05) >= 3)
+    }
+
     @Test fun itKeepsTheHue() {
         val (r, g, b) = channels(flat(0xFFD9742B.toInt()).first())
         assertTrue("$r $g $b", r > g && g > b)

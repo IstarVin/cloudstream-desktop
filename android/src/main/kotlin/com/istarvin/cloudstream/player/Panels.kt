@@ -2,6 +2,9 @@
 
 package com.istarvin.cloudstream.player
 
+import com.istarvin.cloudstream.ui.rememberBackdrop
+import com.istarvin.cloudstream.ui.backdropSource
+import com.istarvin.cloudstream.ui.LocalMenuBackdrop
 import com.istarvin.cloudstream.ui.AnswerShape
 import com.istarvin.cloudstream.ui.SheetShape
 import com.istarvin.cloudstream.ui.answerStyle
@@ -106,6 +109,8 @@ internal fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, initi
     val body: @Composable () -> Unit = {
         // Inside the TV's dialog, so that it waits for that window to take the remote.
         if (tv) PanelFocus(initialFocus, focus)
+        // For the menus that open from the panel.
+        val behind = rememberBackdrop()
         BoxWithConstraints(Modifier.fillMaxSize()
             .background(Color.Black.copy(alpha = 0.2f))
             .focusProperties { canFocus = false }.clickable(scrim, null, onClick = onDismiss)
@@ -116,12 +121,12 @@ internal fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, initi
                 Modifier.align(Alignment.CenterEnd).fillMaxHeight()
                     .width(if (widthFraction <= 0.5f) maxWidth.coerceAtMost(360.dp) else maxWidth * widthFraction)
                     // Solid: the controls behind it would show through its own.
-                    .clip(SheetShape).background(Palette.surface).edgeLine(SheetShape)
+                    .backdropSource(behind).clip(SheetShape).background(Palette.surface).edgeLine(SheetShape)
                     .focusProperties { canFocus = false }
                     .clickable(panel, null) {}
                     .focusRequester(focus).focusGroup()
                     .padding(vertical = 8.dp),
-            ) { CompositionLocalProvider(LocalInSheet provides true) { content() } }
+            ) { CompositionLocalProvider(LocalInSheet provides true, LocalMenuBackdrop provides behind) { content() } }
         }
     }
     if (tv) Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) { body() }

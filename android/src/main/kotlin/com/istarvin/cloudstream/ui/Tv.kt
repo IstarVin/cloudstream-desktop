@@ -220,14 +220,16 @@ fun AdaptiveSheet(
             val focus = remember { FocusRequester() }
             val availableHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
             InitialTvFocus(initialFocus ?: focus)
+            // For the menus that open from the sheet.
+            val behind = rememberBackdrop()
             Column(
                 Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
                     .padding(24.dp).widthIn(max = 600.dp).fillMaxWidth().ignoresHeldKey()
-                    .clip(SheetShape).background(Palette.surface).edgeLine(SheetShape)
+                    .backdropSource(behind).clip(SheetShape).background(Palette.surface).edgeLine(SheetShape)
                     .heightIn(max = (availableHeight - 48.dp).coerceAtLeast(0.dp))
                     .focusRequester(focus).focusGroup(),
             ) {
-                CompositionLocalProvider(LocalInSheet provides true, LocalContentColor provides Palette.text) { content() }
+                CompositionLocalProvider(LocalInSheet provides true, LocalContentColor provides Palette.text, LocalMenuBackdrop provides behind) { content() }
             }
         }
     } else FloatingSheet(onDismissRequest, sheetGesturesEnabled, content)

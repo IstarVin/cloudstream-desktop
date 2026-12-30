@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -119,6 +120,8 @@ internal fun rememberBarLabels(): BarLabels {
 @Stable
 internal class Backdrop(val layer: GraphicsLayer, val under: Backdrop? = null) {
     var origin by mutableStateOf(Offset.Zero)
+    /** Where the layer is, for what is in another window than it. */
+    var coordinates: LayoutCoordinates? = null
 }
 
 @Composable
@@ -129,7 +132,7 @@ internal fun rememberBackdrop(under: Backdrop? = null): Backdrop? {
 }
 
 internal fun Modifier.backdropSource(backdrop: Backdrop?): Modifier = if (backdrop == null) this else
-    onPlaced { backdrop.origin = it.positionInRoot() }.drawWithContent {
+    onPlaced { backdrop.origin = it.positionInRoot(); backdrop.coordinates = it }.drawWithContent {
         backdrop.layer.record { this@drawWithContent.drawContent() }
         drawLayer(backdrop.layer)
     }
