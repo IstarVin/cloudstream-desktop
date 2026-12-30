@@ -177,7 +177,7 @@ private fun EpisodeCard(
                         code, style = type.labelSmall.copy(fontSize = if (tv) 13.sp else 11.sp, lineHeight = if (tv) 17.sp else 14.sp, fontWeight = FontWeight.SemiBold), color = Palette.onImage,
                         modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 3.dp),
                     )
-                    if (watched) Icon(Lucide.CheckBold, null, Modifier.size(16.dp), tint = Palette.onImage)
+                    if (watched) Icon(Lucide.Watched, null, Modifier.size(16.dp), tint = Palette.onImage)
                 }
                 Text(
                     name, style = type.titleSmall.copy(fontSize = if (tv) 17.sp else 15.sp, lineHeight = if (tv) 23.sp else 20.sp, fontWeight = FontWeight.Bold),
@@ -218,7 +218,7 @@ private fun EpisodeCard(
             onClick = onWatched, colors = colors, modifier = corner.semantics { stateDescription = if (watched) "Watched" else "Not watched" },
         ) {
             circle {
-                if (watched) Icon(Lucide.CircleCheck, "Mark $title unwatched", Modifier.size(EpisodeIconSize))
+                if (watched) Icon(Lucide.Watched, "Mark $title unwatched", Modifier.size(EpisodeIconSize))
                 else Icon(Lucide.Check, "Mark $title watched", Modifier.size(EpisodeIconSize))
             }
         }

@@ -22,11 +22,11 @@ STROKE = 1.8
 
 ICONS = """
 app-window arrow-left arrow-right arrow-up bookmark captions cast check
-chevron-down chevron-left chevron-right chevron-up circle-alert circle-arrow-up circle-check
+check-line chevron-down chevron-left chevron-right chevron-up circle-alert circle-arrow-up circle-check
 circle-play clapperboard cloud-off download drama ellipsis external-link eye eye-off
 fast-forward film gauge globe history house info layers library list-checks
 layout-grid list-ordered list-video lock lock-open minus monitor monitor-play move-horizontal
-pause pencil play plus puzzle radio rectangle-horizontal refresh-cw rotate-ccw
+pause pencil play plus puzzle radio rectangle-horizontal refresh-cw folder rotate-ccw
 rotate-cw search server settings-2 shield skip-back skip-forward smartphone smile
 sparkles square star sun trash-2 triangle-alert tv user volume-1 volume-2 x zoom-in
 """.split()
@@ -37,6 +37,13 @@ FILLED = {"bookmark", "pause", "play", "skip-back", "skip-forward", "star"}
 # Small marks that the web UI draws with a wider line.
 BOLD = {"check": 3}
 
+# Not one of Lucide's: what has been watched, a filled circle with the check cut out of it, as the web UI's
+# WatchedIcon.svelte draws it.
+WATCHED = (
+    "M1.1 12a10.9 10.9 0 1 0 21.8 0a10.9 10.9 0 1 0 -21.8 0z"
+    "M7.293 12.707L9.793 15.207A1 1 0 0 0 11.207 15.207L16.707 9.707A1 1 0 0 0 15.293 8.293L10.5 13.086L8.707 11.293A1 1 0 0 0 7.293 12.707z"
+)
+
 # Turned round where the text runs from right to left.
 MIRRORED = {"arrow-left", "arrow-right", "chevron-left", "chevron-right", "external-link", "list-video", "volume-1", "volume-2"}
 
@@ -46,6 +53,7 @@ HEADER = """\
 package com.istarvin.cloudstream.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -70,6 +78,14 @@ private fun icon(name: String, vararg paths: String, stroke: Float = %sf, filled
                     strokeLineWidth = stroke, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
                 )
             }
+        }.build()
+    }
+
+/** Filled, with what the path draws inside itself left out. */
+private fun cutout(name: String, path: String) =
+    lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            addPath(PathParser().parsePathString(path).toNodes(), pathFillType = PathFillType.EvenOdd, fill = SolidColor(Color.Black))
         }.build()
     }
 """ % STROKE
@@ -146,6 +162,7 @@ def main():
             lines.append(f"    val {kotlin}Filled by icon({drawn}, filled = true{mirrored})")
         if name in BOLD:
             lines.append(f"    val {kotlin}Bold by icon({drawn}, stroke = {BOLD[name]}f{mirrored})")
+    lines.append(f'    val Watched by cutout("watched", "{WATCHED}")')
     version = json.loads((PACKAGE / "package.json").read_text())["version"]
     OUTPUT.write_text(HEADER.format(version=version, license=LICENSE.name) + "\n".join(lines) + "\n" + FOOTER)
     shutil.copyfile(PACKAGE / "LICENSE", LICENSE)

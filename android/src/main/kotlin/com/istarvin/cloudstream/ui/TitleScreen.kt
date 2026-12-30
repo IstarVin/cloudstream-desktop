@@ -999,7 +999,7 @@ private fun EpisodeRow(
     }
     val watchedButton: @Composable () -> Unit = {
         IconButton(onClick = onWatched, modifier = Modifier.semantics { stateDescription = if (watched) "Watched" else "Not watched" }.tvFocusIndicator()) {
-            if (watched) Icon(Lucide.CircleCheck, "Mark $title unwatched", Modifier.size(EpisodeIconSize), tint = Palette.good)
+            if (watched) Icon(Lucide.Watched, "Mark $title unwatched", Modifier.size(EpisodeIconSize), tint = Palette.good)
             else Icon(Lucide.Check, "Mark $title watched", Modifier.size(EpisodeIconSize), tint = Palette.muted)
         }
     }
@@ -1045,7 +1045,7 @@ private fun EpisodeRow(
                         Icon(Lucide.PlayFilled, null, tint = Palette.onImage, modifier = Modifier.size(20.dp))
                     }
                     if (tick) {
-                        Icon(Lucide.CircleCheck, null, Modifier.align(Alignment.TopEnd).padding(4.dp).background(Palette.scrim, CircleShape).size(18.dp), tint = Palette.good)
+                        Icon(Lucide.Watched, null, Modifier.align(Alignment.TopEnd).padding(4.dp).background(Palette.scrim, CircleShape).size(18.dp), tint = Palette.good)
                     }
                     Text(
                         number, Modifier.align(Alignment.BottomStart).padding(6.dp).background(Palette.scrim, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp).clearAndSetSemantics { },
@@ -1056,7 +1056,7 @@ private fun EpisodeRow(
                 Column(Modifier.weight(1f).padding(start = 12.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(episodeName(e, index), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = if (watched) Palette.muted else Palette.text)
-                        if (tick && cover == null) Icon(Lucide.CircleCheck, null, Modifier.size(16.dp), tint = Palette.good)
+                        if (tick && cover == null) Icon(Lucide.Watched, null, Modifier.size(16.dp), tint = Palette.good)
                     }
                     // One line with the rest, so the row keeps its height when "Up next" moves on.
                     if (next != null || meta.isNotEmpty()) Text(
@@ -1101,10 +1101,10 @@ internal fun EpisodeOptions(
             EpisodeDetails(e, index, d, isNext, picture, (if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())).then(edge))
             SettingsGroup(edge) {
                 row { ActionRow("Play", icon = Lucide.PlayFilled) { onDismiss(); onPlay() } }
-                row { ActionRow(watchedAction(watched), icon = if (watched) Lucide.CircleCheck else Lucide.Check) { onDismiss(); onWatched() } }
+                row { ActionRow(watchedAction(watched), icon = if (watched) Lucide.Watched else Lucide.Check) { onDismiss(); onWatched() } }
                 if (download != null) row {
                     ActionRow(
-                        download.action, icon = Lucide.Download, help = if (download.enabled) null else download.description, enabled = download.enabled,
+                        download.action, icon = if (download.downloaded) Lucide.Trash2 else Lucide.Download, help = if (download.enabled) null else download.description, enabled = download.enabled,
                     ) { onDismiss(); download.click() }
                 }
                 download?.choose?.let { choose -> row { ActionRow(CHOOSE_SOURCE, icon = Lucide.Layers) { onDismiss(); choose() } } }

@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Check, CircleCheck } from "@lucide/svelte";
+  import { Check } from "@lucide/svelte";
   import { formatTime } from "../api";
   import type { Episode } from "../types";
   import DownloadButton from "./DownloadButton.svelte";
+  import WatchedIcon from "./WatchedIcon.svelte";
 
   /** An episode of a short season: its picture with the words on it. The card plays; its buttons sit beside that one. */
   let {
@@ -74,7 +75,7 @@
     <span class="words">
       <span class="badges">
         <span class="code">{e.season != null ? `S${e.season} ` : ""}E{number}</span>
-        {#if p?.watched}<Check size={16} strokeWidth={2.4} aria-hidden="true" />{/if}
+        {#if p?.watched}<WatchedIcon size={16} />{/if}
       </span>
       <span class="name">{name}</span>
       {#if e.description}<span class="plot">{e.description}</span>{/if}
@@ -107,7 +108,7 @@
       title={p?.watched ? "Mark unwatched" : "Mark watched"}
       aria-pressed={!!p?.watched}
     >
-      {#if p?.watched}<CircleCheck size={19} strokeWidth={1.8} aria-hidden="true" />{:else}<Check
+      {#if p?.watched}<WatchedIcon size={19} />{:else}<Check
           size={19}
           strokeWidth={1.8}
           aria-hidden="true"

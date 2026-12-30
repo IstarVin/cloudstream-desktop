@@ -4,7 +4,6 @@
     Check,
     ChevronLeft,
     ChevronRight,
-    CircleCheck,
     Clock3,
     Download,
     Play,
@@ -22,6 +21,7 @@
   import DownloadButton from "./DownloadButton.svelte";
   import EpisodeCard from "./EpisodeCard.svelte";
   import ScrollArrows from "./ScrollArrows.svelte";
+  import WatchedIcon from "./WatchedIcon.svelte";
 
   let {
     episodes,
@@ -520,9 +520,7 @@
                     ><Volume1 size={13} strokeWidth={1.8} aria-hidden="true" /> Playing</span
                   >
                 {:else if next}<span class="up-next">Up next</span>{/if}
-                {#if p?.watched}<span class="watched-label"
-                    ><CircleCheck size={13} strokeWidth={1.8} aria-hidden="true" /> Watched</span
-                  >
+                {#if p?.watched}<span class="watched-label"><WatchedIcon size={13} /> Watched</span>
                 {:else if p && p.position > 30}<span
                     >{p.duration > p.position
                       ? `${formatTime(p.duration - p.position)} left`
@@ -554,11 +552,11 @@
             title={p?.watched ? "Mark unwatched" : "Mark watched"}
             aria-pressed={!!p?.watched}
           >
-            {#if p?.watched}<CircleCheck
+            {#if p?.watched}<WatchedIcon size={19} />{:else}<Check
                 size={19}
                 strokeWidth={1.8}
                 aria-hidden="true"
-              />{:else}<Check size={19} strokeWidth={1.8} aria-hidden="true" />{/if}
+              />{/if}
           </button>
         </li>
       {/each}

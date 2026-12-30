@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { CircleAlert, CircleCheck, Download, Layers, LoaderCircle, Pause } from "@lucide/svelte";
+  import {
+    CircleAlert,
+    CheckLine,
+    Download,
+    Layers,
+    LoaderCircle,
+    Pause,
+    Trash2,
+  } from "@lucide/svelte";
+  import { tick } from "svelte";
   import { goto } from "$app/navigation";
   import {
     canChooseSource,
@@ -9,10 +18,12 @@
   } from "../downloads.svelte";
   import { sources } from "../sources.svelte";
   import ActionMenu from "./ActionMenu.svelte";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
 
   /**
    * Downloads one episode or movie on the server, and shows how that is going: a progress ring while it downloads,
-   * a check once it's done. Clicking pauses, resumes or retries; a queued, resolving or finished one opens the Downloads page.
+   * a check over a line once it's done. Clicking pauses, resumes or retries; a queued or resolving one opens the Downloads page,
+   * and a finished one offers to delete it.
    * Holding it, a right click or the menu key opens the sources to pick the one to download, as in Cloudstream.
    */
   let {
@@ -53,6 +64,8 @@
   const gone = $derived(d?.status === "done" && !!d.missing);
   const idle = $derived(!d || d.status === "stopped" || gone);
   const unavailable = $derived(!downloads.available && idle);
+  /** Finished, with its file still there: what is left to do with it is deleting it. */
+  const done = $derived(d?.status === "done" && !d.missing);
   /** What a click does. */
   const hint = $derived(
     !d
@@ -63,7 +76,9 @@
           ? "click to resume"
           : d.status === "failed"
             ? "click to retry"
-            : "opens Downloads",
+            : done
+              ? "click to delete"
+              : "opens Downloads",
   );
   /** Stable while it downloads: no bytes, speed or time left, which would be re-announced on every update. */
   const name = $derived(
@@ -110,6 +125,21 @@
     });
   }
 
+  let button = $state<HTMLButtonElement>();
+  /** The delete is being asked about; dropped if the download stops being a finished one meanwhile. */
+  let asking = $state(false);
+  $effect(() => {
+    if (!done) asking = false;
+  });
+  async function remove() {
+    const target = d;
+    asking = false;
+    if (!target || !(await downloads.remove(target, true))) return;
+    // The button that had the menu is gone, and the one in its place takes the focus.
+    await tick();
+    button?.focus({ preventScroll: true });
+  }
+
   // iOS sends no `contextmenu` for a held button, so touches are timed here.
   const HOLD_MS = 500;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -137,6 +167,12 @@
   }
   $effect(() => release);
 
+  /** The click that ends a hold must not open the menu over the sources it opened. */
+  function openMenu(e: MouseEvent) {
+    if (held && e.detail) e.preventDefault();
+    held = false;
+  }
+
   async function click(e?: MouseEvent) {
     // A key press comes without a pointer before it.
     const opened = held && !!e?.detail;
@@ -159,7 +195,7 @@
   {#if !d || idle}
     <Download {size} strokeWidth={1.8} aria-hidden="true" />
   {:else if d.status === "done"}
-    <CircleCheck {size} strokeWidth={1.8} aria-hidden="true" />
+    <CheckLine {size} strokeWidth={1.8} aria-hidden="true" />
   {:else if d.status === "failed"}
     <CircleAlert {size} strokeWidth={1.8} aria-hidden="true" />
   {:else if d.status === "downloading" && fraction != null}
@@ -181,18 +217,27 @@
   {/if}
 {/snippet}
 
-{#if menu && choosable}
+{#if done || (menu && choosable)}
   <ActionMenu
     label={ariaLabel}
     items={[
-      { label: action, icon: Download, onclick: () => void click() },
-      { label: "Choose source", icon: Layers, onclick: choose },
+      done
+        ? { label: "Delete download", icon: Trash2, danger: true, onclick: () => (asking = true) }
+        : { label: action, icon: Download, onclick: () => void click() },
+      ...(menu && choosable ? [{ label: "Choose source", icon: Layers, onclick: choose }] : []),
     ]}
   >
     {#snippet trigger(target)}
       <button
+        bind:this={button}
         class={["download", !gone && d?.status]}
         popovertarget={target}
+        onclick={openMenu}
+        onpointerdown={menu ? undefined : press}
+        onpointerup={release}
+        onpointercancel={release}
+        onpointerleave={release}
+        oncontextmenu={menu ? undefined : contextmenu}
         aria-label={ariaLabel}
         aria-busy={working}
         {title}>{@render icon()}</button
@@ -201,6 +246,7 @@
   </ActionMenu>
 {:else}
   <button
+    bind:this={button}
     class={["download", !gone && d?.status]}
     onclick={click}
     onpointerdown={press}
@@ -213,6 +259,17 @@
     aria-busy={working}
     {title}>{@render icon()}</button
   >
+{/if}
+
+{#if asking}
+  <ConfirmDialog
+    title="Delete {of ? `${of} · ${label}` : label}?"
+    confirm="Delete"
+    onconfirm={remove}
+    oncancel={() => (asking = false)}
+  >
+    <p>The video and its subtitles are deleted from the server.</p>
+  </ConfirmDialog>
 {/if}
 
 <style>

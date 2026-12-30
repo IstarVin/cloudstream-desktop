@@ -3,6 +3,7 @@
 package com.istarvin.cloudstream.ui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -22,6 +23,7 @@ object Lucide {
     val Cast by icon("cast", "M2 8V6a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-6", "M2 12a9 9 0 0 1 8 8", "M2 16a5 5 0 0 1 4 4", "M2 20L2.01 20")
     val Check by icon("check", "M20 6 9 17l-5-5")
     val CheckBold by icon("check", "M20 6 9 17l-5-5", stroke = 3f)
+    val CheckLine by icon("check-line", "M20 4L9 15", "M21 19L3 19", "M9 15L4 10")
     val ChevronDown by icon("chevron-down", "m6 9 6 6 6-6")
     val ChevronLeft by icon("chevron-left", "m15 18-6-6 6-6", mirrored = true)
     val ChevronRight by icon("chevron-right", "m9 18 6-6-6-6", mirrored = true)
@@ -67,7 +69,7 @@ object Lucide {
     val Radio by icon("radio", "M16.247 7.761a6 6 0 0 1 0 8.478", "M19.075 4.933a10 10 0 0 1 0 14.134", "M4.925 19.067a10 10 0 0 1 0 -14.134", "M7.753 16.239a6 6 0 0 1 0 -8.478", "M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z")
     val RectangleHorizontal by icon("rectangle-horizontal", "M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z")
     val RefreshCw by icon("refresh-cw", "M3 12a9 9 0 0 1 9 -9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5", "M21 12a9 9 0 0 1 -9 9 9.75 9.75 0 0 1 -6.74 -2.74L3 16", "M8 16H3v5")
-    val Folder by icon("folder", "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z")
+    val Folder by icon("folder", "M20 20a2 2 0 0 0 2 -2V8a2 2 0 0 0 -2 -2h-7.9a2 2 0 0 1 -1.69 -.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0 -2 2v13a2 2 0 0 0 2 2Z")
     val RotateCcw by icon("rotate-ccw", "M3 12a9 9 0 1 0 9 -9 9.75 9.75 0 0 0 -6.74 2.74L3 8", "M3 3v5h5")
     val RotateCw by icon("rotate-cw", "M21 12a9 9 0 1 1 -9 -9c2.52 0 4.93 1 6.74 2.74L21 8", "M21 3v5h-5")
     val Search by icon("search", "m21 21-4.34-4.34", "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0z")
@@ -93,6 +95,7 @@ object Lucide {
     val Volume2 by icon("volume-2", "M11 4.702a.705 .705 0 0 0 -1.203 -.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0 -1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997 .413l3.383 3.384A.705 .705 0 0 0 11 19.298z", "M16 9a5 5 0 0 1 0 6", "M19.364 18.364a9 9 0 0 0 0 -12.728", mirrored = true)
     val X by icon("x", "M18 6 6 18", "m6 6 12 12")
     val ZoomIn by icon("zoom-in", "M3 11a8 8 0 1 0 16 0a8 8 0 1 0 -16 0z", "M21 21L16.65 16.65", "M11 8L11 14", "M8 11L14 11")
+    val Watched by cutout("watched", "M1.1 12a10.9 10.9 0 1 0 21.8 0a10.9 10.9 0 1 0 -21.8 0zM7.293 12.707L9.793 15.207A1 1 0 0 0 11.207 15.207L16.707 9.707A1 1 0 0 0 15.293 8.293L10.5 13.086L8.707 11.293A1 1 0 0 0 7.293 12.707z")
 }
 
 private fun icon(name: String, vararg paths: String, stroke: Float = 1.8f, filled: Boolean = false, mirrored: Boolean = false) =
@@ -105,5 +108,13 @@ private fun icon(name: String, vararg paths: String, stroke: Float = 1.8f, fille
                     strokeLineWidth = stroke, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
                 )
             }
+        }.build()
+    }
+
+/** Filled, with what the path draws inside itself left out. */
+private fun cutout(name: String, path: String) =
+    lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+            addPath(PathParser().parsePathString(path).toNodes(), pathFillType = PathFillType.EvenOdd, fill = SolidColor(Color.Black))
         }.build()
     }

@@ -188,7 +188,7 @@ internal fun TvTitleActions(
                 // It keeps the remote's place when nothing can be downloaded, and the press says why.
                 var choosing by remember { mutableStateOf(false) }
                 Box {
-                    NamedPill(control.action, { if (control.choose != null) choosing = true else control.click() }, Modifier.downloadSemantics(control, d.name)) { DownloadIcon(control) }
+                    NamedPill(if (control.downloaded) "Downloaded" else control.action, { if (control.downloaded || control.choose != null) choosing = true else control.click() }, Modifier.downloadSemantics(control, d.name)) { DownloadIcon(control) }
                     DownloadMenu(control, choosing) { choosing = false }
                 }
             }
@@ -308,7 +308,7 @@ private fun LibraryCircle(current: String?, onPick: (String?) -> Unit) {
 private fun DownloadCircle(control: DownloadControl, label: String) {
     var choosing by remember { mutableStateOf(false) }
     Box {
-        CircleButton({ if (control.choose != null) choosing = true else control.click() }, Modifier.downloadSemantics(control, label), enabled = control.enabled) {
+        CircleButton({ if (control.downloaded || control.choose != null) choosing = true else control.click() }, Modifier.downloadSemantics(control, label), enabled = control.enabled) {
             Box(contentAlignment = Alignment.Center) { DownloadIcon(control) }
         }
         DownloadMenu(control, choosing) { choosing = false }

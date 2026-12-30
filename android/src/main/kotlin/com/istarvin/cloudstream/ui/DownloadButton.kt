@@ -10,6 +10,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +53,7 @@ private fun DownloadDto?.describe(available: Boolean, reason: String): String = 
     status == "downloading" -> "${statusName()} (tap to pause)"
     status == "paused" -> "${statusName()} (tap to resume)"
     status == "failed" -> "${statusName()} (tap to retry)"
-    status == "done" -> "${statusName()} (opens Downloads)"
+    status == "done" -> "${statusName()} (tap to delete)"
     else -> statusName()
 }
 
@@ -64,6 +65,8 @@ class DownloadControl(
 ) {
     private val idle get() = download.downloadable()
     val status: String? get() = download?.status?.takeUnless { idle }
+    /** Finished, with its file still there: pressing it offers to delete it. */
+    val downloaded get() = status == "done"
     val fraction: Float? get() = download?.fraction()
 
     /** False when there is nothing to do: downloads can't be started on this server. */
@@ -75,6 +78,7 @@ class DownloadControl(
         "downloading" -> "Pause download"
         "paused" -> "Resume download"
         "failed" -> "Retry download"
+        "done" -> "Delete download"
         else -> "Open Downloads"
     }
 }
@@ -94,7 +98,13 @@ fun rememberDownloadControl(provider: String, url: String, data: String, label: 
     // A request in flight, so a double tap doesn't send it twice.
     var busy by remember { mutableStateOf(false) }
 
+    var deleting by remember(provider, data) { mutableStateOf(false) }
+
     fun click() {
+        if (d?.status == "done" && !idle) {
+            deleting = true
+            return
+        }
         if (busy) return
         if (idle && !available) return ui.say(downloads.unavailableReason())
         busy = true
@@ -120,6 +130,25 @@ fun rememberDownloadControl(provider: String, url: String, data: String, label: 
         }
     }
 
+    // Dropped if the download stops being a finished one while it is asked about.
+    val done = d?.takeIf { it.status == "done" && !it.missing }
+    if (deleting && done == null) LaunchedEffect(Unit) { deleting = false }
+    if (deleting && done != null) ConfirmDialog(
+        "Delete $label?", "The video and its subtitles are deleted from " + if (onDevice) "this device." else "the server.",
+        "Delete", onDismiss = { deleting = false },
+    ) {
+        deleting = false
+        downloads.launch {
+            try {
+                downloads.remove(done, true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ui.say(e.userMessage())
+            }
+        }
+    }
+
     var choosing by remember(provider, data) { mutableStateOf(false) }
     if (choosing) DownloadSourcesSheet(provider, url, data, label, ui) { choosing = false }
     return DownloadControl(
@@ -133,7 +162,7 @@ internal val EpisodeIconSize = 18.dp
 
 /**
  * Downloads one episode or movie on the server and shows how that is going: a progress ring while it downloads, a check
- * once it's done. Tapping pauses, resumes or retries; a finished one opens the Downloads screen. Holding it opens the
+ * over a line once it's done. Tapping pauses, resumes or retries; a finished one offers to delete it. Holding it opens the
  * sources, as in Cloudstream.
  */
 @Composable
@@ -149,23 +178,34 @@ fun DownloadButton(control: DownloadControl, label: String, modifier: Modifier =
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DownloadPress(control: DownloadControl, enabled: Boolean, modifier: Modifier, color: Color, icon: @Composable () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     Box(
         modifier.clip(CircleShape).combinedClickable(
-            enabled = enabled, role = Role.Button, onClick = control.click,
+            enabled = enabled, role = Role.Button, onClick = { if (control.downloaded) menu = true else control.click() },
             onLongClickLabel = CHOOSE_SOURCE.takeIf { control.choose != null }, onLongClick = control.choose,
         ),
         contentAlignment = Alignment.Center,
-    ) { CompositionLocalProvider(LocalContentColor provides if (enabled) color else color.copy(alpha = 0.38f), icon) }
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (enabled) color else color.copy(alpha = 0.38f), icon)
+        DownloadMenu(control, menu && control.downloaded, sources = false) { menu = false }
+    }
 }
 
 /** Cloudstream's "download mirror" in the app's words. */
 internal const val CHOOSE_SOURCE = "Choose download source"
 
-/** What a press on a movie's download offers while its source can be picked; an episode has it among its options. */
+/**
+ * What a press offers on a finished download, and on a movie's while its source can be picked; an episode has the sources
+ * among its options instead.
+ */
 @Composable
-internal fun DownloadMenu(control: DownloadControl, expanded: Boolean, onDismiss: () -> Unit) = AppMenu(expanded, onDismiss) {
-    AppMenuItem(control.action, onClick = { onDismiss(); control.click() }, icon = Lucide.Download)
-    AppMenuItem("Choose source", onClick = { onDismiss(); control.choose?.invoke() }, icon = Lucide.Layers)
+internal fun DownloadMenu(control: DownloadControl, expanded: Boolean, sources: Boolean = true, onDismiss: () -> Unit) = AppMenu(expanded, onDismiss) {
+    val delete = control.downloaded
+    AppMenuItem(
+        control.action, onClick = { onDismiss(); control.click() },
+        icon = if (delete) Lucide.Trash2 else Lucide.Download, color = if (delete) Palette.danger else Color.Unspecified,
+    )
+    control.choose?.takeIf { sources }?.let { choose -> AppMenuItem("Choose source", onClick = { onDismiss(); choose() }, icon = Lucide.Layers) }
 }
 
 /** What a screen reader calls a download control for [label], and what it says of it. */
@@ -181,7 +221,7 @@ internal fun DownloadIcon(control: DownloadControl, size: Dp = 24.dp) {
     val ring = Modifier.size(size - 2.dp)
     when {
         status == null -> Icon(Lucide.Download, null, icon)
-        status == "done" -> Icon(Lucide.CircleCheck, null, icon, tint = Palette.accent)
+        status == "done" -> Icon(Lucide.CheckLine, null, icon, tint = Palette.accent)
         status == "failed" -> Icon(Lucide.CircleAlert, null, icon, tint = Palette.danger)
         status == "paused" -> Icon(Lucide.Pause, null, icon)
         status == "downloading" && fraction != null ->
