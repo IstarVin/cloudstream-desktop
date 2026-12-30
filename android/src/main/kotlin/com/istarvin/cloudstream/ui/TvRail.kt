@@ -4,7 +4,6 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,14 +75,14 @@ internal fun TvRail(
                     else focus.requestFocus()
                 }
             }
-            .focusGroup().selectableGroup().padding(4.dp),
+            .focusGroup().selectableGroup().padding(4.dp).selectionPill(selected, tabs.size, down = true, gap = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         tabs.forEachIndexed { index, tab ->
             val on = index == selected
             val color = if (on) Palette.accent else Palette.onGlass
             Row(
-                Modifier.fillMaxWidth().clip(CircleShape).background(if (on) Palette.accentSoft else Color.Transparent)
+                Modifier.fillMaxWidth().clip(CircleShape)
                     .then(if (on) Modifier.focusRequester(focus) else Modifier)
                     .focusProperties { end = page() }
                     .tvFocusIndicator(CircleShape)

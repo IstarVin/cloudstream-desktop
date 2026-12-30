@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -35,7 +39,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,6 +66,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -173,10 +180,14 @@ internal fun Modifier.glass(backdrop: Backdrop?, tint: Color = Palette.glass, sh
     }.litEdge(shape)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+private val TabRipple = RippleConfiguration(rippleAlpha = RippleAlpha(draggedAlpha = 0f, focusedAlpha = 0.1f, hoveredAlpha = 0.08f, pressedAlpha = 0f))
+
 /**
  * The tabs of a phone or tablet, as a pill floating over the screen. It gets smaller while its names are hidden; a wide
  * window shows it at the top, where it only ever has icons ([labels] is null).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FloatingBar(tabs: List<Tab>, selected: Int, active: Int, labels: BarLabels?, backdrop: Backdrop?, onChoose: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val named = labels != null && !labels.hidden
@@ -188,26 +199,50 @@ internal fun FloatingBar(tabs: List<Tab>, selected: Int, active: Int, labels: Ba
         modifier.padding(horizontal = 16.dp).widthIn(max = width).fillMaxWidth().height(height).glass(backdrop)
             // Between the tabs a tap must not go through to what is behind.
             .pointerInput(Unit) {}
-            .semantics { isTraversalGroup = true }.padding(4.dp).selectableGroup(),
+            .semantics { isTraversalGroup = true }.padding(4.dp).selectionPill(selected, tabs.size).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        tabs.forEachIndexed { index, tab ->
-            val open = index == selected
-            val color = if (open) Palette.accent else Palette.onGlass
-            Column(
-                Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
-                    .background(if (open) Palette.accentSoft else Color.Transparent)
-                    .selectable(open, role = Role.Tab, onClick = { onChoose(tab) })
-                    .semantics { contentDescription = tabDescription(tab, active) ?: tab.label },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                TabIcon(tab, active, color, 24.dp)
-                if (shown > 0f) Box(Modifier.height(18.dp * shown).graphicsLayer { alpha = shown }.clearAndSetSemantics { }, contentAlignment = Alignment.BottomCenter) {
-                    TabName(tab.label, color, open)
+        // No ripple under a finger: it would light the pressed tab before the pill got there. Focus and hover still show.
+        CompositionLocalProvider(LocalRippleConfiguration provides TabRipple) {
+            tabs.forEachIndexed { index, tab ->
+                val open = index == selected
+                val color = if (open) Palette.accent else Palette.onGlass
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
+                        .selectable(open, role = Role.Tab, onClick = { onChoose(tab) })
+                        .semantics { contentDescription = tabDescription(tab, active) ?: tab.label },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    TabIcon(tab, active, color, 24.dp)
+                    if (shown > 0f) Box(Modifier.height(18.dp * shown).graphicsLayer { alpha = shown }.clearAndSetSemantics { }, contentAlignment = Alignment.BottomCenter) {
+                        TabName(tab.label, color, open)
+                    }
                 }
             }
         }
+    }
+}
+
+/**
+ * The pill under the open one of [count] equal tabs, which slides from one to the next. The tabs lie side by side, or
+ * one [down] from another, with [gap] between them.
+ */
+@Composable
+internal fun Modifier.selectionPill(selected: Int, count: Int, down: Boolean = false, gap: Dp = 0.dp): Modifier {
+    // Read while drawing, so that the tabs aren't composed again for every frame of the slide.
+    val at = animateFloatAsState(selected.toFloat(), tween(300, easing = BarEasing), label = "tab pill")
+    return drawBehind {
+        val space = gap.toPx()
+        val length = ((if (down) size.height else size.width) - space * (count - 1)) / count
+        val pill = if (down) Size(size.width, length) else Size(length, size.height)
+        val along = at.value * (length + space)
+        val corner = when {
+            down -> Offset(0f, along)
+            layoutDirection == LayoutDirection.Rtl -> Offset(size.width - length - along, 0f)
+            else -> Offset(along, 0f)
+        }
+        drawRoundRect(Palette.accentSoft, corner, pill, CornerRadius(pill.minDimension / 2))
     }
 }
 

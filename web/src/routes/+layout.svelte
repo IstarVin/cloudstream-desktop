@@ -121,6 +121,10 @@
   });
   const isActive = (href: string, path = page.url.pathname) =>
     href === "/" ? path === "/" : path.startsWith(href);
+  const activeTab = $derived(nav.findIndex((n) => isActive(n.href)));
+  /** Where the highlight was last: on a page that belongs to no tab it fades out there. */
+  let lastTab = 0;
+  const markedTab = $derived(activeTab < 0 ? lastTab : (lastTab = activeTab));
 </script>
 
 <svelte:window
@@ -144,6 +148,12 @@
       <a class="skip-link" href="#main-content">Skip to content</a>
       <div class={["shell", { "with-bar": player.active }]}>
         <nav aria-label="Main" class={["lit-edge", { compact: labels.hidden }]}>
+          <span
+            class={["nav-marker", { off: activeTab < 0 }]}
+            style:--at={markedTab}
+            style:--tabs={nav.length}
+            aria-hidden="true"
+          ></span>
           {#each nav as n (n.href)}
             <a
               class={["nav-link", { active: isActive(n.href) }]}
@@ -323,6 +333,24 @@
       width: calc(100% - 16px);
     }
   }
+  /* The open tab's pill, one for all of them so that it can slide from one to the next. */
+  .nav-marker {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: calc((100% - 8px) / var(--tabs));
+    border-radius: var(--radius-full);
+    background: var(--accent-soft);
+    transform: translateX(calc(var(--at) * 100%));
+    transition:
+      transform var(--nav-motion),
+      opacity 150ms;
+    pointer-events: none;
+  }
+  .nav-marker.off {
+    opacity: 0;
+  }
   .nav-link {
     position: relative;
     display: flex;
@@ -341,7 +369,6 @@
       background-color 150ms;
   }
   .nav-link.active {
-    background: var(--accent-soft);
     color: var(--accent);
     font-weight: 700;
   }
@@ -385,9 +412,6 @@
   .nav-link:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
-  }
-  .nav-link:active {
-    background: var(--accent-soft);
   }
   @media (hover: hover) {
     .nav-link:hover {
@@ -584,6 +608,7 @@
       display: none;
     }
     nav,
+    .nav-marker,
     .nav-link,
     .nav-label {
       transition: none;
