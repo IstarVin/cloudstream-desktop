@@ -22,7 +22,7 @@
   <div class="heading">
     <h2 class="shelf-title" id="{id}-heading">{title}</h2>
     <div class="actions">
-      {#if href}<a class="shelf-button all" {href} aria-label={`View all ${title}`}
+      {#if href}<a class="shelf-button lit-edge all" {href} aria-label={`View all ${title}`}
           ><span>View all</span><ChevronRight size={18} aria-hidden="true" /></a
         >{/if}
       <ScrollArrows {row} name={title} controls="{id}-track" />
@@ -60,6 +60,10 @@
   .all span {
     display: none;
   }
+  /* Alone in its circle, the chevron leans toward its point, as the scroll arrows' do. */
+  .all :global(svg) {
+    translate: 1px;
+  }
   /* Beside the scroll arrows it is words alone: with their fill or a chevron it would look like one of them. */
   @media (min-width: 600px) {
     .actions .all {
@@ -69,6 +73,9 @@
       color: var(--muted);
       font-size: var(--fs-body-sm);
       font-weight: 600;
+    }
+    .actions .all::before {
+      display: none;
     }
     .actions .all:hover {
       background: none;

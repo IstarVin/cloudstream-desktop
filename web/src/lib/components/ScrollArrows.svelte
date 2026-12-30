@@ -16,14 +16,14 @@
 
 <div class={["arrows", { idle: !row.canBack && !row.canForward }]}>
   <button
-    class="shelf-button"
+    class="shelf-button lit-edge"
     aria-label={`Scroll ${name} backward`}
     aria-controls={controls}
     disabled={!row.canBack}
     onclick={() => row.step(-1)}><ChevronLeft size={18} aria-hidden="true" /></button
   >
   <button
-    class="shelf-button"
+    class="shelf-button lit-edge"
     aria-label={`Scroll ${name} forward`}
     aria-controls={controls}
     disabled={!row.canForward}
@@ -37,6 +37,13 @@
     align-items: center;
     /* Keeps the touch targets of neighbours apart. */
     gap: 12px;
+  }
+  /* A chevron centred by its box looks pushed away from its point, so it leans 1px toward it. */
+  button:first-child :global(svg) {
+    translate: -1px;
+  }
+  button:last-child :global(svg) {
+    translate: 1px;
   }
   /* A row with nowhere to go. The room stays, so that nothing beside them moves once it has more. */
   .idle {

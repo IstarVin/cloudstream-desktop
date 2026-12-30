@@ -908,6 +908,7 @@ h3 {
 }
 
 /* The round buttons beside a row's heading: the scroll arrows and a shelf's "View all". */
+/* Clear glass, which lets the page's glow through. It goes with .lit-edge. */
 .shelf-button {
   position: relative;
   display: grid;
@@ -915,7 +916,7 @@ h3 {
   width: 32px;
   height: 32px;
   border-radius: var(--radius-lg);
-  background: var(--surface-2);
+  background: rgb(255 255 255 / 0.08);
   transition: background 160ms;
 }
 
@@ -927,7 +928,7 @@ h3 {
 }
 
 .shelf-button:hover:not(:disabled) {
-  background: var(--surface-3);
+  background: rgb(255 255 255 / 0.14);
 }
 
 .shelf-button:disabled {
