@@ -1,6 +1,5 @@
 package com.istarvin.cloudstream.ui
 
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.material3.IconButtonDefaults
@@ -402,7 +401,6 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     val memory = LocalFocusMemory.current
     var touched by rememberSaveable { mutableStateOf(false) }
     val titled = tv && featured && vm.hero.titles.isNotEmpty()
-    SideEffect { memory?.start = heroFocus.takeIf { titled } }
     LaunchedEffect(titled, memory?.placed) {
         if (!titled || memory?.placed != true) return@LaunchedEffect
         withFrameNanos { }

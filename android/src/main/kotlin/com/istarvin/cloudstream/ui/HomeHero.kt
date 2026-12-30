@@ -465,6 +465,13 @@ private fun HeroPages(
     val tv = LocalTv.current
     val titles = hero.titles
     val page = hero.page ?: return
+    // Where the rail leads back to, but only while it is on the page: a hero scrolled away can't take the focus, and the
+    // remote would stay on the rail.
+    val memory = LocalFocusMemory.current
+    if (tv && memory != null) DisposableEffect(memory, focus) {
+        memory.start = focus
+        onDispose { if (memory.start === focus) memory.start = null }
+    }
     val wide = LocalCatalogLayout.current.expanded
     val reduced = rememberReducedMotion()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
