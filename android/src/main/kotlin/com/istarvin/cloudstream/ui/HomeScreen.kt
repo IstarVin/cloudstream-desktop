@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -151,7 +152,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Looks at the server now and keeps looking, so plugins installed since the sources were listed show up. Called again
-     * each time Home is come back to.
+     * each time Home is come back to, until [leaveServer].
      */
     fun watchServer() {
         watching?.cancel()
@@ -173,6 +174,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 delay(if (s?.building == true || providers.value !is Load.Ok || provider.value == null) 4000 else 30_000)
             }
         }
+    }
+
+    /** Home is off the screen, so nobody would see what [watchServer] finds. */
+    fun leaveServer() {
+        watching?.cancel()
     }
 
     /** Lists the sources again. The page stays as it is unless its source is gone or it had none. */
@@ -323,7 +329,9 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.watchServer()
         vm.refreshContinue()
+        vm.hero.stir()
     }
+    LifecycleStartEffect(vm) { onStopOrDispose { vm.leaveServer() } }
 
     /** Plays where the episode was left, without going through the title's page. */
     fun resume(entry: ContinueEntry) {
@@ -407,7 +415,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
         if (!touched && memory.key != null) heroFocus.requestFocus()
     }
     val glow = rememberGlowBackdrop()
-    Box(Modifier.fillMaxSize().padding(top = if (featured) 0.dp else statusBar).onPreviewKeyEvent { touched = true; false }) {
+    Box(Modifier.fillMaxSize().padding(top = if (featured) 0.dp else statusBar).onPreviewKeyEvent { touched = true; vm.hero.stir(); false }) {
         val depth = remember(list) { ScrollDepth() }
         val window = LocalWindowInfo.current
         val title = vm.hero.page.takeIf { featured }

@@ -24,6 +24,8 @@ internal const val HeroPatience = 12_000L
 internal const val HeroLead = 600L
 /** How long a page stays before the next one. */
 internal const val HeroPause = 8000L
+/** How many times all pages turn by themselves on a TV nobody touches. Its screen may stay on for hours. */
+internal const val HeroRounds = 2
 
 /** The titles the hero picks from: the first of the first row that has any. */
 internal fun heroCandidates(rows: List<HomeRow>): List<SearchItem> =
