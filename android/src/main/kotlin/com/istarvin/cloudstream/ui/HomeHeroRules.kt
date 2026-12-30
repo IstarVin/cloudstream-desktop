@@ -19,7 +19,7 @@ internal const val HeroTitles = 5
 /** How many of them it asks about at once. */
 internal const val HeroFetches = 2
 /** How long the placeholder waits for the first one. */
-internal const val HeroPatience = 6000L
+internal const val HeroPatience = 12_000L
 /** How long a later title that is ready first waits for the ones before it. */
 internal const val HeroLead = 600L
 /** How long a page stays before the next one. */

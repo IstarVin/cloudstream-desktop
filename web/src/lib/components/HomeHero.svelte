@@ -125,7 +125,7 @@
   onMount(() => {
     const timeout = setTimeout(() => {
       if (!ready) gone = true;
-    }, 6000);
+    }, 12000);
     return () => clearTimeout(timeout);
   });
 
