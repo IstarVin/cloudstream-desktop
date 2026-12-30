@@ -328,6 +328,14 @@ class Setups(
     /** Turns on what an earlier setup couldn't, once the repositories can be read. */
     private suspend fun finish() {
         val rest = copies()[PENDING] ?: return
+        // This device reads its repositories only every few hours, also when it starts.
+        if (device.pluginSource().checkedAt < rest.at) try {
+            device.checkPluginUpdates()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // What it could read shows below.
+        }
         val read = awaitRepos(rest.repos, rest.at) ?: return
         val missing = turnOn(rest)
         settle(rest.enabled, missing = if (read) emptyList() else missing)

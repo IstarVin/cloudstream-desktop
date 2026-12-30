@@ -132,7 +132,10 @@ class RepoSource(
         val checkedAt: Long = 0,
         /** By plugin id. */
         val installed: Map<String, Installed> = emptyMap(),
-    )
+    ) {
+        /** [index] by plugin id. */
+        val byId: Map<String, Entry> by lazy { index.associateBy { it.id } }
+    }
 
     /** A configured repo, for the UI. */
     data class Repo(val url: String, val key: String, val name: String?, val error: String?, val iconUrl: String?)
@@ -143,19 +146,28 @@ class RepoSource(
     val repoName get() = urls.mapNotNull { state.repoNames[it] }.joinToString(", ").ifEmpty { null }
     val checkedAt get() = state.checkedAt
 
+    /** Whether the repos were last read longer ago than [maxAge], or one of them has given nothing yet. */
+    fun checkDue(maxAge: Long): Boolean {
+        val s = state
+        // A clock that was set back says nothing about how long ago it was.
+        if (System.currentTimeMillis() - s.checkedAt !in 0 until maxAge) return true
+        val read = s.index.mapTo(HashSet()) { it.repo }
+        return urls.any { it !in read }
+    }
+
     /**
      * The id [ref] names: an id as it is, or a bare plugin name as the copy from the earliest repo that has it
      * (installed copies first), or null.
      */
     fun idFor(ref: String): String? {
         val s = state
-        if (ref in s.installed || s.index.any { it.id == ref }) return ref
+        if (ref in s.installed || ref in s.byId) return ref
         val rank = { e: Entry -> urls.indexOf(e.repo).let { if (it < 0) Int.MAX_VALUE else it } }
         return (s.installed.values.map { it.current.entry }.filter { it.internalName == ref }.minByOrNull(rank)
             ?: s.index.filter { it.internalName == ref }.minByOrNull(rank))?.id
     }
 
-    fun available(ref: String): Entry? = idFor(ref)?.let { id -> state.index.firstOrNull { it.id == id } }
+    fun available(ref: String): Entry? = idFor(ref)?.let { state.byId[it] }
     fun installed(ref: String): Installed? = idFor(ref)?.let { state.installed[it] }
 
     /** [ref]'s jar was made by an older converter from the version the repo still offers: convert it again. */
@@ -211,8 +223,7 @@ class RepoSource(
 
     override fun discover(): List<ModuleInfo> {
         val s = state
-        val ids = s.index.map { it.id } + s.installed.keys
-        return ids.distinct().map { id -> (s.installed[id]?.current?.entry ?: s.index.first { it.id == id }).info() }
+        return (s.byId.keys + s.installed.keys).map { id -> (s.installed[id]?.current?.entry ?: s.byId.getValue(id)).info() }
     }
 
     override fun jar(id: String): File? = installed(id)?.current?.file?.let(::File)?.takeIf { it.exists() }
@@ -477,8 +488,12 @@ class RepoSource(
         }
 
         /** A short, stable id for a repo URL; it names the repo's jar folder and qualifies its plugins' ids. */
-        fun repoKey(url: String): String =
+        fun repoKey(url: String): String = repoKeys.getOrPut(url) {
             MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
+        }
+
+        /** Every look at a plugin's id asks for its repo's key, and there are only a few repos. */
+        private val repoKeys = ConcurrentHashMap<String, String>()
 
         /** A plugin's id: its name, qualified by its repo when it has one. */
         fun idOf(name: String, repo: String?): String = if (repo == null) name else "$name@${repoKey(repo)}"

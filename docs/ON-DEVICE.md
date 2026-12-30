@@ -180,6 +180,8 @@ as long as the process does, because loaded plugins can't be unloaded; stopping 
   app turns on core library desugaring with `desugar_jdk_libs_nio`. Rhino calls `BigInteger.intValueExact` (Android 12); see on
   Android 8 whether a plugin gets there.
 - **Background.** In repo mode `PluginHost.watch()` wakes every 2 s to see whether 6 hours have passed. Make it sleep until then.
+  A start counts too: Android ends the app many times a day, so the app's server reads the repos at a start only when the last
+  time was 6 hours ago or a repo has given nothing yet, and installs updates 30 s later. The desktop does both at every start.
 - **Logging.** `:core` logs through SLF4J, which says nothing on Android without a binding to `Log`.
 - **Access.** Listen on `127.0.0.1` only, on a free port the system picks. Make a new random token at each start, keep it in
   memory, and refuse every request without it: any app on the phone can reach the port.

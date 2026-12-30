@@ -70,6 +70,7 @@ class SetupsTest {
 
         private fun answer(request: RecordedRequest): MockResponse {
             val path = request.url.encodedPath
+            if (path == "/api/plugins/check-updates" && online) checkedAt = System.currentTimeMillis()
             val body = when {
                 path == "/api/settings" -> {
                     if (request.method == "PUT") {
@@ -82,7 +83,7 @@ class SetupsTest {
                     }
                     JsonObject(settings).toString()
                 }
-                path == "/api/plugins/source" ->
+                path == "/api/plugins/source" || path == "/api/plugins/check-updates" && online ->
                     json.encodeToString(PluginSourceDto(
                         mode, "", false, strings("plugin_repo_urls"), checkedAt = checkedAt.takeIf { it <= System.currentTimeMillis() } ?: 1,
                         error = if (!online) "No network" else dead.firstOrNull { it in inUse() }?.let { "$it: 404" },
@@ -259,6 +260,19 @@ class SetupsTest {
         later.check()
         until("the plugins") { phone.strings("enabled_plugins") == listOf(id("Alpha", one), id("Beta", one)) }
         until("nothing left to do") { later.all.value?.keys == setOf(dev.config.baseUrl) }
+    }
+
+    @Test fun repositoriesReadBeforeTheSetupAreReadAgain() = runBlocking<Unit> {
+        val setups = setups()
+        setups.copy(dev)
+        phone.online = false
+        setups.useThisDevice()
+        until("news") { setups.news.value != null }
+        // The app opens again, and this device last read its repositories before the setup, too recently to do so by itself.
+        phone.online = true
+        phone.checkedAt = 1
+        setups().check()
+        until("the plugins") { phone.strings("enabled_plugins") == listOf(id("Alpha", one), id("Beta", one)) }
     }
 
     @Test fun aPluginTurnedOffLaterStaysOff() = runBlocking<Unit> {

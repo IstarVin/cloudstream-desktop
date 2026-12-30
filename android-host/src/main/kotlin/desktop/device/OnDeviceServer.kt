@@ -236,7 +236,7 @@ object OnDeviceServer {
         val scope = background
         val db = Database(BundledSqlite(File(dir, "cloudstream.db")))
         val settings = Settings(db, DEFAULTS)
-        val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage)
+        val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage, updatesAfterMs = UPDATES_AFTER_MS)
         val journal = SyncJournal(db)
         val store = Store(db, journal)
         val catalog = Catalog(host, store)
@@ -323,6 +323,7 @@ object OnDeviceServer {
     private const val LOOPBACK = "127.0.0.1"
     private const val PLUGINS_MS = 10_000L
     private const val ADDRESS_MS = 30_000L
+    private const val UPDATES_AFTER_MS = 30_000L
     private val DOWNLOADS = DownloadToolsDto(enabled = true, builtIn = true)
 
     /** A value for every key [Settings] reads, also for what this server doesn't do. */

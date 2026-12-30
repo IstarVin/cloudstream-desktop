@@ -77,8 +77,8 @@ class PluginHostTest {
             Settings.ENABLED_PLUGINS to listOf(id), Settings.AUTO_UPDATE_PLUGINS to true,
         ),
     )
-    private fun pluginHost(unloadGraceMs: Long = 15 * 60_000L) =
-        PluginHost(settings, dataDir, JarPluginLoader(null, dev), DesktopPackage, DevSource(dev, buildOnStart = false), unloadGraceMs)
+    private fun pluginHost(unloadGraceMs: Long = 15 * 60_000L, updatesAfterMs: Long? = null) =
+        PluginHost(settings, dataDir, JarPluginLoader(null, dev), DesktopPackage, DevSource(dev, buildOnStart = false), unloadGraceMs, updatesAfterMs)
     private val dev = File(dataDir, "dev")
     private val prefsDir = DesktopContext.dataDir
 
@@ -147,6 +147,33 @@ class PluginHostTest {
         until("the update is loaded") { host.plugin("KissKH")?.let { it.loaded != null && it.info.version == 3 } == true }
         assertEquals(3, openRepo().installed("KissKH")!!.current.entry.version)
         unloadAll(host)
+    }
+
+    /** As the app does it, which Android starts many times a day. */
+    @Test
+    fun aHostStartedOftenReadsTheReposOnlyWhenThatIsDue() = runBlocking {
+        preinstall()
+        published = 3
+        gate.countDown()
+        indexRequests.set(0)
+        val host = pluginHost(updatesAfterMs = 0)
+        host.start(scope)
+        assertEquals(PluginHost.Status.LOADED, host.plugin("KissKH")!!.status)
+        delay(500)
+        assertEquals(0, indexRequests.get(), "they were read just now")
+        assertEquals(2, host.version())
+        unloadAll(host)
+
+        val state = File(dataDir, "repo").walk().single { it.name == "state.json" }
+        val longAgo = System.currentTimeMillis() - 7 * 3600_000L
+        state.writeText(state.readText().replace(Regex(""""checkedAt":\s*\d+"""), """"checkedAt":$longAgo"""))
+        strings(Settings.ENABLED_PLUGINS, id)
+        val later = pluginHost(updatesAfterMs = 1_500)
+        later.start(scope)
+        assertEquals(1, indexRequests.get())
+        assertEquals(0, updateRequests.get(), "the update waits")
+        until("the update is loaded") { later.version() == 3 && later.plugin("KissKH")!!.info.version == 3 }
+        unloadAll(later)
     }
 
     @Test

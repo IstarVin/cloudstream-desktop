@@ -36,6 +36,11 @@ class PluginHost(
     /** Where dev mode's plugins come from; without it there is no dev mode, whatever the settings say. */
     val dev: DevPlugins? = null,
     private val unloadGraceMs: Long = UNLOAD_GRACE_MS,
+    /**
+     * For a host that is started many times a day: a start then reads the repos only when that is due, and installs updates this
+     * much later, once the first screen has had its turn. Null checks and updates at every start.
+     */
+    private val updatesAfterMs: Long? = null,
 ) {
 
     private val log = LoggerFactory.getLogger(PluginHost::class.java)
@@ -170,7 +175,10 @@ class PluginHost(
             installed.complete(Unit)
             ready.complete(Unit)
         }
-        scope.launch { autoUpdate(refresh = false) }
+        scope.launch {
+            updatesAfterMs?.let { delay(it) }
+            autoUpdate(refresh = false)
+        }
     }
 
     private suspend fun startLoading(scope: CoroutineScope) {
@@ -183,7 +191,7 @@ class PluginHost(
             is RepoSource -> {
                 mutex.withLock { syncAll() }
                 installed.complete(Unit)
-                fetchRepo(src)
+                if (updatesAfterMs == null || src.checkDue(REPO_CHECK_MS)) fetchRepo(src) else installEnabled(src)
             }
         }
         mutex.withLock { syncAll() }
