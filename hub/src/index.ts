@@ -1,7 +1,12 @@
 import { scryptAsync } from "@noble/hashes/scrypt.js";
+import { digest, encoder, failed, Failure, field, hex, json, random, readObject } from "./http";
+import { MAX_REQUEST, SyncStore } from "./sync";
+
+export { SyncStore };
 
 interface Env {
   AUTH: DurableObjectNamespace;
+  SYNC: DurableObjectNamespace;
   ASSETS: Fetcher;
   OWNER_USERNAME?: string;
   OWNER_PASSWORD?: string;
@@ -43,31 +48,6 @@ const KEY_USE_INTERVAL = 600_000;
 const MAX_KEYS = 50;
 const COOKIE = "__Host-cs_owner";
 const TTL = 300_000;
-const encoder = new TextEncoder();
-const hex = (bytes: Uint8Array) =>
-  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
-const digest = async (s: string) =>
-  hex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(s))));
-const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
-  new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json", ...headers },
-  });
-class Failure extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-function field(data: Record<string, unknown>, key: string, max = 256): string {
-  const value = data[key];
-  if (typeof value !== "string" || !value.length || value.length > max)
-    throw new Failure(400, `Invalid ${key}`);
-  return value;
-}
 function equal(a: string, b: string): boolean {
   const x = encoder.encode(a),
     y = encoder.encode(b);
@@ -99,6 +79,28 @@ function secure(response: Response): Response {
   );
   return new Response(response.body, { status: response.status, headers });
 }
+const SYNC_PATH = "/api/server/sync";
+/** Checks the API key with the owner's object, then has the request answered by the one that holds the shared data. */
+async function sync(request: Request, url: URL, env: Env): Promise<Response> {
+  if (request.method !== "POST") throw new Failure(405, "POST required");
+  const authorization = request.headers.get("authorization") ?? "";
+  // Before reading a large body for anyone. SERVER_SECRET doesn't do here: it can't be taken from one server alone.
+  if (!KEY.test(authorization.replace(/^Bearer /, "")))
+    throw new Failure(401, "Sync needs an API key from the hub's Servers page");
+  const { serverId, serverName, ...data } = await readObject(request, MAX_REQUEST);
+  const allowed = await env.AUTH.get(env.AUTH.idFromName("owner")).fetch(
+    new Request(new URL("/api/server/key", url), {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization },
+      body: JSON.stringify({ serverId, serverName }),
+    }),
+  );
+  if (!allowed.ok) return allowed;
+  const action = url.pathname.slice(SYNC_PATH.length + 1) || "sync";
+  return env.SYNC.get(env.SYNC.idFromName("owner")).fetch(
+    new Request(url, { method: "POST", body: JSON.stringify({ action, data }) }),
+  );
+}
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
@@ -109,14 +111,11 @@ export default {
         const portal = ["/", "/activate", "/account", "/servers"].includes(url.pathname);
         return secure(await env.ASSETS.fetch(portal ? new URL("/", url) : request));
       }
+      if (url.pathname === SYNC_PATH || url.pathname.startsWith(`${SYNC_PATH}/`))
+        return secure(await sync(request, url, env));
       return secure(await env.AUTH.get(env.AUTH.idFromName("owner")).fetch(request));
     } catch (e) {
-      return secure(
-        json(
-          { error: e instanceof Failure ? e.message : "Authentication service unavailable" },
-          e instanceof Failure ? e.status : 503,
-        ),
-      );
+      return secure(failed(e));
     }
   },
 };
@@ -132,10 +131,7 @@ export class OwnerAuth {
       try {
         return await this.handle(request);
       } catch (e) {
-        return json(
-          { error: e instanceof Failure ? e.message : "Authentication service unavailable" },
-          e instanceof Failure ? e.status : 503,
-        );
+        return failed(e);
       }
     });
   }
@@ -273,34 +269,7 @@ export class OwnerAuth {
     if (request.method !== "GET" && request.method !== "POST")
       throw new Failure(405, "Method not allowed");
     let data: Record<string, unknown> = {};
-    if (request.method === "POST") {
-      if (!request.headers.get("content-type")?.startsWith("application/json"))
-        throw new Failure(400, "JSON required");
-      const reader = request.body?.getReader();
-      let raw = "";
-      let size = 0;
-      const decoder = new TextDecoder();
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > 4096) {
-            await reader.cancel();
-            throw new Failure(400, "Request too large");
-          }
-          raw += decoder.decode(value, { stream: true });
-        }
-        raw += decoder.decode();
-      }
-      try {
-        data = JSON.parse(raw);
-      } catch {
-        throw new Failure(400, "Invalid JSON");
-      }
-      if (!data || typeof data !== "object" || Array.isArray(data))
-        throw new Failure(400, "Invalid JSON object");
-    }
+    if (request.method === "POST") data = await readObject(request, 4096);
     if (usedKey) await this.noteUse(usedKey, data);
     await this.prune();
     const account = await this.account();
@@ -324,6 +293,11 @@ export class OwnerAuth {
     if (server) {
       if (request.method !== "POST") throw new Failure(405, "POST required");
       const serverId = field(data, "serverId", 128);
+      if (path === "/api/server/key") {
+        const key = usedKey && (await this.ctx.storage.get<ApiKey>(usedKey));
+        if (!key) throw new Failure(401, "This needs an API key from the hub's Servers page");
+        return json({ name: key.name });
+      }
       if (path === "/api/server/epoch") return json({ epoch: account.epoch });
       if (path === "/api/server/device") {
         await this.limit(`start:${serverId}`, 10);

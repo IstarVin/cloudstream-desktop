@@ -4,13 +4,13 @@
 
 One central Worker handles the owner account, API keys for your servers, device approvals, and account-wide sign-out. A SQLite-backed Durable Object stores the salted password hash, hashed API keys and portal sessions, rate limits, and temporary device grants. There is no registration.
 
-Syncing history, library and plugins between servers is planned here too: [docs/SYNC.md](../docs/SYNC.md).
+It also keeps what your servers share, in a Durable Object of its own. The servers' side of that is still being built: [docs/SYNC.md](../docs/SYNC.md).
 
 This folder used to be `auth-worker/`. The Worker itself is still named `cloudstream-auth` in `wrangler.jsonc`, so deploying from here updates an existing one and keeps its URL and account. Don't change that name on a Worker you use: another name creates a second, empty Worker.
 
 ## Layout
 
-The Worker is `src/index.ts`. The portal is a Svelte 5 app in `web/`, built by Vite+ (`vp build`) into `dist/` and served by the Worker through its static-assets binding, so the same security headers and CSP apply. It follows the app's design system ([DESIGN.md](../DESIGN.md)): the tokens and shared classes in `web/src/app.css`, and `CodeField` and `ConfirmDialog`, are copies from the app's `web/`, so carry changes over.
+The Worker is `src/index.ts`, with the store for [sync](../docs/SYNC.md) in `src/sync.ts`. The portal is a Svelte 5 app in `web/`, built by Vite+ (`vp build`) into `dist/` and served by the Worker through its static-assets binding, so the same security headers and CSP apply. It follows the app's design system ([DESIGN.md](../DESIGN.md)): the tokens and shared classes in `web/src/app.css`, and `CodeField` and `ConfirmDialog`, are copies from the app's `web/`, so carry changes over.
 
 ## Deploy
 

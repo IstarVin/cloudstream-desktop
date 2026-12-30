@@ -52,7 +52,9 @@ Device approval keeps the password on the Worker's HTTPS site even when the serv
 
 All Worker routes are serialized by one SQLite-backed Durable Object. Device grants expire after five minutes, user codes use six uppercase characters from an unambiguous alphabet, and high-entropy device secrets are hashed at rest. Start, password, code lookup/approval and polling are rate limited; active grants and browser sessions are bounded. There is no public code enumeration endpoint.
 
-`POST /api/server/{device,poll,login,epoch}` requires `Authorization: Bearer <API key>` and JSON `serverId`. An unknown or revoked key gets 401. Device creation also sends `serverName,deviceName`; login sends `username,password,clientIp`; poll sends `deviceCode`. Device approval is consumed atomically and is valid only for that server. Responses are the server API shapes, with `epoch` on approved/login/epoch responses.
+`POST /api/server/{device,poll,login,epoch,key}` requires `Authorization: Bearer <API key>` and JSON `serverId`. An unknown or revoked key gets 401. Device creation also sends `serverName,deviceName`; login sends `username,password,clientIp`; poll sends `deviceCode`. Device approval is consumed atomically and is valid only for that server. Responses are the server API shapes, with `epoch` on approved/login/epoch responses.
+
+`key` answers `{name}` for an API key and 401 for `SERVER_SECRET`. The Worker uses it to check requests to `/api/server/sync`, which are described in [SYNC.md](SYNC.md).
 
 **API keys.** `csk_` and 64 hex digits, one per server, stored only as SHA-256 hashes. The Worker keeps each key's name, when it was made, when it was last used (to within ten minutes) and the name its server last gave. `SERVER_SECRET`, one secret for all servers and at least 32 characters, is still accepted for these routes when it is set, so servers from before API keys keep working. Changing the owner's credentials or signing every device out doesn't revoke keys. A server whose key was revoked can't approve new sign-ins at once; devices already signed in on it keep working until its last verified epoch is 24 hours old, as in an outage.
 

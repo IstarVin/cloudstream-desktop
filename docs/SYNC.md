@@ -1,6 +1,6 @@
 # Sync between servers
 
-Status: planned 2026-12-30. Step 1 is done and not deployed yet. Nothing syncs before step 3.
+Status: planned 2026-12-30. Steps 1 and 2 are done and not deployed yet. Nothing syncs before step 3.
 
 ## Goal
 
@@ -73,18 +73,24 @@ a user agent, which are worthless or harmful on another machine. So a key is syn
 dirty)`, beside the ones there are. `Store`, `Settings` and the plugin settings route write to it in the same transaction as the
 change, and only while the server is connected. Unsent rows wait there, so an outage or a crash loses nothing.
 
-**One request**, `POST /api/server/sync`, with an API key:
+**One request** does both ways, `POST /api/server/sync`. All of them take an API key and `serverId`, `serverName`:
 
-| | |
-|---|---|
-| Sent | `serverId`, `serverName`, `generation`, `since` (the last `seq` seen), `changes` |
-| Answered | `generation`, `seq`, `now`, `changes` made by others after `since`, `more` when there are too many for one answer |
+| | Sent | Answered |
+|---|---|---|
+| `/api/server/sync` | `generation`, `since` (the last `seq` seen), `changes` | `generation`, `seq`, `now`, `changes` made after `since`, `more` when there are too many for one answer; or `{generation, now, replaced: true}`, and nothing was taken, when the hub's data is another than `generation` |
+| `/api/server/sync/status` | | `generation`, `seq`, `now`, `counts` of what isn't deleted, by kind |
+| `/api/server/sync/replace` | `generation`, `upload` (any name for this upload), `first`, `last`, `changes` | `generation`, `seq`, `now`. With `last` the uploaded batches take the place of everything, under a new `generation`. 409 when somebody else was faster |
 
-- The hub takes a change when it is newer than what it has; at the same time, the greater server id wins. Each one taken gets the
+A change is `{kind, key, value, changed}`, with `value` null for a deletion. A request can have 1 MB, an item 256,000 characters.
+
+- The hub takes a change when it is newer than what it has. At the same time, the one it has stays. Each change taken gets the
   next `seq`. Servers follow `seq`, not time, so a slow clock can't hide a change.
-- Times are the server's own, corrected by the difference to `now`. The hub caps times in its future.
-- A server applies a change unless its own is newer. Applying keeps the change's time, isn't marked for sending, and drops the
-  title's `up_next`.
+- Times are the server's own, corrected by the difference to `now`. The hub sets times in its future back to its own. A change to
+  something a server knows is always later than what it knows, even if the clock says otherwise.
+- A server applies a change unless its own is newer; at the same time, it takes the hub's. Applying keeps the change's time, isn't
+  marked for sending, and drops the title's `up_next`.
+- `generation` is random, so a hub that was emptied or set up again is noticed too. An empty one is never taken over: the server
+  stops syncing and asks.
 - Deletions are kept as items without a value, for good. They are small, and a server that was away for a year must still see them.
 - The hub stores this in a Durable Object of its own (`SyncStore`), so that password hashing doesn't hold it up. The 4 KB limit on
   requests stays for sign-in; sync gets a larger one and sends in batches.
@@ -109,7 +115,7 @@ change, and only while the server is connected. Unsent rows wait there, so an ou
 Local repos, downloads, sessions and plugin caches stay in every case.
 
 **Replace the hub's data with this server's** (Settings → Sync, asks first) is for servers connected in the wrong order, or for
-starting over. It empties the hub and raises `generation`. The other servers see that, back themselves up and take the new data;
+starting over. It empties the hub and gives it a new `generation`. The other servers see that, back themselves up and take the new data;
 changes they had not sent yet are dropped.
 
 **Disconnecting** leaves the data where it is and forgets `sync_items`. Joining again is joining for the first time, so a title
@@ -126,7 +132,7 @@ deleted in between can come back with "Merge".
 ## Steps
 
 1. **Hub: folder, API keys, Servers page** (done 2026-12-30). See the contract in [authentication.md](authentication.md#worker-mode).
-2. **Hub: `SyncStore` and `/api/server/sync`**, with tests for order, ties, deletions, batches and `generation`.
+2. **Hub: `SyncStore` and `/api/server/sync`** (done 2026-12-30), with tests for order, ties, deletions, batches and `generation`.
 3. **History and library.** `sync_items`, the hooks in `Store`, joining, the backup, "Replace the hub's data", and Settings → Sync
    on the web; `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` for Docker. Useful on its own. Test: two servers with their own
    data folders against a local Worker, one of them offline for a while.
