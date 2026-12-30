@@ -188,7 +188,7 @@ class DownloadService : Service() {
 
     private fun show(work: DownloadWork) {
         if (work.running > 0 || work.moving > 0) {
-            // Renewed with every bit of progress, so one that hangs doesn't keep the device awake.
+            // Renewed with every bit of progress, so one that hangs doesn't keep the device awake for good.
             cpu.acquire(AWAKE_MS)
             wifi.acquire()
         } else sleep()
@@ -206,7 +206,10 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private companion object { const val AWAKE_MS = 5 * 60_000L }
+    private companion object {
+        /** Putting a large video together, or copying it to a slow USB drive, says nothing until it's done. */
+        const val AWAKE_MS = 60 * 60_000L
+    }
 }
 
 /** "Pause" on the notification. */
