@@ -55,6 +55,10 @@ Devices get a six-character code valid for five minutes, a private polling secre
 
 Sessions last 30 days. Web uses a host-only HttpOnly cookie; Android uses a bearer token encrypted by Android Keystore on disk. The server keeps only token hashes. Web **Settings → Devices and sign-in** can revoke individual sessions or every session on that server. Sign out from Android settings to revoke the Android session (if the server is reachable).
 
+## Sync between servers
+
+Servers can share the history, watched episodes and library, whichever way they sign devices in. In **Settings → Sync** of a server, enter the Worker's address and an API key of its own. Connect the server whose data you want everywhere first: it fills the empty hub, and the others are asked whether to take that data or merge. Or set `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` before starting it; how to join is still chosen in Settings. See [docs/SYNC.md](../docs/SYNC.md).
+
 ## Local checks
 
 ```sh

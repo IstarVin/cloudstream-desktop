@@ -295,6 +295,7 @@ from the server's own computer.
 | `CLOUDSTREAM_ALLOWED_HOSTS` | More host names browsers may use, separated by commas; `*.example.com` allows subdomains |
 | `CLOUDSTREAM_DOWNLOAD_DIR` | Default downloads folder when `downloads.path` isn't set |
 | `CLOUDSTREAM_AUTH_URL`, `CLOUDSTREAM_AUTH_SECRET` | Sign in through the authentication Worker. Changing this signs every device out |
+| `CLOUDSTREAM_SYNC_URL`, `CLOUDSTREAM_SYNC_KEY` | Share the history and library with other servers through the Worker, instead of connecting in Settings → Sync |
 | `TZ` | Docker: timezone, which should match your location |
 | `LANGUAGE` | Docker: the browser's language, `en_US:en` by default |
 | `JAVA_OPTS` | Docker: replaces the default memory limit, `-Xmx1g` |

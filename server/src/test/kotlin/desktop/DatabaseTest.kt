@@ -169,6 +169,8 @@ class DatabaseTest {
         val file = tempFile()
         Database(file).run {
             for ((key, value) in stored) update("INSERT INTO settings(key, value) VALUES(?, ?)", key, value)
+            // Back to before what came later, which is made again.
+            for (table in listOf("sync_items", "sync_state")) update("DROP TABLE $table")
             update("PRAGMA user_version = 7")
         }
         return Settings(Database(file), emptyMap())

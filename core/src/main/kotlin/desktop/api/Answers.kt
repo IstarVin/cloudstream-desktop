@@ -1,6 +1,7 @@
 package desktop.api
 
 import desktop.links.ClientStreams
+import desktop.sync.HubFailure
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -37,6 +38,7 @@ fun StatusPagesConfig.commonErrors() {
     exception<IllegalArgumentException> { call, e -> call.respondError(HttpStatusCode.BadRequest, e.message) }
     exception<BadRequestException> { call, e -> call.respondError(HttpStatusCode.BadRequest, e.cause?.message ?: e.message) }
     exception<PluginFailure> { call, e -> call.respondError(HttpStatusCode.BadGateway, e.message) }
+    exception<HubFailure> { call, e -> call.respondError(HttpStatusCode.BadGateway, e.message) }
     exception<TimeoutCancellationException> { call, _ -> call.respondError(HttpStatusCode.GatewayTimeout, "The provider took too long") }
     suspend fun failed(call: ApplicationCall, e: Throwable) {
         log.warn("Request {} failed", call.request.local.uri, e)

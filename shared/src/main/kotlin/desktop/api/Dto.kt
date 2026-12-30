@@ -380,6 +380,52 @@ data class AuthStatus(
     val claimable: Boolean = false,
 )
 
+/** Whether and how this server shares its data with others through a hub, see docs/SYNC.md. Counts are by kind of item. */
+@Serializable
+data class SyncStatusDto(
+    /** `off`; `choose`: connected, but somebody has to say how to join; `joined`. */
+    val state: String,
+    val url: String = "",
+    /** The hub is set by the server's environment and can't be changed through the API. */
+    val fixed: Boolean = false,
+    /** When the last exchange with the hub worked, or 0 if none did since the server started. */
+    val lastSync: Long = 0,
+    /** Why the last one didn't. */
+    val error: String? = null,
+    /** How many changes wait to be sent. */
+    val pending: Int = 0,
+    /** What the hub had when it was looked at for joining. */
+    val hub: Map<String, Int>? = null,
+    val local: Map<String, Int> = emptyMap(),
+    /** Why a server that was joined isn't any more: `emptied` (the hub has nothing now) or `restored` (a backup was put back). */
+    val paused: String? = null,
+    /** What was here before something took its place, newest first. */
+    val backups: List<SyncBackupDto> = emptyList(),
+)
+
+@Serializable
+data class SyncBackupDto(
+    val id: String,
+    val at: Long,
+    /** What it was made before: `join` (the hub's data was used), `merge`, `replaced` (another server replaced the hub's data) or `restore`. */
+    val reason: String,
+    val counts: Map<String, Int>,
+)
+
+@Serializable
+data class SyncConnectRequest(val url: String, val key: String)
+
+@Serializable
+data class SyncJoinRequest(
+    /** `hub`: its data in place of what is here; `merge`: both together. */
+    val use: String,
+    /** With `merge`, whether this server's source profiles stay instead of the hub's. */
+    val keepProfiles: Boolean = false,
+)
+
+@Serializable
+data class SyncRestoreRequest(val id: String)
+
 /** A pending device sign-in, as shown to the person approving it (local mode). */
 @Serializable
 data class DeviceRequest(val deviceName: String, val address: String, val requestedAt: Long)

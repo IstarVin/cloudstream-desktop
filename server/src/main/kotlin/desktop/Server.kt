@@ -17,6 +17,7 @@ import desktop.auth.Auth
 import desktop.cast.DeviceHub
 import desktop.cdp.ChromiumUnavailableException
 import desktop.config.Config
+import desktop.config.Paths
 import desktop.config.Settings
 import desktop.db.Database
 import desktop.db.Store
@@ -42,6 +43,11 @@ import desktop.player.Playback
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.plugins.PluginHost
+import desktop.sync.EnvironmentHubAccess
+import desktop.sync.LibraryPart
+import desktop.sync.SyncJournal
+import desktop.sync.SyncService
+import desktop.sync.WatchPart
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationStopPreparing
@@ -67,6 +73,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.net.InetAddress
 import kotlin.time.Duration.Companion.seconds
 
@@ -95,7 +102,8 @@ internal fun CompressionConfig.configureCompression() {
 
 fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, scope: CoroutineScope) {
     val log = LoggerFactory.getLogger("desktop.Server")
-    val store = Store(db)
+    val journal = SyncJournal(db)
+    val store = Store(db, journal)
     val catalog = Catalog(host, store)
     val links = LinkService(scope, store, host)
     val proxy = StreamProxy(scope)
@@ -160,9 +168,13 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     fun currentTools() = downloadTools.get() ?: DownloadToolsDto(enabled = config.downloads.enabled)
     val upNext = UpNext(scope, catalog, store)
     store.onWatched = upNext::refresh
+    val sync = SyncService(
+        scope, db, journal, listOf(WatchPart(db, upNext::refresh), LibraryPart(db)),
+        EnvironmentHubAccess.find(File(Paths.dataDir, "sync.json")), auth.serverName, File(Paths.dataDir, "sync-backups"),
+    )
     val services = DesktopServices(
         Services(
-            host, catalog, links, proxy, store, settings, clientStreams, skipTimes, upNext,
+            host, catalog, links, proxy, store, settings, clientStreams, skipTimes, upNext, sync,
             hostStatus = { call -> HostStatus(playback.state.value.mpvRunning, playback.mpvAvailable, auth.isLoopback(call), currentTools()) },
             nsfwGranted = { call, provider -> cast.nsfwGranted(auth.token(call), provider) },
             canChange = { call, _ -> auth.isLoopback(call) },
@@ -176,6 +188,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     // Plugins build and load in the background; the UI shows progress through /api/status.
     scope.launch { host.start(scope) }
     scope.launch { host.ready.await(); upNext.refresh() }
+    sync.start()
     Runtime.getRuntime().addShutdownHook(Thread { mpv.stop() })
     Runtime.getRuntime().addShutdownHook(Thread { downloads.shutdown() })
     Runtime.getRuntime().addShutdownHook(Thread { converter.shutdown() })

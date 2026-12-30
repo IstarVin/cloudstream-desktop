@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { BrowserStatus, PluginInfo, PluginSource, Settings } from "../types";
+import type { BrowserStatus, PluginInfo, PluginSource, Settings, SyncStatus } from "../types";
 import {
   autoplaySummary,
   browserSummary,
@@ -10,6 +10,8 @@ import {
   pluginsSummary,
   prioritySummary,
   subtitleSummary,
+  syncCounts,
+  syncSummary,
 } from "./summary";
 
 const repo = (over: Partial<PluginSource> = {}): PluginSource => ({
@@ -23,6 +25,40 @@ const repo = (over: Partial<PluginSource> = {}): PluginSource => ({
 });
 const plugins = (...states: [enabled: boolean, status: PluginInfo["status"]][]) =>
   states.map(([enabled, status], i) => ({ id: `P${i}`, enabled, status }) as PluginInfo);
+
+const sync = (change: Partial<SyncStatus>): SyncStatus => ({
+  state: "joined",
+  url: "https://hub.example",
+  fixed: false,
+  lastSync: 1,
+  pending: 0,
+  local: {},
+  backups: [],
+  ...change,
+});
+
+describe("sync", () => {
+  it("says what sync needs or waits for", () => {
+    expect(syncSummary(undefined)).toBeNull();
+    expect(syncSummary(sync({ state: "off" }))?.text).toBe("Not connected");
+    expect(syncSummary(sync({}))?.text).toBe("In step");
+    expect(syncSummary(sync({ pending: 1 }))?.text).toBe("1 change to send");
+    expect(syncSummary(sync({ state: "choose" }))?.text).toBe("Connecting…");
+    expect(syncSummary(sync({ state: "choose", hub: {} }))).toEqual({
+      text: "Choose how to join",
+      tone: "warning",
+    });
+    expect(syncSummary(sync({ error: "No answer" }))?.tone).toBe("warning");
+  });
+
+  it("puts counts in words", () => {
+    expect(syncCounts({})).toBe("nothing yet");
+    expect(syncCounts({ history: 1, position: 9, watched: 4, bookmark: 0 })).toBe(
+      "1 title in the history, 4 watched episodes",
+    );
+    expect(syncCounts({ bookmark: 3 })).toBe("3 in the library");
+  });
+});
 
 describe("settings summaries", () => {
   it("names the device and says when casting is off", () => {

@@ -141,6 +141,16 @@ class Database(private val sql: SqlConnection) {
                         ))
                     WHERE key = 'source_profiles' AND CASE WHEN json_valid(value) THEN json_type(value) = 'array' ELSE 0 END""",
             ),
+            // What is shared with other servers through a hub (desktop.sync.SyncJournal): when each thing was changed, and whether
+            // the hub still has to be told; and what this server knows of the hub.
+            listOf(
+                """CREATE TABLE sync_items(
+                        kind TEXT NOT NULL, key TEXT NOT NULL, changed INTEGER NOT NULL,
+                        deleted INTEGER NOT NULL DEFAULT 0, dirty INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(kind, key))""",
+                "CREATE INDEX sync_items_dirty ON sync_items(changed) WHERE dirty = 1",
+                "CREATE TABLE sync_state(name TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            ),
         )
 
         /** The schema version of a fully migrated database. */

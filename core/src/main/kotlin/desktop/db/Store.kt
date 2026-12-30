@@ -4,9 +4,12 @@ import desktop.api.Bookmark
 import desktop.api.ContinueEntry
 import desktop.api.HistoryEntry
 import desktop.api.Progress
+import desktop.sync.SyncJournal
+import desktop.sync.SyncKind
+import desktop.sync.syncKey
 
-/** History, progress, bookmarks and link stats on top of [Database]. */
-class Store(private val db: Database) {
+/** History, progress, bookmarks and link stats on top of [Database]. What other servers share is noted in the [journal]. */
+class Store(private val db: Database, private val journal: SyncJournal? = null) {
     private fun now() = System.currentTimeMillis()
 
     /** Called after an episode was saved as watched or its mark changed, so that what follows it can be looked up. */
@@ -18,13 +21,16 @@ class Store(private val db: Database) {
             return
         }
 
-        db.update(
-            """INSERT INTO history(provider, url, title, poster, type, nsfw, last_watched, background) VALUES(?,?,?,?,?,?,?,?)
-               ON CONFLICT(provider, url) DO UPDATE SET title=excluded.title, poster=excluded.poster,
-               type=excluded.type, nsfw=excluded.nsfw, last_watched=excluded.last_watched,
-               background=COALESCE(excluded.background, history.background)""",
-            provider, url, title, poster, type, if (nsfw) 1 else 0, now(), background,
-        )
+        db.transaction {
+            db.update(
+                """INSERT INTO history(provider, url, title, poster, type, nsfw, last_watched, background) VALUES(?,?,?,?,?,?,?,?)
+                   ON CONFLICT(provider, url) DO UPDATE SET title=excluded.title, poster=excluded.poster,
+                   type=excluded.type, nsfw=excluded.nsfw, last_watched=excluded.last_watched,
+                   background=COALESCE(excluded.background, history.background)""",
+                provider, url, title, poster, type, if (nsfw) 1 else 0, now(), background,
+            )
+            journal?.mark(SyncKind.HISTORY, syncKey(provider, url))
+        }
     }
 
     fun history(limit: Int = 200): List<HistoryEntry> =
@@ -43,29 +49,50 @@ class Store(private val db: Database) {
                 it.getLong(6), it.getStringOrNull(7), it.getDouble(8), it.getDouble(9), it.getStringOrNull(10), it.getStringOrNull(11), it.getStringOrNull(12))
         }
 
-    fun deleteHistory(provider: String, url: String) {
+    fun deleteHistory(provider: String, url: String) = db.transaction {
+        noteDeleted(provider, url)
         db.update("DELETE FROM history WHERE provider = ? AND url = ?", provider, url)
         db.update("DELETE FROM progress WHERE provider = ? AND url = ?", provider, url)
         db.update("DELETE FROM up_next WHERE provider = ? AND url = ?", provider, url)
+        Unit
     }
 
-    fun clearHistory() {
+    /** Notes that a title and its episodes are about to be deleted from the history. */
+    private fun noteDeleted(provider: String, url: String) {
+        if (journal?.active != true) return
+        for (data in db.query("SELECT episode_data FROM progress WHERE provider = ? AND url = ?", provider, url) { it.getString(1) }) {
+            journal.mark(SyncKind.POSITION, syncKey(provider, data), deleted = true)
+            journal.mark(SyncKind.WATCHED, syncKey(provider, data), deleted = true)
+        }
+        journal.mark(SyncKind.HISTORY, syncKey(provider, url), deleted = true)
+    }
+
+    fun clearHistory() = db.transaction {
+        db.query("SELECT provider, url FROM history") { it.getString(1) to it.getString(2) }.forEach { (provider, url) -> noteDeleted(provider, url) }
         db.update("DELETE FROM progress WHERE EXISTS (SELECT 1 FROM history WHERE history.provider = progress.provider AND history.url = progress.url)")
         db.update("DELETE FROM history")
         db.update("DELETE FROM up_next")
+        Unit
     }
 
     /** [image] is the episode's own picture; without one, what was saved before stays. */
     fun saveProgress(
         provider: String, url: String, episodeData: String, label: String?, position: Double, duration: Double, watched: Boolean, image: String? = null,
     ) {
-        db.update(
-            """INSERT INTO progress(provider, episode_data, url, label, position, duration, watched, updated, image) VALUES(?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(provider, episode_data) DO UPDATE SET url=excluded.url, label=excluded.label, position=excluded.position,
-               duration=excluded.duration, watched=MAX(progress.watched, excluded.watched), updated=excluded.updated,
-               image=COALESCE(excluded.image, progress.image)""",
-            provider, episodeData, url, label, position, duration, if (watched) 1 else 0, now(), image,
-        )
+        db.transaction {
+            // Playing never takes a mark back, so only setting one is news. Said with every save, this server would win over an
+            // unmarking elsewhere that it hasn't heard of.
+            val marks = watched && journal?.active == true && progress(provider, episodeData)?.watched != true
+            db.update(
+                """INSERT INTO progress(provider, episode_data, url, label, position, duration, watched, updated, image) VALUES(?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(provider, episode_data) DO UPDATE SET url=excluded.url, label=excluded.label, position=excluded.position,
+                   duration=excluded.duration, watched=MAX(progress.watched, excluded.watched), updated=excluded.updated,
+                   image=COALESCE(excluded.image, progress.image)""",
+                provider, episodeData, url, label, position, duration, if (watched) 1 else 0, now(), image,
+            )
+            journal?.mark(SyncKind.POSITION, syncKey(provider, episodeData))
+            if (marks) journal?.mark(SyncKind.WATCHED, syncKey(provider, episodeData))
+        }
         if (watched) onWatched()
     }
 
@@ -79,17 +106,23 @@ class Store(private val db: Database) {
 
     /** Adds the title's wide picture to its history entry, without counting as watching it. */
     fun setBackground(provider: String, url: String, background: String) {
-        db.update("UPDATE history SET background = ? WHERE provider = ? AND url = ?", background, provider, url)
+        db.transaction {
+            val found = db.update("UPDATE history SET background = ? WHERE provider = ? AND url = ?", background, provider, url)
+            if (found > 0) journal?.mark(SyncKind.HISTORY, syncKey(provider, url))
+        }
     }
 
     fun setWatched(provider: String, url: String, episodeData: String, watched: Boolean) {
-        db.update(
-            """INSERT INTO progress(provider, episode_data, url, position, duration, watched, updated) VALUES(?,?,?,0,0,?,?)
-               ON CONFLICT(provider, episode_data) DO UPDATE SET watched=excluded.watched, updated=excluded.updated""",
-            provider, episodeData, url, if (watched) 1 else 0, now(),
-        )
-        // The mark may be on the very episode that was next, or on one skipped for being watched.
-        db.update("DELETE FROM up_next WHERE provider = ? AND url = ?", provider, url)
+        db.transaction {
+            db.update(
+                """INSERT INTO progress(provider, episode_data, url, position, duration, watched, updated) VALUES(?,?,?,0,0,?,?)
+                   ON CONFLICT(provider, episode_data) DO UPDATE SET watched=excluded.watched, updated=excluded.updated""",
+                provider, episodeData, url, if (watched) 1 else 0, now(),
+            )
+            // The mark may be on the very episode that was next, or on one skipped for being watched.
+            db.update("DELETE FROM up_next WHERE provider = ? AND url = ?", provider, url)
+            journal?.mark(SyncKind.WATCHED, syncKey(provider, episodeData))
+        }
         onWatched()
     }
 
@@ -169,16 +202,18 @@ class Store(private val db: Database) {
     fun bookmarkList(provider: String, url: String): String? =
         db.query("SELECT list FROM bookmarks WHERE provider = ? AND url = ?", provider, url) { it.getString(1) }.firstOrNull()
 
-    fun setBookmark(provider: String, url: String, title: String, poster: String?, type: String?, nsfw: Boolean, list: String?) {
+    fun setBookmark(provider: String, url: String, title: String, poster: String?, type: String?, nsfw: Boolean, list: String?) = db.transaction {
+        journal?.mark(SyncKind.BOOKMARK, syncKey(provider, url), deleted = list == null)
         if (list == null) {
             db.update("DELETE FROM bookmarks WHERE provider = ? AND url = ?", provider, url)
-            return
+            return@transaction
         }
         db.update(
             """INSERT INTO bookmarks(provider, url, title, poster, type, nsfw, list, added) VALUES(?,?,?,?,?,?,?,?)
                ON CONFLICT(provider, url) DO UPDATE SET list=excluded.list, title=excluded.title, poster=excluded.poster""",
             provider, url, title, poster, type, if (nsfw) 1 else 0, list, now(),
         )
+        Unit
     }
 
     fun recordLink(provider: String, source: String, success: Boolean) {

@@ -8,6 +8,7 @@ import {
   MonitorPlay,
   MonitorSmartphone,
   Puzzle,
+  RefreshCw,
   SkipForward,
 } from "@lucide/svelte";
 
@@ -24,6 +25,7 @@ export const SETTINGS_PAGES = [
   { id: "downloads", title: "Downloads", scope: "server", icon: Download },
   { id: "desktop-player", title: "Desktop player", scope: "server", icon: MonitorPlay },
   { id: "browser", title: "Server browser", scope: "server", icon: Globe },
+  { id: "sync", title: "Sync", scope: "server", icon: RefreshCw },
   { id: "devices", title: "Devices and sign-in", scope: "account", icon: MonitorSmartphone },
 ] as const satisfies {
   id: string;

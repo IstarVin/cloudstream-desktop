@@ -1,6 +1,7 @@
 # Sync between servers
 
-Status: planned 2026-12-30. Steps 1 and 2 are done and not deployed yet. Nothing syncs before step 3.
+Status: planned 2026-12-30. Steps 1 to 3 are done, and the hub is not deployed yet: the history, watched episodes and library
+sync between servers.
 
 ## Goal
 
@@ -85,9 +86,10 @@ A change is `{kind, key, value, changed}`, with `value` null for a deletion. A r
 
 - The hub takes a change when it is newer than what it has. At the same time, the one it has stays. Each change taken gets the
   next `seq`. Servers follow `seq`, not time, so a slow clock can't hide a change.
-- Times are the server's own, corrected by the difference to `now`. The hub sets times in its future back to its own. A change to
+- Times are the server's own, corrected by the difference to `now`. The hub lets no time be more than 5 seconds ahead of its own. A change to
   something a server knows is always later than what it knows, even if the clock says otherwise.
-- A server applies a change unless its own is newer; at the same time, it takes the hub's. Applying keeps the change's time, isn't
+- A server takes what the hub has, unless it has an unsent change of its own that is newer. So servers can't stay different, not
+  even with a wrong clock. Applying keeps the change's time, isn't
   marked for sending, and drops the title's `up_next`.
 - `generation` is random, so a hub that was emptied or set up again is noticed too. An empty one is never taken over: the server
   stops syncing and asks.
@@ -97,8 +99,10 @@ A change is `{kind, key, value, changed}`, with `value` null for a deletion. A r
 
 **When**
 
-- Sending: 5 seconds after a change; during playback every 30 seconds, and at once on pause, stop and the end of an episode.
-- Asking: at start, when Home opens (in the background, as `UpNext` does), and every minute while the server is in use.
+- Sending: 5 seconds after a change. Positions, which players save every 5 seconds: every 30 seconds, or 8 seconds after the last
+  one, which is when something was paused or stopped.
+- Asking: at start; when a client asks for the history, Continue watching, the library or where to resume, and the last time was 20
+  seconds ago, waiting at most 1.5 seconds for the hub; and every minute while a client did so in the last five.
 - A WebSocket can replace the asking later, if a minute turns out to be too long.
 - Without the hub everything works as it does now.
 
@@ -110,7 +114,9 @@ A change is `{kind, key, value, changed}`, with `value` null for a deletion. A r
    - **Use the hub's data** (preselected): everything under [What syncs](#what-syncs) is replaced. Plugins from repos the hub
      doesn't have are removed with them.
    - **Merge:** both together, the newest where both have the same item. If both have changed profiles, it asks which to keep.
-4. Before either, it copies the database and the plugin preferences to a backup that can be restored.
+4. Before either, everything that syncs is saved to a backup (`sync-backups/`, the last five are kept). Restoring one puts it back
+   and leaves the hub, which would only replace it again. A backup is also made before a restore, and when another server replaced
+   the hub's data.
 
 Local repos, downloads, sessions and plugin caches stay in every case.
 
@@ -133,7 +139,7 @@ deleted in between can come back with "Merge".
 
 1. **Hub: folder, API keys, Servers page** (done 2026-12-30). See the contract in [authentication.md](authentication.md#worker-mode).
 2. **Hub: `SyncStore` and `/api/server/sync`** (done 2026-12-30), with tests for order, ties, deletions, batches and `generation`.
-3. **History and library.** `sync_items`, the hooks in `Store`, joining, the backup, "Replace the hub's data", and Settings → Sync
+3. **History and library** (done 2026-12-30). `sync_items`, the hooks in `Store`, joining, the backup, "Replace the hub's data", and Settings → Sync
    on the web; `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` for Docker. Useful on its own. Test: two servers with their own
    data folders against a local Worker, one of them offline for a while.
 4. **Repos, plugins, profiles, playback settings.** Applying them must not send them back (`Settings.onChange`).

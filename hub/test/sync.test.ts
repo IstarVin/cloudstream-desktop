@@ -132,8 +132,9 @@ describe("sync", () => {
     const year = 365 * 86_400_000;
     await a.sync(item("x", "ahead", Date.now() + year));
     const [got] = (await b.sync()).changes;
-    expect(got.changed).toBeLessThanOrEqual(Date.now());
-    await b.sync(item("x", "after", Date.now() + 1));
+    expect(got.changed).toBeLessThanOrEqual(Date.now() + 5000);
+    // Servers date a change to what they know later than that, and it counts although it is ahead, too.
+    await b.sync(item("x", "after", got.changed + 1));
     expect((await a.sync()).changes[0].value).toBe("after");
   });
 

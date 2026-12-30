@@ -20,7 +20,7 @@ const PAGE_ITEMS = 500;
 const PAGE_CHARS = 500_000;
 /** An item with its key. The storage takes 2 MB a row. */
 const MAX_ITEM = 256_000;
-/** Times this far ahead of the hub's clock pass as they are; anything beyond is a wrong clock. */
+/** How far ahead of the hub's clock a time can be; anything beyond is a wrong clock. */
 const CLOCK_LEEWAY = 5_000;
 
 function readChanges(data: Record<string, unknown>, now: number): Change[] {
@@ -35,8 +35,9 @@ function readChanges(data: Record<string, unknown>, now: number): Change[] {
     if (key.length + (value?.length ?? 0) > MAX_ITEM) throw new Failure(400, "Item too large");
     if (typeof changed !== "number" || !Number.isSafeInteger(changed) || changed < 0)
       throw new Failure(400, "Invalid changed");
-    // Or a clock that runs ahead would win every conflict until that time has come.
-    return { kind, key, value, changed: changed > now + CLOCK_LEEWAY ? now : changed };
+    // Or a clock that runs ahead would win every conflict until that time has come. Never set back further than what may be
+    // stored already: a server that builds on such a time gives its change a later one, which has to count as later.
+    return { kind, key, value, changed: Math.min(changed, now + CLOCK_LEEWAY) };
   });
 }
 

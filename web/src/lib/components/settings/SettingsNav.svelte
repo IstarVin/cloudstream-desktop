@@ -21,6 +21,7 @@
     pluginsSummary,
     prioritySummary,
     subtitleSummary,
+    syncSummary,
     type Summary,
   } from "#lib/settings/summary";
   import { ChevronRight } from "@lucide/svelte";
@@ -36,6 +37,7 @@
   const source = createQuery(() => ({ queryKey: ["plugin-source"], queryFn: api.pluginSource }));
   const browser = createQuery(() => ({ queryKey: ["browser"], queryFn: api.browser }));
   const sessions = createQuery(() => ({ queryKey: ["auth-sessions"], queryFn: api.sessions }));
+  const sync = createQuery(() => ({ queryKey: ["sync"], queryFn: api.sync }));
   const auth = createQuery(() => ({ queryKey: ["auth-info"], queryFn: api.authStatus }));
 
   const unsaved = $derived(
@@ -54,6 +56,7 @@
     downloads: s ? downloadsSummary(s, store.status.data?.downloads) : null,
     "desktop-player": s ? desktopPlayerSummary(s, store.status.data) : null,
     browser: browserSummary(browser.data),
+    sync: syncSummary(sync.data),
     devices: devicesSummary(sessions.data),
   });
 

@@ -8,6 +8,8 @@ import type {
   PluginSource,
   Settings,
   Status,
+  SyncCounts,
+  SyncStatus,
 } from "../types";
 
 /** What a page is set to right now, shown under its name in the settings list. */
@@ -122,3 +124,22 @@ export function browserSummary(b: BrowserStatus | undefined): Summary | null {
 
 export const devicesSummary = (sessions: AuthSession[] | undefined): Summary | null =>
   sessions ? { text: `${count(sessions.length, "device")} signed in` } : null;
+
+export function syncSummary(s: SyncStatus | undefined): Summary | null {
+  if (!s) return null;
+  if (s.state === "off") return { text: "Not connected" };
+  if (s.error) return { text: "Couldn't reach the hub", tone: "warning" };
+  if (s.state === "choose")
+    return s.hub ? { text: "Choose how to join", tone: "warning" } : { text: "Connecting…" };
+  return { text: s.pending > 0 ? `${count(s.pending, "change")} to send` : "In step" };
+}
+
+/** What a hub or a server has, in words: "12 titles in the history, 3 in the library". */
+export function syncCounts(c: SyncCounts): string {
+  const parts = [
+    c.history && `${count(c.history, "title")} in the history`,
+    c.watched && count(c.watched, "watched episode"),
+    c.bookmark && `${c.bookmark} in the library`,
+  ].filter((part) => typeof part === "string");
+  return parts.join(", ") || "nothing yet";
+}

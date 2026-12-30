@@ -9,6 +9,7 @@
   import PluginsPage from "#lib/components/settings/pages/PluginsPage.svelte";
   import PriorityPage from "#lib/components/settings/pages/PriorityPage.svelte";
   import SubtitlesPage from "#lib/components/settings/pages/SubtitlesPage.svelte";
+  import SyncPage from "#lib/components/settings/pages/SyncPage.svelte";
   import { SETTINGS_PAGES, type SettingsPageId } from "#lib/settings/pages";
   import type { Component } from "svelte";
   import type { PageProps } from "./$types";
@@ -25,6 +26,7 @@
     downloads: DownloadsPage,
     "desktop-player": DesktopPlayerPage,
     browser: BrowserPage,
+    sync: SyncPage,
     devices: DevicesPage,
   };
   const known = $derived(SETTINGS_PAGES.find((p) => p.id === params.page));

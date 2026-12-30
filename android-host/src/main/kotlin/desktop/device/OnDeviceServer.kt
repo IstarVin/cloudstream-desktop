@@ -2,6 +2,7 @@ package desktop.device
 
 import android.content.Context
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Environment
 import com.lagradost.api.setContext
 import com.lagradost.cloudstream3.app
@@ -39,6 +40,11 @@ import desktop.links.StreamProxy
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.plugins.PluginHost
+import desktop.sync.FileHubAccess
+import desktop.sync.LibraryPart
+import desktop.sync.SyncJournal
+import desktop.sync.SyncService
+import desktop.sync.WatchPart
 import desktop.plugins.PluginLibrary
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
@@ -219,7 +225,8 @@ object OnDeviceServer {
         val db = Database(BundledSqlite(File(dir, "cloudstream.db")))
         val settings = Settings(db, DEFAULTS)
         val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage)
-        val store = Store(db)
+        val journal = SyncJournal(db)
+        val store = Store(db, journal)
         val catalog = Catalog(host, store)
         val links = LinkService(scope, store, host)
         val proxy = StreamProxy(scope)
@@ -238,6 +245,10 @@ object OnDeviceServer {
         }
         val upNext = UpNext(scope, catalog, store)
         store.onWatched = upNext::refresh
+        val sync = SyncService(
+            scope, db, journal, listOf(WatchPart(db, upNext::refresh), LibraryPart(db)),
+            FileHubAccess(File(dir, "sync.json")), "${Build.MANUFACTURER} ${Build.MODEL}", File(dir, "sync-backups"),
+        )
         queue.value = downloads
         downloads.start()
         wifiOnly.value = settings.bool(Settings.DOWNLOAD_WIFI_ONLY)
@@ -248,8 +259,9 @@ object OnDeviceServer {
         }
         scope.launch { host.start(scope) }
         scope.launch { host.ready.await(); upNext.refresh() }
+        sync.start()
         return Services(
-            host, catalog, links, proxy, store, settings, clientStreams, SkipTimes(db), upNext,
+            host, catalog, links, proxy, store, settings, clientStreams, SkipTimes(db), upNext, sync,
             hostStatus = { HostStatus(mpvRunning = false, mpvAvailable = false, loopback = false, downloads = DOWNLOADS) },
             nsfwGranted = { _, _ -> false },
             canChange = { _, _ -> false },

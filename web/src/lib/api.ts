@@ -28,6 +28,7 @@ import type {
   Status,
   Stream,
   Subtitle,
+  SyncStatus,
 } from "./types";
 import { content } from "./nsfw.svelte";
 
@@ -156,6 +157,14 @@ export const api = {
   setPassword: (password: string, currentPassword?: string) =>
     put("/api/auth/password", currentPassword ? { password, currentPassword } : { password }),
   logout: () => post("/api/auth/logout"),
+  sync: () => get<SyncStatus>("/api/sync"),
+  syncConnect: (url: string, key: string) => post<SyncStatus>("/api/sync/connect", { url, key }),
+  /** `hub`: its data in place of this server's; `merge`: both together. */
+  syncJoin: (use: "hub" | "merge") => post<SyncStatus>("/api/sync/join", { use }),
+  syncNow: () => post<SyncStatus>("/api/sync/now"),
+  syncReplaceHub: () => post<SyncStatus>("/api/sync/replace-hub"),
+  syncRestore: (id: string) => post<SyncStatus>("/api/sync/restore", { id }),
+  syncDisconnect: () => post<SyncStatus>("/api/sync/disconnect"),
   sessions: () => get<AuthSession[]>("/api/auth/sessions"),
   revokeSession: (id: string) => request("DELETE", `/api/auth/sessions/${encodeURIComponent(id)}`),
   revokeAll: () => post("/api/auth/revoke-all"),

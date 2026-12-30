@@ -444,6 +444,34 @@ export interface Status {
   downloads?: DownloadTools;
 }
 
+/** Counts of what servers share, by kind, see `SyncStatusDto`. */
+export type SyncCounts = Partial<Record<"history" | "position" | "watched" | "bookmark", number>>;
+
+/** Sharing with other servers through a hub, see `SyncStatusDto`. */
+export interface SyncStatus {
+  /** `choose`: connected, but somebody has to say how to join. */
+  state: "off" | "choose" | "joined";
+  url: string;
+  /** Set by the server's environment, so it can't be changed here. */
+  fixed: boolean;
+  /** 0 when no exchange worked since the server started. */
+  lastSync: number;
+  error?: string | null;
+  pending: number;
+  hub?: SyncCounts | null;
+  local: SyncCounts;
+  /** Why a server that was joined isn't any more. */
+  paused?: "emptied" | "restored" | null;
+  backups: SyncBackup[];
+}
+
+export interface SyncBackup {
+  id: string;
+  at: number;
+  reason: "join" | "merge" | "replaced" | "restore";
+  counts: SyncCounts;
+}
+
 /** See `DownloadToolsDto`: version strings of the tools found, null when missing. */
 export interface DownloadTools {
   enabled: boolean;

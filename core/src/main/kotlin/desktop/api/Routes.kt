@@ -11,6 +11,7 @@ import desktop.player.Watched
 import desktop.plugins.PluginHost
 import desktop.plugins.PluginPrefs
 import desktop.plugins.RepoSource
+import desktop.sync.SyncService
 import io.ktor.http.CacheControl
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -55,6 +56,7 @@ class Services(
     val clientStreams: ClientStreams,
     val skipTimes: SkipTimes,
     val upNext: UpNext,
+    val sync: SyncService,
     /** What this host adds to `/status`. */
     val hostStatus: (ApplicationCall) -> HostStatus,
     /** Whether the caller may see titles from [provider] although it hides NSFW: a device that shows them cast it one. */
@@ -195,7 +197,10 @@ fun Route.apiRoutes(s: Services) {
             }
         }
 
-        get("/history") { call.respond(s.store.history()) }
+        get("/history") {
+            s.sync.fresh()
+            call.respond(s.store.history())
+        }
         delete("/history") {
             s.store.deleteHistory(call.param("provider"), call.param("url"))
             call.respond(mapOf("ok" to true))
@@ -206,6 +211,7 @@ fun Route.apiRoutes(s: Services) {
         }
         get("/continue") {
             // Next episodes still missing are there when it is asked again; a slow source mustn't hold up the rest.
+            s.sync.fresh()
             s.upNext.refresh()
             call.respond(s.store.continueWatching())
         }
@@ -234,7 +240,10 @@ fun Route.apiRoutes(s: Services) {
             }
             call.respond(mapOf("ok" to true))
         }
-        get("/resume") { call.respond(ResumeDto(s.store.resumePosition(call.param("provider"), call.param("data")))) }
+        get("/resume") {
+            s.sync.fresh()
+            call.respond(ResumeDto(s.store.resumePosition(call.param("provider"), call.param("data"))))
+        }
 
         // ---- a client's own player (the Android app) ---------------------------------------------------------------
         get("/stream") {
@@ -283,7 +292,10 @@ fun Route.apiRoutes(s: Services) {
                 else s.skipTimes.forEpisode(q["malId"]?.toIntOrNull(), q["aniListId"]?.toIntOrNull(), episode, duration, q["imdbId"], q["season"]?.toIntOrNull())
             call.respond(ranges)
         }
-        get("/bookmarks") { call.respond(s.store.bookmarks(call.showNsfw(s))) }
+        get("/bookmarks") {
+            s.sync.fresh()
+            call.respond(s.store.bookmarks(call.showNsfw(s)))
+        }
         post("/bookmarks") {
             val req = call.receive<BookmarkRequest>()
             val show = call.showNsfwFor(s, req.provider)
@@ -362,6 +374,7 @@ fun Route.apiRoutes(s: Services) {
             s.settings.update(JsonObject(mapOf(Settings.ENABLED_PLUGINS to JsonArray(selected.sorted().map { JsonPrimitive(it) }))))
             call.respond(mapOf("ok" to true))
         }
+        syncRoutes(s.sync)
         get("/plugins/{name}/settings") { call.respond(pluginSettings(s, call.parameters["name"]!!)) }
         put("/plugins/{name}/settings") {
             val name = call.parameters["name"]!!
