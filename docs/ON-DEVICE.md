@@ -313,6 +313,11 @@ needs no programs of its own, and a way to keep going in the background.
    A TV box is slow and has little memory, so since 2026-12-30 the downloads share it (`Turns`): segments go straight to the disk and all
    downloads together have as many under way as "Connections per download" says (at least 4), one video is put together at a time, and
    while the app plays a video they fetch one thing at a time between them. One that runs out of memory waits like after a lost connection.
+   Downloads that only wait for their next try, or for room on the disk, keep nothing awake: the job ends after 10 seconds of that and
+   the system starts it again after a minute, then two, four and so on. (The service before Android 14 has to stay, since it couldn't be
+   started again from the background, but it lets the device sleep.) What a killed process left is no reason to load all plugins whenever
+   the app opens on a desktop server: the server starts for it once there is the network it needs, through the job or the service. Tried
+   on 2026-12-30 on Android 14 (no Wi-Fi, a full disk, killed while waiting) and on an Android 11 TV image (no Wi-Fi).
 5. **The app** (done 2026-12-27). The tab, the buttons and the settings page show on "This device" too, with "Download only on Wi-Fi"
    there alone. `DownloadToolsDto.builtIn` says that no tools are needed. "Save to Downloads" copies the file itself (`SavedCopy.kt`):
    the system's downloader can't reach `this-device.invalid`. Deleting always deletes the files, which nothing else would list. With the

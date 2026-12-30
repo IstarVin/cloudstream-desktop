@@ -159,6 +159,12 @@ class DownloadManager(
     private val _moving = MutableStateFlow(0)
     /** How many finished downloads are being moved or are about to be; those that have to wait don't count. */
     val moving: StateFlow<Int> = _moving
+    private val _resting = MutableStateFlow(false)
+    /**
+     * Nothing runs, and what is queued only waits for its next try or for room on the disk: whoever keeps the process alive for the
+     * downloads needn't do so for that. Not while [hold] is the reason, whose end can come at any moment.
+     */
+    val resting: StateFlow<Boolean> = _resting
     /** Wakes the queue when the next waiting row is due; only the loop in [start] touches it. */
     private var timer: Job? = null
     private val _items = MutableStateFlow<List<DownloadDto>>(emptyList())
@@ -561,6 +567,7 @@ class DownloadManager(
             val begun = if (why != null) 0 else due.take(free).count(::begin)
             val nextDue = queued.mapNotNull { waits[it.id]?.until }.filter { it > now }.minOrNull()?.let { it - now }
             wakeAfter(listOfNotNull(nextDue, checkMs.takeIf { why != null }).minOrNull())
+            _resting.value = outside == null && queued.isNotEmpty() && jobs.isEmpty()
             (begun > 0 || why != held).also { held = why }
         }
         if (changed) publish(force = true)

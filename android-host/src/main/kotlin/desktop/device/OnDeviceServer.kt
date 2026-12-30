@@ -133,7 +133,7 @@ object OnDeviceServer {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val downloading: Flow<DownloadWork?> = queue.filterNotNull()
-        .flatMapLatest { q -> combine(q.items, q.moving, wifiOnly) { all, moving, wifi -> DownloadWork.of(all, q.list(showNsfw = false), wifi, moving) } }
+        .flatMapLatest { q -> combine(q.items, q.moving, wifiOnly, q.resting) { all, moving, wifi, resting -> DownloadWork.of(all, q.list(showNsfw = false), wifi, moving, resting) } }
         .distinctUntilChanged()
 
     /** The app's players that show a video now, from this server or another. */
@@ -145,6 +145,17 @@ object OnDeviceServer {
     fun playing(player: Any, on: Boolean) {
         if (on) players += player else players -= player
     }
+
+    /** Whether the server has been started since the process began, and so goes on with its downloads. */
+    val hasQueue: Boolean get() = queue.value != null
+
+    /** Looks at the queue again. Its own timer stands still while the device sleeps. */
+    fun checkDownloads() {
+        queue.value?.refresh()
+    }
+
+    /** Whether downloads could use the network the device is on, and each time that changes. Doesn't need the server. */
+    fun networkFits(context: Context, wifiOnly: Boolean): Flow<Boolean> = DownloadNetwork.fits(context, wifiOnly)
 
     /** Pauses everything that is running or waiting its turn. */
     suspend fun pauseDownloads() {
