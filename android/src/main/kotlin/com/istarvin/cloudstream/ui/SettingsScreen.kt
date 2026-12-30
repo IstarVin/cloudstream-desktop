@@ -218,9 +218,10 @@ private fun ListAndPage(
         if (place.parent != null) { enter = true; actions.back() } else current.requestFocus()
     }
     // A failure takes its "Try again" with it once a try works, and that can be all there was to focus on the page.
-    listOf(vm.problem != null, vm.plugins.plugins is Load.Failed).forEach { failed ->
-        val stay = remember(failed) { tv && !failed && inPage }
-        if (stay) LaunchedEffect(Unit) {
+    // So does each step of connecting to a hub, which puts other rows on the page.
+    listOf(vm.problem != null, vm.plugins.plugins is Load.Failed, (vm.sync.status as? Load.Ok)?.value?.state).forEach { now ->
+        val stay = remember(now) { tv && now != true && inPage }
+        if (stay) LaunchedEffect(now) {
             repeat(2) { withFrameNanos { } }
             repeat(40) {
                 if (inPage || page.requestFocus()) return@LaunchedEffect
@@ -280,6 +281,7 @@ private fun SettingsPageContent(place: SettingsPlace, vm: SettingsViewModel, act
         SettingsPage.Downloads -> DownloadsPage(vm)
         SettingsPage.DesktopPlayer -> DesktopPlayerPage(vm)
         SettingsPage.Browser -> BrowserPage(vm)
+        SettingsPage.Sync -> SyncPage(vm)
         SettingsPage.Servers -> ServersPage(vm, actions)
     }
 }
@@ -325,6 +327,7 @@ private fun SettingsList(
         SettingsPage.Downloads -> settings?.let { downloadsSummary(it, vm.status?.downloads) }
         SettingsPage.DesktopPlayer -> settings?.let { desktopPlayerSummary(it, vm.status) }
         SettingsPage.Browser -> (vm.browser as? Load.Ok)?.let { browserSummary(it.value) }
+        SettingsPage.Sync -> (vm.sync.status as? Load.Ok)?.let { syncSummary(it.value) }
         // The one in the app is always in the list, and isn't one that was saved.
         SettingsPage.Servers -> serversSummary(server, servers.count { !it.onDevice }, vm.problem != null, onDevice)
     }
@@ -350,7 +353,7 @@ private fun SettingsList(
                     when (area) {
                         SettingsArea.Device -> SettingsGroupLabel("This ${deviceNoun()}")
                         SettingsArea.Server ->
-                            if (onDevice) SettingsGroupLabel("Plugins and playback")
+                            if (onDevice) SettingsGroupLabel("Plugins, playback and sync")
                             else SettingsGroupLabel("Server", if (beside) "Shared by every device" else "$server, shared by every device")
                         SettingsArea.Account -> SettingsGroupLabel(if (onDevice) "Connection" else "Account")
                     }

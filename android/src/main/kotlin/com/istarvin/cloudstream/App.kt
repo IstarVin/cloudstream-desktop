@@ -21,10 +21,12 @@ import com.istarvin.cloudstream.data.DownloadKeeper
 import com.istarvin.cloudstream.data.Downloads
 import com.istarvin.cloudstream.data.Prefs
 import com.istarvin.cloudstream.data.Servers
+import com.istarvin.cloudstream.data.SessionVault
 import com.istarvin.cloudstream.data.Setups
 import com.istarvin.cloudstream.data.ThisDevice
 import com.istarvin.cloudstream.player.MediaHub
 import com.istarvin.cloudstream.player.PlayerActivity
+import desktop.device.OnDeviceServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,6 +67,7 @@ class App : Application(), SingletonImageLoader.Factory {
         prefs = Prefs(this)
         // One small DataStore read, so every screen starts with the paired server known.
         val (server, castPrefs, showNsfw) = runBlocking { Triple(prefs.server(), prefs.cast(), prefs.showNsfw()) }
+        OnDeviceServer.vault = OnDeviceServer.Vault(SessionVault::seal, SessionVault::open)
         val thisDevice = ThisDevice(this, scope)
         api = Api(server, thisDevice::address).also { it.showNsfw = showNsfw }
         if (api.onDevice) thisDevice.use(true)
@@ -103,7 +106,10 @@ class App : Application(), SingletonImageLoader.Factory {
                 downloadKeeper.setVisible(false)
                 // Rotation and switching between screens stop one activity just before starting the next.
                 pendingStop = scope.launch {
-                    delay(5000)
+                    // A player that just closed still saves its position.
+                    delay(1500)
+                    if (started == 0) OnDeviceServer.sendChanges()
+                    delay(3500)
                     if (started == 0) downloads.setForeground(false)
                     if (started == 0 && !media.holdsCast) cast.stop()
                 }

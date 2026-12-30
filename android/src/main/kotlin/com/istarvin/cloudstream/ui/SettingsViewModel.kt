@@ -57,6 +57,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     // The answer carries every setting, so it is as good as a refresh.
     internal val profiles = ProfileEditor(saver, api::settings, viewModelScope, ::tell, onAnswer = { problem = null })
 
+    internal val sync = SyncController(api, viewModelScope, ::tell, onReplaced = ::refresh)
+
     fun tell(message: String) { messageQueue.trySend(message) }
 
     /** This device's own player settings; null until they are read. */
@@ -78,6 +80,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         refreshed = SystemClock.elapsedRealtime()
         plugins.refresh()
         viewModelScope.launch { loadSettings() }
+        viewModelScope.launch { sync.refresh() }
         if (api.onDevice) return
         viewModelScope.launch { loadBrowser() }
         viewModelScope.launch { attempt { api.server?.let { api.authStatus(it) } }?.let { auth = it } }

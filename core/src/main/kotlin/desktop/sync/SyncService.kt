@@ -146,6 +146,11 @@ class SyncService(
         withTimeoutOrNull(timing.wait) { job.join() }
     }
 
+    /** Sends what waits at once, for a host whose process may not live until it would be sent. */
+    suspend fun flush() {
+        if (joined && journal.pending() > 0) exchange()
+    }
+
     /** Exchanges now; true when that worked. */
     suspend fun exchange(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {

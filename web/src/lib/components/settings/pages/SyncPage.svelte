@@ -24,6 +24,7 @@
   const source = createQuery(() => ({ queryKey: ["plugin-source"], queryFn: api.pluginSource }));
   const s = $derived(sync.data);
   const host = $derived(s?.url ? new URL(s.url).host : "");
+  const localEmpty = $derived(!!s && !Object.values(s.local).some(Boolean));
   const hubEmpty = $derived(!!s?.hub && !Object.values(s.hub).some(Boolean));
 
   const formatWhen = (time: number) =>
@@ -229,9 +230,9 @@
     {#if s.state === "choose" && s.hub}
       <Group
         label="How should this server join?"
-        note="This server has {syncCounts(
-          s.local,
-        )}. It is saved to a backup first. After joining, a change on any server reaches all of them."
+        note="{localEmpty
+          ? 'This server has nothing to share yet.'
+          : `This server has ${syncCounts(s.local)}. It is saved to a backup first.`} After joining, a change on any server reaches all of them."
       >
         {#if !hubEmpty}
           <Row label="Use the hub's data" help="Replaces what is shared on this server.">
@@ -335,7 +336,7 @@
           s.hub ?? {},
         )}).
       </p>
-      <p>Downloads and sign-ins stay, and a backup is saved first.</p>
+      <p>Downloads and sign-ins stay{localEmpty ? "." : ", and a backup is saved first."}</p>
     {:else if asking.action === "merge"}
       <p>
         Every connected server gets what this one has ({syncCounts(s.local)}), and this one gets
@@ -351,7 +352,7 @@
           >
         </label>
       {/if}
-      <p>A backup of this server is saved first.</p>
+      {#if !localEmpty}<p>A backup of this server is saved first.</p>{/if}
     {:else if asking.action === "replace"}
       <p>
         The hub gets what this server has ({syncCounts(s.local)}){hubEmpty && s.state === "choose"

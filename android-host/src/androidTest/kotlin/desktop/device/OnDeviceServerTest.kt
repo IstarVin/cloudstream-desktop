@@ -47,6 +47,7 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -110,6 +111,13 @@ class OnDeviceServerTest {
                         .body("<title>Just a moment</title><script>setTimeout(() => { document.cookie = 'cf_clearance=$clearance; path=/' }, 500)</script>").build()
                 }
             "/redirect" -> MockResponse.Builder().code(302).setHeader("Location", "$base/protected").build()
+            // A hub that always has the same two things, see docs/SYNC.md.
+            "/api/server/sync/status" -> text("""{"generation":"g","seq":2,"now":${System.currentTimeMillis()},"counts":{"history":1,"plugin-setting":1}}""")
+            "/api/server/sync" -> text(
+                """{"generation":"g","seq":2,"now":${System.currentTimeMillis()},"more":false,"changes":[
+                    {"kind":"history","key":"[\"P\",\"far\"]","value":"{\"title\":\"From afar\",\"at\":5}","changed":5},
+                    {"kind":"plugin-setting","key":"[\"Synced\",\"login\"]","value":"{\"type\":\"string\",\"value\":\"me\"}","changed":5}]}""",
+            )
             else -> text("nothing here", 404)
         }
     }
@@ -149,6 +157,28 @@ class OnDeviceServerTest {
             client.shutdownOutput()
             lines.readText()
         }
+    }
+
+    @Test
+    fun itTakesWhatAHubHas() = runBlocking<Unit> {
+        val address = "http://127.0.0.1:" + base.toHttpUrl().port
+        val key = "csk_" + "a".repeat(64)
+        val server = OnDeviceServer.start(context)
+        fun state() = JSONObject(ok(server, "/api/sync")).getString("state")
+        assertEquals("off", state())
+        try {
+            ok(server, "/api/sync/connect", "POST", """{"url":"$address","key":"$key"}""")
+            assertEquals("choose", state())
+            assertFalse(key in ok(server, "/api/sync"))
+            ok(server, "/api/sync/join", "POST", """{"use":"hub"}""")
+            assertEquals("joined", state())
+            assertEquals("From afar", JSONArray(ok(server, "/api/history")).getJSONObject(0).getString("title"))
+            assertEquals("me", DevicePrefs(context).open("Synced").getString("login", null))
+        } finally {
+            ok(server, "/api/sync/disconnect", "POST", "{}")
+            ok(server, "/api/history/all", "DELETE")
+        }
+        assertEquals("off", state())
     }
 
     @Test

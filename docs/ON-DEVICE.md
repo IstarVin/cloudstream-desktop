@@ -21,7 +21,7 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 
 - Downloads. The server's need yt-dlp and aria2c, and Android needs a downloader of its own. Built since, see
   [Downloads](#downloads).
-- Syncing history and bookmarks with the desktop. They stay separate.
+- Syncing history and bookmarks with the desktop. Built since, through the hub: see [SYNC.md](SYNC.md).
 - mpv, casting, the web UI, dev-mode plugins, Dolby/DTS conversion, and serving other devices.
 
 ## Decisions
@@ -31,7 +31,7 @@ trimmed server of its own, listening on `127.0.0.1` inside the app's process. It
 | A server in the app's process behind the existing `/api` | Every screen already uses that API. Calling plugins directly would mean a second data layer, and many streams need the local proxy anyway |
 | One shared `:core` module, not a copy | The rules for links, the proxy and repos change often; a copy would drift |
 | The app loads the `.cs3` as published | It is Android code. dex2jar and `LinkageCheck` are for the desktop |
-| History and bookmarks separate at first | Decided 2026-12-26. Syncing comes later |
+| History and bookmarks separate at first | Decided 2026-12-26. Since 2026-12-30 they can sync, see [SYNC.md](SYNC.md) |
 | No downloads at first | Decided 2026-12-26. Built since 2026-12-27, see [Downloads](#downloads) |
 | Starts with no plugin repo | Decided 2026-12-27. First use leads to adding one or copying the setup, not to the desktop's default repo |
 | No automatic switching between servers | The two have different histories, so a silent switch would look like lost data. The app offers the switch instead |
@@ -414,5 +414,5 @@ doesn't go with GPL-3.0. The official app has the same combination.
 
 ## Later
 
-Two-way sync of history and bookmarks, solving Cloudflare checks by hand in a visible WebView, and
+Solving Cloudflare checks by hand in a visible WebView, and
 letting a TV use a phone as its server.

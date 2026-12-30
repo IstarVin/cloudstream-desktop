@@ -33,6 +33,10 @@ import desktop.api.SearchResults
 import desktop.api.StatusDto
 import desktop.api.StreamDto
 import desktop.api.SubtitleDto
+import desktop.api.SyncConnectRequest
+import desktop.api.SyncJoinRequest
+import desktop.api.SyncRestoreRequest
+import desktop.api.SyncStatusDto
 import desktop.api.UpdateResult
 import desktop.player.SkipRange
 import kotlinx.coroutines.Dispatchers
@@ -408,6 +412,16 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
     }
 
     suspend fun buildLog(): String = call(Request.Builder().url(url("/api/plugins/build-log")).build())
+
+    // ---- sharing with other servers through a hub -----------------------------------------------------------------
+
+    suspend fun sync(): SyncStatusDto = get("/api/sync")
+    suspend fun syncConnect(url: String, key: String): SyncStatusDto = syncPost("connect", SyncConnectRequest(url, key))
+    suspend fun syncJoin(use: String, keepProfiles: Boolean = false): SyncStatusDto = syncPost("join", SyncJoinRequest(use, keepProfiles))
+    suspend fun syncRestore(id: String): SyncStatusDto = syncPost("restore", SyncRestoreRequest(id))
+    /** `now`, `replace-hub` or `disconnect`. */
+    suspend fun syncDo(what: String): SyncStatusDto = json.decodeFromString(post("/api/sync/$what"))
+    private suspend inline fun <reified B> syncPost(what: String, value: B): SyncStatusDto = json.decodeFromString(send("POST", "/api/sync/$what", value))
 
     // ---- the desktop's background browser (Cloudflare checks) ----------------------------------------------------
 

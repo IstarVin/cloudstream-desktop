@@ -100,6 +100,10 @@ object OnDeviceServer {
     /** Where the running server is. Both change with every start, and neither is written anywhere. */
     class Address(val url: String, val token: String)
 
+    /** How the app encrypts what signs in elsewhere, before it is written to a file. To be set before the first [start]. */
+    class Vault(val seal: (String) -> String, val open: (String) -> String)
+    @Volatile var vault = Vault({ it }, { it })
+
     private val log = LoggerFactory.getLogger(OnDeviceServer::class.java)
     private val mutex = Mutex()
     private var services: Services? = null
@@ -156,6 +160,12 @@ object OnDeviceServer {
                 Address("http://$LOOPBACK:$port", token).also { running.value = it }
             }
         }
+    }
+
+    /** The app went to the background, where Android may end it: what other servers should know goes out now. */
+    fun sendChanges() {
+        val sync = services?.sync ?: return
+        background.launch { sync.flush() }
     }
 
     /** Makes [settings] all there is in the plugins' preference files they name, also for plugins that aren't installed yet. */
@@ -249,7 +259,7 @@ object OnDeviceServer {
         store.onWatched = upNext::refresh
         val sync = SyncService(
             scope, db, journal, listOf(WatchPart(db, upNext::refresh), LibraryPart(db), SettingsPart(db, settings, journal) { !host.repoMode() }, PluginSettingsPart(db, settings, journal, host, scope)),
-            FileHubAccess(File(dir, "sync.json")), "${Build.MANUFACTURER} ${Build.MODEL}", File(dir, "sync-backups"),
+            FileHubAccess(File(dir, "sync.json"), vault.seal, vault.open), "${Build.MANUFACTURER} ${Build.MODEL}", File(dir, "sync-backups"),
         )
         queue.value = downloads
         downloads.start()

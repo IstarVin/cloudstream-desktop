@@ -32,6 +32,7 @@ The server comes with no content of its own. Everything you browse comes from th
 - Continue watching, which moves on to the next episode when you finish one.
 - Watching, Planned, Completed, and Dropped lists, with history and watched episodes.
 - Titles open in the subbed or dubbed version you watched last.
+- History, library, plugins and source profiles [in step between servers](docs/SYNC.md), through a [Cloudflare Worker you host yourself](hub/README.md).
 
 **Play**
 - Auto-play picks a good source while others are still loading, and moves on to another if one fails.

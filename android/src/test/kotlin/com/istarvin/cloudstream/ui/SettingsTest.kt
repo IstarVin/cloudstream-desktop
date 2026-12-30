@@ -9,6 +9,7 @@ import desktop.api.PluginDto
 import desktop.api.PluginSourceDto
 import desktop.api.Quality
 import desktop.api.StatusDto
+import desktop.api.SyncStatusDto
 import desktop.player.SourceProfile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -70,6 +71,22 @@ class SettingsTest {
         assertEquals(Tone.Danger, browserSummary(chromium.copy(executable = null)).tone)
         assertEquals(Summary("Can't reach Den", Tone.Danger), serversSummary("Den", 1, problem = true))
         assertEquals("Den · 2 servers saved", serversSummary("Den", 2, problem = false).text)
+    }
+
+    @Test fun theListSaysHowSyncIsDoing() {
+        val joined = SyncStatusDto("joined", "https://hub.example")
+        assertEquals("In step", syncSummary(joined).text)
+        assertEquals("1 change to send", syncSummary(joined.copy(pending = 1)).text)
+        assertEquals(Tone.Warning, syncSummary(joined.copy(error = "No answer")).tone)
+        assertEquals("Connecting…", syncSummary(joined.copy(state = "choose")).text)
+        assertEquals(Summary("Choose how to join", Tone.Warning), syncSummary(joined.copy(state = "choose", hub = emptyMap())))
+        assertEquals("Not connected", syncSummary(SyncStatusDto("off")).text)
+        assertEquals("Not available on this server", syncSummary(null).text)
+        assertEquals("nothing yet", syncCounts(mapOf("position" to 3)))
+        assertEquals(
+            "1 title in the history, 4 watched episodes, 2 plugins turned on, source profiles",
+            syncCounts(mapOf("history" to 1, "watched" to 4, "bookmark" to 0, "plugin" to 2, "profiles" to 1)),
+        )
     }
 
     @Test fun theServerInTheAppListsOnlyThePagesItHas() {

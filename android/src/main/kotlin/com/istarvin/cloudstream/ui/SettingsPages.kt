@@ -9,6 +9,7 @@ import desktop.api.DownloadToolsDto
 import desktop.api.PluginDto
 import desktop.api.PluginSourceDto
 import desktop.api.StatusDto
+import desktop.api.SyncStatusDto
 import kotlin.math.roundToInt
 
 /** Where a page's settings live: on this device, on the server for everyone, or with this device's sign-in. */
@@ -30,6 +31,7 @@ internal enum class SettingsPage(
     Downloads("downloads", "Downloads", SettingsArea.Server, Lucide.Download),
     DesktopPlayer("desktop-player", "Desktop player", SettingsArea.Server, Lucide.MonitorPlay, desktopOnly = true),
     Browser("browser", "Server browser", SettingsArea.Server, Lucide.Globe, desktopOnly = true),
+    Sync("sync", "Sync", SettingsArea.Server, Lucide.RefreshCw),
     Servers("servers", "Servers and sign-in", SettingsArea.Account, Lucide.Server);
 
     /** Whether there is such a page; [onDevice] is for the app's own server. */
@@ -153,6 +155,30 @@ internal fun browserSummary(b: BrowserStatusDto): Summary {
             count(b.clearances.size, "saved check").takeIf { b.clearances.isNotEmpty() },
         ),
     )
+}
+
+/** [status] is null on a server from before sync. */
+internal fun syncSummary(status: SyncStatusDto?): Summary = when {
+    status == null -> Summary("Not available on this server")
+    status.state == "off" -> Summary("Not connected")
+    status.error != null -> Summary("Couldn't reach the hub", Tone.Warning)
+    status.state == "choose" -> if (status.hub == null) Summary("Connecting…") else Summary("Choose how to join", Tone.Warning)
+    else -> Summary(if (status.pending > 0) "${count(status.pending, "change")} to send" else "In step")
+}
+
+/** What a hub or a server has, in words, the same as in web/src/lib/settings/summary.ts. */
+internal fun syncCounts(counts: Map<String, Int>): String {
+    fun some(kind: String, text: (Int) -> String) = counts[kind]?.takeIf { it > 0 }?.let(text)
+    return listOfNotNull(
+        some("history") { "${count(it, "title")} in the history" },
+        some("watched") { count(it, "watched episode") },
+        some("bookmark") { "$it in the library" },
+        some("repo") { count(it, "plugin repo") },
+        some("plugin") { "${count(it, "plugin")} turned on" },
+        some("plugin-setting") { count(it, "plugin setting") },
+        some("profiles") { "source profiles" },
+        some("setting") { "playback settings" },
+    ).joinToString(", ").ifEmpty { "nothing yet" }
 }
 
 internal fun serversSummary(name: String, saved: Int, problem: Boolean, onDevice: Boolean = false) = when {

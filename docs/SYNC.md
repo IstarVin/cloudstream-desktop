@@ -1,7 +1,6 @@
 # Sync between servers
 
-Status: planned 2026-12-30. Steps 1 to 5 are done, and the hub is not deployed yet. Everything below syncs between servers; the app
-has no page for it yet.
+Status: planned 2026-12-30. Everything is built, but not released, and the hub is not deployed yet.
 
 ## Goal
 
@@ -109,6 +108,7 @@ A change is `{kind, key, value, changed}`, with `value` null for a deletion. A r
   one, which is when something was paused or stopped.
 - Asking: at start; when a client asks for the history, Continue watching, the library or where to resume, and the last time was 20
   seconds ago, waiting at most 1.5 seconds for the hub; and every minute while a client did so in the last five.
+- The app sends at once when it goes to the background.
 - A WebSocket can replace the asking later, if a minute turns out to be too long.
 - Without the hub everything works as it does now.
 
@@ -153,4 +153,5 @@ deleted in between can come back with "Merge".
 4. **Repos, plugins, profiles, playback settings** (done 2026-12-30), in `SettingsPart`. Applying them must not send them back
    (`Settings.onSaving` is only called for changes made here).
 5. **Plugin settings**, with the switch to leave them out (done 2026-12-30), in `PluginSettingsPart`.
-6. **The app:** Settings → Sync on "This device", emulator tests, then docs and release.
+6. **The app:** Settings → Sync, for "This device" and for a desktop server alike (done 2026-12-30). When the app goes to the background
+   it sends what waits, as Android may end it. Left: a real phone and TV, deploying the hub, and the release.

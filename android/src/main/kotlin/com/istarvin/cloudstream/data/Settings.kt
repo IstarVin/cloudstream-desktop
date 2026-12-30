@@ -43,6 +43,8 @@ data class ServerSettings(
     @SerialName("download_folder") val downloadFolder: String? = null,
     /** Install newer versions of installed plugins on their own (repo mode). */
     @SerialName("auto_update_plugins") val autoUpdatePlugins: Boolean = true,
+    /** Whether what people set in plugins is shared through the hub. Null on a server from before sync. */
+    @SerialName("sync_plugin_settings") val syncPluginSettings: Boolean? = null,
     /** Ids of the plugins that are turned on. */
     @SerialName("enabled_plugins") val enabledPlugins: List<String> = emptyList(),
 ) {
