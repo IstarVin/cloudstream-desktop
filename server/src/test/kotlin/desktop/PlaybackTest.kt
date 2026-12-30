@@ -516,6 +516,54 @@ class PlaybackTest {
     }
 
     private val audio = arrayOf(FakeTrack("audio", 1, "hin"), FakeTrack("audio", 2, "jpn"), FakeTrack("audio", 3, "tam"))
+    private fun scrub(seconds: Double) = command("seek", PlayerCommand(seconds = seconds, type = PlayerCommand.SCRUB))
+    private fun seeksAndPauses() = mpv.commands.filter { it[0] == "seek" || it.take(2) == listOf("set_property", "pause") }
+        .map { if (it[0] == "seek") "seek ${it[1]}" else "pause ${it[2]}" }
+
+    @Test
+    fun `a drag holds the video still where the finger is, and plays on from where it ends`() {
+        play()
+        untilLoads(1)
+        mpv.load()
+        untilPlaying()
+        val before = seeksAndPauses().size
+        scrub(100.0)
+        // A resting finger says the same point again.
+        scrub(100.0)
+        scrub(200.0)
+        mpv.property("pause", JsonPrimitive(true))
+        settle()
+        assertEquals(false, playback.state.value.paused)
+        command("seek", PlayerCommand(seconds = 210.0))
+        until("it plays on") { seeksAndPauses().lastOrNull() == "pause false" }
+        assertEquals(listOf("pause true", "seek 100.0", "seek 200.0", "seek 210.0", "pause false"), seeksAndPauses().drop(before))
+    }
+
+    @Test
+    fun `a drag of a paused video leaves it paused`() {
+        play()
+        untilLoads(1)
+        mpv.load()
+        untilPlaying()
+        mpv.property("pause", JsonPrimitive(true))
+        until("it is paused") { playback.state.value.paused }
+        val before = seeksAndPauses().size
+        scrub(100.0)
+        command("seek", PlayerCommand(seconds = 110.0))
+        settle()
+        assertEquals(listOf("seek 100.0", "seek 110.0"), seeksAndPauses().drop(before))
+    }
+
+    @Test
+    fun `a drag the remote goes quiet on ends by itself`() {
+        play()
+        untilLoads(1)
+        mpv.load()
+        untilPlaying()
+        scrub(100.0)
+        until("it plays on") { seeksAndPauses().lastOrNull() == "pause false" }
+    }
+
     private fun pickedAudio() = mpv.commands.filter { it.take(2) == listOf("set_property", "aid") }.map { it[2] }
 
     @Test

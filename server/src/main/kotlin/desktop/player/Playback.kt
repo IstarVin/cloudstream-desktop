@@ -170,6 +170,10 @@ class Playback internal constructor(
 
     private val _state = MutableStateFlow(PlayerState())
     private val speedHold = SpeedHold()
+    /** Set while a remote drags along its progress bar; ends the drag if the remote goes quiet. */
+    private var scrub: Job? = null
+    private var scrubResumes = false
+    private var scrubbedTo = 0.0
     val state: StateFlow<PlayerState> = _state
 
     init {
@@ -835,6 +839,8 @@ class Playback internal constructor(
                 }
             }
             "pause" -> (data as? JsonPrimitive)?.booleanOrNull?.let { p ->
+                // A drag holds the video still, which isn't the viewer pausing.
+                if (scrub != null && p) return@let
                 _state.update { it.copy(paused = p, status = if (it.status == "playing" || it.status == "paused") (if (p) "paused" else "playing") else it.status) }
             }
             "volume" -> (data as? JsonPrimitive)?.doubleOrNull?.let { v -> _state.update { it.copy(volume = v) } }
@@ -897,7 +903,8 @@ class Playback internal constructor(
         // A range already skipped stays hidden, so the prompt doesn't flash back while the seek lands.
         val current = SkipRule.current(s.skips, pos)?.takeIf { mode != "off" && it !in s.skipped }
         if (_state.value.skip != current) _state.update { it.copy(skip = current) }
-        if (mode == "auto") SkipRule.autoSkip(s.skips, pos, s.skipped)?.let { skipTo(s, it, auto = true) }
+        // Not under a drag, which only passes through.
+        if (mode == "auto" && scrub == null) SkipRule.autoSkip(s.skips, pos, s.skipped)?.let { skipTo(s, it, auto = true) }
     }
 
     private fun skipTo(s: Session, range: SkipRange, auto: Boolean) {
@@ -959,11 +966,18 @@ class Playback internal constructor(
     suspend fun command(cmd: String, body: PlayerCommand): Unit = withContext(dispatcher) {
         val ipc = mpv.ipc
         val s = session
+        // What pauses or changes what plays ends a drag first.
+        if (cmd !in PlayerCommand.BESIDE_SCRUB) endScrub(ipc)
         when (cmd) {
             "toggle" -> ipc?.command("cycle", "pause")
             "pause" -> ipc?.command("set_property", "pause", true)
             "resume" -> ipc?.command("set_property", "pause", false)
-            "seek" -> ipc?.command("seek", body.seconds ?: 0.0, if (body.relative) "relative" else "absolute")
+            "seek" -> if (body.type == PlayerCommand.SCRUB) {
+                if (ipc != null) scrubTo(ipc, body.seconds ?: 0.0)
+            } else {
+                ipc?.command("seek", body.seconds ?: 0.0, if (body.relative) "relative" else "absolute")
+                endScrub(ipc)
+            }
             "volume" -> ipc?.command("set_property", "volume", body.value ?: 100.0)
             "speed" -> if (ipc != null) {
                 val rate = speedHold.command(body.type, body.value, _state.value.speed)
@@ -1014,6 +1028,30 @@ class Playback internal constructor(
             }
             else -> throw IllegalArgumentException("Unknown player command $cmd")
         }
+    }
+
+    private suspend fun scrubTo(ipc: MpvIpc, seconds: Double) {
+        val began = scrub == null
+        if (began) scrubResumes = !_state.value.paused
+        val moved = began || seconds != scrubbedTo
+        scrubbedTo = seconds
+        scrub?.cancel()
+        scrub = launch {
+            delay(PlayerCommand.SCRUB_TIMEOUT_MS)
+            endScrub(mpv.ipc)
+        }
+        if (began && scrubResumes) ipc.command("set_property", "pause", true)
+        // mpv shows a frame for one seek before it takes the next, so these can come as fast as the finger moves.
+        if (moved) ipc.command("seek", seconds, "absolute")
+    }
+
+    /** Carries on playing, if it was when the drag began. */
+    private fun endScrub(ipc: MpvIpc?) {
+        val timeout = scrub ?: return
+        scrub = null
+        timeout.cancel()
+        // Not waited for: this also runs in the job just cancelled.
+        if (scrubResumes) ipc?.post("set_property", "pause", false)
     }
 
     private fun markIfNearEnd(s: Session) {

@@ -9,6 +9,14 @@ import type {
 } from "./types";
 import { webPlayer } from "./web-player.svelte";
 
+/** How often a remote's drag moves the video at most: a seek cancels the one before, so more would show nothing. */
+const SCRUB_STEP_MS = 200;
+/** As `PlayerCommand.SCRUB_TIMEOUT_MS` in the server's Dto.kt. */
+const SCRUB_TIMEOUT_MS = 3000;
+
+/** As `PlayerCommand.BESIDE_SCRUB`: the commands that leave a drag going. */
+const BESIDE_SCRUB = new Set(["seek", "volume", "speed", "track", "sub-add"]);
+
 const ID_KEY = "cast-device-id";
 const NAME_KEY = "cast-device-name";
 const RECEIVER_KEY = "cast-receiver";
@@ -164,6 +172,12 @@ class Cast {
   /** The page has had a click or key press, so media may play with sound. */
   private activated = !!globalThis.navigator?.userActivation?.hasBeenActive;
 
+  /** A remote's drag along its progress bar: where it last was, and the timers for it. */
+  private scrubTo: number | null = null;
+  private scrubbedAt = 0;
+  private scrubNext: ReturnType<typeof setTimeout> | undefined;
+  private scrubExpiry: ReturnType<typeof setTimeout> | undefined;
+
   /** Other devices, mpv first (the server's order). */
   get others() {
     return this.devices.filter((d) => d.id !== this.id);
@@ -278,6 +292,9 @@ class Cast {
   command(cmd: string, body: PlayerCommand) {
     const p = webPlayer;
     const v = p.video;
+    if (cmd === "seek" && body.type === "scrub") return this.scrub(body.seconds ?? 0);
+    // What pauses or changes what plays ends a drag first.
+    if (!BESIDE_SCRUB.has(cmd)) this.endScrub();
     switch (cmd) {
       case "toggle":
         p.toggle();
@@ -291,6 +308,7 @@ class Cast {
       case "seek":
         if (body.relative) p.seekBy(body.seconds ?? 0);
         else p.seekTo(body.seconds ?? 0);
+        this.endScrub();
         break;
       case "volume":
         if (v) v.volume = Math.max(0, Math.min(1, (body.value ?? 100) / 100));
@@ -327,6 +345,35 @@ class Cast {
         if (body.id) void p.selectSubtitleById(body.id);
         break;
     }
+  }
+
+  private scrub(seconds: number) {
+    const p = webPlayer;
+    p.beginScrub();
+    clearTimeout(this.scrubExpiry);
+    this.scrubExpiry = setTimeout(() => this.endScrub(), SCRUB_TIMEOUT_MS);
+    // A resting finger repeats itself.
+    if (seconds === this.scrubTo) return;
+    this.scrubTo = seconds;
+    clearTimeout(this.scrubNext);
+    const seek = () => {
+      this.scrubbedAt = Date.now();
+      p.seekTo(seconds);
+    };
+    const wait = SCRUB_STEP_MS - (Date.now() - this.scrubbedAt);
+    if (wait <= 0) seek();
+    else this.scrubNext = setTimeout(seek, wait);
+  }
+
+  /** Ends a remote's drag, if there is one. */
+  private endScrub() {
+    if (this.scrubTo == null) return;
+    this.scrubTo = null;
+    // The next drag moves the video at once.
+    this.scrubbedAt = 0;
+    clearTimeout(this.scrubNext);
+    clearTimeout(this.scrubExpiry);
+    webPlayer.endScrub();
   }
 
   private track(type: string | undefined, id: string | undefined) {

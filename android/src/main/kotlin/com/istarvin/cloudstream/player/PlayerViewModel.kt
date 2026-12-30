@@ -148,6 +148,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     val engine = Engine(application, api.http)
     val player get() = engine.player
     private val speedHold = SpeedHold()
+    /** A drag along a remote's progress bar, and what ends it if the remote goes quiet. */
+    private var castScrubber: Scrubber? = null
+    private var castScrubTimeout: Job? = null
     /** A held speed was locked on, here or by a remote. */
     var speedLocked by mutableStateOf(false)
         private set
@@ -1161,7 +1164,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             loadSkips(item, dur)
         }
         val current = SkipRule.current(s.skips, pos)?.takeIf { settings.skipSegments != "off" && it !in skipped }
-        if (settings.skipSegments == "auto") SkipRule.autoSkip(s.skips, pos, skipped)?.let { skip(it) }
+        // Not under a drag, which only passes through.
+        if (settings.skipSegments == "auto" && !player.isScrubbingModeEnabled) SkipRule.autoSkip(s.skips, pos, skipped)?.let { skip(it) }
         if (current != s.skip) _session.update { it.copy(skip = current) }
     }
 
@@ -1383,7 +1387,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     }
 
     /** Another device cast something here while the player is open: play it in place. */
-    override fun castPlay(req: PlayRequest) = request(req)
+    override fun castPlay(req: PlayRequest) {
+        endCastScrub()
+        request(req)
+    }
+
+    private fun castScrub(positionMs: Long) {
+        val scrubber = castScrubber ?: Scrubber(player).takeIf { it.begin() }?.also { castScrubber = it } ?: return
+        scrubber.seek(positionMs)
+        castScrubTimeout?.cancel()
+        castScrubTimeout = viewModelScope.launch {
+            delay(PlayerCommand.SCRUB_TIMEOUT_MS)
+            endCastScrub()
+        }
+    }
+
+    /** Ends a remote's drag at [positionMs] and carries on playing; false when there was none. */
+    private fun endCastScrub(positionMs: Long = player.currentPosition): Boolean {
+        val scrubber = castScrubber ?: return false
+        castScrubber = null
+        castScrubTimeout?.cancel()
+        scrubber.end(positionMs)
+        return true
+    }
 
     /** Holds, locks, unlocks or releases the speed, see [SpeedHold]. */
     fun speed(type: String?, value: Double? = null) {
@@ -1401,13 +1427,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     /** A command from a controlling device, with the meaning it has for the desktop's mpv. */
     override fun castCommand(cmd: String, body: PlayerCommand) {
         val s = _session.value
+        // What pauses or changes what plays ends a drag first.
+        if (cmd !in PlayerCommand.BESIDE_SCRUB) endCastScrub()
         when (cmd) {
             "toggle" -> if (paused) resume() else pause()
             "pause" -> pause()
             "resume" -> resume()
             "seek" -> {
                 val to = if (body.relative) currentPosition() + (body.seconds ?: 0.0) else body.seconds ?: 0.0
-                player.seekTo((to.coerceAtLeast(0.0) * 1000).toLong())
+                val ms = (to.coerceAtLeast(0.0) * 1000).toLong()
+                if (body.type == PlayerCommand.SCRUB) castScrub(ms) else if (!endCastScrub(ms)) player.seekTo(ms)
             }
             "volume" -> setDeviceVolume(body.value ?: 100.0)
             "speed" -> speed(body.type, body.value)

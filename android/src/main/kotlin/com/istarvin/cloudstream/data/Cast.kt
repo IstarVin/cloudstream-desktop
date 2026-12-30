@@ -27,6 +27,52 @@ interface CastReceiver {
     fun castCommand(cmd: String, body: PlayerCommand)
 }
 
+/**
+ * A drag along the remote's progress bar, so the other player follows the finger. One request at a time, always for the
+ * newest point, so a slow network skips points instead of falling behind. [send] returns once the player has been told.
+ */
+class RemoteScrub(private val scope: CoroutineScope, private val send: suspend (PlayerCommand) -> Unit) {
+    private var target: Double? = null
+    private var pump: Job? = null
+
+    fun move(to: Double, duration: Double) {
+        // Short of the very end, which would start the next episode under the finger.
+        target = to.coerceIn(0.0, (duration - 1).coerceAtLeast(0.0))
+        if (pump?.isActive == true) return
+        pump = scope.launch {
+            var sent: Double? = null
+            var rested = 0L
+            while (true) {
+                val point = target ?: break
+                // A resting finger says so now and then: see [PlayerCommand].
+                if (point != sent || rested >= KEEPALIVE_MS) {
+                    send(PlayerCommand(seconds = point, type = PlayerCommand.SCRUB))
+                    sent = point
+                    rested = 0
+                }
+                delay(STEP_MS)
+                rested += STEP_MS
+            }
+        }
+    }
+
+    /** The finger lifted at [to]. */
+    fun end(to: Double) {
+        stop()
+        scope.launch { send(PlayerCommand(seconds = to)) }
+    }
+
+    /** Lets go without saying where; the player carries on by itself. */
+    fun stop() {
+        target = null
+    }
+
+    private companion object {
+        const val STEP_MS = 100L
+        const val KEEPALIVE_MS = 1000L
+    }
+}
+
 /** Where this device plays: here, or another device on the casting socket ("mpv" is the desktop's). Pure, for tests. */
 object PlayTargets {
     const val HERE = "here"

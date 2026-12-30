@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import {
     Captions,
     ChevronDown,
@@ -17,6 +18,7 @@
   } from "@lucide/svelte";
   import { formatTime, titleHref } from "../api";
   import { modal } from "../dialog";
+  import { remoteScrub } from "../remote-scrub";
   import { holdGesture } from "../player/gestures";
   import { prefs } from "../player/prefs.svelte";
   import { trackName } from "../link-text";
@@ -112,6 +114,27 @@
       wantedTimer = setTimeout(() => (wanted = null), 1500);
     },
   });
+
+  // The other player follows a drag of the progress bar, as this one's own does.
+  const drag = remoteScrub(
+    // Not waited on by a toast: the seek that ends the drag says what is wrong.
+    (body) =>
+      (sent = sent.then(() => player.command("seek", { ...body }).then(undefined, () => {}))),
+  );
+  function endScrub() {
+    if (scrub == null) return;
+    drag.stop();
+    void send("seek", { seconds: scrub });
+    scrub = null;
+  }
+  // A bar that goes, or is disabled, gets no more events.
+  $effect(() => {
+    if (!player.expanded || !canControl || s.duration <= 0) {
+      drag.stop();
+      scrub = null;
+    }
+  });
+  onDestroy(drag.stop);
 
   function openSources() {
     if (!s.provider || !s.url || !s.data) return;
@@ -267,11 +290,13 @@
             value={position}
             style:--fill={`${seekPct}%`}
             aria-valuetext={`${formatTime(position)} of ${formatTime(s.duration)}`}
-            oninput={(e) => (scrub = +e.currentTarget.value)}
-            onchange={(e) => {
-              cmd("seek", { seconds: +e.currentTarget.value });
-              scrub = null;
+            oninput={(e) => {
+              scrub = +e.currentTarget.value;
+              drag.move(scrub, s.duration);
             }}
+            onchange={endScrub}
+            onpointerup={() => setTimeout(endScrub)}
+            onpointercancel={endScrub}
             aria-label="Seek"
             disabled={!canControl || s.duration <= 0}
           />
@@ -720,6 +745,10 @@
     padding: 0 18px;
     margin-top: 14px;
     font-size: var(--fs-body);
+  }
+  /* A drag along it is for seeking, not for scrolling the remote. */
+  .seek input {
+    touch-action: none;
   }
   .seek input,
   .vol input {

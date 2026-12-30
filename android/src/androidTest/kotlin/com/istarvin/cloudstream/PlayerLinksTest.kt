@@ -141,6 +141,39 @@ class PlayerLinksTest {
         await("both") { it.current?.id == "b2" && it.status == "playing" && it.subtitle == "s2" }
     }
 
+    @Test fun anotherDevicesDragHoldsTheVideoWhereItsFingerIs() {
+        listings += Listing(listOf(link("a")))
+        play()
+        await("playing") { it.status == "playing" && vm.player.isPlaying }
+        fun drag(to: Double) = main { vm.castCommand("seek", PlayerCommand(seconds = to, type = PlayerCommand.SCRUB)) }
+        fun at() = vm.player.currentPosition / 1000.0
+
+        for (to in listOf(100.0, 200.0, 300.0)) drag(to)
+        main {
+            assertTrue(vm.player.isScrubbingModeEnabled)
+            assertEquals(300.0, at(), 0.5)
+            assertFalse("a drag isn't a pause", vm.castState().paused)
+        }
+        // Held there while the finger rests.
+        SystemClock.sleep(1_000)
+        main { assertEquals(300.0, at(), 0.5) }
+
+        main { vm.castCommand("seek", PlayerCommand(seconds = 320.0)) }
+        await("playing on") { !vm.player.isScrubbingModeEnabled && vm.player.isPlaying && at() > 320.5 }
+
+        // A remote that goes quiet.
+        drag(400.0)
+        await("playing on by itself") { !vm.player.isScrubbingModeEnabled && vm.player.isPlaying && at() > 400.5 }
+
+        // Pausing from elsewhere ends one too.
+        drag(500.0)
+        main {
+            vm.castCommand("pause", PlayerCommand())
+            assertFalse(vm.player.isScrubbingModeEnabled)
+            assertFalse(vm.player.playWhenReady)
+        }
+    }
+
     @Test fun aLookupThatBreaksOffIsMadeAgain() {
         listings += Listing(listOf(link("a", 360)), complete = false)
         listings += Listing(listOf(link("a", 360), link("b")))

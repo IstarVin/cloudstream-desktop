@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const wp = vi.hoisted(() => ({
   open: true,
@@ -33,6 +33,8 @@ const wp = vi.hoisted(() => ({
   toggle: vi.fn(),
   seekBy: vi.fn(),
   seekTo: vi.fn(),
+  beginScrub: vi.fn(),
+  endScrub: vi.fn(),
   close: vi.fn(),
   next: vi.fn(),
   prev: vi.fn(),
@@ -201,5 +203,54 @@ describe("receiving", () => {
     cast.onFrame({ type: "command", cmd: "stop", body: {} });
     expect(wp.start).not.toHaveBeenCalled();
     expect(wp.close).not.toHaveBeenCalled();
+  });
+
+  describe("a remote's drag", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(10_000);
+    });
+    afterEach(() => {
+      cast.command("seek", { seconds: 0 });
+      vi.useRealTimers();
+    });
+    const scrub = (seconds: number) => cast.command("seek", { type: "scrub", seconds });
+
+    it("moves the video now and then, ending on the newest point", () => {
+      scrub(10);
+      scrub(20);
+      scrub(30);
+      expect(wp.beginScrub).toHaveBeenCalled();
+      expect(wp.seekTo.mock.calls).toEqual([[10]]);
+      vi.advanceTimersByTime(200);
+      expect(wp.seekTo.mock.calls).toEqual([[10], [30]]);
+      expect(wp.endScrub).not.toHaveBeenCalled();
+    });
+
+    it("plays on from where the finger lifts", () => {
+      scrub(10);
+      scrub(20);
+      cast.command("seek", { seconds: 25 });
+      vi.advanceTimersByTime(5000);
+      expect(wp.seekTo.mock.calls).toEqual([[10], [25]]);
+      expect(wp.endScrub).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits while the finger rests, and gives up on a remote that goes quiet", () => {
+      scrub(10);
+      vi.advanceTimersByTime(2000);
+      scrub(10);
+      vi.advanceTimersByTime(2000);
+      expect(wp.endScrub).not.toHaveBeenCalled();
+      expect(wp.seekTo).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1000);
+      expect(wp.endScrub).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a swipe on this player alone", () => {
+      cast.command("toggle", {});
+      cast.command("seek", { seconds: 25 });
+      expect(wp.endScrub).not.toHaveBeenCalled();
+    });
   });
 });

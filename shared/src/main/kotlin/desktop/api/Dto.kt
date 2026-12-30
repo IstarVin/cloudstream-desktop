@@ -306,7 +306,13 @@ data class PlayRequest(
     val startAt: Double? = null,
 )
 
-/** The arguments of a player command. For "speed", [type] is hold, lock, unlock or release, and [value] the rate to hold. */
+/**
+ * The arguments of a player command. For "speed", [type] is hold, lock, unlock or release, and [value] the rate to hold.
+ *
+ * A "seek" of [type] [SCRUB] is one point of a drag along a remote's progress bar: the player holds still and shows that
+ * point, until a "seek" without the type says where the drag ended. The remote repeats the point while the finger rests,
+ * so a player that hears nothing for [SCRUB_TIMEOUT_MS] takes the remote to be gone and carries on.
+ */
 @Serializable
 data class PlayerCommand(
     val seconds: Double? = null,
@@ -315,7 +321,14 @@ data class PlayerCommand(
     val id: String? = null,
     val value: Double? = null,
     val linkId: String? = null,
-)
+) {
+    companion object {
+        const val SCRUB = "scrub"
+        const val SCRUB_TIMEOUT_MS = 3000L
+        /** The commands that leave a drag going. Any other ends it: they pause, or change what plays. */
+        val BESIDE_SCRUB = setOf("seek", "volume", "speed", "track", "sub-add")
+    }
+}
 
 @Serializable
 data class PluginSettingsDto(val files: Map<String, List<PrefEntry>>)

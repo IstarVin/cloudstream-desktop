@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,6 +76,7 @@ import desktop.api.PlayRequest
 import desktop.api.PlayerCommand
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.PlayTargets
+import com.istarvin.cloudstream.data.RemoteScrub
 import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.data.ServerSettings
 import com.istarvin.cloudstream.data.error
@@ -226,17 +228,18 @@ fun NowPlayingBar(modifier: Modifier = Modifier, onTitle: (String, String) -> Un
     var expanded by rememberSaveable { mutableStateOf(false) }
     // One after another: a speed's release must not overtake its hold.
     val ordered = remember { Mutex() }
-    val command: (String, PlayerCommand) -> Unit = { cmd, body ->
-        scope.launch {
-            try {
-                ordered.withLock { context.app.api.castCommand(device.id, cmd, body) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Toast.makeText(context, "Couldn't reach ${device.name}: ${e.userMessage()}", Toast.LENGTH_SHORT).show()
-            }
+    val send: suspend (String, PlayerCommand) -> Unit = { cmd, body ->
+        try {
+            ordered.withLock { context.app.api.castCommand(device.id, cmd, body) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Not for each point of a drag: the seek that ends it says so.
+            if (body.type != PlayerCommand.SCRUB) Toast.makeText(context, "Couldn't reach ${device.name}: ${e.userMessage()}", Toast.LENGTH_SHORT).show()
         }
     }
+    val command: (String, PlayerCommand) -> Unit = { cmd, body -> scope.launch { send(cmd, body) } }
+    val remoteScrub = remember(device.id) { RemoteScrub(scope) { send("seek", it) } }
     val busy = s.status == "resolving"
     Surface(
         onClick = { expanded = true },
@@ -269,12 +272,12 @@ fun NowPlayingBar(modifier: Modifier = Modifier, onTitle: (String, String) -> Un
             )
         }
     }
-    if (expanded) RemoteSheet(device, s, command, onTitle = { p, u -> expanded = false; onTitle(p, u) }, onDismiss = { expanded = false })
+    if (expanded) RemoteSheet(device, s, command, remoteScrub, onTitle = { p, u -> expanded = false; onTitle(p, u) }, onDismiss = { expanded = false })
 }
 
 /** The full remote for the device this one plays on: what the web UI's now-playing remote offers. */
 @Composable
-private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, PlayerCommand) -> Unit, onTitle: (String, String) -> Unit, onDismiss: () -> Unit) {
+private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, PlayerCommand) -> Unit, remoteScrub: RemoteScrub, onTitle: (String, String) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val cast = context.app.cast
     val isMpv = device.kind == DeviceKind.MPV
@@ -355,11 +358,18 @@ private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, Pl
 
             var scrub by remember { mutableStateOf<Float?>(null) }
             val position = scrub ?: s.position.toFloat()
+            // A bar that goes, or can't be dragged any more, ends no drag itself.
+            DisposableEffect(remoteScrub, s.duration > 0) {
+                onDispose {
+                    remoteScrub.stop()
+                    scrub = null
+                }
+            }
             Column {
                 Slider(
                     value = position.coerceIn(0f, s.duration.toFloat().coerceAtLeast(1f)),
-                    onValueChange = { scrub = it },
-                    onValueChangeFinished = { scrub?.let { command("seek", PlayerCommand(seconds = it.toDouble())) }; scrub = null },
+                    onValueChange = { scrub = it; remoteScrub.move(it.toDouble(), s.duration) },
+                    onValueChangeFinished = { scrub?.let { remoteScrub.end(it.toDouble()) }; scrub = null },
                     valueRange = 0f..s.duration.toFloat().coerceAtLeast(1f),
                     enabled = s.duration > 0,
                     thumb = { Box(Modifier.size(16.dp).background(if (s.duration > 0) Palette.accent else Palette.muted, CircleShape)) },

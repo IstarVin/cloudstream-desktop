@@ -1464,7 +1464,8 @@ class WebPlayer {
     }
     const range = currentSkip(this.skips, pos);
     const offer = range && mode !== "off" && !this.skipped.has(range) ? range : null;
-    if (mode === "auto" && offer) this.skipNow(offer);
+    // Not under a drag, which only passes through.
+    if (mode === "auto" && offer && !this.scrubbing) this.skipNow(offer);
     else if (offer !== this.skip) this.skip = offer;
     if ("mediaSession" in navigator && dur > 0)
       try {
