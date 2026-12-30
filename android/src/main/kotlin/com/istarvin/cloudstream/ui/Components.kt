@@ -537,7 +537,7 @@ internal fun <T> SegmentedControl(
  * target around it; on TV the chip is as large as that, so that the focus ring is around the pill.
  */
 @Composable
-internal fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, fill: Color = Palette.surface) {
     val tv = LocalTv.current
     FilterChip(
         selected, onClick,
@@ -545,7 +545,7 @@ internal fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, mod
         modifier.then(if (tv) Modifier.heightIn(min = 48.dp) else Modifier).tvFocusIndicator(CircleShape),
         shape = CircleShape,
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = Palette.surface,
+            containerColor = fill,
             labelColor = Palette.muted,
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             selectedLabelColor = Palette.text,

@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -281,14 +279,8 @@ private fun FindPlugins(view: PluginView) {
                 IconButton(onClick = { view.query = "" }, modifier = Modifier.tvFocusIndicator()) { Icon(Lucide.X, "Clear") }
             }),
             singleLine = true,
-            // A filled pill like the chips under it, with a line only while it has the focus: as in the source picker.
             shape = CircleShape,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Palette.surface,
-                unfocusedContainerColor = Palette.surface,
-                unfocusedBorderColor = Color.Transparent,
-                focusedBorderColor = Palette.accent,
-            ),
+            colors = findFieldColors(),
         )
         val selected = remember { FocusRequester() }
         Row(
@@ -300,6 +292,8 @@ private fun FindPlugins(view: PluginView) {
                 PillChip(
                     filter.label, on, { view.filter = filter },
                     if (on) Modifier.focusRequester(selected) else Modifier,
+                    // The same fill as the field.
+                    fill = fieldFill(),
                 )
             }
         }

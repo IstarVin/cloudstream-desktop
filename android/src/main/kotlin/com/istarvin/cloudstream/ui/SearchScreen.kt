@@ -26,11 +26,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -261,13 +264,19 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
                     placeholder = { Text(source?.let { "Search $it" } ?: "Search every provider", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     // A remote can't reach buttons inside the field: there the keyboard's search key does it.
                     leadingIcon = {
-                        if (tv) Icon(Lucide.Search, null, tint = Palette.muted)
-                        else IconButton(onClick = { run(query) }, enabled = query.isNotBlank()) { Icon(Lucide.Search, "Search") }
+                        if (tv) Icon(Lucide.Search, null)
+                        else IconButton(
+                            onClick = { run(query) }, enabled = query.isNotBlank(),
+                            // The field's icon, which an empty field shouldn't dim.
+                            colors = IconButtonDefaults.iconButtonColors(disabledContentColor = LocalContentColor.current),
+                        ) { Icon(Lucide.Search, "Search") }
                     },
                     trailingIcon = if (tv || query.isEmpty()) null else ({
                         IconButton(onClick = { edit("") }) { Icon(Lucide.X, "Clear search text") }
                     }),
                     singleLine = true,
+                    shape = CircleShape,
+                    colors = findFieldColors(),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { run(query) }),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 8.dp).focusRequester(field)

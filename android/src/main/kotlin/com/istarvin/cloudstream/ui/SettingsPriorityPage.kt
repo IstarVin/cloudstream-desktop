@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,7 +25,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -398,14 +398,12 @@ private fun FindSourceRow(query: String, onQuery: (String) -> Unit, onFocus: () 
             query, { onQuery(it.replace("\n", "").take(200)) },
             Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() }.semantics { contentDescription = "Find or add a source" }, singleLine = true,
             placeholder = { Text("Find or add a source") },
-            leadingIcon = { Icon(Lucide.Search, null, Modifier.size(20.dp), tint = Palette.muted) },
+            leadingIcon = { Icon(Lucide.Search, null, Modifier.size(20.dp)) },
             trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { onQuery("") }) { Icon(Lucide.X, "Clear", Modifier.size(20.dp)) } }),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); onDone() }),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Palette.surface2, unfocusedContainerColor = Palette.surface2,
-                unfocusedBorderColor = Palette.line, focusedBorderColor = Palette.accent,
-            ),
+            shape = CircleShape,
+            colors = findFieldColors(),
         )
     }
 }

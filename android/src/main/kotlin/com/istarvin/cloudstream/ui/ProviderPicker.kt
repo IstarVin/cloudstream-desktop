@@ -32,7 +32,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -140,7 +139,7 @@ fun ProviderPicker(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = { Text("Find a source or plugin…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(Lucide.Search, null, tint = Palette.muted) },
+                    leadingIcon = { Icon(Lucide.Search, null) },
                     // A remote can't reach a button inside the field.
                     trailingIcon = if (tv || query.isEmpty()) null else ({
                         IconButton(onClick = { query = "" }) { Icon(Lucide.X, "Clear search", modifier = Modifier.size(20.dp)) }
@@ -152,14 +151,8 @@ fun ProviderPicker(
                         focusManager.clearFocus()
                     }),
                     modifier = Modifier.weight(1f).focusRequester(field).semantics { contentDescription = "Find a source by name, plugin or language" },
-                    // A filled pill like the chips under it, with a line only while it has the focus.
                     shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = SheetFill,
-                        unfocusedContainerColor = SheetFill,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedBorderColor = Palette.accent,
-                    ),
+                    colors = findFieldColors(),
                 )
                 if (!tv) IconButton(onClick = onDismiss, modifier = Modifier.size(56.dp).background(SheetFill, CircleShape)) {
                     Icon(Lucide.X, "Close source picker", modifier = Modifier.size(20.dp))
