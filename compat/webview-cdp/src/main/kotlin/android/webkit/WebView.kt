@@ -56,6 +56,8 @@ open class WebView(@Suppress("UNUSED_PARAMETER") context: Context) {
     /** The URL [loadUrl] last asked for; the top-frame request for it skips shouldOverrideUrlLoading. */
     @Volatile private var loading: String? = null
     @Volatile private var url: String? = null
+    /** The page [loadDataWithBaseURL] is loading: what the next top-frame request is answered with. */
+    @Volatile private var document: WebResourceResponse? = null
 
     init {
         scope.launch {
@@ -84,6 +86,23 @@ open class WebView(@Suppress("UNUSED_PARAMETER") context: Context) {
             loading = url
             this.url = url
             tab.navigate(url)
+        }
+    }
+
+    /** Shows [data] as the page at [baseUrl], which it then has for its origin, without asking the site. */
+    fun loadDataWithBaseURL(baseUrl: String?, data: String, mimeType: String?, encoding: String?, @Suppress("UNUSED_PARAMETER") historyUrl: String?) {
+        val mime = mimeType ?: "text/html"
+        val bytes = if (encoding.equals("base64", true)) Base64.getDecoder().decode(data) else data.toByteArray()
+        enqueue { tab ->
+            val base = baseUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            if (base == null) {
+                tab.navigate("data:$mime;charset=utf-8;base64,${Base64.getEncoder().encodeToString(bytes)}")
+                return@enqueue
+            }
+            document = WebResourceResponse(mime, "utf-8", bytes.inputStream())
+            loading = base
+            url = base
+            tab.navigate(base)
         }
     }
 
@@ -216,6 +235,12 @@ open class WebView(@Suppress("UNUSED_PARAMETER") context: Context) {
             mainFrame,
         )
         try {
+            val own = document.takeIf { mainFrame }
+            if (own != null) {
+                document = null
+                tab.sendTo(session, "Fetch.fulfillRequest", fulfill(id, own))
+                return
+            }
             if (mainFrame && url != loading && client.shouldOverrideUrlLoading(this, request)) {
                 tab.sendTo(session, "Fetch.failRequest", buildJsonObject { put("requestId", id); put("errorReason", "Aborted") })
                 return

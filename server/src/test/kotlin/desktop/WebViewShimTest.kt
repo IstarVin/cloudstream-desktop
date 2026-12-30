@@ -99,6 +99,35 @@ class WebViewShimTest {
     }
 
     @Test
+    fun showsDataAsThePageOfItsBaseUrlWithoutAskingTheSite() {
+        // StreamPlay's decryptors run their own page on a site's origin.
+        val hits = CopyOnWriteArrayList<String>()
+        LocalServer { ex ->
+            hits += ex.requestURI.path
+            ex.respond(200, "echo", "text/plain")
+        }.use { site ->
+            val reply = CompletableDeferred<String>()
+            val view = runBlocking {
+                withContext(Dispatchers.Main) {
+                    WebView(DesktopContext("test")).apply {
+                        addJavascriptInterface(object {
+                            @JavascriptInterface fun reply(text: String) { reply.complete(text) }
+                        }, "CsBridge")
+                        val page = "<script>fetch('/data').then(r => r.text()).then(t => CsBridge.reply(location.href + ' ' + t))</script>"
+                        loadDataWithBaseURL("${site.url}/own", page, "text/html", "utf-8", null)
+                    }
+                }
+            }
+            try {
+                assertEquals("${site.url}/own echo", runBlocking { withTimeout(20_000) { reply.await() } })
+                assertFalse("/own" in hits, "the page came from the data: $hits")
+            } finally {
+                view.destroy()
+            }
+        }
+    }
+
+    @Test
     fun runsAPageLikeStreamCornersBridge() {
         val hits = CopyOnWriteArrayList<String>()
         // The embed is another site, so Chromium runs it out of process and its requests come from a child session.

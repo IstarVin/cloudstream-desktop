@@ -34,6 +34,11 @@ open class Handler(private val looper: Looper) {
         pending.removeIf { it.callback === r }
     }
 
+    /** Posts carry no tokens here, so only null, which removes everything, finds anything to remove. */
+    fun removeCallbacksAndMessages(token: Any?) {
+        if (token == null) pending.clear()
+    }
+
     private fun add(r: Runnable) = Post(r).also { pending.add(it) }
 
     private fun run(post: Post) = DesktopMain.dispatch(EmptyCoroutineContext, Runnable {

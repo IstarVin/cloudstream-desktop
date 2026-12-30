@@ -9,6 +9,14 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 class CompatTest {
+    /** StreamPlay signs requests over the decoded form, where a plus is not a space. */
+    @Test
+    fun uriDecodeUndoesPercentEscapesOnly() {
+        assertEquals("a b+c/é", android.net.Uri.decode("a%20b+c%2F%C3%A9"))
+        assertEquals("100%", android.net.Uri.decode("100%"), "kept as it is when it isn't an escape")
+        assertEquals(null, android.net.Uri.decode(null))
+    }
+
     @Test
     fun preferencesKeepTheirTypesAcrossReloads() {
         val file = File(createTempDirectory().toFile(), "Plugin.json")

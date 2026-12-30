@@ -30,6 +30,7 @@ dependencies {
 
     // Repo mode: converts a plugin's .cs3 (Android dex) into a JVM jar when the repo publishes no jar for it.
     implementation(libs.dex2jar)
+    implementation(libs.asm.tree)
 
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)

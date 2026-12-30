@@ -1,7 +1,9 @@
 package desktop.compat
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -22,6 +24,8 @@ class DesktopContext(val pluginName: String) : Context() {
     override fun getPackageName(): String = "com.lagradost.cloudstream3.desktop"
     override fun getFilesDir(): File = File(dataDir, "files").apply { mkdirs() }
     override fun getCacheDir(): File = File(dataDir, "cache").apply { mkdirs() }
+    override fun getPackageManager(): PackageManager = packages
+    override fun getSystemService(name: String): Any? = activities.takeIf { name == "activity" }
 
     companion object {
         /** Set by the server at startup (`~/.local/share/cloudstream-desktop`). */
@@ -35,6 +39,8 @@ class DesktopContext(val pluginName: String) : Context() {
         const val APP_PREFS = "app"
 
         private val files = ConcurrentHashMap<String, JsonSharedPreferences>()
+        private val packages = PackageManager()
+        private val activities = ActivityManager()
 
         fun prefs(name: String): JsonSharedPreferences =
             files.computeIfAbsent(name) { JsonSharedPreferences(File(File(dataDir, "prefs"), "${safe(it)}.json")) }

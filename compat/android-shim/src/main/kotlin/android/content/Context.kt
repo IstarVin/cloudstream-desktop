@@ -1,5 +1,6 @@
 package android.content
 
+import android.content.pm.PackageManager
 import java.io.File
 
 /**
@@ -12,6 +13,10 @@ abstract class Context {
     abstract fun getPackageName(): String
     abstract fun getFilesDir(): File
     abstract fun getCacheDir(): File
+    abstract fun getPackageManager(): PackageManager
+
+    /** Only the activity service exists here; the others are null. */
+    abstract fun getSystemService(name: String): Any?
 
     companion object {
         const val MODE_PRIVATE = 0

@@ -17,6 +17,8 @@ sqlite-jdbc = "3.54.1.0"
 logback = "1.5.38"
 jul-to-slf4j = "2.0.17"
 dex2jar = "2.4.28"
+# The one dex2jar brings.
+asm = "9.8"
 # The Cloudstream `library` JVM artifact. Pinned to the commit that matches the `cloudstream3:pre-release` stub the
 # extensions repo compiles against (fetched 2026-10-14; library sources unchanged until dc9d1f0f on 2026-10-21).
 cloudstream = "94e955836b"
@@ -71,6 +73,7 @@ logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 jul-to-slf4j = { module = "org.slf4j:jul-to-slf4j", version.ref = "jul-to-slf4j" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "jul-to-slf4j" }
 dex2jar = { module = "de.femtopedia.dex2jar:dex-translator", version.ref = "dex2jar" }
+asm-tree = { module = "org.ow2.asm:asm-tree", version.ref = "asm" }
 cloudstream-library-android = { module = "com.github.recloudstream.cloudstream:library-android", version.ref = "cloudstream" }
 cloudstream-library = { module = "com.github.recloudstream.cloudstream:library-jvm", version.ref = "cloudstream" }
 

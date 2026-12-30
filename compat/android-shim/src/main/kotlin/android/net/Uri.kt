@@ -31,7 +31,7 @@ abstract class Uri private constructor() {
 
     private fun pairs(): List<Pair<String, String>> =
         runCatching { URI(toString()).rawQuery }.getOrNull()?.split('&')?.filter { it.isNotEmpty() }
-            ?.map { p -> p.split('=', limit = 2).let { decode(it[0]) to decode(it.getOrElse(1) { "" }) } }.orEmpty()
+            ?.map { p -> p.split('=', limit = 2).let { formDecode(it[0]) to formDecode(it.getOrElse(1) { "" }) } }.orEmpty()
 
     private class StringUri(private val value: String) : Uri() {
         private val javaURI: URI? = runCatching { URI(value) }.getOrNull()
@@ -49,6 +49,10 @@ abstract class Uri private constructor() {
         @JvmStatic
         fun parse(uriString: String): Uri = StringUri(uriString)
 
-        private fun decode(s: String) = URLDecoder.decode(s, Charsets.UTF_8)
+        /** Percent escapes only: unlike a form's, a plus stays a plus. */
+        @JvmStatic
+        fun decode(s: String?): String? = s?.let { runCatching { formDecode(it.replace("+", "%2B")) }.getOrDefault(it) }
+
+        private fun formDecode(s: String) = URLDecoder.decode(s, Charsets.UTF_8)
     }
 }
