@@ -559,7 +559,7 @@
         <div class="columns" bind:this={columns}>
           <Group label="Sources" note="Sources that aren't listed count as {USUAL_SOURCE}.">
             <div class="add">
-              <div class="search">
+              <label class="find-field">
                 <Search size={16} aria-hidden="true" />
                 <input
                   type="search"
@@ -572,7 +572,7 @@
                   bind:value={query}
                   onkeydown={onEnter(findSource)}
                 />
-              </div>
+              </label>
             </div>
             {#each own as name (name)}{@render source(name)}{/each}
             {#if !own.length && !wanted}
@@ -843,21 +843,6 @@
   }
   .add {
     padding: 14px 16px;
-  }
-  .search {
-    position: relative;
-    color: var(--muted);
-  }
-  .search > :global(svg) {
-    position: absolute;
-    top: 14px;
-    left: 12px;
-    pointer-events: none;
-  }
-  .search input {
-    width: 100%;
-    min-height: 44px;
-    padding-left: 36px;
   }
   .pending {
     color: var(--warning);

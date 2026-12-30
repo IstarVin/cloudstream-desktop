@@ -83,8 +83,8 @@
     padding: 0 var(--inset) 0 15px;
     color: var(--muted);
     background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
+    border: 1px solid transparent;
+    border-radius: var(--radius-full);
     cursor: text;
     transition:
       background-color 150ms,
@@ -92,7 +92,8 @@
   }
   .search-field.large {
     --height: 56px;
-    padding-left: 18px;
+    --inset: 6px;
+    padding-left: 20px;
   }
   .search-field:hover {
     border-color: rgb(255 255 255 / 0.24);
@@ -107,20 +108,16 @@
     --height: 40px;
     --inset: 3px;
     padding-left: 12px;
-    border-color: transparent;
-    border-radius: var(--radius-full);
     background: none;
   }
   .joined:hover {
+    border-color: transparent;
     background: rgb(255 255 255 / 0.07);
   }
   .search-field.joined:has(input:focus) {
     border-color: var(--accent);
     outline: none;
     background: rgb(255 255 255 / 0.07);
-  }
-  .joined button {
-    border-radius: var(--radius-full);
   }
   .search-field > :global(svg) {
     flex-shrink: 0;
@@ -134,6 +131,7 @@
     flex: 1;
     min-width: 0;
     height: 100%;
+    min-height: 0;
     padding: 0 8px 0 11px;
     border: 0;
     background: none;
@@ -146,6 +144,7 @@
   input:focus-visible {
     outline: none;
   }
+  /* It has its own button to clear. */
   input::-webkit-search-cancel-button {
     display: none;
   }
@@ -156,7 +155,7 @@
     flex-shrink: 0;
     width: calc(var(--height) - 2 * var(--inset) - 2px);
     aspect-ratio: 1;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-full);
     transition:
       opacity 150ms,
       transform 200ms cubic-bezier(0.16, 1, 0.3, 1),

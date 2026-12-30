@@ -291,14 +291,7 @@
   }
   input {
     width: 100%;
-    min-width: 0;
     min-height: 48px;
-    padding: 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-control);
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
   }
   .btn {
     min-height: 48px;
@@ -322,7 +315,8 @@
     color: var(--danger);
     margin-top: 24px;
   }
-  :focus-visible {
+  /* The fields draw their ring on their own edge. */
+  :focus-visible:not(input) {
     outline: 2px solid var(--accent);
     outline-offset: 3px;
   }

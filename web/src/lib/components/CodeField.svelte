@@ -116,7 +116,7 @@
     place-items: center;
     height: 60px;
     border: 1px solid var(--line);
-    border-radius: var(--radius);
+    border-radius: var(--radius-control);
     background: var(--surface-2);
     font-size: var(--fs-headline);
     font-weight: 700;
@@ -130,10 +130,14 @@
   .cell:nth-child(4) {
     grid-column: 5;
   }
-  .invalid .cell {
+  .field:not(.readonly):hover .cell {
+    border-color: rgb(255 255 255 / 0.24);
+  }
+  .invalid .cell,
+  .field.invalid:hover .cell {
     border-color: var(--danger);
   }
-  .current {
+  .field .current {
     border-color: var(--accent);
     box-shadow: inset 0 0 0 1px var(--accent);
   }
@@ -158,6 +162,7 @@
   }
   /* The cells draw the text, the cursor and the focus. */
   input,
+  input:hover,
   input:focus-visible {
     position: absolute;
     inset: 0;

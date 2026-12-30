@@ -53,7 +53,7 @@
   <div class="list">
     {#if plugins.length > 6}
       <div class="tools">
-        <label class="search">
+        <label class="search find-field">
           <Search size={18} strokeWidth={1.8} aria-hidden="true" />
           <input
             type="search"
@@ -129,24 +129,11 @@
     gap: 10px;
   }
   .search {
-    position: relative;
     flex: 1 1 220px;
-    min-width: 0;
-    color: var(--muted);
-  }
-  .search > :global(svg) {
-    position: absolute;
-    top: 13px;
-    left: 14px;
-    pointer-events: none;
-  }
-  .search input {
-    width: 100%;
-    min-height: 44px;
-    padding-left: 42px;
   }
   .tools select {
     flex: 0 1 168px;
+    border-radius: var(--radius-full);
   }
   .count {
     display: flex;

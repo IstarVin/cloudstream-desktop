@@ -203,7 +203,7 @@
       aria-label="Available sources"
     >
       <div class="search-row">
-        <div class="search-box">
+        <label class="search-box find-field">
           <Search size={18} strokeWidth={1.8} aria-hidden="true" />
           <input
             type="search"
@@ -213,7 +213,7 @@
             bind:this={field}
             {@attach (input) => input.focus()}
           />
-        </div>
+        </label>
         <button class="close" aria-label="Close source picker" onclick={close}
           ><X size={18} strokeWidth={1.8} aria-hidden="true" /></button
         >
@@ -499,32 +499,10 @@
   }
   /* A filled pill like the chips under it, with a line only while it has the focus. */
   .search-box {
-    display: flex;
     flex: 1;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    color: var(--muted);
-    border: 1px solid transparent;
-    background: var(--surface-2);
-    border-radius: var(--radius-full);
-    padding-inline: 16px;
-  }
-  .search-box:focus-within {
-    border-color: var(--accent);
   }
   .search-box input {
-    flex: 1;
-    width: 100%;
-    min-height: 44px;
-    padding: 8px 0;
-    background: none;
-    border: 0;
-    border-radius: 0;
     font-size: var(--fs-body-lg);
-  }
-  .search-box input:focus-visible {
-    outline: none;
   }
   .close {
     display: grid;

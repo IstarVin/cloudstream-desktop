@@ -694,7 +694,7 @@
   .episode-search:focus-within {
     border-color: var(--accent);
     outline: 2px solid var(--accent);
-    outline-offset: 3px;
+    outline-offset: -1px;
   }
   .episode-search input {
     width: 100%;
