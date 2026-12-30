@@ -9,7 +9,6 @@
   let info = $state<Awaited<ReturnType<typeof api.authStatus>> | null>(null);
   let grant = $state<DeviceAuthorization | null>(null);
   let qr = $state("");
-  let username = $state("");
   let password = $state("");
   let method = $state<"code" | "password">("code");
   let busy = $state(false);
@@ -25,9 +24,8 @@
     (location.protocol === "https:" ||
       ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname));
   const deviceName = "Web browser";
-  const local = $derived(info?.mode === "local");
-  // Local mode has no username, and password sign-in exists only once the owner has set one.
-  const passwordAvailable = $derived(canPassword && (!local || !!info?.passwordSet));
+  // Password sign-in exists only once the owner has set one.
+  const passwordAvailable = $derived(canPassword && !!info?.passwordSet);
 
   function stop() {
     generation++;
@@ -56,11 +54,7 @@
       grant = next;
       deadline = Date.now() + next.expiresIn * 1000;
       remaining = next.expiresIn;
-      // This server's own /activate page fills the code in from the link; the Worker's portal asks for it.
-      const target =
-        next.verificationUriComplete ||
-        (local ? `${next.verificationUri}?code=${next.userCode}` : next.verificationUri);
-      qr = await QRCode.toDataURL(target, { width: 176, margin: 2 });
+      qr = await QRCode.toDataURL(next.verificationUriComplete, { width: 176, margin: 2 });
       ticker = setInterval(() => {
         remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
         if (!remaining) {
@@ -104,7 +98,7 @@
     const secret = password;
     password = "";
     try {
-      await api.login(local ? "" : username, secret, deviceName);
+      await api.login(secret, deviceName);
       location.reload();
     } catch (e) {
       error = e instanceof Error ? e.message : "Sign-in failed. Try again.";
@@ -137,19 +131,12 @@
         if the link has expired.
       </p>
       <button class="btn" onclick={load}>Check again</button>
-    {:else if info && !info.configured}
-      <p role="status">
-        Authentication needs to be set up on this server. Configure the Worker address and service
-        secret, then restart the server.
-      </p>
-      <button class="btn" onclick={load}>Check again</button>
     {:else if info}
       {#if method === "code"}
         {#if grant}
           <p>
-            {local
-              ? "On a device that's already signed in to this server, open this address and approve the code below."
-              : "Open this address on another device, sign in, and enter the code below."}
+            On a device that's already signed in to this server, open this address and approve the
+            code below.
           </p>
           <a
             class="activation"
@@ -176,26 +163,13 @@
             />{/if}
           <button class="btn" onclick={start} disabled={busy}>Get a new code</button>
         {:else}
-          <p>
-            {local
-              ? "Get a code, then approve this browser from a device that's already signed in."
-              : "Sign in on another device to connect this browser."}
-          </p>
+          <p>Get a code, then approve this browser from a device that's already signed in.</p>
           <button class="btn primary" onclick={start} disabled={busy}
             >{busy ? "Getting a code…" : "Get a sign-in code"}</button
           >
         {/if}
       {:else}
         <form onsubmit={login}>
-          {#if !local}<label
-              >Username<input
-                bind:value={username}
-                autocomplete="username"
-                required
-                maxlength="64"
-                disabled={busy}
-              /></label
-            >{/if}
           <label
             >Password<input
               bind:value={password}
@@ -210,11 +184,7 @@
         </form>
       {/if}
       {#if passwordAvailable}<button class="method" onclick={switchMethod} disabled={busy}
-          >{method === "code"
-            ? local
-              ? "Use your password"
-              : "Use username and password"
-            : "Sign in on another device"}</button
+          >{method === "code" ? "Use your password" : "Sign in on another device"}</button
         >{/if}
     {:else if !error}
       <p role="status">Connecting to the server…</p>

@@ -228,7 +228,7 @@ private fun ConnectGroup(sync: SyncController) {
     ) {
         row {
             TextRow(
-                "Hub address", url, help = "Such as https://cloudstream-auth.example.workers.dev", maxLength = 300,
+                "Hub address", url, help = "Such as https://cloudstream-hub.example.workers.dev", maxLength = 300,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             ) { url = it }
         }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, ApiError, type AuthStatus, type DeviceRequest, type PendingDevice } from "#lib/api";
+  import { api, ApiError, type DeviceRequest, type PendingDevice } from "#lib/api";
   import CodeField from "#lib/components/CodeField.svelte";
   import DeviceRequestChoice from "#lib/components/DeviceRequestChoice.svelte";
   import DeviceRequestHeading from "#lib/components/DeviceRequestHeading.svelte";
@@ -11,8 +11,7 @@
 
   type Outcome = "approved" | "declined" | "failed";
 
-  let info = $state<AuthStatus | null>(null);
-  /** Why the server's sign-in mode couldn't be loaded; nothing else can be shown then. */
+  /** Why the server doesn't answer; nothing else can be shown then. */
   let unreachable = $state("");
   /**
    * A code from a QR link (`?code=`). It is never approved directly: anyone can send such a link, so the person
@@ -114,12 +113,12 @@
   async function load() {
     unreachable = "";
     try {
-      info = await api.authStatus();
+      await api.authStatus();
     } catch (e) {
       unreachable = e instanceof Error ? e.message : "Could not reach the server.";
       return;
     }
-    if (info.mode !== "local" || unmounted) return;
+    if (unmounted) return;
     if (linkCode) {
       // Out of the address bar, so the code to pick isn't on screen.
       const url = new URL(page.url.href);
@@ -215,16 +214,6 @@
         <p class="error" role="alert">{unreachable}</p>
         <button class="btn" onclick={load}>Try again</button>
       </div>
-    {:else if info && info.mode !== "local"}
-      <div class="card">
-        <p class="help">
-          This server signs devices in through your Cloudstream account. Approve codes on the
-          account site instead.
-        </p>
-        {#if info.workerUrl}<a class="btn primary" href={`${info.workerUrl}/activate`}
-            >Open the account site</a
-          >{/if}
-      </div>
     {:else if result}
       <div class="card result {result.outcome}" {@attach focusHeading}>
         <span class="mark" aria-hidden="true">
@@ -255,7 +244,7 @@
           <button class="btn primary" onclick={() => decide(true)} disabled={busy}>Approve</button>
         </div>
       </section>
-    {:else if !info || !ready}
+    {:else if !ready}
       <div class="card" role="status">
         <span class="sr-only">Loading…</span>
         <span class="bone line"></span>

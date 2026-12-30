@@ -7,11 +7,8 @@ services:
       TZ: ${TZ:-UTC}
       # The browser's language and Accept-Language; match your region if sites expect it (e.g. en_PH:en).
       LANGUAGE: ${LANGUAGE:-en_US:en}
-      # Optional: sign in through the Cloudstream Hub Worker instead of this server (see hub/README.md).
-      # Unset, the first sign-in link is printed in `docker logs`.
-      CLOUDSTREAM_AUTH_URL: ${CLOUDSTREAM_AUTH_URL:-}
-      CLOUDSTREAM_AUTH_SECRET: ${CLOUDSTREAM_AUTH_SECRET:-}
-      # Optional: share history, library, plugins and more with other servers through that Worker. Or connect in Settings → Sync.
+      # Optional: share history, library, plugins and more with other servers through the Cloudstream Hub Worker
+      # (see hub/README.md). Or connect in Settings → Sync.
       CLOUDSTREAM_SYNC_URL: ${CLOUDSTREAM_SYNC_URL:-}
       CLOUDSTREAM_SYNC_KEY: ${CLOUDSTREAM_SYNC_KEY:-}
       CLOUDSTREAM_SERVER_NAME: ${CLOUDSTREAM_SERVER_NAME:-Cloudstream server}

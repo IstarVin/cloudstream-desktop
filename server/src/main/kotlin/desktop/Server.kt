@@ -196,7 +196,8 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     Runtime.getRuntime().addShutdownHook(Thread { converter.shutdown() })
 
     log.info("Listening on http://{}:{}", config.bindHost, config.bindPort)
-    log.info("Sign-in: {}", if (auth.backend.mode == "local") "on this server" else "through the Worker at ${auth.backend.workerUrl}")
+    if (!System.getenv("CLOUDSTREAM_AUTH_URL").isNullOrBlank())
+        log.warn("CLOUDSTREAM_AUTH_URL and CLOUDSTREAM_AUTH_SECRET do nothing any more: this server signs devices in itself")
     auth.claimBase = "http://127.0.0.1:${config.bindPort}"
     // A server bound to loopback can't be reached from a phone, so only advertise the LAN address when it is listening there.
     // Inside a container the interface address is the bridge's (172.17.x.x), which a phone can't reach either.

@@ -28,7 +28,7 @@ export function nextRequest(
 
 /**
  * Polls the pending sign-ins while the page is visible: stops when hidden, resumes (with an immediate check) when
- * visible again, and stops for good on 404 (worker mode has no pending list) or 401 (signed out). Returns a cleanup function.
+ * visible again, and stops for good on 401 (signed out). Returns a cleanup function.
  */
 export function watchPending(
   onChange: (pending: PendingDevice[]) => void,
@@ -45,8 +45,8 @@ export function watchPending(
       const pending = await api.pendingDevices();
       if (!stopped) onChange(pending);
     } catch (e) {
-      // 404: worker mode has no pending list; 401: this session was revoked.
-      if (e instanceof ApiError && (e.status === 404 || e.status === 401)) stop();
+      // This session was revoked.
+      if (e instanceof ApiError && e.status === 401) stop();
     } finally {
       inflight = false;
     }

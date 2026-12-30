@@ -1,12 +1,11 @@
 # Sync between servers
 
-Status: planned 2026-12-30. Everything is built and the hub is deployed (2026-12-30), but the servers and the app with sync are not released yet.
+Status: planned 2026-12-30. Everything is built, but the servers and the app with sync are not released yet.
 
 ## Goal
 
 Servers that are connected to the same hub share what was watched, the library, plugin repos, plugins with their settings, and
-source profiles. The hub is the Cloudflare Worker that already does [sign-in](authentication.md), in [`hub/`](../hub/README.md)
-(before: `auth-worker/`). A server needs its URL and an API key.
+source profiles. The hub is a Cloudflare Worker, in [`hub/`](../hub/README.md). A server needs its URL and an API key.
 
 "This device" in the Android app is a server too ([ON-DEVICE.md](ON-DEVICE.md)), and syncs like the others.
 
@@ -14,10 +13,9 @@ source profiles. The hub is the Cloudflare Worker that already does [sign-in](au
 
 | Decision | Why |
 |---|---|
-| Sync and sign-in are separate, with the same URL and key | Using the hub for sign-in signs every device out and needs the hub to be reachable. Sync alone needs neither |
+| The hub only syncs | It began as the Worker that could sign devices in for several servers. Servers do that themselves, and signing in through the hub needed it to be reachable |
 | One API key per server, made and removed in the portal | A key that can add repos and plugins can run code on every connected server, so one has to be revocable without changing the rest |
-| `SERVER_SECRET` stays good for sign-in, never for sync | Servers set up with it keep working |
-| The folder is renamed, the deployed Worker isn't | It stays `cloudstream-auth`. Another name is another Worker, with a new URL and an empty account |
+| The Worker is a new one, `cloudstream-hub` | Without sign-in the old name, `cloudstream-auth`, was wrong. A new name means an empty Worker, but the servers have all the data and fill it again |
 | All servers are equal once they have joined | A main server only says what the hub starts with. If it stayed the authority, what was watched elsewhere would be lost |
 | Joining asks: use the hub's data, or merge | "Use the hub's data" is preselected when the hub has any. Connect the main server first |
 | No end-to-end encryption | It is the owner's own Cloudflare account, and encryption means a second secret on every server. Plugin settings can hold logins, so each server has a switch to leave them out |
@@ -99,8 +97,8 @@ A change is `{kind, key, value, changed}`, with `value` null for a deletion. A r
 - `generation` is random, so a hub that was emptied or set up again is noticed too. An empty one is never taken over: the server
   stops syncing and asks.
 - Deletions are kept as items without a value, for good. They are small, and a server that was away for a year must still see them.
-- The hub stores this in a Durable Object of its own (`SyncStore`), so that password hashing doesn't hold it up. The 4 KB limit on
-  requests stays for sign-in; sync gets a larger one and sends in batches.
+- The hub stores this in a Durable Object of its own (`SyncStore`), so that hashing the owner's password doesn't hold it up. The
+  portal's requests are limited to 4 KB; sync gets a larger limit and sends in batches.
 
 **When**
 
@@ -145,7 +143,8 @@ deleted in between can come back with "Merge".
 
 ## Steps
 
-1. **Hub: folder, API keys, Servers page** (done 2026-12-30). See the contract in [authentication.md](authentication.md#worker-mode).
+1. **Hub: folder, API keys, Servers page** (done 2026-12-30). See the contract in [hub/README.md](../hub/README.md#portal-api).
+   The sign-in for devices it had before was removed the same day.
 2. **Hub: `SyncStore` and `/api/server/sync`** (done 2026-12-30), with tests for order, ties, deletions, batches and `generation`.
 3. **History and library** (done 2026-12-30). `sync_items`, the hooks in `Store`, joining, the backup, "Replace the hub's data", and Settings → Sync
    on the web; `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` for Docker. Useful on its own. Test: two servers with their own

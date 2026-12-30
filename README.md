@@ -257,9 +257,7 @@ Put the server behind HTTPS. Plain HTTP is suitable only on a network you trust.
 - Browsers can reach the server by IP address, `localhost`, its host name, or the public address. List any
   other name, such as a Tailscale name, in `CLOUDSTREAM_ALLOWED_HOSTS`.
 
-To share one login between several servers, you can deploy the optional
-[Cloudstream Hub Worker](hub/README.md). The [authentication contract](docs/authentication.md)
-describes sessions, limits, and the sign-in API.
+The [authentication contract](docs/authentication.md) describes sessions, limits, and the sign-in API.
 
 ## Configuration
 
@@ -295,8 +293,7 @@ from the server's own computer.
 | `CLOUDSTREAM_PUBLIC_ORIGIN` | Public HTTPS address behind a reverse proxy |
 | `CLOUDSTREAM_ALLOWED_HOSTS` | More host names browsers may use, separated by commas; `*.example.com` allows subdomains |
 | `CLOUDSTREAM_DOWNLOAD_DIR` | Default downloads folder when `downloads.path` isn't set |
-| `CLOUDSTREAM_AUTH_URL`, `CLOUDSTREAM_AUTH_SECRET` | Sign in through the authentication Worker. Changing this signs every device out |
-| `CLOUDSTREAM_SYNC_URL`, `CLOUDSTREAM_SYNC_KEY` | Share the history, library, plugins and more with other servers through the Worker, instead of connecting in Settings → Sync |
+| `CLOUDSTREAM_SYNC_URL`, `CLOUDSTREAM_SYNC_KEY` | Share the history, library, plugins and more with other servers through the [hub](hub/README.md), instead of connecting in Settings → Sync |
 | `TZ` | Docker: timezone, which should match your location |
 | `LANGUAGE` | Docker: the browser's language, `en_US:en` by default |
 | `JAVA_OPTS` | Docker: replaces the default memory limit, `-Xmx1g` |
@@ -397,7 +394,7 @@ test fallback. `-Dcs.debug.webview` logs what the emulated WebViews do.
 | [`android/`](android/) | Compose app for phones, tablets, and TV |
 | [`android-host/`](android-host/) | The server inside the Android app, for use [without a desktop](docs/ON-DEVICE.md) |
 | [`extension/`](extension/) | Chrome and Firefox extension |
-| [`hub/`](hub/) | Optional Cloudflare Worker for one login across servers |
+| [`hub/`](hub/) | Optional Cloudflare Worker that keeps servers in sync |
 | [`compat/`](compat/) | Stand-ins for the Android and WebView APIs that plugins expect |
 | [`mpv/`](mpv/) | mpv script and key bindings |
 | [`testdata/`](testdata/) | Test cases shared by the Kotlin and web code |

@@ -1,19 +1,18 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Not renamed along with the folder: another name is another Worker, with a new URL and an empty owner account.
-  "name": "cloudstream-auth",
+  // Another name is another Worker, with a new URL, an empty owner account and no data.
+  "name": "cloudstream-hub",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   // The Svelte portal is built by `vp build`; the Worker serves it so its security headers apply.
   "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
   "durable_objects": {
     "bindings": [
-      { "name": "AUTH", "class_name": "OwnerAuth" },
+      { "name": "OWNER", "class_name": "Owner" },
       { "name": "SYNC", "class_name": "SyncStore" },
     ],
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["OwnerAuth"] },
-    { "tag": "v2", "new_sqlite_classes": ["SyncStore"] },
+    { "tag": "v1", "new_sqlite_classes": ["Owner", "SyncStore"] },
   ],
 }

@@ -5,33 +5,19 @@ import { MAX_REQUEST, SyncStore } from "./sync";
 export { SyncStore };
 
 interface Env {
-  AUTH: DurableObjectNamespace;
+  OWNER: DurableObjectNamespace;
   SYNC: DurableObjectNamespace;
   ASSETS: Fetcher;
   OWNER_USERNAME?: string;
   OWNER_PASSWORD?: string;
-  /** One secret for every server, from before API keys. Still good for sign-in; new setups don't need it. */
-  SERVER_SECRET?: string;
 }
 interface Account {
   username: string;
   salt: string;
   hash: string;
-  epoch: number;
 }
 interface PortalSession {
   expires: number;
-  epoch: number;
-}
-interface Grant {
-  userCode: string;
-  serverId: string;
-  serverName: string;
-  deviceName: string;
-  expires: number;
-  epoch: number;
-  state: "pending" | "approved" | "denied";
-  lastPoll: number;
 }
 /** What one server signs its requests with, stored under the hash of the key itself. */
 interface ApiKey {
@@ -47,7 +33,6 @@ const KEY = /^csk_[a-f0-9]{64}$/;
 const KEY_USE_INTERVAL = 600_000;
 const MAX_KEYS = 50;
 const COOKIE = "__Host-cs_owner";
-const TTL = 300_000;
 function equal(a: string, b: string): boolean {
   const x = encoder.encode(a),
     y = encoder.encode(b);
@@ -80,19 +65,24 @@ function secure(response: Response): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 const SYNC_PATH = "/api/server/sync";
+/** Only the Worker itself asks the owner's object for this: other paths than `/api/` never get there from outside. */
+const KEY_CHECK = "/key";
 /** Checks the API key with the owner's object, then has the request answered by the one that holds the shared data. */
 async function sync(request: Request, url: URL, env: Env): Promise<Response> {
   if (request.method !== "POST") throw new Failure(405, "POST required");
   const authorization = request.headers.get("authorization") ?? "";
-  // Before reading a large body for anyone. SERVER_SECRET doesn't do here: it can't be taken from one server alone.
+  // Before reading a large body for anyone.
   if (!KEY.test(authorization.replace(/^Bearer /, "")))
     throw new Failure(401, "Sync needs an API key from the hub's Servers page");
   const { serverId, serverName, ...data } = await readObject(request, MAX_REQUEST);
-  const allowed = await env.AUTH.get(env.AUTH.idFromName("owner")).fetch(
-    new Request(new URL("/api/server/key", url), {
+  field({ serverId }, "serverId", 128);
+  const allowed = await env.OWNER.get(env.OWNER.idFromName("owner")).fetch(
+    new Request(new URL(KEY_CHECK, url), {
       method: "POST",
       headers: { "content-type": "application/json", authorization },
-      body: JSON.stringify({ serverId, serverName }),
+      body: JSON.stringify({
+        serverName: typeof serverName === "string" ? serverName.slice(0, 100) : "",
+      }),
     }),
   );
   if (!allowed.ok) return allowed;
@@ -107,25 +97,26 @@ export default {
       const url = new URL(request.url);
       if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname))
         throw new Failure(400, "HTTPS required");
-      if (request.method === "GET" && !url.pathname.startsWith("/api/")) {
-        const portal = ["/", "/activate", "/account", "/servers"].includes(url.pathname);
-        return secure(await env.ASSETS.fetch(portal ? new URL("/", url) : request));
+      if (!url.pathname.startsWith("/api/")) {
+        if (request.method !== "GET") throw new Failure(405, "Method not allowed");
+        return secure(await env.ASSETS.fetch(request));
       }
       if (url.pathname === SYNC_PATH || url.pathname.startsWith(`${SYNC_PATH}/`))
         return secure(await sync(request, url, env));
-      return secure(await env.AUTH.get(env.AUTH.idFromName("owner")).fetch(request));
+      return secure(await env.OWNER.get(env.OWNER.idFromName("owner")).fetch(request));
     } catch (e) {
       return secure(failed(e));
     }
   },
 };
 
-export class OwnerAuth {
+/** The owner's account, which only opens the portal, and the API keys of the servers. */
+export class Owner {
   constructor(
     private ctx: DurableObjectState,
     private env: Env,
   ) {}
-  // Each action, including approval and consumption, completes before the next request.
+  // Each action completes before the next request.
   async fetch(request: Request): Promise<Response> {
     return this.ctx.blockConcurrencyWhile(async () => {
       try {
@@ -142,7 +133,7 @@ export class OwnerAuth {
       if (!username || !password) throw new Failure(503, "Owner account has not been configured");
       validateCredentials(username, password);
       const salt = random();
-      account = { username, salt, hash: await passwordHash(password, salt), epoch: 1 };
+      account = { username, salt, hash: await passwordHash(password, salt) };
       await this.ctx.storage.put("account", account);
     }
     return account;
@@ -164,14 +155,12 @@ export class OwnerAuth {
     const next = (await this.ctx.storage.get<number>("nextPrune")) ?? 0;
     if (next > Date.now()) return;
     let nextExpiration = Infinity;
-    for (const prefix of ["rate:", "session:", "grant:"]) {
-      const items = await this.ctx.storage.list<{ expires: number; userCode?: string }>({ prefix });
+    for (const prefix of ["rate:", "session:"]) {
+      const items = await this.ctx.storage.list<{ expires: number }>({ prefix });
       const keys: string[] = [];
       for (const [key, value] of items) {
-        if (value.expires <= Date.now()) {
-          keys.push(key);
-          if (value.userCode) keys.push(`code:${value.userCode}`);
-        } else nextExpiration = Math.min(nextExpiration, value.expires);
+        if (value.expires <= Date.now()) keys.push(key);
+        else nextExpiration = Math.min(nextExpiration, value.expires);
       }
       if (keys.length) await this.ctx.storage.delete(keys);
     }
@@ -188,7 +177,7 @@ export class OwnerAuth {
     if (!equal(hash, account.hash) || !equal(username, account.username))
       throw new Failure(401, "Incorrect username or password");
   }
-  private async session(request: Request, account: Account): Promise<string> {
+  private async session(request: Request): Promise<string> {
     const token = request.headers
       .get("cookie")
       ?.split(";")
@@ -198,176 +187,60 @@ export class OwnerAuth {
     if (!token || !/^[a-f0-9]{64}$/.test(token)) throw new Failure(401, "Sign in to continue");
     const key = `session:${await digest(token)}`;
     const session = await this.ctx.storage.get<PortalSession>(key);
-    if (!session || session.expires <= Date.now() || session.epoch !== account.epoch)
-      throw new Failure(401, "Sign in to continue");
+    if (!session || session.expires <= Date.now()) throw new Failure(401, "Sign in to continue");
     return key;
   }
-  private async newSession(account: Account): Promise<string> {
+  private async newSession(): Promise<string> {
     const sessions = await this.ctx.storage.list({ prefix: "session:" });
     if (sessions.size >= 100) await this.ctx.storage.delete(sessions.keys().next().value!);
     const token = random();
     await this.ctx.storage.put(`session:${await digest(token)}`, {
       expires: Date.now() + 43_200_000,
-      epoch: account.epoch,
     });
     return cookie(token);
   }
-  private async grant(code: string, account: Account): Promise<[string, Grant]> {
-    const userCode = code.toUpperCase().replace(/[\s-]/g, "");
-    if (!/^[A-HJ-NP-Z2-9]{6}$/.test(userCode))
-      throw new Failure(400, "Enter the six-character code shown on your device");
-    const key = await this.ctx.storage.get<string>(`code:${userCode}`);
-    const grant = key ? await this.ctx.storage.get<Grant>(key) : undefined;
-    if (
-      !key ||
-      !grant ||
-      grant.expires <= Date.now() ||
-      grant.epoch !== account.epoch ||
-      grant.state !== "pending"
-    )
-      throw new Failure(410, "Code expired or already used. Request a new code on your device.");
-    return [key, grant];
-  }
-  /** Where the request's API key is stored, or null when it has the shared secret. Throws when it has neither. */
-  private async serverKey(request: Request): Promise<string | null> {
-    const header = request.headers.get("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-    if (KEY.test(token)) {
-      const key = `apikey:${await digest(token)}`;
-      if (await this.ctx.storage.get<ApiKey>(key)) return key;
-    }
-    const secret = this.env.SERVER_SECRET;
-    if (secret && secret.length >= 32 && equal(header, `Bearer ${secret}`)) return null;
-    throw new Failure(401, "Invalid server credentials");
-  }
-  /** Notes which server uses the key, for the list in the portal. */
-  private async noteUse(storageKey: string, data: Record<string, unknown>) {
-    const key = await this.ctx.storage.get<ApiKey>(storageKey);
-    if (!key) return;
-    const serverName =
-      typeof data.serverName === "string" && data.serverName
-        ? data.serverName.slice(0, 100)
-        : key.serverName;
-    if (Date.now() - key.lastUsedAt < KEY_USE_INTERVAL && serverName === key.serverName) return;
-    await this.ctx.storage.put(storageKey, { ...key, serverName, lastUsedAt: Date.now() });
+  /** Answers whether the request's API key is good, and notes which server uses it, for the list in the portal. */
+  private async checkKey(request: Request): Promise<Response> {
+    const token = (request.headers.get("authorization") ?? "").replace(/^Bearer /, "");
+    const storageKey = `apikey:${await digest(token)}`;
+    const key = KEY.test(token) && (await this.ctx.storage.get<ApiKey>(storageKey));
+    if (!key)
+      throw new Failure(401, "This API key isn't known here. Make one on the Servers page.");
+    const { serverName: said } = (await request.json()) as { serverName: string };
+    const serverName = said || key.serverName;
+    if (Date.now() - key.lastUsedAt >= KEY_USE_INTERVAL || serverName !== key.serverName)
+      await this.ctx.storage.put(storageKey, { ...key, serverName, lastUsedAt: Date.now() });
+    return json({ ok: true });
   }
   private async handle(request: Request): Promise<Response> {
     const url = new URL(request.url),
       path = url.pathname;
-    if (!path.startsWith("/api/")) throw new Failure(404, "Not found");
-    const server = path.startsWith("/api/server/");
-    let usedKey: string | null = null;
-    if (server) {
-      usedKey = await this.serverKey(request);
-    } else if (request.method !== "GET") {
-      if (
-        request.headers.get("origin") !== url.origin ||
-        request.headers.get("sec-fetch-site") === "cross-site"
-      )
-        throw new Failure(403, "Open this page directly to continue");
-    }
+    if (path === KEY_CHECK) return this.checkKey(request);
     if (request.method !== "GET" && request.method !== "POST")
       throw new Failure(405, "Method not allowed");
-    let data: Record<string, unknown> = {};
-    if (request.method === "POST") data = await readObject(request, 4096);
-    if (usedKey) await this.noteUse(usedKey, data);
+    if (
+      request.method === "POST" &&
+      (request.headers.get("origin") !== url.origin ||
+        request.headers.get("sec-fetch-site") === "cross-site")
+    )
+      throw new Failure(403, "Open this page directly to continue");
+    const data = request.method === "POST" ? await readObject(request, 4096) : {};
     await this.prune();
     const account = await this.account();
-    const clientIp = server
-      ? typeof data.clientIp === "string"
-        ? data.clientIp.slice(0, 128)
-        : "server"
-      : (request.headers.get("CF-Connecting-IP") ?? "local");
-    const ipHash = await digest(clientIp);
-    if (path === "/api/login" || path === "/api/server/login") {
+    const ipHash = await digest(request.headers.get("CF-Connecting-IP") ?? "local");
+    if (path === "/api/login") {
       if (request.method !== "POST") throw new Failure(405, "POST required");
       await this.limit(`login:${ipHash}`, 5, 900_000);
-      if (server) field(data, "serverId", 128);
       await this.verify(account, field(data, "username", 64), field(data, "password"));
-      return server
-        ? json({ epoch: account.epoch })
-        : json({ username: account.username }, 200, {
-            "set-cookie": await this.newSession(account),
-          });
+      return json({ username: account.username }, 200, { "set-cookie": await this.newSession() });
     }
-    if (server) {
-      if (request.method !== "POST") throw new Failure(405, "POST required");
-      const serverId = field(data, "serverId", 128);
-      if (path === "/api/server/key") {
-        const key = usedKey && (await this.ctx.storage.get<ApiKey>(usedKey));
-        if (!key) throw new Failure(401, "This needs an API key from the hub's Servers page");
-        return json({ name: key.name });
-      }
-      if (path === "/api/server/epoch") return json({ epoch: account.epoch });
-      if (path === "/api/server/device") {
-        await this.limit(`start:${serverId}`, 10);
-        await this.limit("start-global", 50);
-        if ((await this.ctx.storage.list({ prefix: "grant:" })).size >= 200)
-          throw new Failure(429, "Too many pending sign-ins. Try again later.");
-        const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        let userCode: string;
-        do {
-          userCode = Array.from(
-            crypto.getRandomValues(new Uint8Array(6)),
-            (b) => alphabet[b % alphabet.length],
-          ).join("");
-        } while (await this.ctx.storage.get(`code:${userCode}`));
-        const deviceCode = random(),
-          key = `grant:${await digest(deviceCode)}`;
-        const grant: Grant = {
-          userCode,
-          serverId,
-          serverName: field(data, "serverName", 100),
-          deviceName: field(data, "deviceName", 100),
-          expires: Date.now() + TTL,
-          epoch: account.epoch,
-          state: "pending",
-          lastPoll: 0,
-        };
-        await this.ctx.storage.put({ [key]: grant, [`code:${userCode}`]: key });
-        return json({
-          userCode,
-          deviceCode,
-          verificationUri: `${url.origin}/activate`,
-          expiresIn: 300,
-          interval: 5,
-        });
-      }
-      if (path === "/api/server/poll") {
-        await this.limit(`poll:${serverId}`, 1800);
-        const deviceCode = field(data, "deviceCode", 64);
-        if (!/^[a-f0-9]{64}$/.test(deviceCode)) throw new Failure(400, "Invalid device secret");
-        const key = `grant:${await digest(deviceCode)}`,
-          grant = await this.ctx.storage.get<Grant>(key);
-        if (
-          !grant ||
-          grant.serverId !== serverId ||
-          grant.epoch !== account.epoch ||
-          grant.expires <= Date.now()
-        )
-          throw new Failure(410, "Sign-in expired. Request a new code.");
-        if (Date.now() - grant.lastPoll < 4500)
-          throw new Failure(429, "Wait five seconds before checking again");
-        grant.lastPoll = Date.now();
-        if (grant.state !== "pending") {
-          await this.ctx.storage.delete([key, `code:${grant.userCode}`]);
-          if (grant.state === "denied")
-            throw new Failure(410, "Sign-in was declined. Request a new code.");
-          return json({ status: "approved", epoch: account.epoch, deviceName: grant.deviceName });
-        }
-        await this.ctx.storage.put(key, grant);
-        return json({ status: "pending" });
-      }
-      throw new Failure(404, "Not found");
-    }
-    const sessionKey = await this.session(request, account);
+    const sessionKey = await this.session(request);
     if (path === "/api/account" && request.method === "GET")
       return json({ username: account.username });
     if (path === "/api/keys" && request.method === "GET") {
       const keys = await this.ctx.storage.list<ApiKey>({ prefix: "apikey:" });
       return json({
         keys: [...keys.values()].sort((a, b) => a.createdAt - b.createdAt),
-        sharedSecret: (this.env.SERVER_SECRET?.length ?? 0) >= 32,
       });
     }
     if (request.method !== "POST") throw new Failure(405, "POST required");
@@ -400,35 +273,18 @@ export class OwnerAuth {
       await this.ctx.storage.delete(sessionKey);
       return json({ ok: true }, 200, { "set-cookie": cookie("", 0) });
     }
-    if (path === "/api/device/lookup" || path === "/api/device/approve") {
-      await this.limit(`codes:${sessionKey}`, 5, 300_000);
-      await this.limit("codes-global", 20, 300_000);
-      const [key, grant] = await this.grant(field(data, "userCode", 16), account);
-      if (path === "/api/device/lookup")
-        return json({ serverName: grant.serverName, deviceName: grant.deviceName });
-      if (typeof data.approve !== "boolean") throw new Failure(400, "Choose approve or decline");
-      grant.state = data.approve ? "approved" : "denied";
-      await this.ctx.storage.put(key, grant);
-      return json({ ok: true });
-    }
-    if (path === "/api/account" || path === "/api/revoke-all") {
-      if (path === "/api/account") {
-        await this.limit(`change:${ipHash}`, 5, 900_000);
-        await this.verify(account, account.username, field(data, "currentPassword"));
-        const username = field(data, "username", 64),
-          password = field(data, "password");
-        validateCredentials(username, password);
-        account.username = username;
-        account.salt = random();
-        account.hash = await passwordHash(password, account.salt);
-      }
-      account.epoch++;
-      await this.ctx.storage.put("account", account);
+    if (path === "/api/account") {
+      await this.limit(`change:${ipHash}`, 5, 900_000);
+      await this.verify(account, account.username, field(data, "currentPassword"));
+      const username = field(data, "username", 64),
+        password = field(data, "password");
+      validateCredentials(username, password);
+      const salt = random();
+      const changed: Account = { username, salt, hash: await passwordHash(password, salt) };
+      await this.ctx.storage.put("account", changed);
       const sessions = await this.ctx.storage.list({ prefix: "session:" });
       if (sessions.size) await this.ctx.storage.delete([...sessions.keys()]);
-      return json({ username: account.username }, 200, {
-        "set-cookie": await this.newSession(account),
-      });
+      return json({ username }, 200, { "set-cookie": await this.newSession() });
     }
     throw new Failure(404, "Not found");
   }

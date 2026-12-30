@@ -44,8 +44,6 @@
   bindCastDevices();
 
   let authed = $state<boolean | null>(null);
-  /** This server approves devices itself, so other devices' sign-in requests show up here. */
-  let localAuth = $state(false);
   let claimError = $state("");
 
   /**
@@ -67,7 +65,6 @@
     .then(() => api.authStatus())
     .then((s) => {
       authed = s.authed;
-      localAuth = s.mode === "local";
       if (s.authed) {
         player.start();
         void playTarget.refresh();
@@ -193,7 +190,7 @@
       </button>
     {/if}
     <SourcesSheet />
-    {#if localAuth}<DeviceRequestPrompt />{/if}
+    <DeviceRequestPrompt />
   </QueryClientProvider>
 {:else}
   <div class="app-loading" role="status">

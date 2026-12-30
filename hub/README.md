@@ -1,80 +1,77 @@
 # Cloudstream Hub
 
-**Optional.** Cloudstream servers sign devices in by themselves by default. Deploy this Worker only if you want one account, one set of credentials and one global sign-out shared by several servers. Pointing a server at it (or away from it) signs every device on that server out.
+**Optional.** A Cloudflare Worker you host yourself, through which your Cloudstream servers share their history, watched episodes, library, plugin repos, plugins and their settings, source profiles and playback settings. How that works: [docs/SYNC.md](../docs/SYNC.md).
 
-One central Worker handles the owner account, API keys for your servers, device approvals, and account-wide sign-out. A SQLite-backed Durable Object stores the salted password hash, hashed API keys and portal sessions, rate limits, and temporary device grants. There is no registration.
+It doesn't sign devices in: every server does that itself ([docs/authentication.md](../docs/authentication.md)). The hub has an owner account of its own, which only opens its portal, where you make an API key for each server.
 
-It also keeps what your servers share, in a Durable Object of its own. How that works: [docs/SYNC.md](../docs/SYNC.md).
-
-This folder used to be `auth-worker/`. The Worker itself is still named `cloudstream-auth` in `wrangler.jsonc`, so deploying from here updates an existing one and keeps its URL and account. Don't change that name on a Worker you use: another name creates a second, empty Worker.
+One Durable Object keeps the owner's salted password hash, hashed API keys and portal sessions, and rate limits. Another keeps what the servers share.
 
 ## Layout
 
-The Worker is `src/index.ts`, with the store for [sync](../docs/SYNC.md) in `src/sync.ts`. The portal is a Svelte 5 app in `web/`, built by Vite+ (`vp build`) into `dist/` and served by the Worker through its static-assets binding, so the same security headers and CSP apply. It follows the app's design system ([DESIGN.md](../DESIGN.md)): the tokens and shared classes in `web/src/app.css`, and `CodeField` and `ConfirmDialog`, are copies from the app's `web/`, so carry changes over.
+The Worker is `src/index.ts`, with the store for sync in `src/sync.ts`. The portal is a Svelte 5 app in `web/`, built by Vite+ (`vp build`) into `dist/` and served by the Worker through its static-assets binding, so the same security headers and CSP apply. It follows the app's design system ([DESIGN.md](../DESIGN.md)): the tokens and shared classes in `web/src/app.css`, and `ConfirmDialog`, are copies from the app's `web/`, so carry changes over.
 
 ## Deploy
 
-Use Node 22 or newer, pnpm, and a Cloudflare account with Workers Paid enabled. The password hashing work needs more CPU than the Free plan's per-request budget. The checked-in Wrangler configuration allows up to 30 seconds of CPU; normal requests should take far less.
+Use Node 22 or newer, pnpm, and a Cloudflare account with Workers Paid enabled. The password hashing work needs more CPU than the Free plan's per-request budget.
 
 ```sh
 cd hub
 pnpm install
 npx wrangler login
+pnpm run deploy
 npx wrangler secret put OWNER_USERNAME
 npx wrangler secret put OWNER_PASSWORD
-pnpm run deploy
 ```
 
-Enter an owner username and a unique password of at least 12 characters.
+Enter an owner username and a unique password of at least 12 characters. Until both are set, the hub answers "Owner account has not been configured".
 
-Open the deployed HTTPS URL and sign in once to initialize the account. The bootstrap secrets are read only when the account does not exist; changing them later does not overwrite credentials saved on the site. Use **Account → Username and password → Change** to change either. Changes sign out devices on all configured servers within one minute. **Sign out all** does the same without changing credentials.
+Open the deployed HTTPS URL and sign in once to initialize the account. The secrets are read only when the account does not exist; changing them later does not overwrite credentials saved on the site. Use **Account → Username and password → Change** to change either, which also signs other browsers out of the portal. Servers stay connected.
 
-## API keys
+The Worker is named `cloudstream-hub` in `wrangler.jsonc`. Don't change that name on a Worker you use: another name creates a second, empty Worker.
 
-Open **Servers** in the portal and choose **Add a server** to make an API key. It is shown once; the Worker keeps only its hash. Make one for each server, and only for servers you trust: with a key, a server can verify owner passwords and request approvals for this account.
+## Connect your servers
 
-**Remove** revokes a key at once, so no new device can sign in on that server. Devices already signed in there can go on for up to 24 hours, as in an outage. Changing the owner's credentials and **Sign out all** don't revoke keys.
+1. In the portal, choose **Add a server** to make an API key. It is shown once; the hub keeps only its hash. Make one for each server.
+2. On that server, open **Settings → Sync** and enter the hub's address and the key. Connect the server whose data you want everywhere first: it fills the empty hub, and the others are asked whether to take that data or merge.
 
-**From before API keys:** servers that share `SERVER_SECRET` keep working. To move one over, make a key for it, put it in `CLOUDSTREAM_AUTH_SECRET` and restart the server; nobody has to sign in again. When all have their own, run `npx wrangler secret delete SERVER_SECRET`.
+Instead of entering them, you can set `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` before starting the server; how to join is still chosen in Settings. For Docker Compose, put them in the repository's `.env` ([`.env.example`](../.env.example)).
 
-## Configure each server
+Make keys only for servers you trust. With a key, a server can add repos and turn on plugins on every other connected server, which is running code there. **Remove** revokes a key at once; what that server shared stays.
 
-```sh
-export CLOUDSTREAM_AUTH_URL=https://cloudstream-auth.YOUR-SUBDOMAIN.workers.dev
-export CLOUDSTREAM_AUTH_SECRET='csk_the-api-key-of-this-server'
-export CLOUDSTREAM_SERVER_NAME='Home server'
-# For an HTTPS reverse proxy terminating TLS:
-export CLOUDSTREAM_PUBLIC_ORIGIN=https://cloudstream.example.com
-```
+## From `cloudstream-auth` (formerly `auth-worker/`)
 
-`CLOUDSTREAM_PUBLIC_ORIGIN` is optional for a trusted HTTP LAN or direct HTTPS. Set it for TLS termination so browser cookies are Secure and Origin checks use the public address. Forward WebSocket upgrades and preserve the original Host; arbitrary forwarded headers are not trusted. All clients, including the local desktop browser, require sign-in. With `CLOUDSTREAM_AUTH_URL` set but no key, the server stays locked and shows setup instructions; unset both to go back to local sign-in.
+Until server 1.1 this Worker was named `cloudstream-auth` and could also sign devices in for several servers. That is gone, and the new name makes it another Worker, with a new address and no data. To move:
 
-For Docker Compose, put the values in the repository's `.env` using `.env.example` as a template. Restart the server after setting them. For `docker run`, pass them using `--env-file .env`.
-
-Devices get a six-character code valid for five minutes, a private polling secret, and an activation URL. After signing in at that URL, enter the code, check the server/device names, then approve. TV defaults to this flow. Direct username/password entry is available on HTTPS and localhost server connections. A trusted HTTP LAN uses device-code sign-in; the password is entered only on the Worker's HTTPS site.
-
-Sessions last 30 days. Web uses a host-only HttpOnly cookie; Android uses a bearer token encrypted by Android Keystore on disk. The server keeps only token hashes. Web **Settings → Devices and sign-in** can revoke individual sessions or every session on that server. Sign out from Android settings to revoke the Android session (if the server is reachable).
-
-## Sync between servers
-
-Servers can share the history, watched episodes, library, plugin repos, plugins, source profiles and playback settings, whichever way they sign devices in. In **Settings → Sync** of a server, enter the Worker's address and an API key of its own. Connect the server whose data you want everywhere first: it fills the empty hub, and the others are asked whether to take that data or merge. Or set `CLOUDSTREAM_SYNC_URL` and `CLOUDSTREAM_SYNC_KEY` before starting it; how to join is still chosen in Settings. See [docs/SYNC.md](../docs/SYNC.md).
+1. Deploy it as above and connect each server again, the one with the data you want first. The servers have all their data themselves, so nothing is lost.
+2. Remove `CLOUDSTREAM_AUTH_URL` and `CLOUDSTREAM_AUTH_SECRET` from servers that had them; they do nothing any more. Such a server signs every device out once, when it is updated, and logs a link to sign in again.
+3. Delete the old Worker when no server uses it: `npx wrangler delete --name cloudstream-auth`. Servers up to 1.1 that sign in through it stop working then, so update those first.
 
 ## Local checks
 
 ```sh
 pnpm run check
-pnpm test    # builds the portal, then runs the Worker tests (test/auth.test.ts hashes real passwords and takes a minute)
+pnpm test    # builds the portal, then runs the Worker tests (test/owner.test.ts hashes real passwords and takes a minute)
 pnpm exec wrangler deploy --dry-run
 ```
 
-The tests run in Cloudflare's local Workers runtime and exercise approval, replay prevention, expiry, server binding, rejection, credential changes, API keys, and rate limits. To manually run the portal locally, copy `.dev.vars.example` to `.dev.vars`, replace its example values, and run `pnpm run build && pnpm run dev:worker`. For portal hot reload, run `pnpm run dev` (Vite+, proxies `/api` to the Worker on port 8787). The portal cookie is Secure; use HTTPS for a browser session. Production server configuration deliberately requires an HTTPS Worker origin.
+The tests run in Cloudflare's local Workers runtime. To run the portal locally, copy `.dev.vars.example` to `.dev.vars`, replace its example values, and run `pnpm run build && pnpm run dev:worker`. For portal hot reload, run `pnpm run dev` (Vite+, proxies `/api` to the Worker on port 8787). The portal cookie is Secure; use HTTPS for a browser session.
 
 ## Operations
 
-Back up the server data volume: it contains the server identity and hashed sessions. Copying a data volume also copies its sessions and server identity, so do not share it between separate servers. Existing shared pairing tokens and QR links are no longer accepted after upgrading; every client must sign in again.
+Once the account is initialized, the first username and password can be removed with `npx wrangler secret delete OWNER_USERNAME` and `npx wrangler secret delete OWNER_PASSWORD`. Keep the account password in your password manager: there is no way to recover it other than deploying a new hub and connecting the servers again.
 
-Once initialized, bootstrap username/password secrets can be removed with `wrangler secret delete OWNER_USERNAME` and `wrangler secret delete OWNER_PASSWORD`. This reduces retained copies of the initial password. Keep the account password in your password manager. If every portal session and the password are lost, recovery requires an operator migration of the owner record with an incremented epoch, or a fresh Durable Object namespace **and deletion of `sessions.json` on every server before restarting**. Resetting the owner epoch to an old value while keeping server sessions can revive revoked credentials.
+Without the hub, servers work as usual and send their changes when it is back.
 
-A server in Worker mode needs the Worker for sign-in and periodic account-epoch checks. Servers recheck at most every 60 seconds; during a Worker outage they keep trusting the last verified epoch for up to 24 hours, then return 503. A server restarted during an outage returns 503 until it reaches the Worker again. Individual revocation takes effect on subsequent server requests; already-open streams and WebSocket connections are not forcibly closed.
+## Portal API
 
-The complete request and error contract is in [docs/authentication.md](../docs/authentication.md).
+JSON requests and responses of at most 4 KiB. Errors are `{error}`. POSTs must come from the portal's own origin. A hashed, random HttpOnly Secure SameSite=Strict cookie identifies a 12-hour session. The servers' `/api/server/sync` is described in [SYNC.md](../docs/SYNC.md#how-it-works).
+
+| Endpoint | Request / response |
+| --- | --- |
+| POST /api/login | `{username,password}` → `{username}` and the cookie; 5 attempts per address in 15 minutes |
+| POST /api/logout | → `{ok}` |
+| GET /api/account | `{username}` |
+| POST /api/account | `{username,password,currentPassword}` → `{username}`; ends every other session |
+| GET /api/keys | `{keys:[{id,name,createdAt,lastUsedAt,serverName}]}`, oldest first; `lastUsedAt` is to within ten minutes, and 0 for a key never used; `serverName` is what the server last called itself |
+| POST /api/keys/create | `{name}` (1–100 characters) → `{key,secret}`; `secret` is the API key, `csk_` and 64 hex digits, and is never shown again; 409 when there are 50 |
+| POST /api/keys/revoke | `{id}` → `{ok}`, also when it is already gone |

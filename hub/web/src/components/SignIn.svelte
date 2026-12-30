@@ -40,8 +40,8 @@
 <main>
   <div class="content">
     <img class="logo" src="/favicon.svg" alt="Cloudstream" width="48" height="48" />
-    <h1>Sign in to Cloudstream</h1>
-    <p class="intro">Use your owner account to approve devices on your servers.</p>
+    <h1>Sign in to Cloudstream Hub</h1>
+    <p class="intro">Use your owner account to manage the servers that sync here.</p>
     {#if notice && !error}<p class="notice" role="status">{notice}</p>{/if}
     <form onsubmit={login}>
       <label

@@ -165,7 +165,7 @@
             required
             autocomplete="off"
             spellcheck="false"
-            placeholder="https://cloudstream-auth.example.workers.dev"
+            placeholder="https://cloudstream-hub.example.workers.dev"
             readonly={connecting}
           /></label
         >

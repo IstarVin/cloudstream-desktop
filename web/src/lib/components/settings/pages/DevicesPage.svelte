@@ -87,24 +87,13 @@
 </script>
 
 <SettingsPage id="devices">
-  {#if auth.data?.mode === "local"}
-    <Group>
-      <LinkRow
-        href="/activate"
-        label="Sign in another device"
-        help="Enter the code that a TV, phone or browser shows when you open Cloudstream on it."
-      />
-    </Group>
-  {:else if auth.data?.workerUrl}
-    <Group>
-      <LinkRow
-        href={auth.data.workerUrl}
-        external
-        label="Manage account"
-        help="Opens the sign-in service this server uses."
-      />
-    </Group>
-  {/if}
+  <Group>
+    <LinkRow
+      href="/activate"
+      label="Sign in another device"
+      help="Enter the code that a TV, phone or browser shows when you open Cloudstream on it."
+    />
+  </Group>
 
   <Group
     label="Signed-in devices"
@@ -139,7 +128,7 @@
     {/if}
   </Group>
 
-  {#if auth.data?.mode === "local"}
+  {#if auth.data}
     <Group label="Password">
       <Row
         label={passwordSet ? "Password is set" : "No password"}

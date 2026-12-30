@@ -25,7 +25,7 @@ export async function api<T = Record<string, string>>(path: string, data?: unkno
       body: data === undefined ? undefined : JSON.stringify(data),
     });
   } catch {
-    throw new ApiError("Could not reach the account site. Check your connection.", 0);
+    throw new ApiError("Could not reach the hub. Check your connection.", 0);
   }
   // Cloudflare's own error pages aren't JSON.
   const result = (await res.json().catch(() => ({}))) as T & { error?: string };

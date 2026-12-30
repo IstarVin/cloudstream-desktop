@@ -9,7 +9,6 @@ export default defineConfig({
         bindings: {
           OWNER_USERNAME: "owner",
           OWNER_PASSWORD: "test-owner-password-123",
-          SERVER_SECRET: "test-service-secret-at-least-32-characters",
         },
       },
     }),

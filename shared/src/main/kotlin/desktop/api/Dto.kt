@@ -382,14 +382,15 @@ data class StatusDto(
 data class AuthStatus(
     val authed: Boolean,
     val loopback: Boolean,
+    /** This and [workerUrl] matter only with servers up to 1.1, which could sign in through a central Worker. */
     val configured: Boolean = true,
     val workerUrl: String = "",
     val serverName: String = "Cloudstream server",
-    /** `local`: this server approves devices itself; `worker`: the central Worker does. Older servers omit it. */
+    /** `local`: this server approves devices itself, as all do now; `worker`: the central Worker does. Older servers omit it. */
     val mode: String = "worker",
-    /** Local mode: whether direct password sign-in is available. */
+    /** Whether direct password sign-in is available. */
     val passwordSet: Boolean = false,
-    /** Local mode: nobody is signed in and no password is set, so the server log shows a one-time sign-in link. */
+    /** Nobody is signed in and no password is set, so the server log shows a one-time sign-in link. */
     val claimable: Boolean = false,
 )
 

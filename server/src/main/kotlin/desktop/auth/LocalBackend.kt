@@ -14,8 +14,10 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
+class AuthFailure(val status: Int, override val message: String) : RuntimeException(message)
+
 /**
- * Sign-in without the Worker: the owner's optional password is kept here (scrypt, `owner.json`), and device codes are
+ * How devices sign in: the owner's optional password is kept here (scrypt, `owner.json`), and device codes are
  * approved from a device that is already signed in to this server. Grants live in memory; a restart drops pending ones.
  */
 class LocalBackend(
@@ -23,11 +25,7 @@ class LocalBackend(
     private val clock: () -> Long = System::currentTimeMillis,
     /** log2 of scrypt's N; tests lower it. */
     private val cost: Int = 15,
-) : AuthBackend {
-    override val mode = "local"
-    override val configured = true
-    override val usesEpoch = false
-
+) {
     @Serializable private data class Owner(val salt: String, val hash: String, val n: Int, val r: Int, val p: Int)
     /**
      * [id] is opaque and unrelated to the codes, so the approver's device can refer to a request without learning its code.
@@ -66,7 +64,7 @@ class LocalBackend(
         cooldown[grant.requester] = clock() + COOLDOWN_MS
     }
 
-    override suspend fun startDevice(deviceName: String, requester: String, origin: String): DeviceAuthorization = synchronized(this) {
+    fun startDevice(deviceName: String, requester: String, origin: String): DeviceAuthorization = synchronized(this) {
         prune()
         if (requester in cooldown) throw AuthFailure(429, "A sign-in from this device was just declined. Try again in a few minutes.")
         if (grants.size >= 50 || grants.values.count { it.requester == requester } >= 5)
@@ -108,7 +106,7 @@ class LocalBackend(
         return grant.deviceName
     }
 
-    override suspend fun poll(deviceCode: String): AuthBackend.Approved? = synchronized(this) {
+    fun poll(deviceCode: String): String? = synchronized(this) {
         prune()
         if (!deviceCode.matches(Regex("[a-f0-9]{64}"))) throw AuthFailure(400, "Invalid device secret")
         val key = Secrets.sha256(deviceCode)
@@ -117,7 +115,7 @@ class LocalBackend(
         grant.lastPoll = clock()
         when (grant.state) {
             "pending" -> null
-            "approved" -> { grants.remove(key); AuthBackend.Approved(grant.deviceName, 0) }
+            "approved" -> { grants.remove(key); grant.deviceName }
             else -> { grants.remove(key); throw AuthFailure(410, "Sign-in was declined. Request a new code.") }
         }
     }
@@ -137,11 +135,6 @@ class LocalBackend(
     @Synchronized fun approve(code: String, approve: Boolean) {
         val grant = pending(code)
         if (approve) grant.state = "approved" else decline(grant)
-    }
-
-    override suspend fun login(username: String?, password: String, clientIp: String): Long {
-        checkPassword(password, clientIp)
-        return 0
     }
 
     /** Throws 401 unless [password] matches; counts against the login limits either way. */
@@ -169,8 +162,6 @@ class LocalBackend(
             owner = next
         }
     }
-
-    override suspend fun epoch(): Long = 0
 
     private fun derive(password: String, salt: String, n: Int, r: Int, p: Int): String =
         SCrypt.generate(password.toByteArray(), salt.toByteArray(), n, r, p, 32).hex()

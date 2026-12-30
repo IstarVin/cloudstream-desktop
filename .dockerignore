@@ -15,7 +15,6 @@ keystore.properties
 *.jks
 *.keystore
 android
-postman
 testdata
 server/src/main/resources/web
 

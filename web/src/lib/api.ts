@@ -86,8 +86,8 @@ export interface DeviceAuthorization {
   verificationUri: string;
   expiresIn: number;
   interval: number;
-  /** Local mode: this server's own /activate link with the code filled in (absent in worker mode). */
-  verificationUriComplete?: string | null;
+  /** The /activate link with the code filled in. */
+  verificationUriComplete: string;
 }
 export interface AuthSession {
   id: string;
@@ -100,14 +100,10 @@ export interface AuthSession {
 export interface AuthStatus {
   authed: boolean;
   loopback: boolean;
-  configured: boolean;
-  workerUrl: string;
   serverName: string;
-  /** `local`: this server approves devices itself; `worker`: the central Worker does. */
-  mode?: "local" | "worker";
-  /** Local mode: direct password sign-in is available. */
+  /** Direct password sign-in is available. */
   passwordSet?: boolean;
-  /** Local mode: nobody is signed in, so the server log shows a one-time sign-in link. */
+  /** Nobody is signed in, so the server log shows a one-time sign-in link. */
   claimable?: boolean;
 }
 /** A pending device sign-in, as shown to the person approving it. */
@@ -138,17 +134,12 @@ export const api = {
     post<DeviceAuthorization>("/api/auth/device", { deviceName }),
   pollSignIn: (deviceCode: string) =>
     post<{ status: string }>("/api/auth/device/poll", { deviceCode }),
-  /** Local mode has no username; pass an empty one. */
-  login: (username: string, password: string, deviceName: string) =>
-    post(
-      "/api/auth/login",
-      username ? { username, password, deviceName } : { password, deviceName },
-    ),
+  login: (password: string, deviceName: string) =>
+    post("/api/auth/login", { password, deviceName }),
   claim: (code: string, deviceName: string) => post("/api/auth/claim", { code, deviceName }),
   lookupDevice: (userCode: string) => post<DeviceRequest>("/api/auth/device/lookup", { userCode }),
   approveDevice: (userCode: string, approve: boolean) =>
     post("/api/auth/device/approve", { userCode, approve }),
-  /** Local mode only; 404 in worker mode. */
   pendingDevices: () => get<PendingDevice[]>("/api/auth/device/pending"),
   /** A wrong pick declines the request and fails with 410. */
   confirmDevice: (id: string, userCode: string) =>

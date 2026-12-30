@@ -8,8 +8,6 @@ import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.path
 import io.ktor.server.response.respond
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -24,7 +22,8 @@ import java.util.UUID
 /** Every client, including loopback, has an independently revocable session. Raw tokens never reach disk. */
 class Auth(
     private val file: File = File(Paths.dataDir, "sessions.json"),
-    val backend: AuthBackend = defaultBackend(),
+    /** The owner's password and the device codes waiting for approval. */
+    val local: LocalBackend = LocalBackend(File(Paths.dataDir, "owner.json")),
     val publicOrigin: String? = System.getenv("CLOUDSTREAM_PUBLIC_ORIGIN")?.takeIf { it.isNotBlank() }?.trimEnd('/'),
     private val clock: () -> Long = System::currentTimeMillis,
     val serverName: String = defaultServerName(),
@@ -33,17 +32,14 @@ class Auth(
     /** The machine's own host name, which is always allowed together with `<name>.local`. */
     machineHostname: String? = defaultHostname(),
 ) {
+    /** [epoch] means nothing any more. It is written because servers up to 1.1 don't start without it, should someone go back to one. */
     @Serializable
-    private data class Session(val id: String, val hash: String, val name: String, val createdAt: Long, val expiresAt: Long, val epoch: Long)
+    private data class Session(val id: String, val hash: String, val name: String, val createdAt: Long, val expiresAt: Long, val epoch: Long = 0)
     @Serializable
     private data class Stored(val mode: String, val sessions: List<Session>)
     data class Issued(val token: String, val expiresAt: Long)
 
     private var sessions: List<Session>
-    private val epochLock = Mutex()
-    @Volatile private var epoch: Long = -1
-    @Volatile private var checkedAt: Long = Long.MIN_VALUE
-    @Volatile private var retryAt: Long = 0
     /** sha256 of the current one-time claim code, and when it expires. */
     private var claim: Pair<String, Long>? = null
     /** Where the claim link points; [Server] sets it from the bind port. */
@@ -51,26 +47,23 @@ class Auth(
     /** This machine's LAN address for the claim link (a phone can't reach 127.0.0.1); [Server] sets it. */
     @Volatile var claimLanBase: String? = null
 
-    /** Present only in local mode. */
-    val local: LocalBackend? get() = backend as? LocalBackend
-
     init {
         publicOrigin?.let {
             val uri = java.net.URI(it)
             require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && uri.path.orEmpty().isEmpty()) { "CLOUDSTREAM_PUBLIC_ORIGIN must be an HTTPS origin" }
         }
         val text = if (file.exists()) file.readText() else null
-        // Files from before local mode were a bare list written by Worker mode.
+        // Files from before the mode was stored are a bare list, of sessions the Worker approved.
         val stored = when {
             text == null -> null
             text.trimStart().startsWith("[") -> Stored("worker", Json.decodeFromString(text))
             else -> Json.decodeFromString<Stored>(text)
         }
-        // A session revoked by a Worker epoch bump would come back to life in local mode, so a mode switch signs everyone out.
-        val switched = stored != null && stored.mode != backend.mode
-        sessions = if (switched) emptyList() else stored?.sessions.orEmpty()
-        if (switched) {
-            log.warn("Sign-in mode changed from {} to {}; every device must sign in again", stored!!.mode, backend.mode)
+        // The Worker may have revoked some of its sessions since, and nothing here can tell which.
+        val foreign = stored != null && stored.mode != MODE
+        sessions = if (foreign) emptyList() else stored?.sessions.orEmpty()
+        if (foreign) {
+            log.warn("This server signs devices in itself now, not through the Worker. Every device must sign in again")
             persist()
         }
     }
@@ -81,14 +74,14 @@ class Auth(
         tmp.createNewFile()
         tmp.setReadable(false, false); tmp.setWritable(false, false)
         tmp.setReadable(true, true); tmp.setWritable(true, true)
-        tmp.writeText(Json.encodeToString(Stored(backend.mode, sessions)))
+        tmp.writeText(json.encodeToString(Stored(MODE, sessions)))
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
-    @Synchronized fun issue(name: String, epoch: Long): Issued {
+    @Synchronized fun issue(name: String): Issued {
         val token = Secrets.random()
         val now = clock()
         val expires = now + SESSION_SECONDS * 1000L
-        sessions = sessions.filter { it.expiresAt > now }.takeLast(99) + Session(UUID.randomUUID().toString(), Secrets.sha256(token), name.take(100), now, expires, epoch)
+        sessions = sessions.filter { it.expiresAt > now }.takeLast(99) + Session(UUID.randomUUID().toString(), Secrets.sha256(token), name.take(100), now, expires)
         claim = null
         persist()
         return Issued(token, expires)
@@ -99,36 +92,11 @@ class Auth(
         return sessions.firstOrNull { it.expiresAt > clock() && Secrets.equal(it.hash, digest) }
     }
     fun token(call: ApplicationCall): String? = call.request.headers["Authorization"]?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim() ?: call.request.cookies[COOKIE]
-    suspend fun isAuthorized(call: ApplicationCall): Boolean = isAuthorized(token(call))
-    suspend fun isAuthorized(token: String?): Boolean {
-        val session = find(token) ?: return false
-        if (!backend.usesEpoch) return true
-        val currentEpoch = epochLock.withLock {
-            val now = clock()
-            val stale = checkedAt == Long.MIN_VALUE || now - checkedAt >= 60_000
-            // Past the grace window (or with no verified epoch yet) a Worker outage fails closed.
-            val beyondGrace = checkedAt == Long.MIN_VALUE || now - checkedAt >= OUTAGE_GRACE_SECONDS * 1000L
-            if (stale && now >= retryAt) {
-                try {
-                    epoch = backend.epoch()
-                    checkedAt = clock()
-                } catch (e: AuthFailure) {
-                    // A short Worker outage must not stop local playback: keep trusting the last verified epoch.
-                    if (beyondGrace) throw e
-                    retryAt = now + 60_000
-                }
-            } else if (stale && beyondGrace) throw AuthFailure(503, "Authentication service unavailable. Try again.")
-            epoch
-        }
-        return session.epoch == currentEpoch
-    }
-    suspend fun acceptEpoch(value: Long) {
-        if (!backend.usesEpoch) return
-        epochLock.withLock { if (value >= epoch) { epoch = value; checkedAt = clock() } }
-    }
+    fun isAuthorized(call: ApplicationCall): Boolean = isAuthorized(token(call))
+    fun isAuthorized(token: String?): Boolean = find(token) != null
     @Synchronized fun list(current: String?): List<AuthSession> {
         val currentId = find(current)?.id
-        return sessions.filter { it.expiresAt > clock() && (!backend.usesEpoch || epoch < 0 || it.epoch == epoch) }.map { AuthSession(it.id, it.name, it.createdAt, it.expiresAt, it.id == currentId) }
+        return sessions.filter { it.expiresAt > clock() }.map { AuthSession(it.id, it.name, it.createdAt, it.expiresAt, it.id == currentId) }
     }
     @Synchronized fun revoke(id: String) { sessions = sessions.filterNot { it.id == id }; persist(); announceClaim() }
     @Synchronized fun logout(token: String?) { find(token)?.let { revoke(it.id) } }
@@ -136,8 +104,8 @@ class Auth(
     /** After a password change: everyone but the device that made it signs in again. */
     @Synchronized fun revokeOthers(token: String?) { val keep = find(token)?.id; sessions = sessions.filter { it.id == keep }; persist() }
 
-    /** Local mode with no password and nobody signed in: the only way in is the one-time link from the server log. */
-    @Synchronized fun claimable(): Boolean = local?.passwordSet == false && sessions.none { it.expiresAt > clock() }
+    /** No password and nobody signed in: the only way in is the one-time link from the server log. */
+    @Synchronized fun claimable(): Boolean = !local.passwordSet && sessions.none { it.expiresAt > clock() }
 
     /**
      * Logs a fresh one-time sign-in link when the server is [claimable]. The code goes in the URL fragment, which browsers
@@ -161,7 +129,7 @@ class Auth(
         val current = claim
         if (!claimable() || current == null || current.second <= clock() || !Secrets.equal(Secrets.sha256(code), current.first))
             throw AuthFailure(410, "This sign-in link has expired or was already used. Restart the server for a new one.")
-        return issue(name, 0)
+        return issue(name)
     }
 
     fun isLoopback(call: ApplicationCall): Boolean = isLoopback(call.request.origin.remoteAddress)
@@ -270,8 +238,9 @@ class Auth(
         const val COOKIE = "cs_session"
         const val SESSION_SECONDS = 30 * 86400
         const val CLAIM_SECONDS = 3600
-        /** How long the last verified Worker epoch is trusted while the Worker is unreachable. */
-        const val OUTAGE_GRACE_SECONDS = 24 * 3600
+        /** Stored with the sessions. Up to 1.1 a server could also sign in through a central Worker, and wrote `worker`. */
+        private const val MODE = "local"
+        private val json = Json { encodeDefaults = true }
         private val DOWNLOAD_FILE = Regex("/api/downloads/\\d+/file")
         const val INTERNAL_HEADER = "X-Cloudstream-Internal"
         val INTERNAL_TOKEN: String = Secrets.random()
@@ -299,14 +268,6 @@ class Auth(
         fun needsToken(path: String): Boolean = (path == "/api" || path.startsWith("/api/") || path == "/proxy" || path.startsWith("/proxy/")) && path !in PUBLIC_API
         private fun defaultServerName(): String =
             (System.getenv("CLOUDSTREAM_SERVER_NAME")?.takeIf { it.isNotBlank() } ?: runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("Cloudstream server")).take(100)
-        /** The Worker is used only when `CLOUDSTREAM_AUTH_URL` is set; otherwise this server signs devices in itself. */
-        private fun defaultBackend(): AuthBackend {
-            val url = System.getenv("CLOUDSTREAM_AUTH_URL").orEmpty()
-            if (url.isBlank()) return LocalBackend(File(Paths.dataDir, "owner.json"))
-            val idFile = File(Paths.dataDir, "server-id")
-            val id = if (idFile.exists()) idFile.readText().trim() else UUID.randomUUID().toString().also { idFile.parentFile?.mkdirs(); idFile.writeText(it) }
-            return WorkerBackend(WorkerClient(url, System.getenv("CLOUDSTREAM_AUTH_SECRET").orEmpty(), id, defaultServerName()))
-        }
         fun plugin(auth: Auth) = createApplicationPlugin("SessionAuth") {
             onCall { call ->
                 val path = call.request.path()
@@ -320,9 +281,7 @@ class Auth(
                         call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Open this server directly to continue"))
                         return@onCall
                     }
-                    try {
-                        if (needsToken(path) && !auth.isAuthorized(call) && !auth.isInternal(call)) call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Sign in to continue"))
-                    } catch (e: AuthFailure) { call.respond(HttpStatusCode.fromValue(e.status), mapOf("error" to e.message)) }
+                    if (needsToken(path) && !auth.isAuthorized(call) && !auth.isInternal(call)) call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Sign in to continue"))
                 }
             }
         }

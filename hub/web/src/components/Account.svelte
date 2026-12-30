@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { KeyRound, MonitorSmartphone, UserRound } from "@lucide/svelte";
+  import { KeyRound, UserRound } from "@lucide/svelte";
   import { tick } from "svelte";
   import { api, ApiError, isSignedOut, messageOf } from "../api";
-  import ConfirmDialog from "./ConfirmDialog.svelte";
 
   // The owner account, as a group of rows like the ones in the app's settings.
   let {
@@ -21,7 +20,6 @@
   /** What was just done, or why it wasn't. */
   let message = $state("");
   let failed = $state(false);
-  let asking = $state(false);
 
   let editing = $state(false);
   let name = $state("");
@@ -47,21 +45,6 @@
       else say(messageOf(e), true);
     } finally {
       busy = false;
-    }
-  }
-
-  async function signOutAll() {
-    say("");
-    busy = true;
-    try {
-      await api("revoke-all", {});
-      say("Every device will be signed out within a minute.");
-    } catch (e) {
-      if (isSignedOut(e)) return onexpired();
-      say(messageOf(e), true);
-    } finally {
-      busy = false;
-      asking = false;
     }
   }
 
@@ -91,7 +74,7 @@
         password: newPassword,
       });
       onrename(saved.username);
-      say("Saved. Every device will be signed out within a minute.");
+      say("Saved. Other browsers were signed out of the hub.");
       busy = false;
       await closeForm();
     } catch (e) {
@@ -119,7 +102,7 @@
       <span class="row-tile" aria-hidden="true"><KeyRound size={20} strokeWidth={1.8} /></span>
       <span class="copy">
         <span class="name">Username and password</span>
-        <span class="help">Changing them signs out every device.</span>
+        <span class="help">Changing them signs out other browsers. Servers stay connected.</span>
       </span>
       {#if !editing}<button
           class="btn"
@@ -179,36 +162,9 @@
         </div>
       </form>
     {/if}
-    <div class="row">
-      <span class="row-tile" aria-hidden="true"
-        ><MonitorSmartphone size={20} strokeWidth={1.8} /></span
-      >
-      <span class="copy">
-        <span class="name">Every device</span>
-        <span class="help">You stay signed in here.</span>
-      </span>
-      <button class="btn danger" onclick={() => (asking = true)} disabled={busy}
-        >Sign out all</button
-      >
-    </div>
   </div>
   <p class={["message", { failed }]} role="status">{message}</p>
 </section>
-
-{#if asking}
-  <ConfirmDialog
-    title="Sign out every device?"
-    confirm="Sign out all"
-    busyLabel="Signing out…"
-    {busy}
-    onconfirm={signOutAll}
-    oncancel={() => (asking = false)}
-  >
-    <p>
-      Every device on all your servers loses access within a minute. Each one has to sign in again.
-    </p>
-  </ConfirmDialog>
-{/if}
 
 <style>
   section {

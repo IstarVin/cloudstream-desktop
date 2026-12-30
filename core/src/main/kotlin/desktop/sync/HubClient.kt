@@ -29,7 +29,7 @@ data class HubAccess(val url: String, val key: String, val serverId: String) {
         fun of(url: String, key: String, serverId: String): HubAccess {
             val uri = runCatching { URI(url.trim().trimEnd('/')) }.getOrNull()
             require(uri?.host != null && uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && uri.path.isNullOrEmpty()) {
-                "Enter the hub's address, like https://cloudstream-auth.example.workers.dev"
+                "Enter the hub's address, like https://cloudstream-hub.example.workers.dev"
             }
             require(uri.scheme == "https" || (uri.scheme == "http" && uri.host in setOf("localhost", "127.0.0.1"))) { "The hub's address must start with https://" }
             require(KEY.matches(key.trim())) { "That isn't an API key. Make one on the hub's Servers page; it starts with csk_" }

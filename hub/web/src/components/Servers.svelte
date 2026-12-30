@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { Check, Copy, Server, Share2 } from "@lucide/svelte";
+  import { Check, Copy, Server } from "@lucide/svelte";
   import { tick } from "svelte";
   import { api, isSignedOut, messageOf } from "../api";
   import ConfirmDialog from "./ConfirmDialog.svelte";
 
-  // The servers that may use this account, each with an API key of its own.
+  // The servers that may use this hub, each with an API key of its own.
   let { onexpired }: { onexpired: () => void } = $props();
 
   interface Key {
@@ -18,7 +18,6 @@
   }
 
   let keys = $state<Key[] | null>(null);
-  let sharedSecret = $state(false);
   let loadError = $state("");
 
   let adding = $state(false);
@@ -40,9 +39,7 @@
   async function load() {
     loadError = "";
     try {
-      const found = await api<{ keys: Key[]; sharedSecret: boolean }>("keys");
-      keys = found.keys;
-      sharedSecret = found.sharedSecret;
+      keys = (await api<{ keys: Key[] }>("keys")).keys;
     } catch (e) {
       if (isSignedOut(e)) return onexpired();
       loadError = messageOf(e);
@@ -154,8 +151,8 @@
         onfocus={(e) => e.currentTarget.select()}
       />
       <p class="help">
-        On the server, set <code>CLOUDSTREAM_AUTH_URL</code> to <code>{location.origin}</code> and
-        <code>CLOUDSTREAM_AUTH_SECRET</code> to this key, then restart it.
+        On the server, open <b>Settings → Sync</b> and enter <code>{location.origin}</code> and this key.
+        Connect the server whose data you want everywhere first.
       </p>
       {#if copyError}<p class="error" role="alert">{copyError}</p>{/if}
       <div class="dialog-actions">
@@ -192,18 +189,6 @@
     {:else}
       <p class="empty">No servers yet. Add one to get its API key.</p>
     {/each}
-    {#if sharedSecret}
-      <div class="row">
-        <span class="row-tile" aria-hidden="true"><Share2 size={20} strokeWidth={1.8} /></span>
-        <span class="copy">
-          <span class="name">Shared secret</span>
-          <span class="help"
-            >Servers that use <code>SERVER_SECRET</code> can still sign devices in. Once each has its
-            own key, delete the secret from the Worker.</span
-          >
-        </span>
-      </div>
-    {/if}
     {#if adding}
       <form onsubmit={create}>
         <label
@@ -241,8 +226,8 @@
     oncancel={() => (removing = null)}
   >
     <p>
-      Its API key stops working at once, so no new device can sign in there. Devices already signed
-      in on that server can go on for up to a day.
+      Its API key stops working at once, so that server no longer syncs. What it has already shared
+      stays on the hub and on your other servers.
     </p>
   </ConfirmDialog>
 {/if}

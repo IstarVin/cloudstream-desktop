@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Change } from "../src/sync";
 
 const SELF = exports.default;
-const origin = "https://auth.example";
+const origin = "https://hub.example";
 const secret = `csk_${"a".repeat(64)}`;
 
 interface Answer {
@@ -54,13 +54,13 @@ describe("sync", () => {
   let a: Client, b: Client;
 
   beforeEach(async () => {
-    const { AUTH, SYNC } = env as any;
+    const { OWNER, SYNC } = env as any;
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
     const hash = Array.from(new Uint8Array(bytes), (x) => x.toString(16).padStart(2, "0")).join("");
-    await runInDurableObject(AUTH.get(AUTH.idFromName("owner")), async (_o, state) => {
+    await runInDurableObject(OWNER.get(OWNER.idFromName("owner")), async (_o, state) => {
       await state.storage.deleteAll();
       await state.storage.put({
-        account: { username: "owner", salt: "", hash: "", epoch: 1 },
+        account: { username: "owner", salt: "", hash: "" },
         [`apikey:${hash}`]: { id: "1", name: "A", createdAt: 1, lastUsedAt: 0, serverName: "" },
       });
     });
@@ -74,10 +74,7 @@ describe("sync", () => {
 
   it("takes API keys only", async () => {
     expect((await call("sync/status", {}, `csk_${"b".repeat(64)}`)).status).toBe(401);
-    const shared = "test-service-secret-at-least-32-characters";
-    expect((await call("sync/status", {}, shared)).status).toBe(401);
-    expect((await call("key", {}, shared)).status).toBe(401);
-    expect((await call("epoch", {}, shared)).status).toBe(200);
+    expect((await call("sync/status", {}, "x".repeat(64))).status).toBe(401);
     expect((await SELF.fetch(`${origin}/api/server/sync`)).status).toBe(405);
     expect((await call("sync/other", {})).status).toBe(404);
   });
