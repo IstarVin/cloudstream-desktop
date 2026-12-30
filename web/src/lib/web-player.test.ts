@@ -1093,6 +1093,24 @@ describe("controls", () => {
     expect([video.playbackRate, video.defaultPlaybackRate]).toEqual([1.5, 1.5]);
   });
 
+  it("lets go of a held speed, unless it was locked", async () => {
+    await watch([link("a")]);
+    p.holdRate(2);
+    p.releaseRate();
+    expect(video.playbackRate).toBe(1);
+
+    p.holdRate(2);
+    p.lockHeld();
+    p.releaseRate();
+    expect([video.playbackRate, p.speedLock]).toEqual([2, 1]);
+
+    p.holdRate(2);
+    p.unlockHeld();
+    expect([video.playbackRate, p.speedLock]).toEqual([2, null]);
+    p.releaseRate();
+    expect(video.playbackRate).toBe(1);
+  });
+
   it("seeks from where a loading link will start", async () => {
     await watch([link("a"), link("b")], 700);
     server.stream.mockReturnValue(new Promise(() => {}));

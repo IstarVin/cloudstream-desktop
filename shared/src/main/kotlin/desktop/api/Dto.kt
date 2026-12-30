@@ -306,6 +306,7 @@ data class PlayRequest(
     val startAt: Double? = null,
 )
 
+/** The arguments of a player command. For "speed", [type] is hold, lock, unlock or release, and [value] the rate to hold. */
 @Serializable
 data class PlayerCommand(
     val seconds: Double? = null,

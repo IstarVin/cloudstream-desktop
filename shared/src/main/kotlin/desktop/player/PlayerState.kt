@@ -27,6 +27,9 @@ data class PlayerState(
     val duration: Double = 0.0,
     val paused: Boolean = false,
     val volume: Double = 100.0,
+    val speed: Double = 1.0,
+    /** A held speed was locked on, see [SpeedHold]. */
+    val speedLocked: Boolean = false,
     val title: String? = null,
     val episodeLabel: String? = null,
     val provider: String? = null,

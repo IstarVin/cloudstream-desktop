@@ -115,6 +115,8 @@ export function stateOf(p: typeof webPlayer, volume: number): PlayerState {
     duration: p.duration,
     paused: p.paused,
     volume,
+    speed: p.rate,
+    speedLocked: p.speedLock != null,
     title: d.name,
     episodeLabel: p.label,
     provider: d.provider,
@@ -292,6 +294,12 @@ class Cast {
         break;
       case "volume":
         if (v) v.volume = Math.max(0, Math.min(1, (body.value ?? 100) / 100));
+        break;
+      case "speed":
+        if (body.type === "hold") p.holdRate(body.value ?? 2);
+        else if (body.type === "lock") p.lockHeld();
+        else if (body.type === "unlock") p.unlockHeld();
+        else if (body.type === "release") p.releaseRate();
         break;
       case "stop":
         p.close();

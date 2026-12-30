@@ -75,20 +75,28 @@ import desktop.api.PlayRequest
 import desktop.api.PlayerCommand
 import com.istarvin.cloudstream.app
 import com.istarvin.cloudstream.data.PlayTargets
+import com.istarvin.cloudstream.data.PlayerPrefs
 import com.istarvin.cloudstream.data.ServerSettings
 import com.istarvin.cloudstream.data.error
 import com.istarvin.cloudstream.data.link
 import com.istarvin.cloudstream.data.subtitle
+import com.istarvin.cloudstream.player.HeldSpeed
 import com.istarvin.cloudstream.player.PlayerActivity
 import com.istarvin.cloudstream.player.PlayerViewModel
 import com.istarvin.cloudstream.player.capFontScale
+import com.istarvin.cloudstream.player.holdGesture
 import com.istarvin.cloudstream.player.recordText
 import com.istarvin.cloudstream.player.trackName
 import desktop.links.LinkRanking
 import desktop.player.PlayerState
 import desktop.player.Track
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** The icon for a kind of player; null is this device. */
 fun deviceIcon(kind: DeviceKind?, self: DeviceKind): ImageVector = when (kind ?: self) {
@@ -216,10 +224,12 @@ fun NowPlayingBar(modifier: Modifier = Modifier, onTitle: (String, String) -> Un
     val s = states[device.id]?.takeIf(PlayTargets::active) ?: return
     val scope = rememberCoroutineScope()
     var expanded by rememberSaveable { mutableStateOf(false) }
+    // One after another: a speed's release must not overtake its hold.
+    val ordered = remember { Mutex() }
     val command: (String, PlayerCommand) -> Unit = { cmd, body ->
         scope.launch {
             try {
-                context.app.api.castCommand(device.id, cmd, body)
+                ordered.withLock { context.app.api.castCommand(device.id, cmd, body) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -270,15 +280,57 @@ private fun RemoteSheet(device: DeviceInfo, s: PlayerState, command: (String, Pl
     val isMpv = device.kind == DeviceKind.MPV
     val busy = s.status == "resolving"
     var sources by remember { mutableStateOf(false) }
+
+    // Holding the poster holds the other player's speed, as holding the video does where it plays.
+    val haptics = LocalHapticFeedback.current
+    val holdSpeed = context.app.prefs.player.collectAsState(PlayerPrefs()).value.holdSpeed
+    var holding by remember { mutableStateOf(false) }
+    // A swipe's lock, until the other device's state says so too.
+    var wanted by remember { mutableStateOf<Boolean?>(null) }
+    val locked = wanted ?: s.speedLocked
+    LaunchedEffect(holding, wanted) {
+        if (!holding && wanted != null) {
+            delay(1500)
+            wanted = null
+        }
+    }
+    val speedHold = Modifier.holdGesture(
+        onStart = {
+            if (!busy && (!s.paused || locked)) {
+                holding = true
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                command("speed", PlayerCommand(type = "hold", value = holdSpeed.toDouble()))
+            }
+        },
+        onSwipe = { up ->
+            if (holding && up != (wanted ?: s.speedLocked)) {
+                wanted = up
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                command("speed", PlayerCommand(type = if (up) "lock" else "unlock"))
+            }
+        },
+        onEnd = {
+            if (holding) {
+                holding = false
+                command("speed", PlayerCommand(type = "release"))
+            }
+        },
+    )
+
     AdaptiveSheet(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = if (LocalTv.current) 20.dp else 4.dp, bottom = 16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val online = if (isMpv) s.mpvRunning else true
-                Box(Modifier.size(8.dp).background(if (online) Palette.accent else Palette.muted, CircleShape))
-                Text(if (isMpv) (if (s.mpvRunning) "Playing in mpv" else "mpv is closed") else "Playing on ${device.name}", style = MaterialTheme.typography.labelLarge, color = Palette.muted)
+            // The held speed takes the status line's place, above the finger that holds it.
+            Box(Modifier.fillMaxWidth().heightIn(min = 40.dp), contentAlignment = Alignment.CenterStart) {
+                if (holding || locked) Box(Modifier.align(Alignment.Center)) {
+                    HeldSpeed(if (locked && s.speedLocked) s.speed.toFloat() else holdSpeed, locked, holding)
+                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val online = if (isMpv) s.mpvRunning else true
+                    Box(Modifier.size(8.dp).background(if (online) Palette.accent else Palette.muted, CircleShape))
+                    Text(if (isMpv) (if (s.mpvRunning) "Playing in mpv" else "mpv is closed") else "Playing on ${device.name}", style = MaterialTheme.typography.labelLarge, color = Palette.muted)
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (s.poster != null) AsyncImage(imageRequest(s.poster), null, Modifier.size(72.dp, 100.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                if (s.poster != null) AsyncImage(imageRequest(s.poster), null, Modifier.size(72.dp, 100.dp).clip(RoundedCornerShape(8.dp)).then(speedHold), contentScale = ContentScale.Crop)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val p = s.provider
                     val u = s.url

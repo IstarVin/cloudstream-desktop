@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { playerGestures, type GestureHandlers } from "./gestures";
+import { holdGesture, playerGestures, type GestureHandlers } from "./gestures";
 
 /** A 1000×500 surface, with just what the gestures use of an element. */
 class Surface extends EventTarget {
@@ -174,5 +174,57 @@ describe("playerGestures", () => {
     cleanup();
     vi.advanceTimersByTime(1000);
     expect(calls).toEqual([]);
+  });
+});
+
+describe("holdGesture", () => {
+  function setup() {
+    const calls: unknown[][] = [];
+    const node = new Surface();
+    const cleanup = holdGesture({
+      holdStart: () => void calls.push(["start"]),
+      holdSwipe: (direction) => void calls.push(["swipe", direction]),
+      holdEnd: () => void calls.push(["end"]),
+    })(node as unknown as HTMLElement);
+    const send = (type: string, y = 250) => {
+      const event = Object.assign(new Event(type, { cancelable: true }), {
+        button: 0,
+        pointerId: 7,
+        clientX: 500,
+        clientY: y,
+      });
+      node.dispatchEvent(event);
+      return event;
+    };
+    return { calls, cleanup, send };
+  }
+
+  it("holds, swipes and lets go, keeping the page still meanwhile", () => {
+    const { calls, send } = setup();
+    send("pointerdown");
+    expect(send("touchmove").defaultPrevented).toBe(false);
+    vi.advanceTimersByTime(500);
+    expect(send("touchmove").defaultPrevented).toBe(true);
+    send("pointermove", 200);
+    send("pointermove", 250);
+    send("pointerup");
+    expect(calls).toEqual([["start"], ["swipe", "up"], ["swipe", "down"], ["end"]]);
+  });
+
+  it("leaves a drag to the page", () => {
+    const { calls, send } = setup();
+    send("pointerdown");
+    send("pointermove", 200);
+    vi.advanceTimersByTime(1000);
+    send("pointerup");
+    expect(calls).toEqual([]);
+  });
+
+  it("ends a hold when what it is on goes away", () => {
+    const { calls, cleanup, send } = setup();
+    send("pointerdown");
+    vi.advanceTimersByTime(500);
+    cleanup();
+    expect(calls).toEqual([["start"], ["end"]]);
   });
 });

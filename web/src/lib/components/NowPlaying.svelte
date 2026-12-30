@@ -17,10 +17,13 @@
   } from "@lucide/svelte";
   import { formatTime, titleHref } from "../api";
   import { modal } from "../dialog";
+  import { holdGesture } from "../player/gestures";
+  import { prefs } from "../player/prefs.svelte";
   import { trackName } from "../link-text";
   import { player } from "../player.svelte";
   import { sources } from "../sources.svelte";
   import { toasts } from "../toast.svelte";
+  import HeldSpeed from "./player/HeldSpeed.svelte";
 
   /** The navigation under it is showing its icons alone, so there is less to stay clear of. */
   let { low = false }: { low?: boolean } = $props();
@@ -76,6 +79,39 @@
       toasts.error(e);
     }
   }
+
+  // Holding the poster holds the other player's speed, as holding the video does where it plays.
+  let holding = $state(false);
+  /** A swipe's lock, until the other device's state says so too. */
+  let wanted = $state<boolean | null>(null);
+  const locked = $derived(wanted ?? !!s.speedLocked);
+  let wantedTimer: ReturnType<typeof setTimeout> | undefined;
+  // One after another: a release must not overtake its hold.
+  let sent = Promise.resolve();
+  const send = (name: string, body?: Record<string, unknown>) =>
+    (sent = sent.then(() => cmd(name, body)));
+
+  const speedHold = holdGesture({
+    holdStart() {
+      if (!canControl) return;
+      holding = true;
+      clearTimeout(wantedTimer);
+      if (s.paused) void send("resume");
+      void send("speed", { type: "hold", value: prefs.value.holdSpeed });
+    },
+    holdSwipe(direction) {
+      if (!holding || (direction === "up") === locked) return;
+      navigator.vibrate?.(10);
+      wanted = direction === "up";
+      void send("speed", { type: wanted ? "lock" : "unlock" });
+    },
+    holdEnd() {
+      if (!holding) return;
+      holding = false;
+      void send("speed", { type: "release" });
+      wantedTimer = setTimeout(() => (wanted = null), 1500);
+    },
+  });
 
   function openSources() {
     if (!s.provider || !s.url || !s.data) return;
@@ -182,7 +218,14 @@
 
     <div class="body">
       <div class="artwork">
-        <div class="cover">
+        {#if holding || locked}
+          <HeldSpeed
+            speed={locked && s.speedLocked ? (s.speed ?? 1) : prefs.value.holdSpeed}
+            {locked}
+            {holding}
+          />
+        {/if}
+        <div class="cover" {@attach speedHold}>
           {#if s.poster && failedPoster !== s.poster}<img
               onerror={() => (failedPoster = s.poster ?? null)}
               src={s.poster}
@@ -554,7 +597,13 @@
     align-items: center;
     gap: clamp(36px, 6vw, 80px);
   }
+  .artwork {
+    position: relative;
+  }
   .cover {
+    /* A long press is for the speed, not for the browser's own menu or a selection. */
+    -webkit-touch-callout: none;
+    user-select: none;
     width: 100%;
     aspect-ratio: 2 / 3;
     border-radius: var(--radius-lg);
@@ -566,6 +615,7 @@
     box-shadow: 0 24px 70px rgb(0 0 0 / 0.45);
   }
   .cover img {
+    pointer-events: none;
     width: 100%;
     height: 100%;
     object-fit: cover;

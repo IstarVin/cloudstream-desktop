@@ -24,6 +24,85 @@ const HOLD_SWIPE = 48;
 /** Drags starting this close to the top or bottom edge are left to the system (and the controls). */
 const EDGE = 48;
 
+/** Follows a held finger and says when it has moved up or down far enough to mean it. */
+function heldSwipe(y: number) {
+  // How far up and down it has been since it last meant something.
+  let top = y;
+  let bottom = y;
+  return (y: number): "up" | "down" | null => {
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+    const up = bottom - y >= HOLD_SWIPE;
+    if (!up && y - top < HOLD_SWIPE) return null;
+    top = bottom = y;
+    return up ? "up" : "down";
+  };
+}
+
+/**
+ * The player's hold for speed on something else, such as the remote's poster. A drag that starts before the hold is
+ * left to the page, to scroll it.
+ */
+export function holdGesture(h: Pick<GestureHandlers, "holdStart" | "holdSwipe" | "holdEnd">) {
+  return (node: HTMLElement) => {
+    let start: { x: number; y: number; id: number } | null = null;
+    let swipe: ReturnType<typeof heldSwipe> | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const stop = () => {
+      clearTimeout(timer);
+      start = null;
+      if (swipe) {
+        swipe = null;
+        h.holdEnd();
+      }
+    };
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || start) return;
+      start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      timer = setTimeout(() => {
+        swipe = heldSwipe(start!.y);
+        // Without it, a release over something else would never arrive and the speed would stay.
+        node.setPointerCapture(e.pointerId);
+        navigator.vibrate?.(10);
+        h.holdStart();
+      }, HOLD_AFTER);
+    };
+    const move = (e: PointerEvent) => {
+      if (!start || e.pointerId !== start.id) return;
+      if (swipe) {
+        const direction = swipe(e.clientY);
+        if (direction) h.holdSwipe(direction);
+      } else if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > SLOP) stop();
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId === start?.id) stop();
+    };
+    // A held finger that swipes must not scroll the page, nor a long press open the browser's menu.
+    const still = (e: Event) => {
+      if (swipe) e.preventDefault();
+    };
+    const menu = (e: Event) => e.preventDefault();
+
+    node.addEventListener("pointerdown", down);
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", up);
+    node.addEventListener("pointercancel", up);
+    node.addEventListener("touchmove", still, { passive: false });
+    node.addEventListener("contextmenu", menu);
+    return () => {
+      node.removeEventListener("pointerdown", down);
+      node.removeEventListener("pointermove", move);
+      node.removeEventListener("pointerup", up);
+      node.removeEventListener("pointercancel", up);
+      node.removeEventListener("touchmove", still);
+      node.removeEventListener("contextmenu", menu);
+      // Gone mid-hold (the remote was closed): nothing else would end it.
+      stop();
+    };
+  };
+}
+
 /** Pointer gestures on the video: taps, multi-tap seeking, hold for speed, horizontal scrubbing, vertical swipes. */
 export function playerGestures(h: GestureHandlers) {
   return (node: HTMLElement) => {
@@ -33,8 +112,7 @@ export function playerGestures(h: GestureHandlers) {
     let tapTimer: ReturnType<typeof setTimeout> | undefined;
     let lastTap = { at: 0, side: 0 as -1 | 0 | 1, count: 0 };
     let lastY = 0;
-    // How far up and down a held finger has been since it last meant something.
-    let held = { top: 0, bottom: 0 };
+    let swipe = heldSwipe(0);
     let verticalSide: -1 | 1 = 1;
 
     const sideOf = (x: number): -1 | 0 | 1 => {
@@ -58,7 +136,7 @@ export function playerGestures(h: GestureHandlers) {
       holdTimer = setTimeout(() => {
         if (mode !== "none") return;
         mode = "hold";
-        held = { top: start!.y, bottom: start!.y };
+        swipe = heldSwipe(start!.y);
         // Without it, a release over something else would never arrive and the speed would stay.
         node.setPointerCapture(e.pointerId);
         clearTimeout(tapTimer);
@@ -89,13 +167,8 @@ export function playerGestures(h: GestureHandlers) {
         if (mode !== "cancelled") node.setPointerCapture(e.pointerId);
       }
       if (mode === "hold") {
-        const y = e.clientY;
-        held = { top: Math.min(held.top, y), bottom: Math.max(held.bottom, y) };
-        const up = held.bottom - y >= HOLD_SWIPE;
-        if (up || y - held.top >= HOLD_SWIPE) {
-          held = { top: y, bottom: y };
-          h.holdSwipe(up ? "up" : "down");
-        }
+        const direction = swipe(e.clientY);
+        if (direction) h.holdSwipe(direction);
       } else if (mode === "scrub") h.scrub(dx / r.width, false);
       else if (mode === "vertical") {
         h.vertical(verticalSide, (lastY - e.clientY) / r.height, false);

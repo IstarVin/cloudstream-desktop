@@ -4,6 +4,10 @@ package com.istarvin.cloudstream.player
 
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import android.app.Application
 import android.media.AudioManager
@@ -48,6 +52,7 @@ import desktop.player.EmbeddedSubtitlePreference
 import desktop.player.Languages
 import desktop.player.LinkExpiry
 import desktop.player.PlayerState
+import desktop.player.SpeedHold
 import desktop.player.Track
 import desktop.player.SkipRange
 import desktop.player.SkipRule
@@ -142,6 +147,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     private val progressServer get() = api.server?.takeIf { it.baseUrl == openedOn?.baseUrl } ?: openedOn
     val engine = Engine(application, api.http)
     val player get() = engine.player
+    private val speedHold = SpeedHold()
+    /** A held speed was locked on, here or by a remote. */
+    var speedLocked by mutableStateOf(false)
+        private set
     /** The player as the notification and media buttons see it, with next/previous moving between episodes. */
     val sessionPlayer by lazy {
         EpisodePlayer(
@@ -1355,6 +1364,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
             duration = duration(),
             paused = paused,
             volume = deviceVolume(),
+            speed = player.playbackParameters.speed.toDouble(),
+            speedLocked = speedLocked,
             title = item.details.name,
             episodeLabel = item.label,
             provider = item.details.provider,
@@ -1374,6 +1385,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
     /** Another device cast something here while the player is open: play it in place. */
     override fun castPlay(req: PlayRequest) = request(req)
 
+    /** Holds, locks, unlocks or releases the speed, see [SpeedHold]. */
+    fun speed(type: String?, value: Double? = null) {
+        val rate = speedHold.command(type, value, player.playbackParameters.speed.toDouble())
+        if (rate != null) player.playbackParameters = PlaybackParameters(rate.toFloat())
+        speedLocked = speedHold.locked
+    }
+
+    /** A speed was picked from the menu, which takes a lock's place. */
+    fun speedPicked() {
+        speedHold.clear()
+        speedLocked = false
+    }
+
     /** A command from a controlling device, with the meaning it has for the desktop's mpv. */
     override fun castCommand(cmd: String, body: PlayerCommand) {
         val s = _session.value
@@ -1386,6 +1410,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application),
                 player.seekTo((to.coerceAtLeast(0.0) * 1000).toLong())
             }
             "volume" -> setDeviceVolume(body.value ?: 100.0)
+            "speed" -> speed(body.type, body.value)
             "stop" -> {
                 saveProgress(force = true)
                 pause()

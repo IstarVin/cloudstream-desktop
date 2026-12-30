@@ -169,6 +169,7 @@ class Playback internal constructor(
     private val debugFailSources = System.getProperty("cs.debug.failSources")?.split(',')?.map(String::trim)?.toSet().orEmpty()
 
     private val _state = MutableStateFlow(PlayerState())
+    private val speedHold = SpeedHold()
     val state: StateFlow<PlayerState> = _state
 
     init {
@@ -749,7 +750,7 @@ class Playback internal constructor(
             }
         }
         coreIdle = false
-        listOf("time-pos", "duration", "pause", "volume", "track-list", "idle-active", "core-idle").forEachIndexed { i, p -> ipc.post("observe_property", i + 1, p) }
+        listOf("time-pos", "duration", "pause", "volume", "track-list", "idle-active", "core-idle", "speed").forEachIndexed { i, p -> ipc.post("observe_property", i + 1, p) }
         defaults = TrackDefaults()
         try {
             defaults = TrackDefaults(trackOption(ipc, "aid"), trackOption(ipc, "sid"), alang = (ipc.command("get_property", "alang") as? JsonArray)?.isNotEmpty() == true)
@@ -795,6 +796,7 @@ class Playback internal constructor(
                 // The next item is starting mpv again already.
                 if (s != null && s.ipc !== ipc) return
                 endSession()
+                speedHold.clear()
                 _state.value = PlayerState()
             }
         }
@@ -836,6 +838,10 @@ class Playback internal constructor(
                 _state.update { it.copy(paused = p, status = if (it.status == "playing" || it.status == "paused") (if (p) "paused" else "playing") else it.status) }
             }
             "volume" -> (data as? JsonPrimitive)?.doubleOrNull?.let { v -> _state.update { it.copy(volume = v) } }
+            "speed" -> (data as? JsonPrimitive)?.doubleOrNull?.let { v ->
+                speedHold.changedElsewhere(v)
+                _state.update { it.copy(speed = v, speedLocked = speedHold.locked) }
+            }
             "core-idle" -> coreIdle = (data as? JsonPrimitive)?.booleanOrNull == true
             "track-list" -> {
                 tracks = MpvTrack.list(data)
@@ -959,10 +965,19 @@ class Playback internal constructor(
             "resume" -> ipc?.command("set_property", "pause", false)
             "seek" -> ipc?.command("seek", body.seconds ?: 0.0, if (body.relative) "relative" else "absolute")
             "volume" -> ipc?.command("set_property", "volume", body.value ?: 100.0)
+            "speed" -> if (ipc != null) {
+                val rate = speedHold.command(body.type, body.value, _state.value.speed)
+                // Said at once, not when mpv reports it: a command right behind this one goes by it.
+                _state.update { it.copy(speed = rate ?: it.speed, speedLocked = speedHold.locked) }
+                if (rate != null) ipc.command("set_property", "speed", rate)
+            }
             "stop" -> {
                 requests++
                 endSession()
-                _state.update { PlayerState(mpvRunning = mpv.running, volume = it.volume) }
+                // mpv keeps its speed for the next file.
+                val back = speedHold.end()
+                _state.update { PlayerState(mpvRunning = mpv.running, volume = it.volume, speed = back ?: it.speed) }
+                if (back != null) ipc?.command("set_property", "speed", back)
                 script("loading-done", null)
                 ipc?.command("stop")
             }

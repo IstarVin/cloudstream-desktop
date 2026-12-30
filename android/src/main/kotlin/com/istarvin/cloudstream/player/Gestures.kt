@@ -2,8 +2,14 @@ package com.istarvin.cloudstream.player
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -38,6 +44,53 @@ interface GestureHandler {
 }
 
 private enum class Mode { Hold, Seek, Vertical, Pinch, Ignore }
+
+/** Follows the held finger [id] until it lifts, and says when it has moved up or down by [swipe] pixels. */
+private suspend fun AwaitPointerEventScope.followHold(id: PointerId, from: Float, swipe: Float, onSwipe: (up: Boolean) -> Unit) {
+    // How far up and down the finger has been since it last meant something.
+    var top = from
+    var bottom = from
+    do {
+        val ev = awaitPointerEvent()
+        val c = ev.changes.firstOrNull { it.id == id && it.pressed }
+        if (c != null) {
+            val y = c.position.y
+            top = minOf(top, y)
+            bottom = maxOf(bottom, y)
+            val up = bottom - y >= swipe
+            if (up || y - top >= swipe) {
+                top = y
+                bottom = y
+                onSwipe(up)
+            }
+        }
+        ev.changes.forEach { it.consume() }
+    } while (ev.changes.any { it.pressed })
+}
+
+/**
+ * The player's hold for speed on something else, such as the remote's poster. A drag that starts before the hold is
+ * left to the parent, to scroll or close it.
+ */
+fun Modifier.holdGesture(onStart: () -> Unit, onSwipe: (up: Boolean) -> Unit, onEnd: () -> Unit): Modifier = composed {
+    // The gesture outlives recompositions, and must call what the latest one passed.
+    val start by rememberUpdatedState(onStart)
+    val swiped by rememberUpdatedState(onSwipe)
+    val end by rememberUpdatedState(onEnd)
+    pointerInput(Unit) {
+        val holdSwipe = 48.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            start()
+            try {
+                followHold(held.id, held.position.y, holdSwipe) { swiped(it) }
+            } finally {
+                end()
+            }
+        }
+    }
+}
 
 /**
  * The player's touch surface. One gesture at a time: a tap or multi-tap (seeking at the sides, pause or resume in the middle), a long press (held for speed, and swiped up or down to lock or unlock it), a horizontal
@@ -126,26 +179,8 @@ fun Modifier.playerGestures(handler: GestureHandler, locked: Boolean, swipeSeek:
                 when (mode ?: if (locked) Mode.Ignore else Mode.Hold) {
                     Mode.Hold -> {
                         handler.onHoldStart()
-                        // How far up and down the finger has been since it last meant something.
-                        var top = start.y
-                        var bottom = start.y
                         try {
-                            do {
-                                val ev = awaitPointerEvent()
-                                val c = ev.changes.firstOrNull { it.id == down.id && it.pressed }
-                                if (c != null) {
-                                    val y = c.position.y
-                                    top = minOf(top, y)
-                                    bottom = maxOf(bottom, y)
-                                    val swipedUp = bottom - y >= holdSwipe
-                                    if (swipedUp || y - top >= holdSwipe) {
-                                        top = y
-                                        bottom = y
-                                        handler.onHoldSwipe(swipedUp)
-                                    }
-                                }
-                                ev.changes.forEach { it.consume() }
-                            } while (ev.changes.any { it.pressed })
+                            followHold(down.id, start.y, holdSwipe, handler::onHoldSwipe)
                         } finally {
                             handler.onHoldEnd()
                         }

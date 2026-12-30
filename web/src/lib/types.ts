@@ -235,6 +235,9 @@ export interface PlayerState {
   duration: number;
   paused: boolean;
   volume: number;
+  speed?: number;
+  /** A held speed was locked on. */
+  speedLocked?: boolean;
   title?: string | null;
   episodeLabel?: string | null;
   provider?: string | null;

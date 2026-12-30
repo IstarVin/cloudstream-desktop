@@ -178,7 +178,7 @@ private fun Status(shown: Boolean, modifier: Modifier, content: @Composable () -
 }
 
 @Composable
-private fun HeldSpeed(speed: Float, locked: Boolean, holding: Boolean) {
+internal fun HeldSpeed(speed: Float, locked: Boolean, holding: Boolean) {
     Row(
         Modifier.glass(CircleShape).animateContentSize().heightIn(min = 40.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,

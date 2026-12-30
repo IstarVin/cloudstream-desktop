@@ -217,6 +217,8 @@ class WebPlayer {
   rate = $state(1);
   /** A held speed that was locked on: the speed to go back to, or null without a lock. */
   speedLock = $state<number | null>(null);
+  /** The speed to go back to once a held one is let go. */
+  private heldFrom: number | null = null;
 
   skips = $state<SkipRange[]>([]);
   /** The opening/ending the position is in, while the player offers to skip it. */
@@ -362,6 +364,7 @@ class WebPlayer {
     video.muted = prefs.value.muted;
     this.rate = video.playbackRate;
     this.speedLock = null;
+    this.heldFrom = null;
     for (const w of this.videoWaiters.splice(0)) w(video);
   }
 
@@ -1824,6 +1827,33 @@ class WebPlayer {
 
   unlockRate() {
     if (this.speedLock != null) this.setRate(this.speedLock);
+  }
+
+  /** Plays at [rate] until [releaseRate], unless [lockHeld] keeps it. `SpeedHold` in `shared/` does the same. */
+  holdRate(rate: number) {
+    if (!this.video) return;
+    // Held again under a lock, or after a release that never arrived: the way back stays.
+    this.heldFrom ??= this.speedLock ?? this.video.playbackRate;
+    this.video.playbackRate = rate;
+  }
+
+  lockHeld() {
+    if (this.video && this.heldFrom != null) this.lockRate(this.video.playbackRate, this.heldFrom);
+  }
+
+  unlockHeld() {
+    if (!this.video) return;
+    const held = this.video.playbackRate;
+    this.unlockRate();
+    // Still held until the release.
+    this.video.playbackRate = held;
+  }
+
+  releaseRate() {
+    if (this.video && this.heldFrom != null)
+      this.video.playbackRate =
+        this.speedLock == null ? this.heldFrom : this.video.defaultPlaybackRate;
+    this.heldFrom = null;
   }
 }
 

@@ -470,6 +470,51 @@ class PlaybackTest {
         assertEquals(35.0, playback.state.value.volume)
     }
 
+    private fun speed(type: String) = command("speed", PlayerCommand(type = type, value = 2.0))
+    private fun setSpeeds() = mpv.commands.filter { it.take(2) == listOf("set_property", "speed") }.map { it[2].toDouble() }
+    private fun shownSpeed() = playback.state.value.let { it.speed to it.speedLocked }
+
+    @Test
+    fun `a held speed is let go of on release, unless it was locked`() {
+        play()
+        untilLoads(1)
+        mpv.load()
+        untilPlaying()
+        speed("hold")
+        speed("release")
+        assertEquals(listOf(2.0, 1.0), setSpeeds())
+
+        speed("hold")
+        speed("lock")
+        speed("release")
+        assertEquals(2.0 to true, shownSpeed())
+        // Held again, unlocked and released: back to the speed from before the lock.
+        speed("hold")
+        speed("unlock")
+        speed("release")
+        assertEquals(1.0 to false, shownSpeed())
+        assertEquals(listOf(2.0, 1.0, 2.0, 2.0, 1.0), setSpeeds())
+    }
+
+    @Test
+    fun `a lock is over once mpv changes speed by itself, and stop goes back from one`() {
+        play()
+        untilLoads(1)
+        mpv.load()
+        untilPlaying()
+        speed("hold")
+        speed("lock")
+        speed("release")
+        mpv.property("speed", JsonPrimitive(1.5))
+        until("the lock is over") { shownSpeed() == 1.5 to false }
+
+        speed("hold")
+        speed("lock")
+        command("stop")
+        assertEquals(1.5 to false, shownSpeed())
+        assertEquals(1.5, setSpeeds().last())
+    }
+
     private val audio = arrayOf(FakeTrack("audio", 1, "hin"), FakeTrack("audio", 2, "jpn"), FakeTrack("audio", 3, "tam"))
     private fun pickedAudio() = mpv.commands.filter { it.take(2) == listOf("set_property", "aid") }.map { it[2] }
 
