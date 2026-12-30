@@ -222,7 +222,7 @@
         {#each filters as filter (filter.id)}
           {@const Icon = categoryIcons[filter.id]}
           <button
-            class={["chip", { on: contentTypes.includes(filter.id) }]}
+            class={["chip type-chip", { on: contentTypes.includes(filter.id) }]}
             aria-pressed={contentTypes.includes(filter.id)}
             onclick={() => toggleFilter(filter.id)}
           >
@@ -452,35 +452,6 @@
     gap: 8px;
     margin-top: 12px;
   }
-  /* Lower than other chips, for there can be ten of them over the list. */
-  .filters .chip {
-    position: relative;
-    min-height: 32px;
-    padding: 0 11px;
-    font-size: var(--fs-body-sm);
-    line-height: 1;
-    transition:
-      background-color 160ms,
-      border-color 160ms,
-      color 160ms;
-  }
-  /* A press in the gap over or under a chip counts too. */
-  .filters .chip::after {
-    content: "";
-    position: absolute;
-    inset: -5px -1px;
-  }
-  .filters .chip span {
-    display: block;
-    line-height: 20px;
-  }
-  .filters .chip :global(svg) {
-    display: block;
-    flex: 0 0 14px;
-  }
-  .filters .chip:hover:not(.on) {
-    border-color: var(--muted);
-  }
   /* Clear glass like the pill, and so is what stands on it. The words are lighter for the lighter ground. */
   .source-browser {
     --surface-2: rgb(255 255 255 / 0.08);
@@ -599,7 +570,6 @@
     overflow-wrap: anywhere;
   }
   @media (prefers-reduced-motion: reduce) {
-    .filters .chip,
     .source-trigger,
     .source-trigger :global(.chevron) {
       transition: none;

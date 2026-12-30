@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -162,11 +163,13 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     }
 }
 
+private class TypeGroup(val icon: ImageVector, val types: Set<String>)
+
 private val TYPE_GROUPS = linkedMapOf(
-    "Movies" to setOf("Movie", "AnimeMovie"),
-    "Series" to setOf("TvSeries", "AsianDrama", "Cartoon", "Documentary"),
-    "Anime" to setOf("Anime", "OVA", "AnimeMovie"),
-    "Live" to setOf("Live"),
+    "Movies" to TypeGroup(Lucide.Film, setOf("Movie", "AnimeMovie")),
+    "Series" to TypeGroup(Lucide.Tv, setOf("TvSeries", "AsianDrama", "Cartoon", "Documentary")),
+    "Anime" to TypeGroup(Lucide.Sparkles, setOf("Anime", "OVA", "AnimeMovie")),
+    "Live" to TypeGroup(Lucide.Radio, setOf("Live")),
 )
 
 /** Searches every source, or with [initialSource] only that one until the user asks for all of them. */
@@ -222,7 +225,7 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
 
     LaunchedEffect(initial) { if (initial.isNotBlank() && initial == query && initial != vm.lastQuery) vm.search(initial, source) }
 
-    val visible = results.map { (p, items) -> p to items.filter { type == null || it.type in TYPE_GROUPS.getValue(type!!) } }
+    val visible = results.map { (p, items) -> p to items.filter { type == null || it.type in TYPE_GROUPS.getValue(type!!).types } }
         .filter { it.second.isNotEmpty() }
     val searched = vm.lastQuery.isNotEmpty()
     /** The search itself didn't get through, rather than one source of many. */
@@ -413,8 +416,8 @@ private fun TypeFilters(type: String?, onType: (String?) -> Unit) {
     ) {
         (listOf("All") + TYPE_GROUPS.keys).forEach { label ->
             val value = label.takeUnless { it == "All" }
-            PillChip(
-                label, type == value, { onType(value) },
+            TypeChip(
+                label, TYPE_GROUPS[label]?.icon ?: Lucide.LayoutGrid, type == value, { onType(value) },
                 if (type == value) Modifier.focusRequester(selected) else Modifier,
             )
         }

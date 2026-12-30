@@ -653,6 +653,52 @@ h3 {
   color: var(--text);
 }
 
+/*
+ * A content type to filter by, with its icon: in the source picker and over search results. Lower than other chips, for
+ * there can be ten of them over a list, and of clear glass.
+ */
+.chip.type-chip {
+  --surface-2: rgb(255 255 255 / 0.08);
+  --surface-3: rgb(255 255 255 / 0.14);
+  --muted: var(--on-glass);
+  position: relative;
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: var(--fs-body-sm);
+  line-height: 1;
+  transition:
+    background-color 160ms,
+    border-color 160ms,
+    color 160ms;
+}
+
+/* A press in the gap over or under a chip counts too. */
+.chip.type-chip::after {
+  content: "";
+  position: absolute;
+  inset: -5px -1px;
+}
+
+.chip.type-chip span {
+  display: block;
+  line-height: 20px;
+}
+
+.chip.type-chip svg {
+  display: block;
+  flex: 0 0 14px;
+}
+
+.chip.type-chip:hover:not(.on) {
+  border-color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip.type-chip {
+    transition: none;
+  }
+}
+
 /* A group of rows on one card, parted by hairlines that start where a row's text does (--inset). */
 .rows-card {
   overflow: clip;

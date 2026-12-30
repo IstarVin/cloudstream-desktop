@@ -8,7 +8,17 @@
   import type { SearchItem } from "#lib/types";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { History, RefreshCw, Search, X } from "@lucide/svelte";
+  import {
+    Film,
+    History,
+    LayoutGrid,
+    Radio,
+    RefreshCw,
+    Search,
+    Sparkles,
+    Tv,
+    X,
+  } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
 
@@ -17,13 +27,14 @@
   // The URL holds the submitted query; the input keeps its own draft across navigation.
   const urlQuery = () => page.url.searchParams.get("q") ?? "";
 
-  const TYPE_GROUPS: Record<string, string[]> = {
-    Movies: ["Movie", "AnimeMovie"],
-    Series: ["TvSeries", "AsianDrama", "Cartoon", "Documentary"],
-    Anime: ["Anime", "OVA", "AnimeMovie"],
-    Live: ["Live"],
+  const TYPE_GROUPS = {
+    Movies: { icon: Film, types: ["Movie", "AnimeMovie"] },
+    Series: { icon: Tv, types: ["TvSeries", "AsianDrama", "Cartoon", "Documentary"] },
+    Anime: { icon: Sparkles, types: ["Anime", "OVA", "AnimeMovie"] },
+    Live: { icon: Radio, types: ["Live"] },
   };
-  const matches = (i: SearchItem) => !st.type || TYPE_GROUPS[st.type].includes(i.type ?? "");
+  const matches = (i: SearchItem) =>
+    !st.type || TYPE_GROUPS[st.type as keyof typeof TYPE_GROUPS].types.includes(i.type ?? "");
   const visible = $derived(
     st.results.map((r) => ({ ...r, items: r.items.filter(matches) })).filter((r) => r.items.length),
   );
@@ -138,18 +149,22 @@
   {#if submittedQuery}
     <div class="scroll-x filters" role="group" aria-label="Filter search results">
       <button
-        class="chip"
-        class:on={st.type === null}
+        class={["chip type-chip", { on: st.type === null }]}
         aria-pressed={st.type === null}
-        onclick={() => (st.type = null)}>All</button
+        onclick={() => (st.type = null)}
       >
-      {#each Object.keys(TYPE_GROUPS) as t (t)}
+        <LayoutGrid size={14} strokeWidth={1.8} aria-hidden="true" />
+        <span>All</span>
+      </button>
+      {#each Object.entries(TYPE_GROUPS) as [t, { icon: Icon }] (t)}
         <button
-          class="chip"
-          class:on={st.type === t}
+          class={["chip type-chip", { on: st.type === t }]}
           aria-pressed={st.type === t}
-          onclick={() => (st.type = st.type === t ? null : t)}>{t}</button
+          onclick={() => (st.type = st.type === t ? null : t)}
         >
+          <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
+          <span>{t}</span>
+        </button>
       {/each}
     </div>
   {/if}
@@ -302,8 +317,9 @@
   }
   /* The padding keeps the focus ring from being clipped by the scrolling row. */
   .filters {
-    margin: 16px -4px 0;
-    padding: 4px;
+    margin: 14px -4px 0;
+    /* Room for the press area over and under the chips, which would otherwise scroll. */
+    padding: 6px 4px;
     gap: 8px;
     scroll-padding-inline: 4px;
   }

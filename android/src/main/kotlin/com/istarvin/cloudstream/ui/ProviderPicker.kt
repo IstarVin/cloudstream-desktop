@@ -191,7 +191,11 @@ fun ProviderPicker(
                                         filters.first().id -> if (waiting) Modifier.focusRequester(startFocus) else Modifier
                                         else -> Modifier
                                     }
-                                    SourceCategoryChip(group, categories, onCategories, focus)
+                                    val active = group.id in categories
+                                    TypeChip(
+                                        group.label, contentTypeIcon(group.id), active,
+                                        { onCategories(if (active) categories - group.id else categories + group.id) }, focus,
+                                    )
                                 }
                             }
                         }
@@ -299,16 +303,16 @@ private fun contentTypeIcon(id: String): ImageVector = when (id) {
     else -> Lucide.Ellipsis
 }
 
+/** A content type to filter by, with its icon: in the source picker and over search results. */
 @Composable
-private fun SourceCategoryChip(group: ContentTypes.Group, categories: Set<String>, onCategories: (Set<String>) -> Unit, modifier: Modifier) {
-    val active = group.id in categories
+internal fun TypeChip(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     // Material keeps a 48dp touch target around the compact chip.
     // The label and width stay stable when selection changes.
     FilterChip(
-        selected = active,
-        onClick = { onCategories(if (active) categories - group.id else categories + group.id) },
-        label = { Text(group.label, style = MaterialTheme.typography.labelMedium) },
-        leadingIcon = { Icon(contentTypeIcon(group.id), null, modifier = Modifier.size(16.dp)) },
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+        leadingIcon = { Icon(icon, null, modifier = Modifier.size(16.dp)) },
         shape = MaterialTheme.shapes.large,
         colors = FilterChipDefaults.filterChipColors(
             containerColor = SheetFill,
@@ -320,7 +324,7 @@ private fun SourceCategoryChip(group: ContentTypes.Group, categories: Set<String
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,
-            selected = active,
+            selected = selected,
             borderColor = MaterialTheme.colorScheme.outlineVariant,
             selectedBorderColor = MaterialTheme.colorScheme.primary,
             selectedBorderWidth = 1.dp,

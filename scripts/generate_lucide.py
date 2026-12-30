@@ -25,7 +25,7 @@ app-window arrow-left arrow-right arrow-up bookmark captions cast check
 chevron-down chevron-left chevron-right chevron-up circle-alert circle-arrow-up circle-check
 circle-play clapperboard cloud-off download drama ellipsis external-link eye eye-off
 fast-forward film gauge globe history house info layers library list-checks
-list-ordered list-video lock lock-open minus monitor monitor-play move-horizontal
+layout-grid list-ordered list-video lock lock-open minus monitor monitor-play move-horizontal
 pause pencil play plus puzzle radio rectangle-horizontal refresh-cw rotate-ccw
 rotate-cw search server settings-2 shield skip-back skip-forward smartphone smile
 sparkles square star sun trash-2 triangle-alert tv user volume-1 volume-2 x zoom-in
