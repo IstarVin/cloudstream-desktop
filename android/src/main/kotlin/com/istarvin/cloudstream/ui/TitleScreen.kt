@@ -908,19 +908,24 @@ private fun ChoiceMenu(expanded: Boolean, onDismiss: () -> Unit, choices: List<S
 /** An action above the episodes, with its name in [words] where the icon alone wouldn't say what it does. */
 @Composable
 private fun HeaderButton(
-    icon: ImageVector, label: String, description: String = label, tint: Color = Palette.muted, words: Boolean = LocalTv.current, onClick: () -> Unit,
+    icon: ImageVector, label: String, description: String = label, tint: Color = Palette.muted, words: Boolean = LocalTv.current,
+    off: Boolean = false, onClick: () -> Unit,
 ) {
+    // Off, it still holds the remote's focus, which would otherwise jump away as the last episode is queued.
+    val enabled = LocalTv.current || !off
+    val color = if (off) tint.copy(alpha = 0.5f) else tint
     if (words) TextButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.heightIn(min = 48.dp).tvFocusIndicator()
             .then(if (description != label) Modifier.semantics { contentDescription = description } else Modifier),
         shape = MaterialTheme.shapes.control,
         contentPadding = PaddingValues(horizontal = 12.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = tint),
+        colors = ButtonDefaults.textButtonColors(contentColor = color, disabledContentColor = color),
     ) {
-        Icon(icon, null, Modifier.size(18.dp), tint = tint)
+        Icon(icon, null, Modifier.size(18.dp), tint = color)
         Text(label, Modifier.padding(start = 8.dp), maxLines = 1)
-    } else IconButton(onClick = onClick) { Icon(icon, description, Modifier.size(EpisodeIconSize), tint = tint) }
+    } else IconButton(onClick = onClick, enabled = enabled) { Icon(icon, description, Modifier.size(EpisodeIconSize), tint = color) }
 }
 
 /** Which of [total] episodes are on screen. One control: the arrows step through the ranges that the middle picks from. */
@@ -1165,7 +1170,7 @@ internal fun BulkResult.summary(onDevice: Boolean): String? = when {
 
 /**
  * "Download season" / "Download all": queues the episodes of the selected season that have no download yet, in order.
- * It stays enabled when there is nothing to queue; pressing it then says why.
+ * With nothing to queue it is dimmed and off, as on the web; on TV it can still be pressed, which says why.
  */
 @Composable
 private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons: Boolean, words: Boolean, ui: DownloadUi) {
@@ -1203,6 +1208,7 @@ private fun DownloadSeason(d: Details, inSeason: List<Episode>, multipleSeasons:
     // The same button says how far it is, so a remote keeps its place on it.
     HeaderButton(
         Lucide.Download, queued ?: if (words) label else short, description = queued ?: label, words = true,
+        off = progress == null && available && todo.isEmpty(),
     ) {
         when {
             progress != null -> {}
