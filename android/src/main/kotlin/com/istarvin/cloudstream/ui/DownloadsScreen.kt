@@ -546,12 +546,12 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
         // The bar sits below the list, not over it, so every row can be reached and a remote can move between the two.
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.widthIn(max = pageWidth()).fillMaxSize().align(Alignment.TopCenter), state = listState, contentPadding = PaddingValues(top = bar.top, bottom = 32.dp + if (selecting) 0.dp else bar.bottom)) {
-                item { ScreenHeading("Downloads", subtitle = if (onDevice) "Episodes and movies saved on this device, to watch without a connection." else "Episodes and movies saved on the server. They keep downloading when you close the app.") { CastButton() } }
+                item { ScreenHeading("Downloads", subtitle = if (onDevice) "Episodes and movies saved on this device, to watch without a connection." else "Episodes and movies saved on the server. They keep downloading when you close the app.", bottom = 12.dp) { CastButton() } }
                 if (loaded && !connected) item { Notice("Lost the connection to the server. Reconnecting…") }
                 if (serverTools != null && !downloads.available) item { Notice(downloads.unavailableReason()) }
 
                 if (queue.isNotEmpty()) {
-                    item(key = "queue-head") { SectionHead(queueTitle(queue), queue.size.toString()) { if (!selecting) tools(bulkActions) } }
+                    item(key = "queue-head") { SectionHead(queueTitle(queue), queue.size.toString(), first = true) { if (!selecting) tools(bulkActions) } }
                     itemsIndexed(queue, key = { _, d -> "q" + d.id }) { i, d -> JoinedRow(i, queue.size) {
                         QueueRow(
                             d, canMoveFirst = d.status == "pending" && pendingIds.firstOrNull() != d.id,
@@ -566,7 +566,7 @@ fun DownloadsScreen(onTitle: (String, String) -> Unit, onBrowse: () -> Unit) {
                 }
                 if (finished.isNotEmpty()) {
                     val size = sizeOf(finished.flatten())
-                    item(key = "finished-head") { SectionHead("Downloaded", if (size > 0) formatBytes(size) else null) { if (!selecting && queue.isEmpty()) tools(emptyList()) } }
+                    item(key = "finished-head") { SectionHead("Downloaded", if (size > 0) formatBytes(size) else null, first = queue.isEmpty()) { if (!selecting && queue.isEmpty()) tools(emptyList()) } }
                     finished.forEachIndexed { at, group ->
                         val head = group.first()
                         val gap = Modifier.padding(top = if (at == 0) 0.dp else 12.dp)
@@ -702,9 +702,9 @@ private fun MoreActions(actions: List<MenuAction>, description: String) {
 
 /** A section's name, with how many or how much is in it, and what acts on the whole of it. */
 @Composable
-private fun SectionHead(title: String, note: String? = null, actions: @Composable () -> Unit = {}) {
+private fun SectionHead(title: String, note: String? = null, first: Boolean = false, actions: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter - 12.dp, top = 16.dp, bottom = 8.dp).heightIn(min = 48.dp),
+        Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter - 12.dp, top = if (first) 0.dp else 16.dp, bottom = 8.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
