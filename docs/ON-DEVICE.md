@@ -308,6 +308,9 @@ needs no programs of its own, and a way to keep going in the background.
    asked for while the app is on screen. The queue holds while there is no Wi-Fi (`DownloadNetwork`), as it does for a full disk; a
    cable counts as Wi-Fi. On the Android 14 emulator a download waited for Wi-Fi with mobile data on, and finished after its process
    was killed, also with the app on a desktop server.
+   A TV box is slow and has little memory, so since 2026-12-30 the downloads share it (`Turns`): segments go straight to the disk and all
+   downloads together have as many under way as "Connections per download" says (at least 4), one video is put together at a time, and
+   while the app plays a video they fetch one thing at a time between them. One that runs out of memory waits like after a lost connection.
 5. **The app** (done 2026-12-27). The tab, the buttons and the settings page show on "This device" too, with "Download only on Wi-Fi"
    there alone. `DownloadToolsDto.builtIn` says that no tools are needed. "Save to Downloads" copies the file itself (`SavedCopy.kt`):
    the system's downloader can't reach `this-device.invalid`. Deleting always deletes the files, which nothing else would list. With the

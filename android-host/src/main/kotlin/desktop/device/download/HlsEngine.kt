@@ -32,8 +32,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.BufferedSource
+import okio.buffer
+import okio.source
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -46,7 +51,11 @@ import java.util.concurrent.atomic.AtomicLong
  * version of the film the next time. So the playlist's shape is noted, and one segment fetched again: unless both are the same, the
  * download starts over.
  */
-class HlsEngine(private val client: () -> OkHttpClient, private val waitsMs: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 8_000)) : DownloadEngine {
+class HlsEngine(
+    private val client: () -> OkHttpClient,
+    private val waitsMs: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 8_000),
+    private val turns: Turns = Turns(),
+) : DownloadEngine {
     private class Part(val url: String, val from: Long, val length: Long, val file: File) {
         val range get() = if (length == C.LENGTH_UNSET.toLong()) null else from until from + length
     }
@@ -86,7 +95,7 @@ class HlsEngine(private val client: () -> OkHttpClient, private val waitsMs: Lis
             val formats = renditions.flatMap { Remuxer.formats(it.stretch(it.segments.take(1))) }
             val join = !accepts(formats, renditions)
             fetchAll(renditions.flatMap { it.segments.drop(1) }, totalUs)
-            return withContext(Dispatchers.IO) { put(renditions, join) }
+            return turns.join { withContext(Dispatchers.IO) { put(renditions, join) } }
         }
 
         // ---- what there is to fetch
@@ -153,7 +162,7 @@ class HlsEngine(private val client: () -> OkHttpClient, private val waitsMs: Lis
             val same = left.isNotEmpty() && note.isFile && note.readText() == shape && renditions.all { r ->
                 val here = r.segments.filter { it.part.file.isFile }
                 // With all of them here there is nothing to mix them up with.
-                here.isEmpty() || here.size == r.segments.size || here.first().part.let { load(it).contentEquals(it.file.readBytes()) }
+                here.isEmpty() || here.size == r.segments.size || here.first().part.let { part -> load(part).let { again -> alike(again, part.file).also { again.delete() } } }
             }
             if (!same) {
                 left.forEach { it.delete() }
@@ -171,17 +180,20 @@ class HlsEngine(private val client: () -> OkHttpClient, private val waitsMs: Lis
             if (range != null) header("Range", "bytes=${range.first}-${range.last}")
         }.build()
 
-        private suspend fun load(part: Part): ByteArray = persist {
-            client().fetch(request(part.url, part.range)) { res ->
-                if (!res.isSuccessful) throw Stop(refusal(res.code))
-                val bytes = res.body.bytes()
-                val range = part.range
-                when {
-                    bytes.isEmpty() -> throw IOException("empty")
-                    range == null || res.code == 206 && bytes.size.toLong() == part.length -> bytes
+        /** Fetches [part] into a file beside its own, which it returns: a segment can be too large to be held in memory with others. */
+        private suspend fun load(part: Part): File = persist {
+            turns.segment(req.connections) {
+                client().fetch(request(part.url, part.range)) { res ->
+                    if (!res.isSuccessful) throw Stop(refusal(res.code))
+                    val half = File(part.file.path + TEMPORARY)
+                    val source = res.body.source()
                     // The host doesn't send parts of a file.
-                    res.code == 200 && bytes.size > range.last -> bytes.copyOfRange(range.first.toInt(), range.last.toInt() + 1)
-                    else -> throw IOException("not the part")
+                    val cut = part.range != null && res.code == 200
+                    if (cut) try { source.skip(part.from) } catch (_: EOFException) { throw IOException("not the part") }
+                    val size = half.outputStream().use { source.copyTo(it, if (cut) part.length else Long.MAX_VALUE) }
+                    if (size == 0L) throw IOException("empty")
+                    if (part.range != null && size != part.length) throw IOException("not the part")
+                    half
                 }
             }
         }
@@ -202,13 +214,9 @@ class HlsEngine(private val client: () -> OkHttpClient, private val waitsMs: Lis
 
         private suspend fun store(part: Part): Int {
             if (part.file.isFile) return part.file.length().toInt()
-            val bytes = load(part)
-            withContext(Dispatchers.IO) {
-                val half = File(part.file.path + TEMPORARY)
-                half.writeBytes(bytes)
-                if (!half.renameTo(part.file)) throw IOException("rename")
-            }
-            return bytes.size
+            val half = load(part)
+            if (!half.renameTo(part.file)) throw IOException("rename")
+            return part.file.length().toInt()
         }
 
         private suspend fun get(segment: Segment, totalUs: Long) {
@@ -275,6 +283,37 @@ class HlsEngine(private val client: () -> OkHttpClient, private val waitsMs: Lis
     private companion object {
         /** The files of these segments, each header in front of the first it belongs to. */
         private fun List<Segment>.files(): List<File> = flatMapIndexed { i, s -> listOfNotNull(s.header?.file?.takeIf { i == 0 || this[i - 1].header != s.header }, s.part.file) }
+
+        /** Writes what this still has, up to [most] bytes, and returns how much that was. (Its own streams give 8 KB at a time.) */
+        private fun BufferedSource.copyTo(out: OutputStream, most: Long): Long {
+            val chunk = ByteArray(64 shl 10)
+            var done = 0L
+            while (done < most) {
+                var n = 0
+                val room = minOf(chunk.size.toLong(), most - done).toInt()
+                while (n < room) {
+                    val got = read(chunk, n, room - n)
+                    if (got < 0) break
+                    n += got
+                }
+                out.write(chunk, 0, n)
+                done += n
+                if (n < room) break
+            }
+            return done
+        }
+
+        private fun alike(a: File, b: File): Boolean = a.length() == b.length() && a.source().buffer().use { x ->
+            b.source().buffer().use { y ->
+                var left = a.length()
+                while (left > 0) {
+                    val n = minOf(left, 64L shl 10)
+                    if (x.readByteString(n) != y.readByteString(n)) return@use false
+                    left -= n
+                }
+                true
+            }
+        }
 
         const val TEMPORARY = ".tmp"
         val NAMES = mapOf("ac3" to "Dolby Digital sound (AC-3)", "eac3" to "Dolby Digital Plus sound (E-AC-3)", "eac3-joc" to "Dolby Atmos sound",

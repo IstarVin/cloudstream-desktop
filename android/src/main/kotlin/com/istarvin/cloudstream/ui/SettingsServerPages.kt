@@ -120,7 +120,7 @@ internal fun DownloadsPage(vm: SettingsViewModel) {
                     row {
                         ChoiceRow(
                             "Connections per download", withCurrent(listOf(1, 2, 4, 6, 8, 12, 16), s.downloadConnections), s.downloadConnections, { "$it" },
-                            help = "More can be faster, but some hosts block clients that open many.",
+                            help = "More can be faster, but some hosts block clients that open many." + if (tools?.builtIn == true) " Downloads that run together share them." else "",
                         ) { n -> vm.save("download_connections", n) { it.copy(downloadConnections = n) } }
                     }
                 }

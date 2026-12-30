@@ -29,6 +29,7 @@ import desktop.device.download.DownloadNetwork
 import desktop.device.download.FileEngine
 import desktop.device.download.HlsEngine
 import desktop.device.download.PickedFolder
+import desktop.device.download.Turns
 import desktop.download.DownloadManager
 import desktop.download.DownloadStore
 import desktop.download.PluginDownloadLinks
@@ -88,6 +89,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -132,6 +134,16 @@ object OnDeviceServer {
     val downloading: Flow<DownloadWork?> = queue.filterNotNull()
         .flatMapLatest { q -> combine(q.items, q.moving, wifiOnly) { all, moving, wifi -> DownloadWork.of(all, q.list(showNsfw = false), wifi, moving) } }
         .distinctUntilChanged()
+
+    /** The app's players that show a video now, from this server or another. */
+    private val players: MutableSet<Any> = ConcurrentHashMap.newKeySet()
+
+    val isPlaying: Boolean get() = players.isNotEmpty()
+
+    /** Says whether [player] is showing a video, which downloads then leave most of the device to. */
+    fun playing(player: Any, on: Boolean) {
+        if (on) players += player else players -= player
+    }
 
     /** Pauses everything that is running or waiting its turn. */
     suspend fun pauseDownloads() {
@@ -285,8 +297,9 @@ object OnDeviceServer {
         val root = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: File(context.filesDir, "downloads")
         // Without the library's cache: a film would push everything else out of it.
         val http by lazy { app.baseClient.newBuilder().cache(null).callTimeout(0, TimeUnit.SECONDS).connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build() }
-        val files = FileEngine({ http })
-        val streams = HlsEngine({ http })
+        val turns = Turns(::isPlaying)
+        val files = FileEngine({ http }, turns = turns)
+        val streams = HlsEngine({ http }, turns = turns)
         val network = DownloadNetwork(context, { settings.bool(Settings.DOWNLOAD_WIFI_ONLY) }) { queue.value?.refresh() }
         network.watch()
         return DownloadManager(

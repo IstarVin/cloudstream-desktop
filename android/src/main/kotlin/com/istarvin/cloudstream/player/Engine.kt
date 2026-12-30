@@ -36,6 +36,7 @@ import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.ui.SubtitleView
 import desktop.api.ClearKeyDto
 import desktop.api.StreamDto
+import desktop.device.OnDeviceServer
 import desktop.player.SubtitleLine
 import desktop.player.SubtitleLines
 import io.github.peerless2012.ass.media.AssHandler
@@ -144,6 +145,11 @@ class Engine(context: Context, private val http: OkHttpClient) {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) impatient = false
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (!events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) return
+                OnDeviceServer.playing(this@Engine, player.playWhenReady && player.playbackState in listOf(Player.STATE_BUFFERING, Player.STATE_READY))
             }
 
             // libass was told no size if the subtitles were there before the picture, as when an episode starts in the background.
@@ -268,6 +274,7 @@ class Engine(context: Context, private val http: OkHttpClient) {
 
     fun release() {
         player.release()
+        OnDeviceServer.playing(this, false)
         sequential?.close()
         sequential = null
     }

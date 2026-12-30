@@ -10,6 +10,8 @@ import desktop.download.EngineRequest
 import desktop.download.Outcome
 import desktop.download.sniffContainer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -28,6 +30,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -115,6 +118,28 @@ class HlsEngineTest {
 
     @Test fun readsSegmentsThatAreRangesOfOneFile() {
         checkTracks(saved("ranges"), 72, 132, 3000)
+    }
+
+    @Test fun takesTheRangesFromAHostThatSendsOnlyWholeFiles() {
+        instead = { path -> if (path.endsWith(".m4s")) MockResponse.Builder().body(Buffer().write(assets.open("hls/$path").use { it.readBytes() })).build() else null }
+        checkTracks(saved("ranges"), 72, 132, 3000)
+    }
+
+    @Test fun downloadsTogetherFetchNoMoreSegmentsThanOneMay() = runBlocking {
+        val now = AtomicInteger()
+        val most = AtomicInteger()
+        instead = { path ->
+            if (path.endsWith(".ts")) {
+                most.accumulateAndGet(now.incrementAndGet(), ::maxOf)
+                Thread.sleep(150)
+                now.decrementAndGet()
+            }
+            null
+        }
+        val all = List(3) { n -> async(Dispatchers.Default) { withTimeout(30_000) { engine.download(request("ts").copy(baseName = "cd$n")) {} } } }.awaitAll()
+        all.forEach { assertIs<Outcome.Success>(it, it.message) }
+        assertEquals(all.map { (it as Outcome.Success).file.length() }.distinct().size, 1)
+        assertTrue(most.get() in 2..4, "$most at once")
     }
 
     @Test fun keepsAStreamItsMp4CannotHold() {
