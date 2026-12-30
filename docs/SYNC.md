@@ -1,6 +1,6 @@
 # Sync between servers
 
-Status: planned 2026-12-30. Everything is built, but the servers and the app with sync are not released yet.
+Status: planned and built 2026-12-30, released in server 1.1.2 and Android 1.1.2.
 
 ## Goal
 
@@ -153,4 +153,4 @@ deleted in between can come back with "Merge".
    (`Settings.onSaving` is only called for changes made here).
 5. **Plugin settings**, with the switch to leave them out (done 2026-12-30), in `PluginSettingsPart`.
 6. **The app:** Settings → Sync, for "This device" and for a desktop server alike (done 2026-12-30). When the app goes to the background
-   it sends what waits, as Android may end it. Left: a real phone and TV, and the release.
+   it sends what waits, as Android may end it. Left: a real phone and TV.
