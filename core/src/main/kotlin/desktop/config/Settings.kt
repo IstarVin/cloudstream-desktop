@@ -200,6 +200,8 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         const val DOWNLOAD_WIFI_ONLY = "download_wifi_only"
         /** Only the server in the app has this one: where finished downloads are moved to, as Android names a picked folder. Empty for the app's own folder. */
         const val DOWNLOAD_FOLDER = "download_folder"
+        /** Whether what a person sets in plugins is shared with the other servers of a hub. It can hold logins. */
+        const val SYNC_PLUGIN_SETTINGS = "sync_plugin_settings"
         const val AUTOPLAY_BEST = "autoplay_best"
         const val AUTOPLAY_NEXT = "autoplay_next"
         const val SHOW_NSFW = "show_nsfw"

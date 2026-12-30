@@ -4,6 +4,8 @@ import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.extractorApis
+import desktop.api.PluginSettingsDto
+import desktop.api.replace
 import desktop.config.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -379,6 +381,17 @@ class PluginHost(
                 }
             }
         }
+    }
+
+    /** Called after a person saved values in the settings form, with each file as it was and as it is. */
+    @Volatile var onPrefsSaved: (before: Map<String, Map<String, Any?>>, after: Map<String, Map<String, Any?>>) -> Unit = { _, _ -> }
+
+    /** Saves what a person entered in a settings form as all there is in those files. */
+    fun savePrefs(values: PluginSettingsDto) {
+        fun files() = values.files.keys.associateWith(prefs::all)
+        val before = files()
+        prefs.replace(values)
+        onPrefsSaved(before, files())
     }
 
     /** Loads the plugins that use one of the preference [files] again, as many read them only while they load. */

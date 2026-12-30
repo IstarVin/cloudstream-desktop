@@ -65,6 +65,13 @@ class JsonSharedPreferences(val file: File) : SharedPreferences {
         e.commit()
     }
 
+    /** Saves one value, typed as in [PrefsCodec], and leaves the others; null removes it. */
+    fun set(key: String, value: Any?) {
+        val e = edit() as EditorImpl
+        e.pending[key] = value
+        e.commit()
+    }
+
     private fun save() = synchronized(this) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")

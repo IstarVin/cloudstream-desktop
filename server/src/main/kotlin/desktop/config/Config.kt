@@ -40,6 +40,7 @@ data class Config(
 
             val defaults = mapOf(
                 Settings.MPV_EXTRA_ARGS to ((t["mpv.extra_args"] as? List<*>)?.map { it.toString() } ?: emptyList<String>()),
+                Settings.SYNC_PLUGIN_SETTINGS to true,
                 Settings.AUTOPLAY_BEST to (bool("playback.autoplay_best") ?: true),
                 Settings.AUTOPLAY_NEXT to (bool("playback.autoplay_next") ?: true),
                 Settings.SHOW_NSFW to (bool("ui.show_nsfw") ?: false),

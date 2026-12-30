@@ -11,6 +11,7 @@
   import Notice from "../ui/Notice.svelte";
   import Row from "../ui/Row.svelte";
   import SettingsPage from "../ui/SettingsPage.svelte";
+  import SwitchRow from "../ui/SwitchRow.svelte";
 
   // Sharing with other servers through a hub (docs/SYNC.md): connecting, choosing how to join, and what to do afterwards.
   const store = useSettings();
@@ -153,8 +154,8 @@
       <form onsubmit={connect}>
         <p>
           Servers on the same hub share their history, watched episodes, library, plugin repos,
-          which plugins are on, source profiles and playback settings. The hub is a Cloudflare
-          Worker you deploy yourself.
+          which plugins are on and their settings, source profiles and playback settings. The hub is
+          a Cloudflare Worker you deploy yourself.
         </p>
         <label
           >Hub address<input
@@ -279,6 +280,17 @@
         {/if}
       </Group>
     {/if}
+  {/if}
+
+  {#if store.settings.data?.sync_plugin_settings !== undefined}
+    <Group>
+      <SwitchRow
+        label="Share plugin settings"
+        help="What you enter in a plugin's settings, which can include logins. The hub keeps them unencrypted in your Cloudflare account."
+        checked={store.settings.data.sync_plugin_settings}
+        onchange={(on) => store.save({ sync_plugin_settings: on })}
+      />
+    </Group>
   {/if}
 
   {#if s?.backups.length}

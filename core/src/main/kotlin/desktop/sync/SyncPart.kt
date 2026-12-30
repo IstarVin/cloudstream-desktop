@@ -13,6 +13,9 @@ interface SyncPart {
     /** What it takes care of now. It can change with the settings. */
     val kinds: Set<String>
 
+    /** Returns once [all] has everything, which joining waits for. */
+    suspend fun ready() = Unit
+
     /** Everything there is, for joining a hub and for backups. */
     fun all(): List<LocalItem>
 

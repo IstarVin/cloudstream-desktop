@@ -42,6 +42,7 @@ import desktop.player.UpNext
 import desktop.plugins.PluginHost
 import desktop.sync.FileHubAccess
 import desktop.sync.LibraryPart
+import desktop.sync.PluginSettingsPart
 import desktop.sync.SettingsPart
 import desktop.sync.SyncJournal
 import desktop.sync.SyncService
@@ -247,7 +248,7 @@ object OnDeviceServer {
         val upNext = UpNext(scope, catalog, store)
         store.onWatched = upNext::refresh
         val sync = SyncService(
-            scope, db, journal, listOf(WatchPart(db, upNext::refresh), LibraryPart(db), SettingsPart(db, settings, journal) { !host.repoMode() }),
+            scope, db, journal, listOf(WatchPart(db, upNext::refresh), LibraryPart(db), SettingsPart(db, settings, journal) { !host.repoMode() }, PluginSettingsPart(db, settings, journal, host, scope)),
             FileHubAccess(File(dir, "sync.json")), "${Build.MANUFACTURER} ${Build.MODEL}", File(dir, "sync-backups"),
         )
         queue.value = downloads
@@ -321,6 +322,7 @@ object OnDeviceServer {
         Settings.ENABLED_PLUGINS to emptyList<String>(),
         Settings.DISABLED_PLUGINS to emptyList<String>(),
         Settings.AUTO_UPDATE_PLUGINS to true,
+        Settings.SYNC_PLUGIN_SETTINGS to true,
         Settings.AUTOPLAY_BEST to true,
         Settings.AUTOPLAY_NEXT to true,
         Settings.SKIP_SEGMENTS to "prompt",

@@ -16,6 +16,7 @@ class JarPluginLoader(androidSdk: File?, devPath: File) : PluginLoader {
         override fun requested(file: String): Map<String, RequestedPref> =
             DesktopContext.prefs(file).requestedKeys.mapValues { (_, asked) -> RequestedPref(asked.first, asked.second) }
         override fun replace(file: String, values: Map<String, Any>) = DesktopContext.prefs(file).replaceAll(values)
+        override fun set(file: String, key: String, value: Any?) = DesktopContext.prefs(file).set(key, value)
     }
 
     override fun open(file: File, id: String, name: String): OpenPlugin {

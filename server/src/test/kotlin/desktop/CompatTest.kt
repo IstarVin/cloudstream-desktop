@@ -28,6 +28,16 @@ class CompatTest {
     }
 
     @Test
+    fun oneValueCanBeSetWithoutTouchingTheRest() {
+        val file = File(createTempDirectory().toFile(), "p.json")
+        val prefs = JsonSharedPreferences(file)
+        prefs.replaceAll(mapOf("kept" to 5L, "gone" to "x"))
+        prefs.set("added", setOf("a", "b"))
+        prefs.set("gone", null)
+        assertEquals(mapOf<String, Any?>("kept" to 5L, "added" to setOf("a", "b")), JsonSharedPreferences(file).getAll())
+    }
+
+    @Test
     fun base64FollowsAndroidFlags() {
         val bytes = ByteArray(60) { it.toByte() }
         val wrapped = Base64.encodeToString(bytes, Base64.DEFAULT)

@@ -1,7 +1,7 @@
 # Sync between servers
 
-Status: planned 2026-12-30. Steps 1 to 4 are done, and the hub is not deployed yet. Everything below but plugin settings syncs
-between servers.
+Status: planned 2026-12-30. Steps 1 to 5 are done, and the hub is not deployed yet. Everything below syncs between servers; the app
+has no page for it yet.
 
 ## Goal
 
@@ -67,7 +67,12 @@ a user agent, which are worthless or harmful on another machine. So a key is syn
 - `PUT /plugins/{name}/settings` sends the keys whose value the form changed. What a plugin writes by itself is never sent.
 - When a server first fills the hub, it sends the keys a plugin declares (`SettingsSchema`), and for a plugin that declares none
   what is in its own files. Never the shared `app` file as a whole.
-- Taking a key sets that key and leaves the rest of the file. `PluginPrefs` needs a way to do that beside `replace`.
+- Taking a key sets that key and leaves the rest of the file (`PluginPrefs.set`), and loads the plugins that use the file again:
+  many read their settings only then.
+- What a plugin declares shows once it is loaded, so joining waits up to a minute for the installed plugins. Settings of a plugin
+  that is off stay where they are until somebody saves them.
+
+`sync_plugin_settings`, a setting of each server, leaves them out. What the hub has already stays there.
 
 ## How it works
 
@@ -147,5 +152,5 @@ deleted in between can come back with "Merge".
    data folders against a local Worker, one of them offline for a while.
 4. **Repos, plugins, profiles, playback settings** (done 2026-12-30), in `SettingsPart`. Applying them must not send them back
    (`Settings.onSaving` is only called for changes made here).
-5. **Plugin settings**, with the switch to leave them out.
+5. **Plugin settings**, with the switch to leave them out (done 2026-12-30), in `PluginSettingsPart`.
 6. **The app:** Settings → Sync on "This device", emulator tests, then docs and release.

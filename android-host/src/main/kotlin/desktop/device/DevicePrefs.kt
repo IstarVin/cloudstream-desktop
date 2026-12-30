@@ -23,15 +23,25 @@ internal class DevicePrefs(private val base: Context) : PluginPrefs {
 
     override fun replace(file: String, values: Map<String, Any>) {
         val editor = open(file).edit().clear()
-        for ((key, value) in values) when (value) {
-            is Boolean -> editor.putBoolean(key, value)
-            is Int -> editor.putInt(key, value)
-            is Long -> editor.putLong(key, value)
-            is Float -> editor.putFloat(key, value)
-            is Set<*> -> editor.putStringSet(key, value.mapTo(HashSet()) { it.toString() })
-            else -> editor.putString(key, value.toString())
-        }
+        for ((key, value) in values) editor.put(key, value)
         check(editor.commit()) { "Couldn't save $file" }
+    }
+
+    override fun set(file: String, key: String, value: Any?) {
+        val editor = open(file).edit()
+        if (value == null) editor.remove(key) else editor.put(key, value)
+        check(editor.commit()) { "Couldn't save $file" }
+    }
+
+    private fun SharedPreferences.Editor.put(key: String, value: Any) {
+        when (value) {
+            is Boolean -> putBoolean(key, value)
+            is Int -> putInt(key, value)
+            is Long -> putLong(key, value)
+            is Float -> putFloat(key, value)
+            is Set<*> -> putStringSet(key, value.mapTo(HashSet()) { it.toString() })
+            else -> putString(key, value.toString())
+        }
     }
 
     private class Recording(private val prefs: SharedPreferences, private val requested: ConcurrentHashMap<String, RequestedPref>) : SharedPreferences by prefs {

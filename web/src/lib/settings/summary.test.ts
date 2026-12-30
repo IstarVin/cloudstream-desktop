@@ -57,8 +57,8 @@ describe("sync", () => {
       "1 title in the history, 4 watched episodes",
     );
     expect(syncCounts({ bookmark: 3 })).toBe("3 in the library");
-    expect(syncCounts({ repo: 1, plugin: 2, profiles: 1, setting: 4 })).toBe(
-      "1 plugin repo, 2 plugins turned on, source profiles, playback settings",
+    expect(syncCounts({ repo: 1, plugin: 2, "plugin-setting": 1, profiles: 1, setting: 4 })).toBe(
+      "1 plugin repo, 2 plugins turned on, 1 plugin setting, source profiles, playback settings",
     );
   });
 });

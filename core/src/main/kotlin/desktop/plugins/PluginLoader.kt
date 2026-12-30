@@ -41,4 +41,11 @@ interface PluginPrefs {
     fun requested(file: String): Map<String, RequestedPref>
     /** Makes [values] all there is in [file]. */
     fun replace(file: String, values: Map<String, Any>)
+    /** Saves one value and leaves the rest of [file]; null removes it. */
+    fun set(file: String, key: String, value: Any?)
+
+    companion object {
+        /** The file the app itself keeps things in, which every plugin can use. Mostly what plugins cache. */
+        const val SHARED_FILE = "app"
+    }
 }

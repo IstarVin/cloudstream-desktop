@@ -45,6 +45,7 @@ import desktop.player.UpNext
 import desktop.plugins.PluginHost
 import desktop.sync.EnvironmentHubAccess
 import desktop.sync.LibraryPart
+import desktop.sync.PluginSettingsPart
 import desktop.sync.SettingsPart
 import desktop.sync.SyncJournal
 import desktop.sync.SyncService
@@ -170,7 +171,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     val upNext = UpNext(scope, catalog, store)
     store.onWatched = upNext::refresh
     val sync = SyncService(
-        scope, db, journal, listOf(WatchPart(db, upNext::refresh), LibraryPart(db), SettingsPart(db, settings, journal) { !host.repoMode() }),
+        scope, db, journal, listOf(WatchPart(db, upNext::refresh), LibraryPart(db), SettingsPart(db, settings, journal) { !host.repoMode() }, PluginSettingsPart(db, settings, journal, host, scope)),
         EnvironmentHubAccess.find(File(Paths.dataDir, "sync.json")), auth.serverName, File(Paths.dataDir, "sync-backups"),
     )
     val services = DesktopServices(

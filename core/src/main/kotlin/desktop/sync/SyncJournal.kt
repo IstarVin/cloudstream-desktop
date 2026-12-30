@@ -15,6 +15,7 @@ object SyncKind {
     const val BOOKMARK = "bookmark"
     const val REPO = "repo"
     const val PLUGIN = "plugin"
+    const val PLUGIN_SETTING = "plugin-setting"
     const val PROFILES = "profiles"
     const val SETTING = "setting"
 }
@@ -84,6 +85,9 @@ class SyncJournal(private val db: Database) {
     /** The oldest [limit] changes to send. */
     fun dirty(limit: Int): List<Entry> =
         db.query("SELECT kind, key, changed, deleted, dirty FROM sync_items WHERE dirty = 1 ORDER BY changed LIMIT ?", limit, row = ::entry)
+
+    /** The keys of everything of [kind] that is shared and wasn't deleted. */
+    fun keys(kind: String): List<String> = db.query("SELECT key FROM sync_items WHERE kind = ? AND deleted = 0", kind) { it.getString(1) }
 
     fun pending(): Int = db.query("SELECT count(*) FROM sync_items WHERE dirty = 1") { it.getInt(1) }.single()
 

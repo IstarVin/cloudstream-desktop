@@ -43,6 +43,8 @@ class SyncTiming(
     /** A client that asks gets what is here if the last exchange was this recent; otherwise it waits for one, up to [wait]. */
     val fresh: Long = 20_000,
     val wait: Long = 1_500,
+    /** For everything there is to be known, before putting this server's data together with others'. */
+    val ready: Long = 60_000,
     val retry: Long = 60_000,
     val retryMax: Long = 15 * 60_000,
 )
@@ -286,6 +288,7 @@ class SyncService(
         val now = kinds()
         val before = journal.state(SyncJournal.KINDS)?.split(',')?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
         if (now == before) return
+        ready()
         val new = now - before
         // Its data was replaced: the exchange that follows takes all of it.
         val generation = status(hub).generation
@@ -304,6 +307,7 @@ class SyncService(
 
     /** Not joined yet: fills an empty hub, or sees what it has, so that somebody can choose. */
     private suspend fun lookLocked(hub: HubClient) {
+        ready()
         val status = status(hub)
         if (status.counts.isEmpty() && journal.state(ASK) == null) fill(hub, status)
     }
@@ -373,6 +377,7 @@ class SyncService(
         mutex.withLock {
             val access = requireNotNull(access) { "This server isn't connected to a hub" }
             try {
+                ready()
                 block(connect(access))
                 error = null
                 lastSync = System.currentTimeMillis()
@@ -419,6 +424,7 @@ class SyncService(
 
     /** Another server put its data in place of the hub's. */
     private suspend fun replacedElsewhere(hub: HubClient) {
+        ready()
         val status = status(hub)
         if (status.counts.isEmpty() && all().isEmpty()) return db.transaction { begin(status.generation, status.seq) }
         if (status.counts.isEmpty()) {
@@ -473,6 +479,11 @@ class SyncService(
     @Serializable
     private data class Backup(val at: Long, val reason: String, val items: List<Change>)
 
+    /** Waits until the parts know everything there is, as while plugins still load. Not forever: one of them may hang. */
+    private suspend fun ready() {
+        withTimeoutOrNull(timing.ready) { parts.forEach { it.ready() } }
+    }
+
     private fun all(): List<LocalItem> = db.transaction { parts.flatMap(SyncPart::all) }
 
     /** Saves everything shared as it is here, before something is put in its place. */
@@ -501,6 +512,7 @@ class SyncService(
         val backup = requireNotNull("$id.json".takeIf { it.matches(BACKUP) }?.let { File(backupDir, it) }?.takeIf(File::exists)?.let(::read)) { "There is no such backup" }
         if (access != null && !accessStore.fixed) disconnect()
         mutex.withLock {
+            ready()
             if (journal.active) {
                 // The hub can't be left when it is set from outside, so it only pauses.
                 journal.end()

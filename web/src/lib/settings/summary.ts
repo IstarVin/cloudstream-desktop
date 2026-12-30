@@ -142,6 +142,7 @@ export function syncCounts(c: SyncCounts): string {
     c.bookmark && `${c.bookmark} in the library`,
     c.repo && count(c.repo, "plugin repo"),
     c.plugin && `${count(c.plugin, "plugin")} turned on`,
+    c["plugin-setting"] && count(c["plugin-setting"], "plugin setting"),
     c.profiles && "source profiles",
     c.setting && "playback settings",
   ].filter((part) => typeof part === "string");

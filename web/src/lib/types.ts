@@ -376,6 +376,8 @@ export interface Settings {
   chromium_mode: BrowserMode;
   plugin_source: PluginSourceMode;
   plugin_repo_urls: string[];
+  /** Left out by servers from before sync. */
+  sync_plugin_settings?: boolean;
   /** Install newer versions of installed plugins on their own (repo mode). */
   auto_update_plugins: boolean;
   /** The profile that ranks links for downloads (Cloudstream's "Download" profile). */
@@ -447,7 +449,15 @@ export interface Status {
 /** Counts of what servers share, by kind, see `SyncStatusDto`. */
 export type SyncCounts = Partial<
   Record<
-    "history" | "position" | "watched" | "bookmark" | "repo" | "plugin" | "profiles" | "setting",
+    | "history"
+    | "position"
+    | "watched"
+    | "bookmark"
+    | "repo"
+    | "plugin"
+    | "plugin-setting"
+    | "profiles"
+    | "setting",
     number
   >
 >;

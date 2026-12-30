@@ -380,7 +380,7 @@ fun Route.apiRoutes(s: Services) {
             val body = call.receive<PluginSettingsDto>()
             val allowed = prefFiles(s, name)
             body.files.keys.forEach { file -> require(file in allowed) { "$name doesn't use preference file $file" } }
-            s.host.prefs.replace(body)
+            s.host.savePrefs(body)
             call.respond(pluginSettings(s, name))
         }
     }
