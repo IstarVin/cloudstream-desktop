@@ -104,10 +104,13 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
             provider, episodeData, provider, url,
         ) { it.getInt(1) == 1 }.single()
 
-    /** Adds the title's wide picture to its history entry, without counting as watching it. */
+    /**
+     * Adds the title's wide picture to its history entry, without counting as watching it. The same one again is no change:
+     * a player's saves bring it every few seconds, and each would be sent to the hub.
+     */
     fun setBackground(provider: String, url: String, background: String) {
         db.transaction {
-            val found = db.update("UPDATE history SET background = ? WHERE provider = ? AND url = ?", background, provider, url)
+            val found = db.update("UPDATE history SET background = ? WHERE provider = ? AND url = ? AND background IS NOT ?", background, provider, url, background)
             if (found > 0) journal?.mark(SyncKind.HISTORY, syncKey(provider, url))
         }
     }

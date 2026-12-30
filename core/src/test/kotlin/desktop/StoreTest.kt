@@ -3,6 +3,8 @@ package desktop
 import desktop.db.Database
 import desktop.db.Finished
 import desktop.db.Store
+import desktop.sync.SyncJournal
+import desktop.sync.SyncKind
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -121,6 +123,24 @@ class StoreTest {
         assertEquals("still", entry.wideImages.first())
         assertEquals("backdrop", entry.background)
         assertEquals("still", store.history().single().wideImages.first())
+    }
+
+    @Test
+    fun theSameWidePictureAgainIsNoChangeToShare() {
+        val journal = SyncJournal(db).apply { begin("hub", 0) }
+        val store = Store(db, journal)
+        store.touchHistory("P", "film", "Film", "poster", "Movie", false)
+        val marked = ArrayList<String>()
+        journal.onMarked = { marked += it }
+
+        store.setBackground("P", "film", "backdrop")
+        assertEquals(listOf(SyncKind.HISTORY), marked, "the first one is news")
+        // A film has no picture of its own, so every save of a player looks for one and brings this along.
+        repeat(3) { store.setBackground("P", "film", "backdrop") }
+        assertEquals(listOf(SyncKind.HISTORY), marked)
+        store.setBackground("P", "film", "another")
+        assertEquals(listOf(SyncKind.HISTORY, SyncKind.HISTORY), marked)
+        assertEquals("another", store.history().single().background)
     }
 
     @Test
