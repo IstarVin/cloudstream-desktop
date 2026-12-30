@@ -1,5 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // Not renamed along with the folder: another name is another Worker, with a new URL and an empty owner account.
   "name": "cloudstream-auth",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",

@@ -1,4 +1,4 @@
-// Contract stand-in for server HTTP error handling; the actual Worker is tested in auth-worker/test.
+// Contract stand-in for server HTTP error handling; the actual Worker is tested in hub/test.
 const http = require('node:http');
 http.createServer(async (req, res) => {
   let body = req.body;

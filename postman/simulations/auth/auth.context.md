@@ -4,7 +4,7 @@ Created 2026-11-05 from the local authentication contract; no external mock owne
 
 ## Purpose
 
-Runs the server's real WorkerClient against the stand-in in `postman/mocks/auth-worker/default.js`. Worker behavior itself is tested in Cloudflare's runtime under `auth-worker/test`.
+Runs the server's real WorkerClient against the stand-in in `postman/mocks/auth-worker/default.js`. Worker behavior itself is tested in Cloudflare's runtime under `hub/test`.
 
 ## Execution
 

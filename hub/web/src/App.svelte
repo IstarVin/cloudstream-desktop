@@ -3,7 +3,12 @@
   import { api, isSignedOut, messageOf } from "./api";
   import Account from "./components/Account.svelte";
   import ApproveDevice from "./components/ApproveDevice.svelte";
+  import Servers from "./components/Servers.svelte";
   import SignIn from "./components/SignIn.svelte";
+
+  // Two pages, so plain links do: the Worker answers both addresses with this app.
+  const servers = location.pathname === "/servers";
+  const title = servers ? "Servers" : "Approve a device";
 
   let username = $state<string | null>(null); // null while loading, "" when signed out
   /** Why the account couldn't be loaded; nothing else can be shown then. */
@@ -39,7 +44,7 @@
 </script>
 
 <svelte:head>
-  <title>{username === "" ? "Sign in" : "Approve a device"} · Cloudstream</title>
+  <title>{username === "" ? "Sign in" : title} · Cloudstream</title>
 </svelte:head>
 
 {#if username === ""}
@@ -47,9 +52,17 @@
 {:else}
   <main class="page">
     <img class="logo" src="/favicon.svg" alt="Cloudstream" width="48" height="48" />
+    <nav aria-label="Account site">
+      <a href="/" aria-current={servers ? undefined : "page"}>Devices</a>
+      <a href="/servers" aria-current={servers ? "page" : undefined}>Servers</a>
+    </nav>
     <div class="page-heading">
-      <h1 class="page-title" tabindex="-1" bind:this={heading}>Approve a device</h1>
-      <p>Let a TV, phone, or browser sign in to your Cloudstream servers.</p>
+      <h1 class="page-title" tabindex="-1" bind:this={heading}>{title}</h1>
+      <p>
+        {servers
+          ? "Each server uses its own API key to sign devices in with this account."
+          : "Let a TV, phone, or browser sign in to your Cloudstream servers."}
+      </p>
     </div>
 
     {#if unreachable}
@@ -65,6 +78,8 @@
         <span class="bone block"></span>
         <span class="bone button"></span>
       </div>
+    {:else if servers}
+      <Servers onexpired={expired} />
     {:else}
       <ApproveDevice bind:code onexpired={expired} />
       <Account
@@ -87,6 +102,39 @@
     margin: 0 auto;
     padding: calc(32px + env(safe-area-inset-top, 0px)) var(--gutter)
       calc(48px + env(safe-area-inset-bottom, 0px));
+  }
+  /* The app's segmented control: 40 high, with a press area of 44. */
+  nav {
+    display: flex;
+    height: 40px;
+    margin-bottom: 28px;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.08);
+  }
+  nav a {
+    position: relative;
+    display: grid;
+    flex: 1;
+    place-items: center;
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  nav a::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  nav a:hover,
+  nav a[aria-current] {
+    color: var(--text);
+  }
+  nav a[aria-current] {
+    background: rgb(255 255 255 / 0.14);
   }
   .page-heading {
     margin-bottom: 24px;

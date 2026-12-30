@@ -5,7 +5,8 @@ interface Env {
   ASSETS: Fetcher;
   OWNER_USERNAME?: string;
   OWNER_PASSWORD?: string;
-  SERVER_SECRET: string;
+  /** One secret for every server, from before API keys. Still good for sign-in; new setups don't need it. */
+  SERVER_SECRET?: string;
 }
 interface Account {
   username: string;
@@ -27,6 +28,19 @@ interface Grant {
   state: "pending" | "approved" | "denied";
   lastPoll: number;
 }
+/** What one server signs its requests with, stored under the hash of the key itself. */
+interface ApiKey {
+  id: string;
+  name: string;
+  createdAt: number;
+  /** 0 until the key is used. Written at most every [KEY_USE_INTERVAL]. */
+  lastUsedAt: number;
+  /** What the server that used it last calls itself. */
+  serverName: string;
+}
+const KEY = /^csk_[a-f0-9]{64}$/;
+const KEY_USE_INTERVAL = 600_000;
+const MAX_KEYS = 50;
 const COOKIE = "__Host-cs_owner";
 const TTL = 300_000;
 const encoder = new TextEncoder();
@@ -92,7 +106,7 @@ export default {
       if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname))
         throw new Failure(400, "HTTPS required");
       if (request.method === "GET" && !url.pathname.startsWith("/api/")) {
-        const portal = ["/", "/activate", "/account"].includes(url.pathname);
+        const portal = ["/", "/activate", "/account", "/servers"].includes(url.pathname);
         return secure(await env.ASSETS.fetch(portal ? new URL("/", url) : request));
       }
       return secure(await env.AUTH.get(env.AUTH.idFromName("owner")).fetch(request));
@@ -218,16 +232,37 @@ export class OwnerAuth {
       throw new Failure(410, "Code expired or already used. Request a new code on your device.");
     return [key, grant];
   }
+  /** Where the request's API key is stored, or null when it has the shared secret. Throws when it has neither. */
+  private async serverKey(request: Request): Promise<string | null> {
+    const header = request.headers.get("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+    if (KEY.test(token)) {
+      const key = `apikey:${await digest(token)}`;
+      if (await this.ctx.storage.get<ApiKey>(key)) return key;
+    }
+    const secret = this.env.SERVER_SECRET;
+    if (secret && secret.length >= 32 && equal(header, `Bearer ${secret}`)) return null;
+    throw new Failure(401, "Invalid server credentials");
+  }
+  /** Notes which server uses the key, for the list in the portal. */
+  private async noteUse(storageKey: string, data: Record<string, unknown>) {
+    const key = await this.ctx.storage.get<ApiKey>(storageKey);
+    if (!key) return;
+    const serverName =
+      typeof data.serverName === "string" && data.serverName
+        ? data.serverName.slice(0, 100)
+        : key.serverName;
+    if (Date.now() - key.lastUsedAt < KEY_USE_INTERVAL && serverName === key.serverName) return;
+    await this.ctx.storage.put(storageKey, { ...key, serverName, lastUsedAt: Date.now() });
+  }
   private async handle(request: Request): Promise<Response> {
     const url = new URL(request.url),
       path = url.pathname;
     if (!path.startsWith("/api/")) throw new Failure(404, "Not found");
     const server = path.startsWith("/api/server/");
+    let usedKey: string | null = null;
     if (server) {
-      if (this.env.SERVER_SECRET?.length < 32 || !this.env.SERVER_SECRET)
-        throw new Failure(503, "Server authentication has not been configured");
-      if (!equal(request.headers.get("authorization") ?? "", `Bearer ${this.env.SERVER_SECRET}`))
-        throw new Failure(401, "Invalid server credentials");
+      usedKey = await this.serverKey(request);
     } else if (request.method !== "GET") {
       if (
         request.headers.get("origin") !== url.origin ||
@@ -266,6 +301,7 @@ export class OwnerAuth {
       if (!data || typeof data !== "object" || Array.isArray(data))
         throw new Failure(400, "Invalid JSON object");
     }
+    if (usedKey) await this.noteUse(usedKey, data);
     await this.prune();
     const account = await this.account();
     const clientIp = server
@@ -353,7 +389,39 @@ export class OwnerAuth {
     const sessionKey = await this.session(request, account);
     if (path === "/api/account" && request.method === "GET")
       return json({ username: account.username });
+    if (path === "/api/keys" && request.method === "GET") {
+      const keys = await this.ctx.storage.list<ApiKey>({ prefix: "apikey:" });
+      return json({
+        keys: [...keys.values()].sort((a, b) => a.createdAt - b.createdAt),
+        sharedSecret: (this.env.SERVER_SECRET?.length ?? 0) >= 32,
+      });
+    }
     if (request.method !== "POST") throw new Failure(405, "POST required");
+    if (path === "/api/keys/create") {
+      const name = field(data, "name", 100).trim();
+      if (!name) throw new Failure(400, "Give the server a name.");
+      if ((await this.ctx.storage.list({ prefix: "apikey:" })).size >= MAX_KEYS)
+        throw new Failure(409, `There can be ${MAX_KEYS} servers at most. Remove one first.`);
+      // Only its hash is kept, so this answer is the one time the key can be read.
+      const secret = `csk_${random()}`;
+      const key: ApiKey = {
+        id: random().slice(0, 16),
+        name,
+        createdAt: Date.now(),
+        lastUsedAt: 0,
+        serverName: "",
+      };
+      await this.ctx.storage.put(`apikey:${await digest(secret)}`, key);
+      return json({ key, secret });
+    }
+    if (path === "/api/keys/revoke") {
+      const id = field(data, "id", 16);
+      const keys = await this.ctx.storage.list<ApiKey>({ prefix: "apikey:" });
+      // Revoking twice is fine: the key is gone either way.
+      for (const [storageKey, key] of keys)
+        if (key.id === id) await this.ctx.storage.delete(storageKey);
+      return json({ ok: true });
+    }
     if (path === "/api/logout") {
       await this.ctx.storage.delete(sessionKey);
       return json({ ok: true }, 200, { "set-cookie": cookie("", 0) });

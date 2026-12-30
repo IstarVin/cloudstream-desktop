@@ -1,8 +1,12 @@
-# Cloudstream authentication Worker
+# Cloudstream Hub
 
 **Optional.** Cloudstream servers sign devices in by themselves by default. Deploy this Worker only if you want one account, one set of credentials and one global sign-out shared by several servers. Pointing a server at it (or away from it) signs every device on that server out.
 
-One central Worker handles the owner account, device approvals, and account-wide sign-out. A SQLite-backed Durable Object stores the salted password hash, hashed portal sessions, rate limits, and temporary device grants. There is no registration.
+One central Worker handles the owner account, API keys for your servers, device approvals, and account-wide sign-out. A SQLite-backed Durable Object stores the salted password hash, hashed API keys and portal sessions, rate limits, and temporary device grants. There is no registration.
+
+Syncing history, library and plugins between servers is planned here too: [docs/SYNC.md](../docs/SYNC.md).
+
+This folder used to be `auth-worker/`. The Worker itself is still named `cloudstream-auth` in `wrangler.jsonc`, so deploying from here updates an existing one and keeps its URL and account. Don't change that name on a Worker you use: another name creates a second, empty Worker.
 
 ## Layout
 
@@ -13,32 +17,37 @@ The Worker is `src/index.ts`. The portal is a Svelte 5 app in `web/`, built by V
 Use Node 22 or newer, pnpm, and a Cloudflare account with Workers Paid enabled. The password hashing work needs more CPU than the Free plan's per-request budget. The checked-in Wrangler configuration allows up to 30 seconds of CPU; normal requests should take far less.
 
 ```sh
-cd auth-worker
+cd hub
 pnpm install
 npx wrangler login
 npx wrangler secret put OWNER_USERNAME
 npx wrangler secret put OWNER_PASSWORD
-npx wrangler secret put SERVER_SECRET
 pnpm run deploy
 ```
 
-Enter an owner username and a unique password of at least 12 characters. Generate the service secret with `openssl rand -hex 32`; enter it as `SERVER_SECRET` and configure the same value on your server. Do not use the owner password as the service secret.
+Enter an owner username and a unique password of at least 12 characters.
 
 Open the deployed HTTPS URL and sign in once to initialize the account. The bootstrap secrets are read only when the account does not exist; changing them later does not overwrite credentials saved on the site. Use **Account → Username and password → Change** to change either. Changes sign out devices on all configured servers within one minute. **Sign out all** does the same without changing credentials.
 
-Only give the service secret to your own trusted Cloudstream servers: possession of it lets a server verify owner passwords and request approvals for this account. For a future multi-owner service, replace this shared service credential with explicit server enrollment and owner binding.
+## API keys
+
+Open **Servers** in the portal and choose **Add a server** to make an API key. It is shown once; the Worker keeps only its hash. Make one for each server, and only for servers you trust: with a key, a server can verify owner passwords and request approvals for this account.
+
+**Remove** revokes a key at once, so no new device can sign in on that server. Devices already signed in there can go on for up to 24 hours, as in an outage. Changing the owner's credentials and **Sign out all** don't revoke keys.
+
+**From before API keys:** servers that share `SERVER_SECRET` keep working. To move one over, make a key for it, put it in `CLOUDSTREAM_AUTH_SECRET` and restart the server; nobody has to sign in again. When all have their own, run `npx wrangler secret delete SERVER_SECRET`.
 
 ## Configure each server
 
 ```sh
 export CLOUDSTREAM_AUTH_URL=https://cloudstream-auth.YOUR-SUBDOMAIN.workers.dev
-export CLOUDSTREAM_AUTH_SECRET='the-same-random-service-secret'
+export CLOUDSTREAM_AUTH_SECRET='csk_the-api-key-of-this-server'
 export CLOUDSTREAM_SERVER_NAME='Home server'
 # For an HTTPS reverse proxy terminating TLS:
 export CLOUDSTREAM_PUBLIC_ORIGIN=https://cloudstream.example.com
 ```
 
-`CLOUDSTREAM_PUBLIC_ORIGIN` is optional for a trusted HTTP LAN or direct HTTPS. Set it for TLS termination so browser cookies are Secure and Origin checks use the public address. Forward WebSocket upgrades and preserve the original Host; arbitrary forwarded headers are not trusted. All clients, including the local desktop browser, require sign-in. With `CLOUDSTREAM_AUTH_URL` set but no valid secret, the server stays locked and shows setup instructions; unset both to go back to local sign-in.
+`CLOUDSTREAM_PUBLIC_ORIGIN` is optional for a trusted HTTP LAN or direct HTTPS. Set it for TLS termination so browser cookies are Secure and Origin checks use the public address. Forward WebSocket upgrades and preserve the original Host; arbitrary forwarded headers are not trusted. All clients, including the local desktop browser, require sign-in. With `CLOUDSTREAM_AUTH_URL` set but no key, the server stays locked and shows setup instructions; unset both to go back to local sign-in.
 
 For Docker Compose, put the values in the repository's `.env` using `.env.example` as a template. Restart the server after setting them. For `docker run`, pass them using `--env-file .env`.
 
@@ -50,11 +59,11 @@ Sessions last 30 days. Web uses a host-only HttpOnly cookie; Android uses a bear
 
 ```sh
 pnpm run check
-pnpm test    # builds the portal, then runs the Worker tests
+pnpm test    # builds the portal, then runs the Worker tests (test/auth.test.ts hashes real passwords and takes a minute)
 pnpm exec wrangler deploy --dry-run
 ```
 
-The tests run in Cloudflare's local Workers runtime and exercise approval, replay prevention, expiry, server binding, rejection, credential changes, and rate limits. To manually run the portal locally, copy `.dev.vars.example` to `.dev.vars`, replace its example values, and run `pnpm run build && pnpm run dev:worker`. For portal hot reload, run `pnpm run dev` (Vite+, proxies `/api` to the Worker on port 8787). The portal cookie is Secure; use HTTPS for a browser session. Production server configuration deliberately requires an HTTPS Worker origin.
+The tests run in Cloudflare's local Workers runtime and exercise approval, replay prevention, expiry, server binding, rejection, credential changes, API keys, and rate limits. To manually run the portal locally, copy `.dev.vars.example` to `.dev.vars`, replace its example values, and run `pnpm run build && pnpm run dev:worker`. For portal hot reload, run `pnpm run dev` (Vite+, proxies `/api` to the Worker on port 8787). The portal cookie is Secure; use HTTPS for a browser session. Production server configuration deliberately requires an HTTPS Worker origin.
 
 ## Operations
 

@@ -1,5 +1,5 @@
 {
-  "name": "cloudstream-auth",
+  "name": "cloudstream-hub",
   "private": true,
   "type": "module",
   "scripts": {

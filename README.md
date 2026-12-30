@@ -257,7 +257,7 @@ Put the server behind HTTPS. Plain HTTP is suitable only on a network you trust.
   other name, such as a Tailscale name, in `CLOUDSTREAM_ALLOWED_HOSTS`.
 
 To share one login between several servers, you can deploy the optional
-[authentication Worker](auth-worker/README.md). The [authentication contract](docs/authentication.md)
+[Cloudstream Hub Worker](hub/README.md). The [authentication contract](docs/authentication.md)
 describes sessions, limits, and the sign-in API.
 
 ## Configuration
@@ -369,7 +369,7 @@ Set up the project as described in [From source](#from-source), then run command
 | Android TV UI tests | `ANDROID_SERIAL=emulator-5556 ./gradlew :android:connectedDebugAndroidTest` |
 | Browser extension with hot reload | `cd extension && pnpm install && pnpm dev` (or `pnpm dev:firefox`) |
 | Browser extension checks | `cd extension && pnpm format:check && pnpm lint && pnpm check && pnpm test` |
-| Authentication Worker checks | `cd auth-worker && pnpm install && pnpm check && pnpm test` |
+| Hub Worker checks | `cd hub && pnpm install && pnpm check && pnpm test` |
 | Release tooling tests | `python3 -m unittest discover -s scripts -p 'test_*.py' -v` |
 
 **Android** is part of the Gradle build only when an SDK is found, so you can work on the server without
@@ -395,7 +395,7 @@ test fallback. `-Dcs.debug.webview` logs what the emulated WebViews do.
 | [`android/`](android/) | Compose app for phones, tablets, and TV |
 | [`android-host/`](android-host/) | The server inside the Android app, for use [without a desktop](docs/ON-DEVICE.md) |
 | [`extension/`](extension/) | Chrome and Firefox extension |
-| [`auth-worker/`](auth-worker/) | Optional Cloudflare Worker for one login across servers |
+| [`hub/`](hub/) | Optional Cloudflare Worker for one login across servers |
 | [`compat/`](compat/) | Stand-ins for the Android and WebView APIs that plugins expect |
 | [`mpv/`](mpv/) | mpv script and key bindings |
 | [`testdata/`](testdata/) | Test cases shared by the Kotlin and web code |
