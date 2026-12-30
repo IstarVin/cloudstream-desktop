@@ -1,6 +1,6 @@
 # Sync between servers
 
-Status: planned 2026-12-30. Everything is built, but not released, and the hub is not deployed yet.
+Status: planned 2026-12-30. Everything is built and the hub is deployed (2026-12-30), but the servers and the app with sync are not released yet.
 
 ## Goal
 
@@ -154,4 +154,4 @@ deleted in between can come back with "Merge".
    (`Settings.onSaving` is only called for changes made here).
 5. **Plugin settings**, with the switch to leave them out (done 2026-12-30), in `PluginSettingsPart`.
 6. **The app:** Settings → Sync, for "This device" and for a desktop server alike (done 2026-12-30). When the app goes to the background
-   it sends what waits, as Android may end it. Left: a real phone and TV, deploying the hub, and the release.
+   it sends what waits, as Android may end it. Left: a real phone and TV, and the release.

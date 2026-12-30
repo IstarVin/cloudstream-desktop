@@ -4,7 +4,7 @@
 
 One central Worker handles the owner account, API keys for your servers, device approvals, and account-wide sign-out. A SQLite-backed Durable Object stores the salted password hash, hashed API keys and portal sessions, rate limits, and temporary device grants. There is no registration.
 
-It also keeps what your servers share, in a Durable Object of its own. The servers' side of that is still being built: [docs/SYNC.md](../docs/SYNC.md).
+It also keeps what your servers share, in a Durable Object of its own. How that works: [docs/SYNC.md](../docs/SYNC.md).
 
 This folder used to be `auth-worker/`. The Worker itself is still named `cloudstream-auth` in `wrangler.jsonc`, so deploying from here updates an existing one and keeps its URL and account. Don't change that name on a Worker you use: another name creates a second, empty Worker.
 
