@@ -211,7 +211,10 @@ class PluginHost(
             }
         }
         // Changed while the plugins loaded, say by another server: nobody was listening yet.
-        if (!isCurrent(source)) scope.launch { switchSource() }
+        if (!isCurrent(source)) scope.launch {
+            switchSource()
+            sourceChanged.trySend(Unit)
+        }
         else if (settings.enabledPlugins != enabledBefore) scope.launch {
             (source as? RepoSource)?.let { installEnabled(it) }
             mutex.withLock { syncAll() }
@@ -510,8 +513,9 @@ class PluginHost(
                 // With no repo there is nothing to check; adding one checks it.
                 val wait = if (src.urls.isEmpty()) REPO_CHECK_MS else src.checkedAt + REPO_CHECK_MS - System.currentTimeMillis()
                 if (wait > 0) {
-                    // Without dev mode nothing else happens until then, and a phone shouldn't wake up for that.
-                    if (dev == null) withTimeoutOrNull(wait.coerceAtMost(REPO_CHECK_MS)) { sourceChanged.receive() }
+                    // Nothing else happens until then. A phone shouldn't wake up for that; a computer looks at the clock
+                    // now and then, as this wait stands still while it sleeps.
+                    withTimeoutOrNull(wait.coerceAtMost(if (dev == null) REPO_CHECK_MS else CLOCK_CHECK_MS)) { sourceChanged.receive() }
                     continue
                 }
                 fetchRepo(src)
@@ -565,5 +569,6 @@ class PluginHost(
         }
         private const val REPO_CHECK_MS = 6 * 3600_000L
         private const val REPO_RETRY_MS = 10 * 60_000L
+        private const val CLOCK_CHECK_MS = 10 * 60_000L
     }
 }

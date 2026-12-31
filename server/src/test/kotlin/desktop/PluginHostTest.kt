@@ -222,6 +222,21 @@ class PluginHostTest {
         unloadAll(host)
     }
 
+    /** With repos the watcher sleeps until their next check, hours away; a developer's folder is looked at all the time. */
+    @Test
+    fun switchingToAFolderWakesTheWatcher() = runBlocking {
+        val host = pluginHost()
+        host.start(scope)
+        delay(2_500) // It has had its first look, and sleeps.
+        settings.update(JsonObject(mapOf(Settings.PLUGIN_SOURCE to JsonPrimitive("dev"))))
+        until("the source is the folder") { host.source is DevSource }
+        until("the switch is over") { host.plugins.none { it.loaded != null } }
+        File(dev, "Fresh").mkdirs()
+        File(dev, "Fresh/build.gradle.kts").writeText("version = 1\ncloudstream { language = \"en\" }\n")
+        until("the new plugin is seen") { host.plugins.any { it.name == "Fresh" } }
+        unloadAll(host)
+    }
+
     /** As with a full disk: the switch fails, and the source in use has to go on working. */
     @Test
     fun aSwitchThatCantSaveKeepsTheOldSource() = runBlocking {
