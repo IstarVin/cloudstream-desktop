@@ -383,8 +383,8 @@ private fun was(value: Int?, before: Int?): String? = when {
 
 /** Shows or hides the rows that belong to it. */
 @Composable
-private fun FoldRow(label: String, open: Boolean, onClick: () -> Unit) {
-    SettingRow(label, Modifier.semantics { stateDescription = if (open) "Expanded" else "Collapsed" }, onClick = onClick) {
+internal fun FoldRow(label: String, open: Boolean, help: String? = null, onClick: () -> Unit) {
+    SettingRow(label, Modifier.semantics { stateDescription = if (open) "Expanded" else "Collapsed" }, help = help, onClick = onClick) {
         Icon(if (open) Lucide.ChevronUp else Lucide.ChevronDown, null, Modifier.size(20.dp), tint = Palette.muted)
     }
 }

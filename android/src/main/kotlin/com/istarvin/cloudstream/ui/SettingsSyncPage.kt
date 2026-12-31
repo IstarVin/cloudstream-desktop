@@ -99,6 +99,7 @@ internal fun SyncPage(vm: SettingsViewModel) {
     val sync = vm.sync
     val here = if (LocalOnDevice.current) "this ${deviceNoun()}" else "this server"
     var asked by remember { mutableStateOf<Asked?>(null) }
+    var backupsOpen by rememberSaveable { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(sync, owner) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -197,8 +198,11 @@ internal fun SyncPage(vm: SettingsViewModel) {
             }
         }
         if (!s?.backups.isNullOrEmpty()) block("backups") {
-            SettingsGroup(label = "Backups", detail = "${s.backups.size}", note = "What was shared here before something took its place. The last five are kept.") {
-                s.backups.forEach { backup ->
+            SettingsGroup(note = "What was shared here before something took its place. The last five are kept.") {
+                row {
+                    FoldRow("Backups", backupsOpen, help = "${s.backups.size} saved · latest ${timeOf(s.backups.first().at)}") { backupsOpen = !backupsOpen }
+                }
+                if (backupsOpen) s.backups.forEach { backup ->
                     row {
                         ActionRow(
                             when (backup.reason) {

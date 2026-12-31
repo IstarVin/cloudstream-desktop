@@ -6,6 +6,7 @@
   import { syncCounts } from "#lib/settings/summary";
   import { toasts } from "#lib/toast.svelte";
   import type { SyncBackup, SyncStatus } from "#lib/types";
+  import { ChevronDown } from "@lucide/svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import Group from "../ui/Group.svelte";
   import Notice from "../ui/Notice.svelte";
@@ -43,6 +44,7 @@
   let keepProfiles = $state(false);
   const bothProfiles = $derived(!!s?.hub?.profiles && !!s.local.profiles);
   let busy = $state(false);
+  let backupsOpen = $state(false);
   let checking = $state(false);
 
   /** Shows what the server answered. What it has may be other data now, so everything else is asked for again. */
@@ -296,22 +298,35 @@
 
   {#if s?.backups.length}
     <Group
-      label="Backups"
-      count={s.backups.length}
       note="What was shared on this server before something took its place. The last five are kept."
     >
-      {#each s.backups as backup (backup.id)}
-        <Row
-          label={REASONS[backup.reason]}
-          help="{formatWhen(backup.at)} · {syncCounts(backup.counts)}"
+      <Row
+        as="button"
+        type="button"
+        active
+        label="Backups"
+        help="{s.backups.length} saved · latest {formatWhen(s.backups[0].at)}"
+        aria-expanded={backupsOpen}
+        onclick={() => (backupsOpen = !backupsOpen)}
+      >
+        <span class={["fold", { open: backupsOpen }]}
+          ><ChevronDown size={20} strokeWidth={1.8} aria-hidden="true" /></span
         >
-          <button
-            class="btn"
-            aria-label="Restore the backup from {formatWhen(backup.at)}"
-            onclick={() => (asking = { action: "restore", backup })}>Restore</button
+      </Row>
+      {#if backupsOpen}
+        {#each s.backups as backup (backup.id)}
+          <Row
+            label={REASONS[backup.reason]}
+            help="{formatWhen(backup.at)} · {syncCounts(backup.counts)}"
           >
-        </Row>
-      {/each}
+            <button
+              class="btn"
+              aria-label="Restore the backup from {formatWhen(backup.at)}"
+              onclick={() => (asking = { action: "restore", backup })}>Restore</button
+            >
+          </Row>
+        {/each}
+      {/if}
     </Group>
   {/if}
 </SettingsPage>
@@ -424,5 +439,18 @@
   }
   .actions {
     display: flex;
+  }
+  .fold {
+    display: flex;
+    color: var(--muted);
+    transition: transform 150ms ease;
+  }
+  .fold.open {
+    transform: rotate(180deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fold {
+      transition: none;
+    }
   }
 </style>
