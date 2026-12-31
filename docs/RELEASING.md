@@ -76,6 +76,19 @@ version code is the workflow run number; publish versions in increasing order. Y
 manually with an existing Android tag, for example to retry a failed build. Creating a release fails if that tag
 already has a GitHub Release. Android tags are separate from the Docker workflow's `server-v*` tags.
 
+### Baseline profile
+
+`android/src/main/baseline-prof.txt` lists what the app runs at its start and on its main screens. Every release build has
+it, and Android compiles that code ahead instead of interpreting it at first. It needn't be new for each release; record it
+again after larger changes to the app or its libraries, with a phone and a TV emulator (Android 14 or newer) running:
+
+```bash
+python3 scripts/baseline_profile.py emulator-5554 emulator-5556
+```
+
+It takes about four minutes, needs ffmpeg, and removes the release app from those emulators. The app talks to a made-up
+server in the script, so no real one is needed.
+
 ## Browser extension
 
 The `Browser extension release` workflow runs on `extension-v*` tags. It checks, tests and builds the extension
