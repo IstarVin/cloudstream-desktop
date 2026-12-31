@@ -13,4 +13,4 @@ if [ ! -d "$dl" ] || [ ! -w "$dl" ]; then
 fi
 # JAVA_OPTS replaces the default heap limit (e.g. JAVA_OPTS="-Xmx2g").
 # shellcheck disable=SC2086 # JAVA_OPTS is a list of options
-exec java --enable-native-access=ALL-UNNAMED ${JAVA_OPTS:--Xmx1g} -XX:G1PeriodicGCInterval=30000 -XX:MaxHeapFreeRatio=30 -XX:MinHeapFreeRatio=10 -jar /app/cloudstream-desktop.jar "$@"
+exec java --enable-native-access=ALL-UNNAMED ${JAVA_OPTS:--Xmx1g} -XX:G1PeriodicGCInterval=300000 -XX:MaxHeapFreeRatio=30 -XX:MinHeapFreeRatio=10 -jar /app/cloudstream-desktop.jar "$@"

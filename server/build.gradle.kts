@@ -52,9 +52,10 @@ dependencies {
 application {
     mainClass.set("desktop.MainKt")
     // Without a cap the JVM may grow to a quarter of system RAM and keep it; the periodic GC hands idle heap back.
+    // Every 5 minutes: at 30 s it was most of what an idle server did.
     applicationDefaultJvmArgs = listOf(
         "--enable-native-access=ALL-UNNAMED",
-        "-Xmx1g", "-XX:G1PeriodicGCInterval=30000", "-XX:MaxHeapFreeRatio=30", "-XX:MinHeapFreeRatio=10",
+        "-Xmx1g", "-XX:G1PeriodicGCInterval=300000", "-XX:MaxHeapFreeRatio=30", "-XX:MinHeapFreeRatio=10",
     )
 }
 
