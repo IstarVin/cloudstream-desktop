@@ -1,5 +1,6 @@
 package com.istarvin.cloudstream.ui
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -107,7 +108,11 @@ fun remainingLabel(position: Double, duration: Double): String? {
 @Composable
 fun imageRequest(url: String?, headers: Map<String, String>? = null): ImageRequest? {
     val context = LocalContext.current
-    if (url.isNullOrBlank()) return null
+    return if (url.isNullOrBlank()) null else pictureRequest(context, url, headers)
+}
+
+/** The same for a picture loaded outside of what is drawn. */
+internal fun pictureRequest(context: Context, url: String, headers: Map<String, String>?): ImageRequest? {
     val resolved = runCatching { context.app.api.resolve(url) }.getOrNull() ?: return null
     return ImageRequest.Builder(context).data(resolved).apply {
         if (!headers.isNullOrEmpty()) httpHeaders(NetworkHeaders.Builder().apply { headers.forEach { (k, v) -> set(k, v) } }.build())

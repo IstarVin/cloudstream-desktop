@@ -98,6 +98,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val api = application.app.api
     private val prefs = application.app.prefs
     private val server = api.server?.baseUrl.orEmpty()
+    private val pictures = HeroPictures(application)
     /** The featured titles; it asks for nothing until the screen opens it. */
     internal val hero = HomeHero(
         viewModelScope,
@@ -107,7 +108,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             override suspend fun setBare(source: String, bare: Boolean) { prefs.setHomeWithoutHero(server, source, bare) }
         },
         details = { api.details(it.provider, it.url) },
-        picture = { d, path -> loadHeroPicture(getApplication(), d, path) },
+        look = pictures::look, ready = pictures::ready,
     )
     /** A shelf the hero asked for before it was on screen. */
     private var askedAhead: Int? = null

@@ -34,6 +34,10 @@ class HomeHeroStateTest {
     private val broken = mutableSetOf<String>()
     /** Pictures that are wide; the others are upright. */
     private val landscape = mutableSetOf<String>()
+    /** Titles whose picture can be looked at, but then doesn't load as the page draws it. */
+    private val late = mutableSetOf<String>()
+    /** The titles whose pictures are kept. */
+    private var inMemory = emptySet<String>()
 
     @After fun stop() = scope.cancel()
 
@@ -48,7 +52,10 @@ class HomeHeroStateTest {
                 if (!answered) stopped += item.url
             }
         },
-        picture = { _, path -> if (path in broken) null else if (path in landscape) 16f / 9 else 2f / 3 },
+        look = { _, path -> if (path in broken) null else if (path in landscape) 16f / 9 else 2f / 3 },
+        ready = { title, beside ->
+            (title.item.url !in late).also { if (it) inMemory = setOfNotNull(title.item.url, beside) }
+        },
         patience = patience,
         lead = lead,
     )
@@ -325,5 +332,37 @@ class HomeHeroStateTest {
         assertTrue(hero.unattended)
         hero.stir()
         assertFalse(hero.unattended)
+    }
+
+    @Test fun onlyTheOpenPageAndTheOneToComeKeepTheirPicture() = runBlocking {
+        val hero = hero()
+        hero.open()
+        hero.show("A", "a", "b", "c", "d")
+        listOf("a", "b", "c", "d").forEach(::answer)
+        assertEquals(setOf("a", "b"), inMemory)
+        hero.advance()
+        assertEquals(setOf("b", "c"), inMemory)
+        hero.turn(1)
+        assertEquals(setOf("c", "d"), inMemory)
+        // The way back.
+        hero.turn(-1)
+        assertEquals("b", hero.url)
+        assertEquals(setOf("b", "a"), inMemory)
+        // From the first page it goes on forward: a remote leaves the hero there.
+        hero.turn(-1)
+        assertEquals(setOf("a", "b"), inMemory)
+    }
+
+    @Test fun aPageWhosePictureDoesNotComeIsNotTurnedTo() = runBlocking {
+        late += "b"
+        val hero = hero()
+        hero.open()
+        hero.show("A", "a", "b")
+        listOf("a", "b").forEach(::answer)
+        hero.advance()
+        assertEquals("a", hero.url)
+        late.clear()
+        hero.advance()
+        assertEquals("b", hero.url)
     }
 }

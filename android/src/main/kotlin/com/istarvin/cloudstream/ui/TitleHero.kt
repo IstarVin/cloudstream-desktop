@@ -1,6 +1,5 @@
 package com.istarvin.cloudstream.ui
 
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -55,7 +54,6 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -209,10 +207,6 @@ internal fun TitleName(name: String, maxLines: Int = 3, small: Boolean = false, 
     )
 }
 
-/** A poster that fills a pane too wide for it: blurred where the system can, and dim. */
-internal fun Modifier.outOfFocus(): Modifier =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) alpha(0.5f).blur(40.dp) else alpha(0.25f)
-
 /** Under the words of a wide backdrop, from the side they start at. */
 internal fun Modifier.sideShade(): Modifier = drawBehind {
     val rtl = layoutDirection == LayoutDirection.Rtl
@@ -261,10 +255,10 @@ internal fun TitleHero(d: Details, art: TitleArt, away: () -> Boolean, scrolled:
                 Box(Modifier.matchParentSize().meltAway(Melt, meltHeight(height))) {
                     // Half as fast as the page.
                     Box(Modifier.matchParentSize().graphicsLayer { if (!reduced) translationY = scrolled() * 0.5f }) {
-                        val soft = if (posterStandsIn) Modifier.outOfFocus() else Modifier
                         key(at) {
                             AsyncImage(
-                                picture, null, Modifier.fillMaxSize().then(soft), contentScale = ContentScale.Crop,
+                                if (posterStandsIn) picture.outOfFocus() else picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                                alpha = if (posterStandsIn) SoftAlpha else 1f,
                                 alignment = BiasAlignment(0f, -0.6f),
                                 onSuccess = {
                                     art.landscape = isLandscape(it.result.image.aspect)

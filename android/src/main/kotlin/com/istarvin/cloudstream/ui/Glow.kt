@@ -37,16 +37,18 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import coil3.Image as Picture
 import coil3.SingletonImageLoader
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
+import coil3.request.transformations
+import coil3.size.Dimension
 import coil3.size.Precision
 import coil3.size.Scale
+import coil3.size.Size as PictureSize
 import coil3.toBitmap
-import com.istarvin.cloudstream.app
+import coil3.transform.Transformation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -160,21 +162,55 @@ internal fun rememberGlow(pictures: List<String>, headers: Map<String, String>?)
 }
 
 private suspend fun loadGlow(context: Context, path: String, headers: Map<String, String>?): ImageBitmap? {
-    val url = runCatching { context.app.api.resolve(path) }.getOrNull() ?: return null
-    val request = ImageRequest.Builder(context).data(url)
-        .size(GlowSize).scale(Scale.FIT).precision(Precision.EXACT)
-        // Its pixels are read.
-        .allowHardware(false)
-        .apply {
-            if (!headers.isNullOrEmpty()) httpHeaders(NetworkHeaders.Builder().apply { headers.forEach { (k, v) -> set(k, v) } }.build())
-        }.build()
-    val picture = (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap() ?: return null
-    return withContext(Dispatchers.Default) {
-        val pixels = IntArray(picture.width * picture.height)
-        picture.getPixels(pixels, 0, picture.width, 0, 0, picture.width, picture.height)
-        Bitmap.createBitmap(glowPixels(pixels, picture.width, picture.height), picture.width, picture.height, Bitmap.Config.ARGB_8888).asImageBitmap()
-    }
+    val picture = loadSmall(context, path, headers)?.toBitmap() ?: return null
+    return withContext(Dispatchers.Default) { picture.recoloured(::glowPixels).asImageBitmap() }
 }
+
+/** The very small copy of a picture that the glow is made from. The picture itself is on the disk afterwards. */
+internal suspend fun loadSmall(context: Context, path: String, headers: Map<String, String>?): Picture? {
+    val request = (pictureRequest(context, path, headers) ?: return null).newBuilder()
+        .size(GlowSize).scale(Scale.FIT).precision(Precision.EXACT)
+        // Beside the picture itself in memory; it would take its place otherwise.
+        .memoryCacheKeyExtra("small", "$GlowSize")
+        // Its pixels are read.
+        .allowHardware(false).build()
+    return (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image
+}
+
+/** The picture with what [colours] makes of its pixels, given its width and height. */
+private fun Bitmap.recoloured(colours: (IntArray, Int, Int) -> IntArray): Bitmap {
+    val pixels = IntArray(width * height)
+    getPixels(pixels, 0, width, 0, 0, width, height)
+    return Bitmap.createBitmap(colours(pixels, width, height), width, height, Bitmap.Config.ARGB_8888)
+}
+
+/**
+ * A copy so wide, blurred, looks like the picture blurred by about 20 where it fills a TV's width: [blurred] reaches
+ * three and a half of its pixels.
+ */
+private const val SoftWidth = 160
+
+/** How much of a poster out of focus shows over the page's own colour: dim enough for the words on it. */
+internal const val SoftAlpha = 0.5f
+
+/** The picture blurred, from its opaque [pixels]. */
+internal fun softPixels(pixels: IntArray, width: Int, height: Int): IntArray = blurred(pixels, width, height) { red, green, blue ->
+    listOf(red, green, blue).fold(0xFF) { all, value -> all shl 8 or (value + 0.5f).toInt().coerceIn(0, 255) }
+}
+
+private object OutOfFocus : Transformation() {
+    override val cacheKey = "out of focus"
+    override suspend fun transform(input: Bitmap, size: PictureSize): Bitmap = withContext(Dispatchers.Default) { input.recoloured(::softPixels) }
+}
+
+/**
+ * The picture out of focus, for a poster that fills a pane too wide for it; drawn at [SoftAlpha]. It is worked out once
+ * from a small copy, so a TV has no blur to draw in every frame, and Android before 12, which can't, has it too.
+ */
+internal fun ImageRequest.outOfFocus(): ImageRequest = newBuilder()
+    .size(PictureSize(SoftWidth, Dimension.Undefined)).scale(Scale.FILL).precision(Precision.EXACT)
+    // Its pixels are read.
+    .allowHardware(false).transformations(OutOfFocus).build()
 
 /** What the glow is kept in as it is drawn, so that what covers a part of the page can show it too. */
 @Composable

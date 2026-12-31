@@ -77,4 +77,14 @@ class GlowTest {
         assertEquals(800, depth.before(2))
         assertEquals(1200, depth.before(3))
     }
+
+    @Test fun outOfFocusKeepsColoursAndLosesEdges() {
+        val orange = 0xFFE67828.toInt()
+        assertEquals(setOf(orange), softPixels(IntArray(40 * 60) { orange }, 40, 60).toSet())
+        val halves = softPixels(IntArray(40 * 60) { if (it % 40 < 20) 0xFFFF0000.toInt() else 0xFF0000FF.toInt() }, 40, 60)
+        val reds = (0 until 40).map { channels(halves[it])[0] }
+        assertEquals(255, reds.first())
+        assertEquals(0, reds.last())
+        assertTrue("no hard edge: $reds", reds.zipWithNext().all { (a, b) -> a - b in 0..40 })
+    }
 }

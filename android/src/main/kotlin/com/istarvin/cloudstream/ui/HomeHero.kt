@@ -87,13 +87,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
+import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 import coil3.request.SuccessResult
 import coil3.size.Precision
 import coil3.size.Scale
-import com.istarvin.cloudstream.app
 import desktop.api.Details
 import desktop.api.SearchItem
 import kotlinx.coroutines.CancellationException
@@ -134,8 +132,10 @@ internal class HomeHero(
     private val scope: CoroutineScope,
     private val memory: HeroMemory,
     private val details: suspend (SearchItem) -> Details,
-    /** Loads one of a title's pictures and says its width by its height; null when it can't be shown. */
-    private val picture: suspend (Details, String) -> Float?,
+    /** Looks at one of a title's pictures and says its width by its height; null when it can't be shown. */
+    private val look: suspend (Details, String) -> Float?,
+    /** Loads a page's picture as the page draws it, and lets go of the other pages' but that of the one with this URL. */
+    private val ready: suspend (HeroTitle, String?) -> Boolean,
     private val patience: Long = HeroPatience,
     private val lead: Long = HeroLead,
 ) {
@@ -177,6 +177,9 @@ internal class HomeHero(
     private var bare: Set<String>? = null
     private var job: Job? = null
     private var timer: Job? = null
+    /** Loads the picture of the page the viewer is likely to see next. */
+    private var ahead: Job? = null
+    private var aheadOf: Pair<String?, String>? = null
 
     /** The screen is going only to be made again, as after turning the device: the next [open] is no new opening. */
     fun remake() {
@@ -194,6 +197,7 @@ internal class HomeHero(
             titles = held
             held = emptyList()
             url = titles.first().item.url
+            loadAhead()
         }
         if (on) return
         on = true
@@ -246,13 +250,16 @@ internal class HomeHero(
 
     /** To the next page (1) or the one before (-1), by the viewer. */
     fun turn(by: Int) {
-        if (by != 0 && titles.size > 1) heroStep(titles.map { it.item.url }, url, by)?.let(::pick)
+        if (by != 0 && titles.size > 1) heroStep(titles.map { it.item.url }, url, by)?.let { pick(it, by) }
     }
 
-    fun pick(url: String) {
+    /** To the page of [url], by the viewer, who is going forward (1) or back (-1). */
+    fun pick(url: String, by: Int = 1) {
         if (url == this.url) return
         this.url = url
         byHand = true
+        // Before the first page there is only the last one, and a remote doesn't go there: it leaves the hero.
+        loadAhead(if (url == titles.firstOrNull()?.item?.url) 1 else by)
     }
 
     /** Somebody is there: a key was pressed, or Home came back on screen. */
@@ -264,12 +271,27 @@ internal class HomeHero(
     /** To the next page by itself, once its picture is there. */
     suspend fun advance() {
         val from = url
-        val next = heroStep(titles.map { it.item.url }, from, 1) ?: return
-        val title = titles.firstOrNull { it.item.url == next } ?: return
-        if (picture(title.details, title.picture) != null && !byHand && url == from) {
-            url = next
+        val title = next(1) ?: return
+        if (ready(title, from) && !byHand && url == from) {
+            url = title.item.url
             if (++turned >= HeroRounds * titles.size) unattended = true
+            loadAhead()
         }
+    }
+
+    private fun next(by: Int): HeroTitle? {
+        val url = heroStep(titles.map { it.item.url }, url, by)
+        return titles.firstOrNull { it.item.url == url }
+    }
+
+    /** Has the picture of the page [by] from the open one ready, for a turn by hand; the others wait until they are next. */
+    private fun loadAhead(by: Int = 1) {
+        val from = url
+        val title = next(by)?.takeIf { it.item.url != from } ?: return
+        if (aheadOf == from to title.item.url) return
+        aheadOf = from to title.item.url
+        ahead?.cancel()
+        ahead = scope.launch { ready(title, from) }
     }
 
     private fun load(source: String, room: Boolean = false) {
@@ -318,7 +340,9 @@ internal class HomeHero(
                             val d = details(item)
                             val pictures = heroPictures(d)
                             if (pictures.isEmpty()) withoutPicture++ else note(source, bare = false)
-                            pictures.firstNotNullOfOrNull { path -> picture(d, path)?.let { HeroTitle(item, d, path, it) } }
+                            pictures.firstNotNullOfOrNull { path -> look(d, path)?.let { HeroTitle(item, d, path, it) } }
+                                // The one that leads is drawn as soon as it is there.
+                                ?.also { if (item == candidates.first()) ready(it, url) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -357,6 +381,7 @@ internal class HomeHero(
         titles = list
         if (list.none { it.item.url == url }) url = list.firstOrNull()?.item?.url
         wait(false)
+        loadAhead()
     }
 
     private fun clear() {
@@ -364,6 +389,8 @@ internal class HomeHero(
         held = emptyList()
         url = null
         byHand = false
+        ahead?.cancel()
+        aheadOf = null
     }
 
     private fun wait(on: Boolean) {
@@ -386,17 +413,32 @@ internal class HomeHero(
     }
 }
 
-/** Loads a title's picture ahead of its page, at about the size the hero draws it. Returns its width by its height, or null. */
-internal suspend fun loadHeroPicture(context: Context, d: Details, path: String): Float? {
-    val url = runCatching { context.app.api.resolve(path) }.getOrNull() ?: return null
-    val screen = context.resources.displayMetrics
-    val request = ImageRequest.Builder(context).data(url)
-        .size(screen.widthPixels, (screen.heightPixels * 0.82f).toInt()).scale(Scale.FILL).precision(Precision.INEXACT)
-        .apply {
-            val headers = d.posterHeaders
-            if (!headers.isNullOrEmpty()) httpHeaders(NetworkHeaders.Builder().apply { headers.forEach { (k, v) -> set(k, v) } }.build())
-        }.build()
-    return (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.aspect
+/**
+ * The pages' pictures. At the size of the screen each takes about 8 MB, a good part of what a TV keeps in memory for all
+ * pictures, so only the open page's and the next one's are kept there; the others come from the disk when it is their turn.
+ */
+internal class HeroPictures(private val context: Context) {
+    private val loader get() = SingletonImageLoader.get(context)
+    /** What is in memory, by the page's title. */
+    private val kept = mutableMapOf<String, MemoryCache.Key>()
+
+    /** The width by the height of the title's picture at [path], or null; see [HomeHero]. */
+    suspend fun look(d: Details, path: String): Float? = loadSmall(context, path, d.posterHeaders)?.aspect
+
+    /** Loads the title's picture and lets go of all others but the one of the page [beside] it; false when it can't be shown. */
+    suspend fun ready(title: HeroTitle, beside: String?): Boolean {
+        val picture = pictureRequest(context, title.picture, title.details.posterHeaders) ?: return false
+        val screen = context.resources.displayMetrics
+        // Should the pane be narrower than the window after all, the page loads what it needs itself.
+        val wide = context.resources.configuration.screenWidthDp >= 720
+        val request = if (wide && title.posterOnly) picture.outOfFocus() else picture.newBuilder()
+            .size(screen.widthPixels, (screen.heightPixels * 0.82f).toInt()).scale(Scale.FILL).precision(Precision.INEXACT).build()
+        val loaded = loader.execute(request) as? SuccessResult ?: return false
+        loaded.memoryCacheKey?.let { kept[title.item.url] = it }
+        val gone = kept.keys - setOfNotNull(title.item.url, beside)
+        gone.mapNotNull(kept::remove).filter { it !in kept.values }.forEach { loader.memoryCache?.remove(it) }
+        return true
+    }
 }
 
 private val PlaceholderShape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
@@ -524,11 +566,14 @@ private fun HeroPages(
             // Slower than the page.
             Box(Modifier.matchParentSize().background(Palette.surface2).graphicsLayer { if (!reduced) translationY = scrolled() * 0.3f }) {
                 transition.Crossfade(Modifier.matchParentSize(), tween(PageFade), contentKey = { it.item.url }) {
+                    // As on the title page: a pane too wide for a poster has it out of focus, and sharp beside the words.
+                    val soft = wide && it.posterOnly
+                    val picture = imageRequest(it.picture, it.details.posterHeaders)
                     AsyncImage(
-                        imageRequest(it.picture, it.details.posterHeaders), null,
-                        // As on the title page: a pane too wide for a poster has it out of focus, and sharp beside the words.
-                        Modifier.fillMaxSize().then(if (wide && it.posterOnly) Modifier.background(Palette.bg).outOfFocus() else Modifier),
-                        contentScale = ContentScale.Crop,
+                        // What stays in memory is for [HeroPictures] to say.
+                        if (soft) picture?.outOfFocus() else picture?.newBuilder()?.memoryCachePolicy(CachePolicy.READ_ONLY)?.build(), null,
+                        Modifier.fillMaxSize().then(if (soft) Modifier.background(Palette.bg) else Modifier),
+                        contentScale = ContentScale.Crop, alpha = if (soft) SoftAlpha else 1f,
                         // A wide one shows about half of the picture's height, and the faces are in the upper one.
                         alignment = BiasAlignment(0f, if (width >= PillOnHeroWidth) -1f else -0.6f),
                     )
