@@ -61,11 +61,11 @@ extension/
 
 **Background service worker**
 - All network calls go here. Content scripts and the popup send it messages, so the token never enters page context. With `<all_urls>`, CORS doesn't apply to these requests.
-- Provider list: fetched on startup, on sign-in, every 30 minutes (`alarms`), and from "Refresh". Stored with `fetchedAt`.
+- Provider list: fetched on sign-in, every 30 minutes (`alarms`), from "Refresh", and when the worker starts with a list older than that. Stored with `fetchedAt`.
 - Context menu: one parent menu with `contexts: ["link"]` and `targetUrlPatterns` built from the provider hosts (`*://<host>/*` and `*://*.<host>/*`), refreshed whenever the provider list changes.
   - Open: `tabs.create({ url: `${server}/title?provider=${encodeURIComponent(p)}&url=${encodeURIComponent(u)}` })`.
   - Play on: `POST /api/play-title`, then a notification with the result or error.
-- "Play on ▸" children are rebuilt from `GET /api/cast/devices` when a menu opens (`menus.onShown` in Firefox) or on a short poll in Chrome, which has no `onShown`. mpv is always listed first.
+- "Play on ▸" children are rebuilt from `GET /api/cast/devices` when a menu opens (`menus.onShown` in Firefox). mpv is always listed first.
 - Badge: set per tab on `tabs.onUpdated` when the tab's host matches. No content-script round trip is needed.
 
 **Content script** (`matches: ["<all_urls>"]`, exits immediately when the host doesn't match)
@@ -94,6 +94,6 @@ extension/
 - **Firefox runs MV3 too** (`manifestVersion: 3`), so both browsers share `action` and the badge. Firefox treats `host_permissions` as optional, which is why the popup has an "Allow access to all sites" step. Chrome skips it.
 - **Sign-in polling lives in the background.** A device code works only once, and the popup closes when the approval page opens. The popup follows storage changes.
 - **First run** opens the popup as a tab, so granting access and signing in don't close it.
-- **Play on ▸ in Chrome** uses the device list refreshed every minute (alarm), on popup open and when the page button's menu opens. Firefox refreshes it when the menu is shown (`menus.onShown`).
+- **The device list** is fetched when the popup or the page button's menu opens, and never on a timer: an alarm every minute kept waking the worker, and each start asked the server for the providers again.
 - **The web title page's error state** shows the provider and URL and has an "Open original page" link, for links that aren't titles.
 - **`NextUp`** (shared/) and `web/src/lib/next-up.ts` share `testdata/next-up-cases.json`. The web title page now uses the shared module.

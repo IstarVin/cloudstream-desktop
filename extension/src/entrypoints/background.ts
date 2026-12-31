@@ -15,7 +15,6 @@ import type { DeviceInfo, Provider } from "../lib/types";
 
 const MENU_OPEN = "open";
 const PROVIDER_REFRESH_MINUTES = 30;
-const DEVICE_REFRESH_MINUTES = 1;
 const ALL_SITES = { origins: ["<all_urls>"] };
 
 export default defineBackground(() => {
@@ -102,13 +101,22 @@ export default defineBackground(() => {
     await updateAllBadges();
   }
 
-  async function refreshDevices(): Promise<boolean> {
-    if (!(await signedIn())) return false;
-    const next = await authed((a) => a.devices());
-    const changed = JSON.stringify(next) !== JSON.stringify(devices);
-    devices = next;
-    if (changed) await rebuildMenus();
-    return changed;
+  let dueRefresh: Promise<void> | null = null;
+
+  /** Refreshes a provider list that is about [PROVIDER_REFRESH_MINUTES] old. Shared, as the alarm also starts the worker. */
+  function refreshIfDue() {
+    dueRefresh ??= (async () => {
+      const fetchedAt = (await store.providers.getValue())?.fetchedAt ?? 0;
+      // A minute early, or an alarm just short of the time would leave the list for another round.
+      if (Date.now() - fetchedAt >= (PROVIDER_REFRESH_MINUTES - 1) * 60_000)
+        await refreshProviders();
+    })().finally(() => (dueRefresh = null));
+    return dueRefresh;
+  }
+
+  /** Asked for when a device list opens or a title starts playing; nothing else needs the devices. */
+  async function refreshDevices() {
+    if (await signedIn()) devices = await authed((a) => a.devices());
   }
 
   const receivers = () => devices.filter((d) => d.receiver);
@@ -148,7 +156,6 @@ export default defineBackground(() => {
           await store.token.setValue(result.token);
           await store.pendingSignIn.removeValue();
           await refreshProviders().catch(warn);
-          await refreshDevices().catch(warn);
           return;
         }
       }
@@ -175,6 +182,8 @@ export default defineBackground(() => {
     if (!provider) throw new Error("This site isn't one of your providers");
     const result = await authed((a) => a.playTitle({ provider: provider.name, url, device }));
     const id = device ?? "mpv";
+    // The worker may have slept since the list was shown.
+    if (!devices.some((d) => d.id === id)) await refreshDevices().catch(warn);
     const target = devices.find((d) => d.id === id)?.name ?? id;
     return `Playing ${result.title ?? "it"} on ${target}`;
   }
@@ -290,7 +299,6 @@ export default defineBackground(() => {
         return state();
       case "refresh":
         await refreshProviders();
-        await refreshDevices().catch(warn);
         return { ok: true, state: await state() };
       case "match": {
         const host = hostOf(msg.url);
@@ -330,25 +338,28 @@ export default defineBackground(() => {
   // ---- lifecycle ----------------------------------------------------------------------------------------------------
 
   browser.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === "providers") refreshProviders().catch(warn);
-    if (alarm.name === "devices") refreshDevices().catch(warn);
+    if (alarm.name === "providers") refreshIfDue().catch(warn);
   });
 
   browser.runtime.onInstalled.addListener(async ({ reason }) => {
+    // Up to 0.1.0 this one fetched the devices every minute. A new version also starts without badges.
+    await browser.alarms.clear("devices");
+    await updateAllBadges();
     // First run: the popup in a tab, where granting site access and signing in don't close it.
     if (reason === "install")
       await browser.tabs.create({ url: browser.runtime.getURL("/popup.html") });
   });
 
+  /** Runs each time the browser wakes the worker, which can be for every page that loads, so it asks the server only when due. */
   async function start() {
-    await browser.alarms.create("providers", { periodInMinutes: PROVIDER_REFRESH_MINUTES });
-    await browser.alarms.create("devices", { periodInMinutes: DEVICE_REFRESH_MINUTES });
+    // Creating an alarm again restarts its period: it would never go off.
+    if (!(await browser.alarms.get("providers")))
+      await browser.alarms.create("providers", { periodInMinutes: PROVIDER_REFRESH_MINUTES });
     await browser.action.setBadgeBackgroundColor({ color: "#F5F5F5" });
     await browser.action.setBadgeTextColor?.({ color: "#111111" });
     await rebuildMenus();
     void pollSignIn();
-    await refreshProviders().catch(warn);
-    await refreshDevices().catch(warn);
+    await refreshIfDue().catch(warn);
   }
   start().catch(warn);
 });
