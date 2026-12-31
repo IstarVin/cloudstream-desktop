@@ -1,11 +1,15 @@
 <script lang="ts">
   /**
-   * Where the navigation is at the bottom: the logo or name on the backdrop shrinks and moves into a glass header as
-   * the page scrolls, in step with it. With reduced motion the header comes in once they have scrolled under it. The
-   * page's heading says the same, so screen readers don't get this one.
+   * Where the navigation is at the bottom: the logo or name on the backdrop scrolls with the page, and just before the
+   * header would cover it, it jumps, shrinking, into a glass header. Scrolled back, it jumps down again. With reduced
+   * motion the header comes in once they have scrolled under it. The page's heading says the same, so screen readers
+   * don't get this one.
    */
+  import { cubicOut } from "svelte/easing";
+  import { Tween } from "svelte/motion";
   import { MediaQuery } from "svelte/reactivity";
-  import { drive, type Flight, flightOf } from "../title-flight";
+  import { scrollY } from "svelte/reactivity/window";
+  import { type Flight, flightOf } from "../title-flight";
 
   let {
     name,
@@ -23,9 +27,7 @@
   const still = new MediaQuery("prefers-reduced-motion: reduce");
 
   let bar = $state<HTMLElement>();
-  let glass = $state<HTMLElement>();
   let line = $state<HTMLElement>();
-  let flyer = $state<HTMLElement>();
   let shown = $state(false);
   let failed = $state("");
   let flight = $state.raw<Flight>();
@@ -59,26 +61,45 @@
     };
   });
 
-  // The flight itself: the copy here stands in for the one on the backdrop, at every point of the scroll.
+  /** How far the copy is on its way into the header, from 0 to 1. */
+  const jump = new Tween(0, { duration: 250, easing: cubicOut });
+  const docked = $derived(!!flight && (scrollY.current ?? 0) > flight.start);
+  let placed = false;
+
+  $effect(() => {
+    if (!flight) {
+      placed = false;
+      return;
+    }
+    // A page that opens already scrolled has it there, without a jump.
+    void jump.set(docked ? 1 : 0, placed ? undefined : { duration: 0 });
+    placed = true;
+  });
+
+  const progress = $derived(flight ? jump.current : 0);
+  // The copy here stands in for the one on the backdrop from when it jumps until it is back.
+  const away = $derived(progress > 0);
+
+  /** Between the one on the backdrop, followed no further than to the header's foot, and its place in the header. */
+  const pose = $derived.by(() => {
+    if (!flight) return "";
+    const { x, distance, scale, start, wrapped } = flight;
+    const from = -Math.min(scrollY.current ?? 0, start);
+    const y = from + (-distance - from) * progress;
+    return [
+      `transform:translate(${x * progress}px, ${y}px) scale(${1 + (scale - 1) * progress})`,
+      // A name on more than one line is gone before the header's single one comes, or both show at once.
+      `opacity:${wrapped ? Math.max(0, 1 - progress * 2) : 1}`,
+      `visibility:${away ? "visible" : "hidden"}`,
+    ].join(";");
+  });
+
   $effect(() => {
     const brand = watch;
-    if (!flight || !brand || !flyer || !glass || !line) return;
-    const { x, distance, scale, wrapped } = flight;
-    const end = `translate(${x}px, ${-distance}px) scale(${scale})`;
-    // The glass comes in as what follows the backdrop gets near it.
-    const near = Math.max(0, distance - 64);
-    const stops = [drive(flyer, { transform: ["none", end] }, 0, distance)];
-    stops.push(drive(glass, { opacity: [0, 1] }, near, distance));
-    if (wrapped) {
-      // A name on more than one line gives way to the header's single one: gone before that comes, or both show at once.
-      const middle = (near + distance) / 2;
-      stops.push(drive(flyer, { opacity: [1, 0] }, near, middle));
-      stops.push(drive(line, { opacity: [0, 1] }, middle, distance));
-    }
+    if (!brand || !away) return;
     brand.style.opacity = "0";
     return () => {
       brand.style.opacity = "";
-      for (const stop of stops) stop();
     };
   });
 
@@ -99,12 +120,16 @@
 </script>
 
 <div
-  class={["title-bar", { shown, flying: flight, wrapped: flight?.wrapped }]}
+  class={["title-bar", { shown: flight ? docked : shown, flying: flight }]}
   bind:this={bar}
   aria-hidden="true"
 >
-  <div class="glass" bind:this={glass}></div>
-  <div class="line" bind:this={line}>
+  <div class="glass" style:opacity={flight ? progress : undefined}></div>
+  <div
+    class="line"
+    bind:this={line}
+    style:opacity={flight ? (flight.wrapped ? Math.max(0, progress * 2 - 1) : 0) : undefined}
+  >
     {#if logo && logo !== failed}
       <img src={logo} alt="" referrerpolicy="no-referrer" onerror={() => (failed = logo)} />
     {:else}
@@ -112,20 +137,17 @@
     {/if}
   </div>
   {#if flight}
-    {#key flight}
-      {#if flight.logo}
-        <img
-          class="flyer"
-          bind:this={flyer}
-          src={flight.logo}
-          alt=""
-          referrerpolicy="no-referrer"
-          style={flight.style}
-        />
-      {:else}
-        <span class="flyer" bind:this={flyer} style={flight.style}>{flight.name}</span>
-      {/if}
-    {/key}
+    {#if flight.logo}
+      <img
+        class="flyer"
+        src={flight.logo}
+        alt=""
+        referrerpolicy="no-referrer"
+        style="{flight.style};{pose}"
+      />
+    {:else}
+      <span class="flyer" style="{flight.style};{pose}">{flight.name}</span>
+    {/if}
   {/if}
 </div>
 
@@ -180,7 +202,7 @@
     transform: none;
     transition-duration: 150ms;
   }
-  /* The scroll moves and fades these, so nothing eases behind it. */
+  /* The jump moves and fades these, so nothing eases behind it. */
   .flying {
     visibility: visible;
     transition: none;
@@ -189,10 +211,6 @@
   .flying .line {
     transform: none;
     transition: none;
-  }
-  .flying .glass,
-  .flying .line {
-    opacity: 0;
   }
   .line img {
     max-width: 100%;

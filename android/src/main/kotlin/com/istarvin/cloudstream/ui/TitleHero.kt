@@ -1,6 +1,7 @@
 package com.istarvin.cloudstream.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -122,6 +123,8 @@ internal class TitleArt {
     /** The name as it is laid out there, for the header to draw it the same. */
     var nameLayout by mutableStateOf<TextLayoutResult?>(null)
     var logoAspect by mutableFloatStateOf(0f)
+    /** How far the copy of the logo or name is on its way into the header, from 0 to 1. */
+    val jump = Animatable(0f)
 
     /** The logo stands there, not the name. */
     fun showsLogo(d: Details) = !d.logo.isNullOrBlank() && logoLoaded && !logoFailed
@@ -226,7 +229,7 @@ internal fun Modifier.topShade(): Modifier = drawBehind {
 
 /**
  * The backdrop with the title and its genres at its foot. [scrolled] is how far the page has moved under the window. While
- * [away], the logo or name is on its way to the header, which draws it.
+ * [away], the logo or name has jumped from here to the header, which draws it.
  */
 @Composable
 internal fun TitleHero(d: Details, art: TitleArt, away: () -> Boolean, scrolled: () -> Int) {
@@ -347,7 +350,8 @@ internal fun TopCover(shown: Boolean, glow: Backdrop?, modifier: Modifier = Modi
 /**
  * What covers the top of the page once the name has scrolled under it. With the navigation at the bottom that is a [bar]
  * with the name in it; in a wider window only the system's status bar needs covering. Where the logo or name [flies], it
- * goes into the bar as the page is [scrolled] instead of the bar coming in [shown] with it.
+ * jumps into the bar just before that would cover it, as far as the page is [scrolled], instead of the bar coming in
+ * [shown] once it has gone.
  */
 @Composable
 internal fun TitleHeader(
@@ -368,8 +372,8 @@ private val HeaderBar = 56.dp
 private val HeaderLogo = 28.dp
 private val HeaderNameRoom = 40.dp
 
-/** The header's ground and a wrapped name's single line come in over the last of the way. */
-private val HeaderArrival = 64.dp
+/** How long the logo or name takes to jump into the header, or back. */
+private const val HeaderJump = 250
 
 @Composable
 private fun HeaderName(name: String) = Text(
@@ -377,12 +381,10 @@ private fun HeaderName(name: String) = Text(
     modifier = Modifier.padding(horizontal = 64.dp),
 )
 
-/** How far [at] is on the way from [from] to [to], from 0 to 1. */
-private fun ramp(at: Float, from: Float, to: Float) = ((at - from) / (to - from).coerceAtLeast(1f)).coerceIn(0f, 1f)
-
 /**
- * The logo or name leaves the backdrop as the page scrolls, shrinking, and lands in the middle of the header, whose ground
- * comes in behind it. At rest the backdrop's own is drawn; this copy takes over, in the same place, with the first pixel.
+ * The logo or name scrolls with the backdrop, and just before the header would cover it, it jumps, shrinking, into the
+ * middle of the header, whose ground comes in behind it; scrolled back, it jumps down again. Until then the backdrop's own
+ * is drawn; this copy takes over in the same place.
  */
 @Composable
 private fun TitleFlight(d: Details, art: TitleArt, title: Rect, scrolled: () -> Int, glow: Backdrop?, modifier: Modifier) {
@@ -406,11 +408,12 @@ private fun TitleFlight(d: Details, art: TitleArt, title: Rect, scrolled: () -> 
             ink = Rect(box.left + lines.minOf { name.getLineLeft(it) }, box.top, box.left + lines.maxOf { name.getLineRight(it) }, box.bottom)
         }
         val distance: Float
-        val near: Float
+        // How far the page scrolls before it jumps: its top is then at the header's foot.
+        val hold: Float
         val scale: Float
         with(density) {
             distance = (ink.center.y - (statusBar + HeaderBar / 2).toPx()).coerceAtLeast(1f)
-            near = (distance - HeaderArrival.toPx()).coerceAtLeast(0f)
+            hold = (ink.top - (statusBar + HeaderBar).toPx()).coerceAtLeast(0f)
             scale = if (name == null) {
                 minOf(1f, HeaderLogo.toPx() / ink.height, width / 2 / ink.width)
             } else {
@@ -419,32 +422,45 @@ private fun TitleFlight(d: Details, art: TitleArt, title: Rect, scrolled: () -> 
         }
         // A name on more than one line gives way to the header's single one: gone before that comes, or both show at once.
         val wrapped = name != null && name.lineCount > 1
-        val middle = (near + distance) / 2
 
-        // Not there before the logo nears it, so that nothing under it is kept from being pressed.
-        val covering by remember(near) { derivedStateOf { scrolled() > near } }
+        val docked by remember(hold) { derivedStateOf { scrolled() > hold } }
+        // A page that opens already scrolled has it there, without a jump.
+        var placed by remember { mutableStateOf(false) }
+        LaunchedEffect(docked) {
+            val to = if (docked) 1f else 0f
+            if (placed) {
+                art.jump.animateTo(to, tween(HeaderJump))
+            } else {
+                placed = true
+                art.jump.snapTo(to)
+            }
+        }
+
+        // Not there before the jump, so that nothing under it is kept from being pressed.
+        val covering by remember(art) { derivedStateOf { art.jump.value > 0f } }
         if (covering) Box(
-            Modifier.graphicsLayer { alpha = ramp(scrolled().toFloat(), near, distance) }.fillMaxWidth().pageGround(glow)
+            Modifier.graphicsLayer { alpha = art.jump.value }.fillMaxWidth().pageGround(glow)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .clearAndSetSemantics { }
                 .padding(top = statusBar).height(HeaderBar),
         )
         if (wrapped && covering) Box(
-            Modifier.graphicsLayer { alpha = ramp(scrolled().toFloat(), middle, distance) }.fillMaxWidth()
+            Modifier.graphicsLayer { alpha = (art.jump.value * 2 - 1).coerceIn(0f, 1f) }.fillMaxWidth()
                 .clearAndSetSemantics { }
                 .padding(top = statusBar).height(HeaderBar),
             contentAlignment = Alignment.Center,
         ) { HeaderName(d.name) }
 
         val move = Modifier.graphicsLayer {
-            val at = scrolled().toFloat()
-            val way = ramp(at, 0f, distance)
-            alpha = if (at <= 0f) 0f else if (wrapped) 1f - ramp(at, near, middle) else 1f
+            val way = art.jump.value
+            // From the one on the backdrop, followed no further than to the header's foot.
+            val from = box.top - scrolled().toFloat().coerceAtMost(hold)
+            alpha = if (way <= 0f) 0f else if (wrapped) (1f - way * 2).coerceAtLeast(0f) else 1f
             transformOrigin = TransformOrigin((ink.center.x - box.left) / box.width, (ink.center.y - box.top) / box.height)
             scaleX = 1f + (scale - 1f) * way
             scaleY = scaleX
             translationX = box.left + (width / 2 - ink.center.x) * way
-            translationY = box.top - at.coerceAtMost(distance)
+            translationY = from + (box.top - distance - from) * way
         }
         val size = with(density) { Modifier.size(box.width.toDp(), box.height.toDp()) }
         if (logo != null) {

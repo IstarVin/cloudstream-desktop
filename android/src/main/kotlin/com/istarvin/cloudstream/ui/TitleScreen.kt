@@ -466,7 +466,7 @@ private fun TitleContent(
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > (art.title?.bottom ?: Float.MAX_VALUE) - headerPx }
     }
 
-    // There the logo or name goes into the header as the page scrolls, unless the system's animations are off.
+    // There the logo or name jumps into the header as the page scrolls, unless the system's animations are off.
     val flies = narrow && !rememberReducedMotion() && art.canFly(d)
     val scrolled = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE }
 
@@ -491,7 +491,7 @@ private fun TitleContent(
     @Composable
     fun Render(part: Part) {
         when (part) {
-            Part.Hero -> TitleHero(d, art, away = { flies && scrolled() > 0 }) {
+            Part.Hero -> TitleHero(d, art, away = { flies && art.jump.value > 0f }) {
                 if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0
             }
             Part.Actions -> if (tv) TvTitleActions(

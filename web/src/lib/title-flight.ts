@@ -1,4 +1,4 @@
-/** The way of a title page's logo or name from the backdrop into the header, in step with the scroll. */
+/** The jump of a title page's logo or name from the backdrop into the header, just before the header would cover it. */
 
 export interface Flight {
   /** The logo's address; null while the name stands there. */
@@ -6,9 +6,11 @@ export interface Flight {
   name: string;
   /** Lays the copy out over the one on the backdrop, as that is with the page at its top. */
   style: string;
-  /** How far the copy moves sideways, and how far the page scrolls before it is in the header. */
+  /** How far the copy moves sideways and up, from there into the header. */
   x: number;
   distance: number;
+  /** How far the page scrolls before it jumps: its top is then at the header's foot. */
+  start: number;
   /** Its size there. */
   scale: number;
   /** The name is on more than one line, which the header hasn't room for. */
@@ -77,47 +79,8 @@ export function flightOf(
     ].join(";"),
     x: width / 2 - middle,
     distance,
+    start: Math.max(0, top - (inset + BAR)),
     scale,
     wrapped: lines > 1,
-  };
-}
-
-type ScrollTimelines = {
-  ScrollTimeline?: new (options: { source: Element }) => AnimationTimeline;
-};
-
-/**
- * Runs the keyframes as the page scrolls from `from` to `to`, and returns what stops them. A scroll timeline moves in
- * step with the scroll itself; a browser without one follows the scroll events, which can be a frame behind.
- */
-export function drive(
-  element: Element,
-  keyframes: PropertyIndexedKeyframes,
-  from: number,
-  to: number,
-): () => void {
-  const { ScrollTimeline } = window as ScrollTimelines;
-  if (ScrollTimeline) {
-    const animation = element.animate(keyframes, {
-      fill: "both",
-      timeline: new ScrollTimeline({ source: document.documentElement }),
-      rangeStart: `${from}px`,
-      rangeEnd: `${to}px`,
-    } as KeyframeAnimationOptions);
-    return () => animation.cancel();
-  }
-  // A millisecond for each pixel.
-  const animation = element.animate(keyframes, {
-    fill: "both",
-    delay: from,
-    duration: Math.max(1, to - from),
-  });
-  animation.pause();
-  const follow = () => (animation.currentTime = window.scrollY);
-  follow();
-  window.addEventListener("scroll", follow, { passive: true });
-  return () => {
-    window.removeEventListener("scroll", follow);
-    animation.cancel();
   };
 }
