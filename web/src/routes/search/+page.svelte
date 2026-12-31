@@ -197,6 +197,7 @@
           name={item.name}
           poster={item.poster}
           meta={[item.year, item.type && typeLabel(item.type)].filter(Boolean).join(" · ")}
+          quality={item.quality}
         />
       {/each}
     </div>

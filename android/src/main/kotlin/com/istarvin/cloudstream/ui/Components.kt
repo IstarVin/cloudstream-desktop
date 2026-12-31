@@ -122,7 +122,8 @@ fun Poster(
     headers: Map<String, String>? = null,
     subtitle: String? = null,
     progress: Float? = null,
-    badge: String? = null,
+    /** The release's quality as the source names it, marked on the picture. */
+    quality: String? = null,
     width: Dp? = LocalCatalogLayout.current.posterWidth,
     /** Width over height: landscape rows are 16:9. */
     aspect: Float = LocalCatalogLayout.current.posterAspect,
@@ -148,7 +149,7 @@ fun Poster(
             .padding(CardInset),
     ) {
         Artwork(
-            title, pictures, Modifier.fillMaxWidth().aspectRatio(aspect), headers, progress, badge,
+            title, pictures, Modifier.fillMaxWidth().aspectRatio(aspect), headers, progress, quality,
             bordered = false, missing = { MissingTitle(title) },
         ) {
             if (savedIn != null) SavedBadge(completed = savedIn == "completed", Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -191,7 +192,7 @@ internal fun Artwork(
     modifier: Modifier,
     headers: Map<String, String>? = null,
     progress: Float? = null,
-    badge: String? = null,
+    quality: String? = null,
     bordered: Boolean = true,
     missing: @Composable () -> Unit = { Initials(title) },
     overlay: @Composable BoxScope.() -> Unit = {},
@@ -201,15 +202,7 @@ internal fun Artwork(
             .then(if (bordered) Modifier.border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), MaterialTheme.shapes.medium) else Modifier),
     ) {
         FirstPicture(pictures, headers, missing)
-        if (badge != null) {
-            Text(
-                badge,
-                style = MaterialTheme.typography.labelSmall,
-                color = Palette.onImage,
-                modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                    .background(Palette.scrim, MaterialTheme.shapes.extraSmall).padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
+        if (quality != null) QualityMark(qualityBadge(quality), Modifier.align(Alignment.TopStart).padding(6.dp))
         overlay()
         if (progress != null && progress > 0f) {
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.5f))) {
@@ -217,6 +210,22 @@ internal fun Artwork(
             }
         }
     }
+}
+
+@Composable
+private fun QualityMark(badge: QualityBadge, modifier: Modifier) {
+    val (ground, ink) = when (badge.tier) {
+        QualityTier.Top -> Palette.onImage to Palette.accentInk
+        QualityTier.Poor -> Palette.warning to Palette.accentInk
+        QualityTier.Standard -> Color.Black.copy(alpha = 0.72f) to Palette.onImage
+    }
+    Text(
+        badge.label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = ink,
+        modifier = modifier.background(ground, MaterialTheme.shapes.extraSmall).padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

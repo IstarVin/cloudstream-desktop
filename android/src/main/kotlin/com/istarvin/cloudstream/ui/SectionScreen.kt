@@ -141,7 +141,7 @@ fun SectionScreen(provider: String, section: Int, row: String, name: String, hor
                 Poster(
                     item.name, item.poster,
                     modifier = (if (index == 0) Modifier.tvInitialFocus() else Modifier).tvRemembersFocus("section:${item.provider}:${item.url}"),
-                    headers = item.posterHeaders, width = null, aspect = aspect, subtitle = item.year?.toString(), badge = item.quality,
+                    headers = item.posterHeaders, width = null, aspect = aspect, subtitle = item.year?.toString(), quality = item.quality,
                     savedIn = savedList(item.provider, item.url),
                     onClick = { onTitle(item.provider, item.url) },
                 )

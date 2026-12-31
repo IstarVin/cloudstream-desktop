@@ -330,6 +330,7 @@
               name={r.name}
               poster={r.poster}
               meta={r.year ? String(r.year) : ""}
+              quality={r.quality}
             />
           {/each}
         </HomeShelf>

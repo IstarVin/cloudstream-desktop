@@ -1,5 +1,6 @@
 <script lang="ts">
   import { titleHref } from "../api";
+  import { qualityBadge } from "../quality-label";
   import { useSavedList } from "../saved";
   import { Bookmark, Check } from "@lucide/svelte";
   import type { Snippet } from "svelte";
@@ -18,6 +19,7 @@
     progress = null,
     showProvider = false,
     badge = true,
+    quality,
     onplay,
   }: {
     provider: string;
@@ -37,6 +39,8 @@
     showProvider?: boolean;
     /** Marks a title that is in the library. */
     badge?: boolean;
+    /** The release's quality as the source names it, marked on the artwork. */
+    quality?: string;
     /**
      * Gives the card two targets: one plays and the other opens the title. The artwork plays where the text is under it;
      * in the compact row of a phone the text does.
@@ -52,6 +56,7 @@
     () => badge,
   );
   const saved = $derived(savedList());
+  const mark = $derived(quality ? qualityBadge(quality) : null);
   // The width under which `.tile.row` in app.css lays the card out as a row.
   const narrow = new MediaQuery("max-width: 599px");
   const textPlays = $derived(row && narrow.current);
@@ -70,6 +75,9 @@
     {:else}
       <!-- Hidden from screen readers, which get the name from under the artwork. -->
       <span class="untitled" aria-hidden="true"><span>{name}</span></span>
+    {/if}
+    {#if mark}
+      <span class={["quality", mark.tier]}>{mark.label}</span>
     {/if}
     {#if saved}
       <span
@@ -162,6 +170,26 @@
     overflow: hidden;
     overflow-wrap: anywhere;
     hyphens: auto;
+  }
+  .quality {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    padding: 0 6px;
+    border-radius: var(--radius-xs);
+    background: rgb(0 0 0 / 0.72);
+    color: var(--on-image);
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    line-height: 20px;
+  }
+  .quality.top {
+    background: var(--on-image);
+    color: var(--accent-ink);
+  }
+  .quality.poor {
+    background: var(--warning);
+    color: var(--accent-ink);
   }
   .badge {
     position: absolute;

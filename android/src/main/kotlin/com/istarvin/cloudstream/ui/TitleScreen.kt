@@ -541,7 +541,7 @@ private fun TitleContent(
             Part.Related -> {
                 val recommended: LazyListScope.() -> Unit = {
                     items(d.recommendations.distinctBy { it.provider to it.url }, key = { it.provider + it.url }) { r ->
-                        Poster(r.name, r.poster, Modifier.tvRemembersFocus("rec-${r.provider} ${r.url}"), headers = r.posterHeaders, savedIn = savedList(r.provider, r.url), onClick = { onTitle(r.provider, r.url) })
+                        Poster(r.name, r.poster, Modifier.tvRemembersFocus("rec-${r.provider} ${r.url}"), headers = r.posterHeaders, quality = r.quality, savedIn = savedList(r.provider, r.url), onClick = { onTitle(r.provider, r.url) })
                     }
                 }
                 Column(Modifier.padding(top = 9.dp)) {

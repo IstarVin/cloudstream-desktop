@@ -666,7 +666,7 @@ private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (S
                                 aspect = aspect,
                                 subtitle = item.year?.toString(),
                                 reserveTextSpace = true,
-                                badge = item.quality,
+                                quality = item.quality,
                                 savedIn = savedList(item.provider, item.url),
                                 onClick = { onTitle(item.provider, item.url) },
                             )

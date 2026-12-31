@@ -77,7 +77,8 @@
               name={item.name}
               poster={item.poster}
               horizontal={r.horizontal}
-              meta={[item.year, item.quality].filter(Boolean).join(" · ")}
+              meta={item.year ? String(item.year) : ""}
+              quality={item.quality}
             />
           {/each}
           <InfiniteLoader
