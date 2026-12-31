@@ -174,6 +174,7 @@ object Chromium {
         options = o
         browserOnly.clear()
         resting.clear()
+        unproven.clear()
         o.dataDir.mkdirs()
         Clearances.load(File(o.dataDir, "clearances.json"))
         Clearances.userAgent?.let { WebViewResolver.webViewUserAgent = it }
@@ -713,12 +714,13 @@ object Chromium {
      * site just refused.
      *
      * There is one background solve per host, and it outlives the request that started it: plugins give a source
-     * only seconds, and a solve cancelled halfway would leave nothing for the next request. After one that failed,
-     * the host is left alone for a while ([rest]).
+     * only seconds, and a solve cancelled halfway would leave nothing for the next request. After one that failed, or
+     * one whose clearance the site refused ([refused]), the host is left alone for a while ([rest]).
      */
     suspend fun solveCloudflare(url: String, stale: Map<String, String>?, canceled: () -> Boolean): CheckResult {
         val host = URI(url).host
-        if (stale != null && Clearances.hosts[host] == stale) Clearances.hosts.remove(host)
+        // Kept while the host rests: nothing better is coming, and it may still count for the host's other pages.
+        if (stale != null && !isResting(host) && Clearances.hosts[host] == stale) Clearances.hosts.remove(host)
         // Decided inside compute, where no solve for this host can start or finish: one that just did has left its result.
         val solve = solves.compute(host) { _, running ->
             running?.takeIf { it.isActive } ?: when {
@@ -785,7 +787,11 @@ object Chromium {
     /** Keeps what a check's [result] means for the next requests to [host]. */
     private fun settle(host: String, url: String, result: CheckResult) {
         when (result) {
-            is CheckResult.Cleared -> Clearances.hosts[host] = result.cookies
+            is CheckResult.Cleared -> {
+                // Before the clearance itself, which another request may pick up at once.
+                result.cookies[CLEARANCE]?.let { unproven[host] = it }
+                Clearances.hosts[host] = result.cookies
+            }
             CheckResult.BrowserOnly -> setBrowserOnly(host)
             CheckResult.Refused -> rest(host)
             CheckResult.Unsolved -> {
@@ -794,7 +800,8 @@ object Chromium {
             }
         }
         if (result is CheckResult.Cleared || result == CheckResult.BrowserOnly) {
-            resting.remove(host)
+            // The failures still count until a request gets through ([passed]).
+            resting.computeIfPresent(host) { _, last -> Rest(0, last.failures) }
             removeChallenges("cloudflare", host)
         }
     }
@@ -904,11 +911,37 @@ object Chromium {
     private fun isResting(host: String) = (resting[host]?.until ?: 0L) > System.currentTimeMillis()
 
     /** Another try right after a failed one fails too, holds up every request that waits for it, and looks like an attack. */
-    private fun rest(host: String) {
+    private fun rest(host: String, maxDoublings: Int = 2) {
         resting.compute(host) { _, last ->
+            // Several requests can wait for one solve, and each reports the same failure.
+            if (last != null && last.until > System.currentTimeMillis()) return@compute last
             val failures = (last?.failures ?: 0) + 1
-            Rest(System.currentTimeMillis() + (REST_MS shl (failures - 1).coerceAtMost(2)), failures)
+            Rest(System.currentTimeMillis() + (REST_MS shl (failures - 1).coerceAtMost(maxDoublings)), failures)
         }
+    }
+
+    /** The clearance last earned for a host, until a request has shown whether the site accepts it. */
+    private val unproven = ConcurrentHashMap<String, String>()
+
+    /** Whether [clearance] was earned for [host] and no request has got through with it yet. */
+    fun isUnproven(host: String, clearance: String) = unproven[host] == clearance
+
+    /** A request got past [host]'s check, so the failures before it no longer count. */
+    fun passed(host: String) {
+        unproven.remove(host)
+        // A rest that has just begun stays: another request was refused with the same clearance.
+        resting.computeIfPresent(host) { _, last -> last.takeIf { it.until > System.currentTimeMillis() } }
+    }
+
+    /**
+     * [host] still asks for a check right after one was passed, in the browser as well. Solving it again would end the
+     * same way, but every request would start another solve.
+     */
+    fun refused(host: String) {
+        unproven.remove(host)
+        if (isResting(host)) return
+        rest(host, REFUSED_DOUBLINGS)
+        log.info("$host refuses the clearance it just gave: its check is left alone for a while")
     }
 
     /** Starts over with [host]: no clearance, and nothing remembered about how its checks went. */
@@ -916,11 +949,14 @@ object Chromium {
         Clearances.hosts.remove(host)
         browserOnly.remove(host)
         resting.remove(host)
+        unproven.remove(host)
     }
 
     private const val BROWSER_ONLY_MS = 30 * 60_000L
     /** Doubles with every failure in a row, up to 8 minutes. */
     private const val REST_MS = 2 * 60_000L
+    /** Up to 32 minutes for a refused clearance: each try is a whole solve, and Chromium would never stop for being idle. */
+    private const val REFUSED_DOUBLINGS = 4
 
     /** [job]'s result as soon as it is there; null once the caller is [canceled]. The job itself isn't stopped. */
     private suspend fun <T> awaitUnless(canceled: () -> Boolean, job: Deferred<T>): T? {

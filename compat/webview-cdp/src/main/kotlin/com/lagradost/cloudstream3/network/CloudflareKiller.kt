@@ -18,7 +18,8 @@ import java.net.URI
  *
  * A saved clearance is replayed with Chromium's user agent. When a response is a challenge, the check is solved in a
  * Chromium tab and the request retried with the cookies it earned; if a replayed clearance is refused, it is solved
- * again once. Where the browser gets in but plain HTTP still doesn't, the request is sent by the browser itself. Unlike
+ * again once. Where the browser gets in but plain HTTP still doesn't, the request is sent by the browser itself. Where
+ * neither gets in with a clearance just earned, the host's check is left alone for a while. Unlike
  * the app's, it never sends a second request through OkHttp from inside the interceptor, so it can't deadlock OkHttp's
  * per-host slots. If the check can't be passed, the challenge response is returned as is, as the app does, and the
  * check is listed for a manual solve.
@@ -57,8 +58,19 @@ class CloudflareKiller : Interceptor {
                 // The browser gets in, just not with this request (a file too large to pass on, say).
                 solved += host
             }
-            return chain.proceed(savedCookies[host]?.let { withClearance(request, it) } ?: request)
+            return savedCookies[host]?.let { replay(request, it) } ?: chain.proceed(request)
         }
+
+        /** Sends [request] over plain HTTP with the [saved] clearance, and notes if that is what got it past the check. */
+        private fun replay(request: Request, saved: Map<String, String>): Response {
+            val host = request.url.host
+            val response = chain.proceed(withClearance(request, saved))
+            if (saved[Chromium.CLEARANCE]?.let { Chromium.isUnproven(host, it) } == true && !challengedBy(host, response)) Chromium.passed(host)
+            return response
+        }
+
+        /** Whether [response] is a check of [host]'s own, not one of a host it redirected to. */
+        private fun challengedBy(host: String, response: Response) = response.request.url.host == host && isChallenge(response)
 
         /**
          * Gets [challenge]'s request past the check. Null if it can't be: [challenge] is then still open, so that its
@@ -74,9 +86,11 @@ class CloudflareKiller : Interceptor {
             val sent = parseCookieMap(challenge.request.header("Cookie").orEmpty())[Chromium.CLEARANCE]
             if (saved != null && saved[Chromium.CLEARANCE] != sent && replayed.add(host)) {
                 challenge.close()
-                return chain.proceed(withClearance(request, saved))
+                return replay(request, saved)
             }
             if (!solved.add(host)) return null
+            // Another request's solve earned it and that request didn't wait to use it: this is its first try, not a stale one.
+            if (sent != null && sent == saved?.get(Chromium.CLEARANCE) && Chromium.isUnproven(host, sent)) return pastRefusal(request, challenge)
             val result = try {
                 runBlocking { Chromium.solveCloudflare(request.url.toString(), saved) { chain.call().isCanceled() } }
             } catch (e: Exception) {
@@ -86,17 +100,36 @@ class CloudflareKiller : Interceptor {
             return when (result) {
                 is Chromium.CheckResult.Cleared -> {
                     challenge.close()
-                    val replay = chain.proceed(withClearance(request, result.cookies))
-                    if (!isChallenge(replay) || replay.request.url.host != host) return replay
-                    // Refused although it was just issued: it only counts on the browser's own connection.
-                    val answer = throughBrowser(request) ?: return replay
-                    Chromium.setBrowserOnly(host)
-                    replay.close()
-                    answer
+                    val replay = replay(request, result.cookies)
+                    if (challengedBy(host, replay)) pastRefusal(request, replay) ?: replay else replay
                 }
-                Chromium.CheckResult.BrowserOnly -> throughBrowser(request)?.also { challenge.close() }
+                Chromium.CheckResult.BrowserOnly -> pastRefusal(request, challenge)
                 Chromium.CheckResult.Refused, Chromium.CheckResult.Unsolved -> null
             }
+        }
+
+        /**
+         * The browser's own answer to [request], for which plain HTTP got [challenge] although the check had just been
+         * passed: the pass may only count on the browser's own connection. Null if the browser gets no further; then
+         * [challenge] is still open, and the host is left alone for a while.
+         */
+        private fun pastRefusal(request: Request, challenge: Response): Response? {
+            val host = request.url.host
+            val answer = throughBrowser(request)
+            if (answer == null) {
+                // Not an answer about the check (a file too large to pass on, say), but plain HTTP is no way in either.
+                if (!chain.call().isCanceled()) Chromium.setBrowserOnly(host)
+                return null
+            }
+            if (challengedBy(host, answer)) {
+                answer.close()
+                Chromium.refused(host)
+                return null
+            }
+            Chromium.passed(host)
+            Chromium.setBrowserOnly(host)
+            challenge.close()
+            return answer
         }
 
         /** The browser's answer to [request], with redirects followed if the client follows them. Null if it has none. */

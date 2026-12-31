@@ -199,6 +199,74 @@ class BrowserPassTest {
         }
     }
 
+    /** mkvbase.site: the browser earns a clearance every time, and the site asks again all the same. Every request solved it again. */
+    @Test
+    fun aClearanceTheSiteRefusesAtOnceIsNotEarnedAgainRightAway() {
+        val solves = AtomicInteger()
+        LocalServer { ex ->
+            if (ex.requestHeaders.getFirst("Sec-Fetch-Mode") == "navigate") solves.incrementAndGet()
+            ex.respond(403, """<script>document.cookie = "cf_clearance=c${solves.get()}; path=/"</script>""", headers = challenge)
+        }.use { server ->
+            get("${server.url}/search/one").use { assertEquals(403, it.code) }
+            assertEquals(1, solves.get())
+            val (code, ms) = timed { get("${server.url}/search/two").use { it.code } }
+            assertEquals(403, code)
+            assertTrue(ms < 1_000, "answered at once ($ms ms)")
+            assertEquals(1, solves.get(), "another page of the host isn't worth a solve either")
+            assertFalse(Chromium.isBrowserOnly("127.0.0.1"), "the browser is no way in, so requests don't go through it")
+            assertTrue(Chromium.challenges.value.isEmpty(), "a solve by hand would end the same way")
+            Chromium.forget("127.0.0.1")
+            get("${server.url}/search/one").use { assertEquals(403, it.code) }
+            assertEquals(2, solves.get(), "starting over with the host tries again")
+        }
+    }
+
+    /** Resting stops new solves, not the pages the clearance does open. */
+    @Test
+    fun aHostThatRefusesOnePageKeepsItsClearanceForTheOthers() {
+        val solves = AtomicInteger()
+        LocalServer { ex ->
+            if (ex.requestHeaders.getFirst("Sec-Fetch-Mode") == "navigate") solves.incrementAndGet()
+            if (ex.requestURI.path == "/open" && ex.cookies["cf_clearance"] == "ok") ex.respond(200, "open")
+            else ex.respond(403, """<script>document.cookie = "cf_clearance=ok; path=/"</script>""", headers = challenge)
+        }.use { server ->
+            repeat(2) {
+                get("${server.url}/closed").use { assertEquals(403, it.code) }
+                get("${server.url}/open").use { assertEquals(200 to "open", it.code to it.body.string()) }
+            }
+            assertEquals(1, solves.get())
+        }
+    }
+
+    /** Sources get seconds, so the request that started a solve has often left before anyone learns what it was worth. */
+    @Test
+    fun aRefusalIsNoticedWhenTheRequestThatStartedTheSolveHasLeft() {
+        val solves = AtomicInteger()
+        var accepts = false
+        LocalServer { ex ->
+            if (ex.requestHeaders.getFirst("Sec-Fetch-Mode") == "navigate") solves.incrementAndGet()
+            if (accepts && ex.fromBrowser && ex.cookies["cf_clearance"] == "late2") ex.respond(200, "in the browser")
+            else ex.respond(403, """<script>setTimeout(() => { document.cookie = "cf_clearance=late${solves.get()}; path=/" }, 1500)</script>""", headers = challenge)
+        }.use { server ->
+            val impatient = client.newBuilder().callTimeout(1, TimeUnit.SECONDS).build()
+            fun abandonedSolve(earned: String) {
+                runCatching { impatient.newCall(Request.Builder().url("${server.url}/x").build()).execute().close() }
+                val deadline = System.currentTimeMillis() + 10_000
+                while (Clearances.hosts["127.0.0.1"] == null && System.currentTimeMillis() < deadline) Thread.sleep(100)
+                assertEquals(earned, Clearances.hosts["127.0.0.1"]?.get("cf_clearance"))
+            }
+            abandonedSolve("late1")
+            repeat(2) { get("${server.url}/x").use { assertEquals(403, it.code) } }
+            assertEquals(1, solves.get(), "the first use of the clearance settles it, without another solve")
+
+            Chromium.forget("127.0.0.1")
+            accepts = true
+            abandonedSolve("late2")
+            get("${server.url}/x").use { assertEquals(200 to "in the browser", it.code to it.body.string()) }
+            assertEquals(2, solves.get(), "a clearance that only counts in the browser is used there, without another solve")
+        }
+    }
+
     @Test
     fun aPageTheBrowserCannotLoadIsNotWaitedFor() {
         LocalServer { ex -> if (ex.fromBrowser) ex.close() else ex.respond(403, "checking", headers = challenge) }.use { server ->

@@ -129,6 +129,10 @@ video/audio output. Phase 10 (v1.3) is implemented; its StreamCorner check is st
   - A check behind a redirect is solved for the host that asks for it (a site's old domain leading to its new one).
   - After a failed check the host is left alone for 2 minutes, doubling up to 8. Every request used to start a new 45 s
     try, and on a server without a display each then waited 2 more minutes for a manual solve nobody could do.
+  - The same goes for a check that is passed but asked again at once, in the browser too, here up to 32 minutes (31
+    December 2026). mkvbase.site and moviesmod.ceo did that: 271 of a day's 335 solves, which took 42 minutes. A
+    clearance counts as unproven until a request gets through with it, so the refusal is also noticed when the request
+    that started the solve has left. The clearance itself is kept for the host's pages that do accept it.
   - `WebViewResolver` sees the requests of cross-site iframes and workers. Chromium runs those in sessions of their own,
     so an embedded player's playlist was never found. GoPlay's Turnstile passes as fast with them attached (5.6 s).
   - The click on a compact Turnstile (150x140) missed: its checkbox is above the middle, 32 px from the top like in the
