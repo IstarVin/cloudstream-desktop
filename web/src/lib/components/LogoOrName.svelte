@@ -1,5 +1,13 @@
+<script module lang="ts">
+  /** How long a logo may take before the name stands in for it. */
+  const PATIENCE = 500;
+</script>
+
 <script lang="ts">
-  /** A title's logo on a hero. Its name stands in until the logo is there, and for one that doesn't load. */
+  /**
+   * A title's logo on a hero. Its name stands in for one that is slow to come or doesn't load; a logo mostly follows at
+   * once, and the name would only flash before it.
+   */
   let {
     name,
     logo,
@@ -16,8 +24,18 @@
   let loaded = $state("");
 
   const picture = $derived(logo && !failed.includes(logo) ? logo : null);
-  // The name stays until the logo is there, and is then left to screen readers.
+  // Once the logo is there, the name is left to screen readers.
   const shown = $derived(!!picture && loaded === picture);
+  /** The logo that has taken too long. */
+  let late = $state("");
+  const waiting = $derived(!!picture && !shown && late !== picture);
+
+  $effect(() => {
+    const awaited = picture;
+    if (!awaited) return;
+    const timer = setTimeout(() => (late = awaited), PATIENCE);
+    return () => clearTimeout(timer);
+  });
 
   let nameElement = $state<HTMLElement>();
   /** The name doesn't fit its lines. */
@@ -45,9 +63,10 @@
   <svelte:element
     this={heading ? "h1" : "p"}
     bind:this={nameElement}
-    class={["name", { "sr-only": shown, long: name.length > 30, open }]}>{name}</svelte:element
+    class={["name", { "sr-only": shown, waiting, long: name.length > 30, open }]}
+    >{name}</svelte:element
   >
-  {#if !shown && (cut || open)}
+  {#if !shown && !waiting && (cut || open)}
     <button
       class="expand"
       aria-label={open ? "Shorten the title" : "Show the whole title"}
@@ -92,6 +111,10 @@
   .name.long {
     font-size: 28px;
     line-height: 32px;
+  }
+  /* Unseen, but still there for screen readers and holding its place. */
+  .name.waiting {
+    opacity: 0;
   }
   .logo {
     display: block;

@@ -404,8 +404,6 @@ private val DotsHeight = 40.dp
 /** Between the hero and the source row under it. */
 internal val HeroRowGap = 12.dp
 private const val PageFade = 600
-/** How long a logo may take before the name stands in for it. */
-private const val LogoPatience = 500L
 
 /**
  * The hero or its placeholder, from the very top of the window, with the [actions] at its top end. [scrolled] is how far
@@ -624,12 +622,6 @@ private fun HeroWords(title: HeroTitle, width: Dp, bottom: Dp, modifier: Modifie
     val wide = layout.expanded
     val art = remember(d.url, d.logo) { TitleArt() }
     val align = if (wide) Alignment.BottomStart else Alignment.BottomCenter
-    // A logo mostly follows at once: the name would only flash before it.
-    var late by remember(art) { mutableStateOf(d.logo.isNullOrBlank()) }
-    LaunchedEffect(art) {
-        delay(LogoPatience)
-        late = true
-    }
     Box(modifier, contentAlignment = Alignment.BottomCenter) {
         val sharp = wide && title.posterOnly && !layout.short
         val tv = LocalTv.current
@@ -656,7 +648,7 @@ private fun HeroWords(title: HeroTitle, width: Dp, bottom: Dp, modifier: Modifie
                 // The size is the logo's alone, which keeps its room while loading; the name takes what it needs.
                 Box(contentAlignment = align) {
                     LogoOrName(d, art, Modifier.size(if (tv) TvLogo else logoSize(width, wide, layout.short)), align) {
-                        if (late || art.logoFailed) TitleName(d.name, maxLines = if (layout.short) 2 else 3, small = sharp && narrow)
+                        TitleName(d.name, maxLines = if (layout.short) 2 else 3, small = sharp && narrow)
                     }
                 }
                 Text(

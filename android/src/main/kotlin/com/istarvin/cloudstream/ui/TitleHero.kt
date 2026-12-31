@@ -98,6 +98,7 @@ import coil3.Image
 import coil3.compose.AsyncImage
 import desktop.api.Details
 import desktop.api.ProviderDto
+import kotlinx.coroutines.delay
 import kotlin.coroutines.coroutineContext
 
 /*
@@ -116,6 +117,8 @@ internal class TitleArt {
     var landscape by mutableStateOf(false)
     var logoLoaded by mutableStateOf(false)
     var logoFailed by mutableStateOf(false)
+    /** The logo has taken too long, so the name stands in. */
+    var logoLate by mutableStateOf(false)
     /** Where the logo or the name stands on the backdrop, in pixels from the top of the page at rest. */
     var title by mutableStateOf<Rect?>(null)
     /** The name as it is laid out there, for the header to draw it the same. */
@@ -151,10 +154,20 @@ internal fun rememberReducedMotion(): Boolean {
 @Composable
 internal fun windowHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
 
-/** The title's logo, or its [name] while there is none, it loads, or it failed; never both. */
+/** How long a logo may take before the name stands in for it. */
+private const val LogoPatience = 500L
+
+/**
+ * The title's logo, or its [name] if there is none, it failed, or it is slow to come; never both. A logo mostly follows
+ * at once, and the name would only flash before it.
+ */
 @Composable
 internal fun LogoOrName(d: Details, art: TitleArt, modifier: Modifier, alignment: Alignment, name: @Composable () -> Unit) {
     val request = imageRequest(d.logo)
+    LaunchedEffect(art) {
+        delay(LogoPatience)
+        art.logoLate = true
+    }
     if (request != null && !art.logoFailed) AsyncImage(
         request, null, modifier.alpha(if (art.logoLoaded) 1f else 0f), contentScale = ContentScale.Fit, alignment = alignment,
         onSuccess = {
@@ -163,7 +176,7 @@ internal fun LogoOrName(d: Details, art: TitleArt, modifier: Modifier, alignment
         },
         onError = { art.logoFailed = true },
     )
-    if (request == null || art.logoFailed || !art.logoLoaded) name()
+    if (request == null || art.logoFailed || (!art.logoLoaded && art.logoLate)) name()
 }
 
 /** The room a logo, or the name in its place, gets on a backdrop so [width]. */

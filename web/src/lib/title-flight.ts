@@ -27,6 +27,8 @@ export function flightOf(
   line: HTMLElement,
 ): Flight | undefined {
   const logo = brand.querySelector<HTMLImageElement>("img:not(.loading)");
+  // Nothing shows yet, so there is nothing to copy.
+  if (!logo && brand.querySelector(".waiting")) return undefined;
   const element = logo ?? brand.querySelector<HTMLElement>("h1, p");
   if (!element) return undefined;
   const box = element.getBoundingClientRect();
