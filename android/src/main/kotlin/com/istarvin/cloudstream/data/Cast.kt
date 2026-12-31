@@ -106,6 +106,9 @@ object PlayTargets {
 
     /** A player state worth showing in the now-playing bar. */
     fun active(state: PlayerState?): Boolean = state != null && (state.status != "idle" || state.title != null)
+
+    /** Nothing plays any more, though the last title is still named: mpv after a film's end. */
+    fun over(state: PlayerState): Boolean = state.status == "idle"
 }
 
 /**

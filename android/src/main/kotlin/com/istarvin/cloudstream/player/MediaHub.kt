@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.ForwardingSimpleBasePlayer
@@ -29,10 +30,13 @@ import com.istarvin.cloudstream.ui.MainActivity
 import desktop.api.DeviceKind
 import desktop.api.PlayerCommand
 import desktop.player.PlayerState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The system media sessions: one for the player screen while it's open (notification, lock screen, headset buttons),
@@ -40,6 +44,9 @@ import kotlin.math.roundToInt
  * Both live in [PlaybackService], which Media3 keeps in the foreground while something plays.
  */
 class MediaHub(private val app: App) {
+    /** How long a player may be idle before its session goes. mpv is for a moment, between two episodes. */
+    @VisibleForTesting internal var idleFor = 15.seconds
+
     internal var service: PlaybackService? = null
         set(value) {
             field = value
@@ -74,7 +81,16 @@ class MediaHub(private val app: App) {
                 val device = PlayTargets.controlled(devices, cast.id)
                 val state = device?.let { states[it.id] }?.takeIf(PlayTargets::active)
                 if (device == null || state == null) null else Controlled(device.id, device.name, device.kind, state)
-            }.distinctUntilChanged().collect { c -> if (c == null) releaseRemote() else showRemote(c) }
+            }.distinctUntilChanged().collectLatest { c ->
+                if (c == null) return@collectLatest releaseRemote()
+                if (!PlayTargets.over(c.state)) return@collectLatest showRemote(c)
+                // Otherwise the notification, the casting socket and this process would stay up for a film that has ended.
+                if (remotePlayer?.deviceId == c.id) {
+                    showRemote(c)
+                    delay(idleFor)
+                }
+                releaseRemote()
+            }
         }
     }
 
@@ -241,7 +257,10 @@ class RemotePlayer(private val app: App, val deviceId: String) : SimpleBasePlaye
     @Suppress("DEPRECATION")
     override fun getState(): State {
         val s = state
-        val busy = s.status == "resolving"
+        // Idle is either the end, and then this session is about to go, or the moment before the next episode loads.
+        // Not shown as a pause: Media3 would leave the foreground, and may not come back to it with the app hidden.
+        val busy = s.status == "resolving" || PlayTargets.over(s)
+        val failed = s.status == "error"
         val commands = Player.Commands.Builder()
             .addAll(
                 Player.COMMAND_PLAY_PAUSE, Player.COMMAND_STOP, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
@@ -266,13 +285,13 @@ class RemotePlayer(private val app: App, val deviceId: String) : SimpleBasePlaye
             .setDurationUs(durationUs)
             .setIsSeekable(s.duration > 0)
             .build()
-        val playing = !s.paused && !busy && s.status != "error"
+        val playing = !s.paused && !busy && !failed
         return State.Builder()
             .setAvailableCommands(commands)
             .setPlaylist(listOf(item))
             .setCurrentMediaItemIndex(0)
             .setPlaybackState(if (busy) Player.STATE_BUFFERING else Player.STATE_READY)
-            .setPlayWhenReady(!s.paused, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
+            .setPlayWhenReady(!s.paused && !failed, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
             .setContentPositionMs(PositionSupplier.getExtrapolating((s.position * 1000).toLong(), if (playing) 1f else 0f))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)

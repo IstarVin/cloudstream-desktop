@@ -55,6 +55,13 @@ class PlayTargetsTest {
         assertTrue(PlayTargets.active(PlayerState(status = "resolving")))
     }
 
+    @Test fun aFinishedFilmIsShownButOver() {
+        val finished = PlayerState(status = "idle", message = "Finished", title = "Dune")
+        assertTrue(PlayTargets.active(finished))
+        assertTrue(PlayTargets.over(finished))
+        for (status in listOf("resolving", "playing", "paused", "error")) assertFalse(status, PlayTargets.over(finished.copy(status = status)))
+    }
+
     @Test fun framesUseTheServersTypeTags() {
         val hello = json.encodeToString<CastFrame>(CastFrame.Hello(self, "Pixel", DeviceKind.PHONE, receiver = true))
         assertTrue(hello, "\"type\":\"hello\"" in hello && "\"kind\":\"phone\"" in hello)
