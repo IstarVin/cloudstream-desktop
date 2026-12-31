@@ -463,8 +463,12 @@ private fun TitleContent(
     val headerHeight = statusBar + if (narrow) 56.dp else 0.dp
     val headerPx = with(density) { headerHeight.roundToPx() }
     val scrolledPast by remember(art, headerPx) {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > art.titleBottom - headerPx }
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > (art.title?.bottom ?: Float.MAX_VALUE) - headerPx }
     }
+
+    // There the logo or name goes into the header as the page scrolls, unless the system's animations are off.
+    val flies = narrow && !rememberReducedMotion() && art.canFly(d)
+    val scrolled = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE }
 
     val summary = buildList {
         add(Part.Hero)
@@ -487,7 +491,7 @@ private fun TitleContent(
     @Composable
     fun Render(part: Part) {
         when (part) {
-            Part.Hero -> TitleHero(d, art) {
+            Part.Hero -> TitleHero(d, art, away = { flies && scrolled() > 0 }) {
                 if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0
             }
             Part.Actions -> if (tv) TvTitleActions(
@@ -596,7 +600,7 @@ private fun TitleContent(
         Glow(rememberGlow(pictures, d.posterHeaders), glow)
         Pane(summary + episodeParts + cast + related, listState, Modifier.fillMaxSize())
         if (!tv) {
-            TitleHeader(d, art, scrolledPast, bar = narrow, glow, Modifier.align(Alignment.TopCenter))
+            TitleHeader(d, art, scrolledPast, bar = narrow, flies, scrolled, glow, Modifier.align(Alignment.TopCenter))
             // They stay put over the page and its header.
             BackButton(onBack, Modifier.align(Alignment.TopStart).cornerButton(statusBar))
             CastButton(Modifier.align(Alignment.TopEnd).cornerButton(statusBar), overImage = true)

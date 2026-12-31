@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,8 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,11 +59,14 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -75,6 +81,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
@@ -85,6 +93,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import coil3.Image
 import coil3.compose.AsyncImage
 import desktop.api.Details
@@ -107,8 +116,17 @@ internal class TitleArt {
     var landscape by mutableStateOf(false)
     var logoLoaded by mutableStateOf(false)
     var logoFailed by mutableStateOf(false)
-    /** Where the logo or the title ends, in pixels from the top of the page. */
-    var titleBottom by mutableIntStateOf(Int.MAX_VALUE)
+    /** Where the logo or the name stands on the backdrop, in pixels from the top of the page at rest. */
+    var title by mutableStateOf<Rect?>(null)
+    /** The name as it is laid out there, for the header to draw it the same. */
+    var nameLayout by mutableStateOf<TextLayoutResult?>(null)
+    var logoAspect by mutableFloatStateOf(0f)
+
+    /** The logo stands there, not the name. */
+    fun showsLogo(d: Details) = !d.logo.isNullOrBlank() && logoLoaded && !logoFailed
+
+    /** Enough is known of what stands there for a copy of it to leave for the header. */
+    fun canFly(d: Details) = title != null && if (showsLogo(d)) logoAspect > 0f else nameLayout != null
 }
 
 /** A picture's width by its height. */
@@ -139,7 +157,11 @@ internal fun LogoOrName(d: Details, art: TitleArt, modifier: Modifier, alignment
     val request = imageRequest(d.logo)
     if (request != null && !art.logoFailed) AsyncImage(
         request, null, modifier.alpha(if (art.logoLoaded) 1f else 0f), contentScale = ContentScale.Fit, alignment = alignment,
-        onSuccess = { art.logoLoaded = true }, onError = { art.logoFailed = true },
+        onSuccess = {
+            art.logoAspect = it.result.image.aspect
+            art.logoLoaded = true
+        },
+        onError = { art.logoFailed = true },
     )
     if (request == null || art.logoFailed || !art.logoLoaded) name()
 }
@@ -153,7 +175,7 @@ internal val TvLogo = DpSize(320.dp, 96.dp)
 
 /** A title's name on a backdrop, where there is no logo; [small] where it has little room. One that is cut short opens on a tap if [expandable]. */
 @Composable
-internal fun TitleName(name: String, maxLines: Int = 3, small: Boolean = false, expandable: Boolean = false) {
+internal fun TitleName(name: String, maxLines: Int = 3, small: Boolean = false, expandable: Boolean = false, onLayout: (TextLayoutResult) -> Unit = {}) {
     var cut by remember(name) { mutableStateOf(false) }
     var open by remember(name) { mutableStateOf(false) }
     val layout = LocalCatalogLayout.current
@@ -167,7 +189,10 @@ internal fun TitleName(name: String, maxLines: Int = 3, small: Boolean = false, 
             .copy(lineBreak = LineBreak.Heading, letterSpacing = 0.sp),
         color = Palette.onImage, textAlign = if (layout.expanded) TextAlign.Start else TextAlign.Center,
         maxLines = if (open) Int.MAX_VALUE else maxLines, overflow = TextOverflow.Ellipsis,
-        onTextLayout = { if (!open) cut = it.hasVisualOverflow },
+        onTextLayout = {
+            if (!open) cut = it.hasVisualOverflow
+            onLayout(it)
+        },
     )
 }
 
@@ -192,9 +217,12 @@ internal fun Modifier.topShade(): Modifier = drawBehind {
     )
 }
 
-/** The backdrop with the title and its genres at its foot. [scrolled] is how far the page has moved under the window. */
+/**
+ * The backdrop with the title and its genres at its foot. [scrolled] is how far the page has moved under the window. While
+ * [away], the logo or name is on its way to the header, which draws it.
+ */
 @Composable
-internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
+internal fun TitleHero(d: Details, art: TitleArt, away: () -> Boolean, scrolled: () -> Int) {
     val layout = LocalCatalogLayout.current
     val wide = layout.expanded
     val window = windowHeight()
@@ -256,13 +284,15 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
                     horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val logoShown = d.logo?.isNotBlank() == true && art.logoLoaded && !art.logoFailed
+                    val logoShown = art.showsLogo(d)
                     val align = if (wide) Alignment.BottomStart else Alignment.BottomCenter
                     Box(
                         Modifier
                             .onGloballyPositioned { title ->
-                                placed.hero?.let { art.titleBottom = it.localPositionOf(title, Offset.Zero).y.toInt() + title.size.height }
+                                placed.hero?.let { art.title = Rect(it.localPositionOf(title, Offset.Zero), title.size.toSize()) }
                             }
+                            // Only not drawn: it is still the heading, and still opens on a tap.
+                            .drawWithContent { if (!away()) drawContent() }
                             // The page's one heading has the title's name, whether the logo or the words show it.
                             .clearAndSetSemantics {
                                 heading()
@@ -272,7 +302,7 @@ internal fun TitleHero(d: Details, art: TitleArt, scrolled: () -> Int) {
                     ) {
                         LogoOrName(d, art, Modifier.size(if (tv) TvLogo else logoSize(width, wide, layout.short)), align) {
                             // A remote has nothing to press there, and screen readers get the whole name already.
-                            TitleName(d.name, expandable = !tv)
+                            TitleName(d.name, expandable = !tv) { art.nameLayout = it }
                         }
                     }
                     val genres = d.tags.filter { it.isNotBlank() }.take(3).joinToString(" · ") { typeLabel(it) }
@@ -309,16 +339,111 @@ internal fun TopCover(shown: Boolean, glow: Backdrop?, modifier: Modifier = Modi
 
 /**
  * What covers the top of the page once the name has scrolled under it. With the navigation at the bottom that is a [bar]
- * with the name in it; in a wider window only the system's status bar needs covering.
+ * with the name in it; in a wider window only the system's status bar needs covering. Where the logo or name [flies], it
+ * goes into the bar as the page is [scrolled] instead of the bar coming in [shown] with it.
  */
 @Composable
-internal fun TitleHeader(d: Details, art: TitleArt, shown: Boolean, bar: Boolean, glow: Backdrop?, modifier: Modifier = Modifier) {
-    TopCover(shown, glow, modifier, bar = if (bar) 56.dp else 0.dp) {
-        if (bar) LogoOrName(d, art, Modifier.fillMaxWidth(0.5f).height(28.dp), Alignment.Center) {
-            Text(
-                d.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 64.dp),
-            )
+internal fun TitleHeader(
+    d: Details, art: TitleArt, shown: Boolean, bar: Boolean, flies: Boolean, scrolled: () -> Int, glow: Backdrop?, modifier: Modifier = Modifier,
+) {
+    val title = art.title
+    if (flies && title != null) {
+        TitleFlight(d, art, title, scrolled, glow, modifier)
+        return
+    }
+    TopCover(shown, glow, modifier, bar = if (bar) HeaderBar else 0.dp) {
+        if (bar) LogoOrName(d, art, Modifier.fillMaxWidth(0.5f).height(HeaderLogo), Alignment.Center) { HeaderName(d.name) }
+    }
+}
+
+/** The header's height below the status bar, and the most of it that a logo or a name takes. */
+private val HeaderBar = 56.dp
+private val HeaderLogo = 28.dp
+private val HeaderNameRoom = 40.dp
+
+/** The header's ground and a wrapped name's single line come in over the last of the way. */
+private val HeaderArrival = 64.dp
+
+@Composable
+private fun HeaderName(name: String) = Text(
+    name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    modifier = Modifier.padding(horizontal = 64.dp),
+)
+
+/** How far [at] is on the way from [from] to [to], from 0 to 1. */
+private fun ramp(at: Float, from: Float, to: Float) = ((at - from) / (to - from).coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+/**
+ * The logo or name leaves the backdrop as the page scrolls, shrinking, and lands in the middle of the header, whose ground
+ * comes in behind it. At rest the backdrop's own is drawn; this copy takes over, in the same place, with the first pixel.
+ */
+@Composable
+private fun TitleFlight(d: Details, art: TitleArt, title: Rect, scrolled: () -> Int, glow: Backdrop?, modifier: Modifier) {
+    val density = LocalDensity.current
+    val statusBar = LocalStatusBar.current
+    val logo = if (art.showsLogo(d)) imageRequest(d.logo) else null
+    val name = if (logo == null) art.nameLayout ?: return else null
+    val titleSize = MaterialTheme.typography.titleMedium.fontSize
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth.toFloat()
+        // What is laid out, and the part of it that shows. Both stand on the foot of the title's room, in its middle.
+        val box: Rect
+        val ink: Rect
+        if (name == null) {
+            box = title
+            val w = minOf(title.width, title.height * art.logoAspect)
+            ink = Rect(Offset(title.center.x - w / 2, title.bottom - w / art.logoAspect), Size(w, w / art.logoAspect))
+        } else {
+            box = Rect(Offset(title.center.x - name.size.width / 2f, title.bottom - name.size.height), name.size.toSize())
+            val lines = 0 until name.lineCount
+            ink = Rect(box.left + lines.minOf { name.getLineLeft(it) }, box.top, box.left + lines.maxOf { name.getLineRight(it) }, box.bottom)
+        }
+        val distance: Float
+        val near: Float
+        val scale: Float
+        with(density) {
+            distance = (ink.center.y - (statusBar + HeaderBar / 2).toPx()).coerceAtLeast(1f)
+            near = (distance - HeaderArrival.toPx()).coerceAtLeast(0f)
+            scale = if (name == null) {
+                minOf(1f, HeaderLogo.toPx() / ink.height, width / 2 / ink.width)
+            } else {
+                minOf(1f, titleSize.toPx() / name.layoutInput.style.fontSize.toPx(), HeaderNameRoom.toPx() / ink.height, (width - 128.dp.toPx()) / ink.width)
+            }
+        }
+        // A name on more than one line gives way to the header's single one: gone before that comes, or both show at once.
+        val wrapped = name != null && name.lineCount > 1
+        val middle = (near + distance) / 2
+
+        // Not there before the logo nears it, so that nothing under it is kept from being pressed.
+        val covering by remember(near) { derivedStateOf { scrolled() > near } }
+        if (covering) Box(
+            Modifier.graphicsLayer { alpha = ramp(scrolled().toFloat(), near, distance) }.fillMaxWidth().pageGround(glow)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .clearAndSetSemantics { }
+                .padding(top = statusBar).height(HeaderBar),
+        )
+        if (wrapped && covering) Box(
+            Modifier.graphicsLayer { alpha = ramp(scrolled().toFloat(), middle, distance) }.fillMaxWidth()
+                .clearAndSetSemantics { }
+                .padding(top = statusBar).height(HeaderBar),
+            contentAlignment = Alignment.Center,
+        ) { HeaderName(d.name) }
+
+        val move = Modifier.graphicsLayer {
+            val at = scrolled().toFloat()
+            val way = ramp(at, 0f, distance)
+            alpha = if (at <= 0f) 0f else if (wrapped) 1f - ramp(at, near, middle) else 1f
+            transformOrigin = TransformOrigin((ink.center.x - box.left) / box.width, (ink.center.y - box.top) / box.height)
+            scaleX = 1f + (scale - 1f) * way
+            scaleY = scaleX
+            translationX = box.left + (width / 2 - ink.center.x) * way
+            translationY = box.top - at.coerceAtMost(distance)
+        }
+        val size = with(density) { Modifier.size(box.width.toDp(), box.height.toDp()) }
+        if (logo != null) {
+            AsyncImage(logo, null, size.then(move), contentScale = ContentScale.Fit, alignment = Alignment.BottomCenter)
+        } else if (name != null) {
+            Canvas(size.then(move)) { drawText(name, color = Palette.onImage) }
         }
     }
 }
