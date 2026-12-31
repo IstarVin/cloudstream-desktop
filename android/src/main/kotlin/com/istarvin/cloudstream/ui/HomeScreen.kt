@@ -641,7 +641,14 @@ private fun HomeSectionRows(vm: HomeViewModel, section: HomeSection, onTitle: (S
                 val aspect = if (row.horizontal) 16f / 9f else LocalCatalogLayout.current.posterAspect
                 Column {
                     ShelfHeading {
-                        Text(row.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+                        // The name opens the rest as well, though not the blank space after it.
+                        Box(Modifier.weight(1f)) {
+                            Text(
+                                row.name, style = MaterialTheme.typography.titleLarge,
+                                modifier = (if (tv) Modifier else Modifier.clickable(onClickLabel = "See all", role = Role.Button) { onMore(row) })
+                                    .semantics { heading() },
+                            )
+                        }
                         // A remote passes over it here; on TV it is the last card of the shelf instead.
                         if (!tv) {
                             Spacer(Modifier.width(8.dp))

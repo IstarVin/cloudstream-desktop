@@ -20,7 +20,10 @@
 
 <section class="shelf" aria-labelledby="{id}-heading">
   <div class="heading">
-    <h2 class="shelf-title" id="{id}-heading">{title}</h2>
+    <h2 class="shelf-title" id="{id}-heading">
+      <!-- Out of the tab order: "View all" beside it goes to the same place. -->
+      {#if href}<a {href} tabindex="-1">{title}</a>{:else}{title}{/if}
+    </h2>
     <div class="actions">
       {#if href}<a class="shelf-button lit-edge all" {href} aria-label={`View all ${title}`}
           ><span>View all</span><ChevronRight size={18} aria-hidden="true" /></a
@@ -47,6 +50,10 @@
   .heading h2 {
     min-width: 0;
     margin: 0;
+  }
+  /* A taller target than the line of words, without making the heading taller. */
+  .heading h2 a {
+    padding-block: 10px;
   }
   .actions {
     display: flex;
