@@ -163,18 +163,6 @@
   />
 {/snippet}
 
-{#snippet hiddenNotice()}
-  {#if hidden > 0}
-    <Notice>
-      <p>
-        {hidden} NSFW {hidden === 1 ? "plugin is" : "plugins are"} not listed.
-      </p>
-      {#snippet action()}<a class="btn" href={settingsHref("general")}>Change in General</a
-        >{/snippet}
-    </Notice>
-  {/if}
-{/snippet}
-
 {#if repo}
   <SettingsPage
     id="plugins"
@@ -189,7 +177,6 @@
       repo.plugins,
       hidden > 0 ? "None of its plugins can be listed here." : "This repository has no plugins.",
     )}
-    {@render hiddenNotice()}
     {#if repo.url !== OTHER_REPOSITORY}
       <Group>
         <Row label="Remove this repository" help="Also removes the plugins you installed from it.">
@@ -269,7 +256,6 @@
     {:else}
       {@render pluginList(list, "No plugins found in the local extensions repo.")}
     {/if}
-    {@render hiddenNotice()}
 
     {#if src?.mode === "repo"}
       <Group label="Updates">

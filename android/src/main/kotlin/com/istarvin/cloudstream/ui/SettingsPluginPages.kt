@@ -151,7 +151,6 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
                 ) { actions.open(place.copy(repo = repo.url)) }
             }
         } else pluginList(vm, c.list, view, "No plugins found in the local extensions repo.") { actions.open(place.copy(plugin = it.id)) }
-        hiddenPlugins(vm, actions)
         if (onDevice) copySetup()
         if (source.mode == "repo") block("update") {
             SettingsGroup(label = "Updates") {
@@ -204,20 +203,6 @@ private fun LazyListScope.noPluginsYet(vm: SettingsViewModel) = block("waiting")
 
 /** How many plugins the server has that this device doesn't list. */
 private val SettingsViewModel.hiddenPlugins get() = (status?.plugins ?: 0) - plugins.list.size
-
-private fun LazyListScope.hiddenPlugins(vm: SettingsViewModel, actions: SettingsActions) {
-    if (vm.plugins.plugins !is Load.Ok) return
-    val hidden = vm.hiddenPlugins
-    if (hidden > 0) block("hidden") {
-        SettingsGroup {
-            row {
-                LinkRow("$hidden NSFW ${if (hidden == 1) "plugin is" else "plugins are"} not listed", help = "Choose what this ${deviceNoun()} shows in General.") {
-                    actions.open(SettingsPlace(SettingsPage.General))
-                }
-            }
-        }
-    }
-}
 
 /** What a plugin list is narrowed to. */
 @Stable
@@ -357,7 +342,6 @@ private fun RepositoryPage(place: SettingsPlace, url: String, vm: SettingsViewMo
         if (repo == null) return@SettingsPageFrame block("missing") { Notice("This repository is no longer in your list.") }
         repo.error?.let { block("error") { Notice("Couldn't read this repository on the last check.", it, danger = true) } }
         pluginList(vm, repo.plugins, view, "This repository has no plugins to show.") { actions.open(place.copy(plugin = it.id)) }
-        hiddenPlugins(vm, actions)
         if (url != OTHER_REPOSITORY) block("remove") {
             SettingsGroup {
                 row {
