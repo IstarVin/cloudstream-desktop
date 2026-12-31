@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import shared from "../../../testdata/episode-label-cases.json";
-import { api, episodeLabel, formatTime, splitEpisodeLabel, titleHref } from "./api";
+import {
+  api,
+  episodeLabel,
+  formatTime,
+  splitEpisodeLabel,
+  titleHref,
+  episodeMeta,
+  seasonName,
+} from "./api";
 import { content } from "./nsfw.svelte";
 
 describe("requests", () => {
@@ -102,4 +110,38 @@ describe("splitEpisodeLabel", () => {
       expect(splitEpisodeLabel(c.label)).toEqual({ number: c.number, name: c.name });
     });
   }
+});
+
+describe("episodeMeta", () => {
+  const episode = {
+    runtime: 58,
+    date: null,
+    progress: { position: 190, duration: 600, watched: false },
+  };
+
+  it("says how much is left, but not for what is playing", () => {
+    expect(episodeMeta(episode)).toBe("6:50 left · 58 min");
+    expect(episodeMeta(episode, false)).toBe("58 min");
+  });
+
+  it("says that an episode still to come airs then", () => {
+    const date = 2_000_000_000_000;
+    const day = new Date(date).toLocaleDateString();
+    const unseen = { runtime: null, date, progress: null };
+    expect(episodeMeta(unseen, true, date - 1)).toBe(`Airs ${day}`);
+    expect(episodeMeta(unseen, true, date + 1)).toBe(day);
+  });
+});
+
+describe("seasonName", () => {
+  it("takes the source's name, else the number it shows", () => {
+    const seasons = [
+      { season: 1, name: "The Stone", displaySeason: null },
+      { season: 2, name: null, displaySeason: 5 },
+    ];
+    expect(seasonName(seasons, 1)).toBe("The Stone");
+    expect(seasonName(seasons, 2)).toBe("Season 5");
+    expect(seasonName(seasons, 3)).toBe("Season 3");
+    expect(seasonName([], 0)).toBe("Episodes");
+  });
 });

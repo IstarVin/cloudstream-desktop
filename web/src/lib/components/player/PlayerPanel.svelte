@@ -4,9 +4,10 @@
 
 <script lang="ts">
   import { Check, X } from "@lucide/svelte";
-  import { episodeLabel } from "../../api";
+  import type { Snippet } from "svelte";
   import { orderSubtitles } from "../../player/rules";
   import { webPlayer } from "../../web-player.svelte";
+  import PlayerEpisodes from "./PlayerEpisodes.svelte";
   import SubtitleSync from "./SubtitleSync.svelte";
 
   let {
@@ -29,9 +30,6 @@
   const subtitles = $derived(orderSubtitles(p.list?.subtitles ?? [], p.current, true));
   const noSubs = $derived(p.subtitlesOff || (!p.subtitle && p.embeddedSub < 0));
   const loaded = $derived(new Set(p.loadedSubs.map((s) => s.id)));
-  let current = $state<HTMLElement | null>(null);
-  $effect(() => current?.scrollIntoView({ block: "center" }));
-
   /** Takes focus when the panel opens and hands it back to its button when it closes. */
   function holdFocus(node: HTMLElement) {
     const opener = document.activeElement;
@@ -45,16 +43,30 @@
   }
 </script>
 
-<div class="panel floating" role="dialog" aria-label={title} tabindex="-1" {@attach holdFocus}>
-  <div class="grab"></div>
+<!-- The episodes panel draws this itself, to put its season beside the title. -->
+{#snippet header(extra?: Snippet)}
   <header>
     <h2>{title}</h2>
+    {@render extra?.()}
     <button class="close" onclick={onclose} aria-label="Close"
       ><X size={20} strokeWidth={1.8} aria-hidden="true" /></button
     >
   </header>
+{/snippet}
+
+<div
+  class={["panel floating", { episodes: panel === "episodes" }]}
+  role="dialog"
+  aria-label={title}
+  tabindex="-1"
+  {@attach holdFocus}
+>
+  <div class="grab"></div>
+  {#if panel !== "episodes" || !p.item}{@render header()}{/if}
   {#if panel === "sync"}
     <SubtitleSync />
+  {:else if panel === "episodes" && p.item}
+    <PlayerEpisodes {header} {onclose} />
   {:else}
     <div class="body" tabindex="-1">
       {#if panel === "quality"}
@@ -127,33 +139,6 @@
                 size={20}
                 aria-hidden="true"
               />{/if}
-          </button>
-        {/each}
-      {:else if p.item}
-        {#each p.item.episodes as e, i (e.data)}
-          {@const now = i === p.item.index}
-          {@const prog = e.progress}
-          <button
-            class={["row", "ep", { on: now }]}
-            onclick={() => {
-              p.episodeAt(i);
-              onclose();
-            }}
-            {@attach (el) => {
-              if (now) current = el;
-            }}
-          >
-            <span class="ep-text">
-              <span>{episodeLabel(e, i)}</span>
-              {#if prog?.watched}<small>Watched</small>{:else if prog && prog.duration > 0}<span
-                  class="bar"
-                  ><span style:width="{(prog.position / prog.duration) * 100}%"></span></span
-                >{/if}
-            </span>
-            {#if now}
-              <small class="playing">Playing</small>
-              <Check size={20} aria-hidden="true" />
-            {/if}
           </button>
         {/each}
       {/if}
@@ -268,10 +253,6 @@
     flex: 1;
     min-width: 0;
   }
-  /* Two lines: what is watched under the name. */
-  .row.ep {
-    min-height: 56px;
-  }
   .row:hover {
     background: var(--surface-2);
   }
@@ -285,31 +266,6 @@
     color: var(--muted);
     font-size: var(--fs-sm);
     margin-left: 4px;
-  }
-  .ep-text {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .ep-text small {
-    margin: 0;
-  }
-  .playing {
-    color: var(--accent);
-    flex-shrink: 0;
-  }
-  .bar {
-    display: block;
-    width: 120px;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--surface-3);
-    overflow: hidden;
-  }
-  .bar span {
-    display: block;
-    height: 100%;
-    background: var(--accent);
   }
   .muted,
   .failed {
@@ -327,6 +283,10 @@
       max-height: none;
       margin: 0;
       animation-name: side-in;
+    }
+    /* Pictures and words side by side need the room. */
+    .panel.episodes {
+      width: min(440px, calc(100% - 20px));
     }
     .grab {
       display: none;

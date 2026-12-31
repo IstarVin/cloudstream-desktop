@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
@@ -96,11 +97,10 @@ import com.istarvin.cloudstream.ui.ProfilePicker
 import com.istarvin.cloudstream.ui.LocalTv
 import com.istarvin.cloudstream.ui.Lucide
 import com.istarvin.cloudstream.ui.tvFocusIndicator
-import com.istarvin.cloudstream.ui.episodeTitle
 
 /** A panel over the right of the video, with a scrim that closes it. A remote starts on [initialFocus], the current choice. */
 @Composable
-internal fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, initialFocus: FocusRequester? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, maxPanelWidth: Dp = 360.dp, initialFocus: FocusRequester? = null, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onDismiss)
     val scrim = remember { MutableInteractionSource() }
     val panel = remember { MutableInteractionSource() }
@@ -119,7 +119,7 @@ internal fun SidePanel(onDismiss: () -> Unit, widthFraction: Float = 0.5f, initi
             .padding(if (tv) 16.dp else 10.dp)) {
             Column(
                 Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                    .width(if (widthFraction <= 0.5f) maxWidth.coerceAtMost(360.dp) else maxWidth * widthFraction)
+                    .width(if (widthFraction <= 0.5f) maxWidth.coerceAtMost(maxPanelWidth) else maxWidth * widthFraction)
                     // Solid: the controls behind it would show through its own.
                     .backdropSource(behind).clip(SheetShape).background(Palette.surface).edgeLine(SheetShape)
                     .focusProperties { canFocus = false }
@@ -154,17 +154,18 @@ private fun PanelFocus(initial: FocusRequester?, panel: FocusRequester) {
 
 /** A list that opens with the choice at [index] in view. */
 @Composable
-private fun rememberListAt(index: Int) = rememberLazyListState(initialFirstVisibleItemIndex = (index - 2).coerceAtLeast(0))
+internal fun rememberListAt(index: Int) = rememberLazyListState(initialFirstVisibleItemIndex = (index - 2).coerceAtLeast(0))
 
 /** Where the words in a panel start: headings, labels and rows alike. A row is 8 in with 12 of its own. */
 internal val PanelEdge = 20.dp
 
 @Composable
-private fun PanelTitle(text: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null) {
+internal fun PanelTitle(text: String, modifier: Modifier = Modifier, onDismiss: (() -> Unit)? = null, extra: @Composable () -> Unit = {}) {
     // As tall with a button as without, so two titles side by side line up.
     Row(modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Palette.text,
             modifier = Modifier.weight(1f).padding(horizontal = PanelEdge, vertical = 8.dp))
+        extra()
         if (onDismiss != null) IconButton(onClick = onDismiss, modifier = Modifier.tvFocusIndicator()) {
             Icon(Lucide.X, "Close panel", tint = Palette.text)
         }
@@ -550,31 +551,6 @@ fun VideoTracksPanel(vm: PlayerViewModel, onDismiss: () -> Unit) {
                             onDismiss()
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun EpisodesPanel(vm: PlayerViewModel, s: Session, onDismiss: () -> Unit) {
-    val item = s.item ?: return
-    val state = rememberListAt(item.index)
-    val current = remember { FocusRequester() }
-    SidePanel(onDismiss, widthFraction = 0.5f, initialFocus = current) {
-        PanelTitle("Episodes", onDismiss = onDismiss)
-        LazyColumn(state = state) {
-            items(item.episodes.size) { i ->
-                val e = item.episodes[i]
-                Choice(
-                    episodeTitle(e, i),
-                    detail = e.progress?.let { p -> if (p.watched) "Watched" else if (p.position > 30) "In progress" else null },
-                    selected = i == item.index,
-                    dim = e.progress?.watched == true,
-                    modifier = if (i == item.index) Modifier.focusRequester(current) else Modifier,
-                ) {
-                    vm.episode(i)
-                    onDismiss()
                 }
             }
         }

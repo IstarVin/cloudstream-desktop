@@ -12,7 +12,7 @@
     X,
   } from "@lucide/svelte";
   import { flushSync, tick, untrack, type Snippet } from "svelte";
-  import { formatTime } from "../api";
+  import { formatTime, seasonName } from "../api";
   import { downloads } from "../downloads.svelte";
   import { ScrollRow } from "../scroll-row.svelte";
   import { offersFind, offersJump, showsCards } from "../title-rules";
@@ -107,7 +107,7 @@
     const count = watched
       ? `${watched} of ${inSeason.length} watched`
       : `${inSeason.length} ${inSeason.length === 1 ? "episode" : "episodes"}`;
-    const name = seasonName(activeSeason);
+    const name = seasonName(seasons, activeSeason);
     const plain = name === "Episodes" || name === "Season 1";
     return cards || seasonNumbers.length > 1 || plain ? count : `${name} · ${count}`;
   });
@@ -178,7 +178,7 @@
     asking = {
       from: downloadFrom,
       data: toDownload.map(({ episode }) => episode.data),
-      season: seasonNumbers.length > 1 ? seasonName(activeSeason) : null,
+      season: seasonNumbers.length > 1 ? seasonName(seasons, activeSeason) : null,
     };
   }
 
@@ -186,11 +186,6 @@
     const a = asking;
     asking = null;
     if (a) void downloads.startMany(a.from, a.data);
-  }
-
-  function seasonName(n: number) {
-    const season = seasons.find((s) => s.season === n);
-    return season?.name ?? (n === 0 ? "Episodes" : `Season ${season?.displaySeason ?? n}`);
   }
 
   let track = $state<HTMLElement | null>(null);
@@ -421,7 +416,7 @@
               };
             }}
           >
-            {#each seasonNumbers as n (n)}<option value={n}>{seasonName(n)}</option>{/each}
+            {#each seasonNumbers as n (n)}<option value={n}>{seasonName(seasons, n)}</option>{/each}
           </select>
         </label>
       {/if}
@@ -431,10 +426,10 @@
           <input
             type="search"
             aria-label={seasonNumbers.length > 1
-              ? `Find an episode in ${seasonName(activeSeason)}`
+              ? `Find an episode in ${seasonName(seasons, activeSeason)}`
               : "Find an episode"}
             placeholder={seasonNumbers.length > 1
-              ? `Search ${seasonName(activeSeason)}`
+              ? `Search ${seasonName(seasons, activeSeason)}`
               : "Find by name or number"}
             enterkeyhint="search"
             bind:value={search}

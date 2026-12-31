@@ -533,6 +533,46 @@ export function formatTime(seconds: number): string {
   return `${h ? h + ":" : ""}${mm}:${String(s).padStart(2, "0")}`;
 }
 
+/** The episode's number where a list shows it by itself; one without is numbered by its place. */
+export function episodeNumber(e: { episode: number | null }, index: number) {
+  return e.episode ?? index + 1;
+}
+
+export function seasonName(
+  seasons: { season: number; name: string | null; displaySeason: number | null }[],
+  n: number,
+) {
+  const season = seasons.find((s) => s.season === n);
+  return season?.name ?? (n === 0 ? "Episodes" : `Season ${season?.displaySeason ?? n}`);
+}
+
+/** How far an episode was watched, how long it is and when it is or was out, on one line. */
+export function episodeMeta(
+  e: {
+    runtime: number | null;
+    date: number | null;
+    progress?: { position: number; duration: number; watched: boolean } | null;
+  },
+  /** Left out for what is playing, whose timeline says it. */
+  left = true,
+  now = Date.now(),
+) {
+  const p = e.progress;
+  const date = e.date ? new Date(e.date).toLocaleDateString() : "";
+  return [
+    p?.watched ? "Watched" : "",
+    left && p && !p.watched && p.position > 30
+      ? p.duration > p.position
+        ? `${formatTime(p.duration - p.position)} left`
+        : `${formatTime(p.position)} watched`
+      : "",
+    e.runtime ? `${e.runtime} min` : "",
+    date && e.date! > now ? `Airs ${date}` : date,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function episodeLabel(
   e: { season: number | null; episode: number | null; name: string | null },
   index: number,

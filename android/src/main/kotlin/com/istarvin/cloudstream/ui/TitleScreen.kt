@@ -703,7 +703,7 @@ internal fun ResumeLine(progress: Progress, modifier: Modifier = Modifier) {
 }
 
 /** What a season calls itself. */
-private fun seasonName(d: Details, season: Int?): String =
+internal fun seasonName(d: Details, season: Int?): String =
     d.seasons.firstOrNull { it.season == season }?.let { it.name ?: "Season ${it.displaySeason ?: season}" } ?: season?.let { "Season $it" } ?: "Other"
 
 /**
@@ -875,7 +875,7 @@ private fun EpisodesHeader(
 
 /** The season on screen, and the others behind it. */
 @Composable
-private fun SeasonPicker(seasons: List<Pair<Int?, String>>, season: Int?, onSeason: (Int?) -> Unit) {
+internal fun SeasonPicker(seasons: List<Pair<Int?, String>>, season: Int?, onSeason: (Int?) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     Box {
         Row(
