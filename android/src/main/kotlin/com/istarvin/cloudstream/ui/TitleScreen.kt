@@ -266,8 +266,8 @@ fun TitleScreen(
     val statusBar = LocalStatusBar.current
     Box(Modifier.fillMaxSize()) {
         when (val l = details) {
-            // The remote has a Back button of its own.
-            Load.Loading -> Box(Modifier.fillMaxSize().padding(start = LocalRailSpace.current)) {
+            // The remote has a Back button of its own. The skeleton, like the page, passes under the rail.
+            Load.Loading -> Box(Modifier.fillMaxSize()) {
                 TitlePlaceholder()
                 if (!tv) BackButton(onBack, Modifier.cornerButton(statusBar))
             }
