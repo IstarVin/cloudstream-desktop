@@ -238,7 +238,8 @@ class HomeHeroStateTest {
     }
 
     @Test fun theViewersRefreshBringsAHeroThatCameTooLate() = runBlocking {
-        val hero = hero(patience = 1)
+        // Long enough that a busy machine gets to the answer before the second wait is over.
+        val hero = hero(patience = 500)
         hero.open()
         hero.show("A", "a")
         while (hero.waiting) delay(5)

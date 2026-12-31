@@ -5,6 +5,9 @@ import com.lagradost.cloudstream3.plugins.BasePlugin
 import desktop.plugins.Cs3Converter
 import desktop.plugins.LinkageCheck
 import desktop.plugins.JarPluginLoader
+import desktop.plugins.OversizedMethods
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.tree.ClassNode
 import java.io.File
 import java.io.IOException
 import java.net.URLClassLoader
@@ -42,7 +45,15 @@ class Cs3ConverterTest {
         val before = classes(whole)
         val after = classes(jar)
         assertEquals(before.keys, after.keys)
-        assertTrue(after.count { (name, bytes) -> bytes.size < before.getValue(name).size } > 0, "something was shrunk")
+        // Not the size of the classes: their stack maps can grow, and dex2jar's output varies by a few bytes from run to run.
+        val long = before.flatMap { (name, bytes) -> OversizedMethods.find(bytes, 1000).map { name to it } }
+        fun instructions(classes: Map<String, ByteArray>) = long.sumOf { (name, method) ->
+            val node = ClassNode().also { ClassReader(classes.getValue(name)).accept(it, 0) }
+            node.methods.first { (it.name to it.desc) == method }.instructions.count { it.opcode >= 0 }
+        }
+        val had = instructions(before)
+        val has = instructions(after)
+        assertTrue(has < had, "the long methods were shrunk: $had instructions, then $has")
         URLClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader).use { loader ->
             // Initializing a class has the JVM verify it.
             after.keys.forEach { Class.forName(it.removeSuffix(".class").replace('/', '.'), true, loader) }
