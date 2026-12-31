@@ -21,7 +21,7 @@
       untrack(() => (shown = null));
       return;
     }
-    return watchPending((list) => (pending = list));
+    return watchPending((list) => (pending = list), 10_000);
   });
 
   $effect(() => {

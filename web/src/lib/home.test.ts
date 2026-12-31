@@ -1,6 +1,13 @@
 import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { detailsOptions, homeEmptyState, loadDetails, mergeHomeRows, nextHomePage } from "./home";
+import {
+  detailsOptions,
+  homeEmptyState,
+  loadDetails,
+  mergeHomeRows,
+  nextHomePage,
+  statusInterval,
+} from "./home";
 import type { HomePage, SearchItem } from "./types";
 
 const item = (url: string, provider = "Demo"): SearchItem => ({
@@ -13,6 +20,15 @@ const item = (url: string, provider = "Demo"): SearchItem => ({
 const page = (items: SearchItem[], hasNext = true): HomePage => ({
   rows: [{ name: "Featured", horizontal: false, items }],
   hasNext,
+});
+
+describe("asking for the server's status", () => {
+  it("is quick until there is something to show, then rare", () => {
+    expect(statusInterval(undefined, true)).toBe(4000);
+    expect(statusInterval({ building: true }, true)).toBe(4000);
+    expect(statusInterval({ building: false }, false)).toBe(4000);
+    expect(statusInterval({ building: false }, true)).toBe(30_000);
+  });
 });
 
 describe("home pagination", () => {

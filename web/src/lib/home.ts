@@ -40,6 +40,14 @@ export function homeEmptyState(
   return enabled.some((p) => p.status === "loaded") ? "no-home" : "failed";
 }
 
+/**
+ * How long until Home asks for the server's status again: soon while sources are on their way, else only now and then,
+ * to notice ones that came or went elsewhere.
+ */
+export function statusInterval(status: Pick<Status, "building"> | undefined, hasSources: boolean) {
+  return status && !status.building && hasSources ? 30_000 : 4000;
+}
+
 export function mergeHomeRows(pages: HomePage[]): HomeRow[] {
   const rows = new Map<string, HomeRow>();
   const seen = new Map<string, Set<string>>();

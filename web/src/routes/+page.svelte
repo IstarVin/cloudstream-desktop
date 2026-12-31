@@ -12,7 +12,7 @@
   import ProviderPicker from "#lib/components/ProviderPicker.svelte";
   import SearchField from "#lib/components/SearchField.svelte";
   import { recentSearches } from "#lib/recent-searches.svelte";
-  import { homeEmptyState, type HomeEmpty } from "#lib/home";
+  import { homeEmptyState, statusInterval, type HomeEmpty } from "#lib/home";
   import { readLastSource, saveLastSource } from "#lib/home-hero";
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
@@ -31,7 +31,8 @@
   const status = createQuery(() => ({
     queryKey: ["status"],
     queryFn: api.status,
-    refetchInterval: 4000,
+    refetchInterval: (query) =>
+      statusInterval(query.state.data, !!providers.data?.some((p) => p.hasMainPage)),
   }));
   // Plugins can be installed or removed with this page open (from another tab or device, or finishing late), and the
   // status says how many sources there are now.

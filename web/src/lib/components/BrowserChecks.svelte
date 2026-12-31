@@ -11,7 +11,7 @@
   const browser = createQuery(() => ({
     queryKey: ["browser"],
     queryFn: api.browser,
-    refetchInterval: (q) => (q.state.data?.checks.some((c) => c.solving) ? 1500 : 5000),
+    refetchInterval: (q) => (q.state.data?.checks.some((c) => c.solving) ? 1500 : 10_000),
   }));
 
   async function act(fn: () => Promise<unknown>) {
