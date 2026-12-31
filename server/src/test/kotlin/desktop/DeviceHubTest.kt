@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -132,6 +133,43 @@ class DeviceHubTest {
         mpv.state.value = PlayerState(status = "playing", title = "Movie")
         val st = generateSequence { a.next<CastFrame.State>() }.first { it.state.title == "Movie" }
         assertEquals(DeviceHub.MPV_ID, st.device)
+    }
+
+    @Test
+    fun `mpv playing on is reported once a second, anything else at once`() = runBlocking {
+        val mpv = FakeMpv()
+        val hub = DeviceHub(scope, mpv)
+        val a = hub.connect(hello("a"))
+        val film = PlayerState(status = "playing", title = "Movie", duration = 7200.0)
+        fun play(from: Double, ms: Long) {
+            val start = System.nanoTime()
+            while (true) {
+                val t = (System.nanoTime() - start) / 1e9
+                if (t * 1000 >= ms) return
+                mpv.state.value = film.copy(position = from + t)
+                Thread.sleep(40)
+            }
+        }
+        fun frames() = generateSequence { a.outgoing.tryReceive().getOrNull() }.filterIsInstance<CastFrame.State>().map { it.state }.toList()
+        play(100.0, 300)
+        frames()
+        play(100.3, 3000)
+        val steady = frames()
+        assertTrue(steady.size in 2..4, "about once a second: ${steady.map { it.position }}")
+
+        // Long before the next second is up.
+        mpv.state.value = film.copy(position = 500.0)
+        delay(400)
+        assertEquals(500.0, frames().single().position, "a seek")
+        mpv.state.value = film.copy(position = 500.1, paused = true, status = "paused")
+        delay(400)
+        assertEquals(true, frames().single().paused)
+
+        // The network stalls: no more positions come, and the last one isn't kept back.
+        play(501.0, 1200)
+        val last = mpv.state.value
+        delay(600)
+        assertEquals(last, frames().last())
     }
 
     @Test

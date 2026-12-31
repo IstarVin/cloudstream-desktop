@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /**
  * The devices connected for casting, and the go-between for them: a controller's play and commands go to the target's
@@ -58,11 +61,20 @@ class DeviceHub(private val scope: CoroutineScope, private val mpv: LocalPlayer?
     init {
         refresh()
         if (mpv != null) scope.launch {
+            var sent: PlayerState? = null
+            var sentAt = TimeSource.Monotonic.markNow()
             // Throttled like /api/player/events: the StateFlow keeps only the latest value while this waits.
             mpv.state.collect { st ->
                 states[MPV_ID] = st
+                if (sent?.let { onlyPlayedOn(it, st, sentAt.elapsedNow()) } == true) {
+                    delay(TICK)
+                    // A newer state decides again. Without one this is where the player stopped, and it has to be told.
+                    if (mpv.state.value !== st) return@collect
+                }
+                sent = st
+                sentAt = TimeSource.Monotonic.markNow()
                 broadcast(CastFrame.State(st, MPV_ID))
-                delay(250)
+                delay(TICK)
             }
         }
     }
@@ -184,5 +196,19 @@ class DeviceHub(private val scope: CoroutineScope, private val mpv: LocalPlayer?
 
     companion object {
         const val MPV_ID = "mpv"
+        private val TICK = 250.milliseconds
+        /** Just under four ticks, so the fourth is not missed by a hair. */
+        private val POSITION_EVERY = 950.milliseconds
+
+        /**
+         * Whether [now] says nothing [sent] didn't, [since] ago: the video has only played on at its speed. Every state
+         * carries the title, the link and all tracks to every device, so such ones go out once a second. A seek, a
+         * pause and any other change still go out at the next tick.
+         */
+        internal fun onlyPlayedOn(sent: PlayerState, now: PlayerState, since: Duration): Boolean {
+            if (since >= POSITION_EVERY || now.paused || now.copy(position = sent.position) != sent) return false
+            val expected = sent.position + since.inWholeMilliseconds / 1000.0 * sent.speed
+            return now.position >= sent.position && now.position <= expected + 0.5
+        }
     }
 }
