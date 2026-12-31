@@ -33,6 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import desktop.api.BrowserCheckDto
 import desktop.api.BrowserStatusDto
 import com.istarvin.cloudstream.app
@@ -53,10 +56,14 @@ fun BrowserChecks(top: Dp = 0.dp, onShown: (Boolean) -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<BrowserStatusDto?>(null) }
     val onDevice = LocalOnDevice.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(Unit) {
-        while (!onDevice) {
-            runCatching { api.browser() }.onSuccess { status = it }
-            delay(if (status?.checks?.any { it.solving } == true) 1500 else 5000)
+        // Not while the app is hidden or the player covers it: nobody sees the checks then.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (!onDevice) {
+                runCatching { api.browser() }.onSuccess { status = it }
+                delay(if (status?.checks?.any { it.solving } == true) 1500 else 5000)
+            }
         }
     }
     fun act(block: suspend () -> BrowserStatusDto) = scope.launch {

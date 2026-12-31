@@ -17,6 +17,9 @@ import kotlinx.coroutines.launch
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The player screen while it's open: plays what other devices cast here, obeys their commands, and reports back. */
 interface CastReceiver {
@@ -118,7 +121,20 @@ class Cast(
     val kind: DeviceKind,
     initial: Prefs.CastPrefs,
     private val defaultName: String,
+    private val timing: Timing = Timing(),
 ) {
+    /** How long things take, shorter in tests. */
+    data class Timing(
+        /** Between tries to reach the server, from the first to the longest. */
+        val retry: ClosedRange<Duration> = 1.5.seconds..15.seconds,
+        /** A connection that lasted this long starts [retry] over. */
+        val steady: Duration = 10.seconds,
+        /** Without the server for this long, the other devices count as gone. */
+        val gone: Duration = 60.seconds,
+        /** Between positions of this player while no device controls it. */
+        val unwatched: Duration = 5.seconds,
+    )
+
     val id: String = initial.id
 
     private val _name = MutableStateFlow(initial.name ?: defaultName)
@@ -148,7 +164,13 @@ class Cast(
     private var running = false
     private var retry: Job? = null
     private var reporter: Job? = null
-    private var lastSent: String? = null
+    private var lastSent: PlayerState? = null
+    private var sentAt = TimeSource.Monotonic.markNow()
+    /** The wait before the next try to connect. */
+    private var wait = timing.retry.start
+    private var openedAt: TimeSource.Monotonic.ValueTimeMark? = null
+    /** Lets go of the other devices once the server has been away too long. */
+    private var letGo: Job? = null
 
     val hereLabel: String get() = if (kind == DeviceKind.TV) "This TV" else "This device"
 
@@ -158,8 +180,17 @@ class Cast(
     fun device(id: String?): DeviceInfo? = id?.let { d -> _devices.value.firstOrNull { it.id == d } }
 
     fun start() {
-        if (running) return
+        if (running) {
+            // Up all along for a remote session, but without the server: somebody is looking again, so don't sit out the wait.
+            if (retry?.isActive == true) {
+                retry?.cancel()
+                wait = timing.retry.start
+                connect()
+            }
+            return
+        }
         running = true
+        wait = timing.retry.start
         connect()
         reporter = scope.launch {
             while (isActive) {
@@ -172,9 +203,11 @@ class Cast(
     fun stop() {
         running = false
         retry?.cancel()
+        letGo?.cancel()
         reporter?.cancel()
         socket?.close(1000, null)
         socket = null
+        openedAt = null
         _connected.value = false
         _devices.value = emptyList()
         _states.value = emptyMap()
@@ -222,14 +255,30 @@ class Cast(
         send(hello())
     }
 
-    /** The socket closed; tries again shortly, unless the desktop refused the token (the app asks to pair again). */
+    /**
+     * The socket closed; tries again, less and less often, unless the desktop refused the token (the app asks to pair
+     * again). A short break leaves the other devices as they were. After a long one they are gone, which also ends a
+     * remote session, and with it the tries while the app is hidden.
+     */
     private fun dropped(again: Boolean = true) {
         socket = null
         _connected.value = false
+        // As for the downloads' stream: one that drops right after opening doesn't start the waits over.
+        if (openedAt?.let { it.elapsedNow() >= timing.steady } == true) wait = timing.retry.start
+        openedAt = null
+        if (letGo?.isActive != true) letGo = scope.launch {
+            delay(timing.gone)
+            _devices.value = emptyList()
+            _states.value = emptyMap()
+        }
         retry?.cancel()
-        if (running && again) retry = scope.launch {
-            delay(1500)
-            if (running && socket == null) connect()
+        if (running && again) {
+            val pause = wait
+            wait = (wait * 2).coerceAtMost(timing.retry.endInclusive)
+            retry = scope.launch {
+                delay(pause)
+                if (running && socket == null) connect()
+            }
         }
     }
 
@@ -241,6 +290,8 @@ class Cast(
 
         override fun onOpen(webSocket: WebSocket, response: Response) = main(webSocket) {
             _connected.value = true
+            openedAt = TimeSource.Monotonic.markNow()
+            letGo?.cancel()
             // The server forgets a device's state when it drops; send it again.
             lastSent = null
         }
@@ -266,6 +317,8 @@ class Cast(
                 val ids = f.devices.mapTo(HashSet()) { it.id }
                 _states.update { s -> s.filterKeys { it in ids } }
                 reconcile()
+                // A device that just picked this one gets the position now, not at the next slow turn.
+                if (watched) report()
             }
             is CastFrame.State -> {
                 val from = f.device
@@ -296,13 +349,21 @@ class Cast(
         else if (d.controller == null) send(CastFrame.Claim(t))
     }
 
-    /** Sends this player's state when it changed; position moves it on about twice a second while playing. */
+    /** Whether another device controls this player. The others show nothing of it until they pick it. */
+    private val watched get() = device(id)?.controller != null
+
+    /**
+     * Sends this player's state when it changed. While playing, the position alone changes it about twice a second; that
+     * goes out only now and then unless somebody watches, so it doesn't keep the radio of every device here awake.
+     */
     private fun report() {
         if (!_receiver.value || socket == null) return
         val state = shownPlayer?.castState() ?: PlayerState(paused = true)
-        val text = json.encodeToString<CastFrame>(CastFrame.State(state))
-        if (text == lastSent) return
-        lastSent = text
-        socket?.send(text)
+        val last = lastSent
+        if (state == last) return
+        if (last != null && !watched && sentAt.elapsedNow() < timing.unwatched && state.copy(position = last.position) == last) return
+        lastSent = state
+        sentAt = TimeSource.Monotonic.markNow()
+        send(CastFrame.State(state))
     }
 }
