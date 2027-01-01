@@ -39,6 +39,8 @@ import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -55,7 +57,15 @@ class HlsEngine(
     private val client: () -> OkHttpClient,
     private val waitsMs: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 8_000),
     private val turns: Turns = Turns(),
+    /** Free bytes for files in a folder, null when that can't be told. */
+    private val space: (File) -> Long? = ::spaceLeft,
 ) : DownloadEngine {
+    /**
+     * The proxy says nothing until it has all of an encrypted segment, which takes minutes over a slow line. It notices by itself when
+     * the host stops sending, so this only has to end a wait for a proxy that got stuck.
+     */
+    private val patient by lazy { client().newBuilder().readTimeout(PATIENCE_MIN, TimeUnit.MINUTES).build() }
+
     private class Part(val url: String, val from: Long, val length: Long, val file: File) {
         val range get() = if (length == C.LENGTH_UNSET.toLong()) null else from until from + length
     }
@@ -94,7 +104,8 @@ class HlsEngine(
             for (r in renditions) get(r.segments.first(), totalUs)
             val formats = renditions.flatMap { Remuxer.formats(it.stretch(it.segments.take(1))) }
             val join = !accepts(formats, renditions)
-            fetchAll(renditions.flatMap { it.segments.drop(1) }, totalUs)
+            // By time, the picture with its sound: how large the whole is gets guessed from what is here, and sound is far smaller.
+            fetchAll(renditions.flatMap { it.segments.drop(1) }.sortedBy { it.startUs }, totalUs)
             return turns.join { withContext(Dispatchers.IO) { put(renditions, join) } }
         }
 
@@ -124,7 +135,7 @@ class HlsEngine(
         private suspend fun media(url: Uri): HlsMediaPlaylist = playlist(url.toString()) as? HlsMediaPlaylist ?: throw Stop(Outcome.Invalid("The playlist lists only playlists"))
 
         private suspend fun playlist(url: String): HlsPlaylist = persist {
-            client().fetch(request(url, null)) { res ->
+            patient.fetch(request(url, null)) { res ->
                 if (!res.isSuccessful) throw Stop(refusal(res.code))
                 val text = res.body.bytes()
                 if (!text.decodeToString().trimStart('\uFEFF', ' ', '\r', '\n').startsWith("#EXTM3U")) throw Stop(Outcome.Failed("The host sent something else than a playlist"))
@@ -183,7 +194,7 @@ class HlsEngine(
         /** Fetches [part] into a file beside its own, which it returns: a segment can be too large to be held in memory with others. */
         private suspend fun load(part: Part): File = persist {
             turns.segment(req.connections) {
-                client().fetch(request(part.url, part.range)) { res ->
+                patient.fetch(request(part.url, part.range)) { res ->
                     if (!res.isSuccessful) throw Stop(refusal(res.code))
                     val half = File(part.file.path + TEMPORARY)
                     val source = res.body.source()
@@ -227,7 +238,20 @@ class HlsEngine(
             val now = done.addAndGet(size)
             val us = doneUs.addAndGet(segment.durationUs)
             // How large the rest is can only be guessed, from what is here so far.
-            meter.add(if (had) 0 else size, now, if (us > 0) (now.toDouble() / us * totalUs).toLong().coerceAtLeast(now) else 0)
+            val total = if (us > 0) (now.toDouble() / us * totalUs).toLong().coerceAtLeast(now) else 0
+            meter.add(if (had) 0 else size, now, total)
+            if (us >= totalUs / 10) checkRoom(now, total)
+        }
+
+        /**
+         * Ends a download there is no room for now, instead of when all of it is here. The segments stay until the video made of them is
+         * whole, so it takes [done] once more and what is missing of [total] twice. Of that guess only three quarters count: a film that
+         * may fit goes on.
+         */
+        private fun checkRoom(done: Long, total: Long) {
+            val room = space(req.dir) ?: return
+            if (done + (total - done) * 3 / 2 > room)
+                throw Stop(Outcome.NoSpace("Not enough disk space: %.1f GB needed until it is done, %.1f GB free".format(Locale.ROOT, (done + (total - done) * 2) / 1e9, room / 1e9)))
         }
 
         private suspend fun fetchAll(segments: List<Segment>, totalUs: Long) = coroutineScope {
@@ -257,11 +281,13 @@ class HlsEngine(
             val parts = renditions.flatMap { it.segments }.map { it.part.file }
             val size = parts.sumOf { it.length() }
             onProgress(ToolProgress(size, size, 0, null))
-            if ((spaceLeft(req.dir) ?: Long.MAX_VALUE) < size) return@coroutineScope Outcome.NoSpace()
+            if ((space(req.dir) ?: Long.MAX_VALUE) < size) return@coroutineScope Outcome.NoSpace()
             val output = File(req.dir, req.baseName + ".video" + TEMPORARY)
-            if (join) output.outputStream().use { out -> parts.forEach { ensureActive(); it.inputStream().use { part -> part.copyTo(out) } } }
+            val pace = turns.pace()
+            val check = { ensureActive(); pace() }
+            if (join) output.outputStream().use { out -> parts.forEach { it.source().buffer().use { part -> part.copyTo(out, Long.MAX_VALUE, check) } } }
             else try {
-                Remuxer.remux(runs(renditions), output) { ensureActive() }
+                Remuxer.remux(runs(renditions), output, check)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
@@ -284,11 +310,14 @@ class HlsEngine(
         /** The files of these segments, each header in front of the first it belongs to. */
         private fun List<Segment>.files(): List<File> = flatMapIndexed { i, s -> listOfNotNull(s.header?.file?.takeIf { i == 0 || this[i - 1].header != s.header }, s.part.file) }
 
+        const val PATIENCE_MIN = 10L
+
         /** Writes what this still has, up to [most] bytes, and returns how much that was. (Its own streams give 8 KB at a time.) */
-        private fun BufferedSource.copyTo(out: OutputStream, most: Long): Long {
+        private fun BufferedSource.copyTo(out: OutputStream, most: Long, check: () -> Unit = {}): Long {
             val chunk = ByteArray(64 shl 10)
             var done = 0L
             while (done < most) {
+                check()
                 var n = 0
                 val room = minOf(chunk.size.toLong(), most - done).toInt()
                 while (n < room) {
