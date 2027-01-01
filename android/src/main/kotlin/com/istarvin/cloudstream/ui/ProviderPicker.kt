@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -240,9 +241,10 @@ fun ProviderPicker(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Column(Modifier.padding(start = edge, end = edge, top = 4.dp, bottom = 8.dp)) {
-                ManageRow(Lucide.Puzzle, "Manage plugins", onManage)
-                ManageRow(Lucide.HardDrive, if (providers.any { it.name == LOCAL_SOURCE }) "Manage local files" else "Add local files", onLocal)
+            // One quiet line: these leave the picker, which is here to choose a source. Their icons line up with the chips.
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ManageLink(Lucide.Puzzle, "Manage plugins", onManage)
+                ManageLink(Lucide.HardDrive, if (providers.any { it.name == LOCAL_SOURCE }) "Manage local files" else "Add local files", onLocal)
             }
             // The sheet draws to the bottom edge on a phone.
             if (!tv) Spacer(Modifier.navigationBarsPadding())
@@ -251,16 +253,15 @@ fun ProviderPicker(
 }
 
 @Composable
-private fun ManageRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun ManageLink(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(
-        // Clear of the sheet's round corners.
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).tvFocusIndicator(MaterialTheme.shapes.medium).clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+        Modifier.clip(MaterialTheme.shapes.medium).tvFocusIndicator(MaterialTheme.shapes.medium).clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(icon, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge)
+        Icon(icon, null, tint = Palette.muted, modifier = Modifier.size(16.dp))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
     }
 }
 

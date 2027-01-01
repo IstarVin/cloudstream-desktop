@@ -294,16 +294,12 @@
         </div>
       {/if}
       <div class="manage">
-        <a class="manage-row" href="/settings/plugins">
-          <span class="manage-icon">
-            <Puzzle size={20} strokeWidth={1.8} aria-hidden="true" />
-          </span>
+        <a href="/settings/plugins">
+          <Puzzle size={14} strokeWidth={1.8} aria-hidden="true" />
           Manage plugins
         </a>
-        <a class="manage-row" href="/settings/local">
-          <span class="manage-icon">
-            <HardDrive size={20} strokeWidth={1.8} aria-hidden="true" />
-          </span>
+        <a href="/settings/local">
+          <HardDrive size={14} strokeWidth={1.8} aria-hidden="true" />
           {providers.some((p) => p.name === LOCAL_SOURCE)
             ? "Manage local files"
             : "Add local files"}
@@ -427,31 +423,29 @@
   .source-trigger :global(.expanded) {
     transform: rotate(180deg);
   }
-  /* As much room under the row as over it, and its sides in line with the sources'. */
+  /* One quiet line under the sources: these leave the picker, which is here to choose one. */
   .manage {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 24px;
     margin: 8px 0 -8px;
-    padding: 8px 2px 0;
+    padding-top: 4px;
     border-top: 1px solid var(--line);
   }
-  .manage-row {
+  /* The padding is for the focus ring, taken back so that the icon lines up with the words above. */
+  .manage a {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 48px;
-    padding: 0 10px;
+    gap: 6px;
+    min-height: 40px;
+    margin-inline: -6px;
+    padding-inline: 6px;
     border-radius: var(--radius-sm);
-    font-size: var(--fs-body);
-    font-weight: 600;
-  }
-  .manage-row:hover {
-    background: var(--surface-2);
-  }
-  /* As wide as a source's icon, so the names line up. */
-  .manage-icon {
-    display: grid;
-    place-items: center;
-    flex: 0 0 34px;
     color: var(--muted);
+    font-size: var(--fs-sm);
+  }
+  .manage a:hover {
+    color: var(--text);
   }
   .aside {
     flex: 0 1 auto;
