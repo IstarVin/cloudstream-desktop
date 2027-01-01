@@ -19,6 +19,9 @@ interface LocalStorage {
     /** The location under which the folder [location] is kept. An [IllegalArgumentException] says why it can't be one. */
     fun check(location: String): String
 
+    /** The folder [location] isn't in the library any more, so it needn't be read again. */
+    fun release(location: String) {}
+
     /** What the folder at [location] is called. */
     fun name(location: String): String
 

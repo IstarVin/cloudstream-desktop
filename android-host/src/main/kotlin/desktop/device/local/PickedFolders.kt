@@ -1,6 +1,7 @@
 package desktop.device.local
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import desktop.device.Documents
@@ -16,7 +17,8 @@ import java.io.IOException
  * A location is the address of a document together with its tree's, which is what the app was given leave to read.
  */
 class PickedFolders(context: Context) : LocalStorage {
-    private val documents = Documents(context.contentResolver)
+    private val resolver = context.contentResolver
+    private val documents = Documents(resolver)
 
     private fun entry(location: String): Documents.Entry? = documents.entries(Uri.parse(location)).singleOrNull()
 
@@ -28,6 +30,14 @@ class PickedFolders(context: Context) : LocalStorage {
         val there = try { entry(folder) } catch (e: IOException) { throw IllegalArgumentException("The app can't read that folder", e) }
         require(there?.isFolder == true) { "The app can't read that folder" }
         return folder
+    }
+
+    /** Gives the leave to read it back. With leave to write it is the folder for downloads too, which still needs it. */
+    override fun release(location: String) {
+        val folder = Uri.parse(location)
+        val tree = DocumentsContract.buildTreeDocumentUri(folder.authority, DocumentsContract.getTreeDocumentId(folder))
+        val leave = resolver.persistedUriPermissions.firstOrNull { it.uri == tree } ?: return
+        if (!leave.isWritePermission) resolver.releasePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
     override fun name(location: String): String = entry(location)?.name?.ifEmpty { null } ?: "Folder"

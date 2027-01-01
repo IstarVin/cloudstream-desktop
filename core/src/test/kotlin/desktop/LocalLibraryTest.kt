@@ -12,6 +12,7 @@ import desktop.local.LocalKind
 import desktop.local.LocalLibrary
 import desktop.local.LocalProvider
 import desktop.local.LocalSort
+import desktop.local.LocalStorage
 import desktop.local.PlainStorage
 import desktop.plugins.PluginHost
 import desktop.sync.LibraryPart
@@ -208,6 +209,22 @@ class LocalLibraryTest {
         scan()
         assertTrue(library.version != before)
         assertEquals(listOf("Alien", "Heat"), catalog.home(LocalProvider.ID, 0, 1, false).rows.single().items.map { it.name }.sorted())
+    }
+
+    @Test
+    fun `a folder that leaves the library is given back`() {
+        val released = mutableListOf<String>()
+        val storage = object : LocalStorage by PlainStorage(listOf(root)) {
+            override fun release(location: String) { released += location }
+        }
+        val library = LocalLibrary(db, settings, storage) { LocalLibrary.Address("/$it") }
+        file("Films/Heat (1995).mkv")
+        file("Anime/Trigun S01E01.mkv")
+        library.addFolder(File(root, "Films").path, null, LocalKind.AUTO)
+        val anime = library.addFolder(File(root, "Anime").path, null, LocalKind.AUTO)
+        library.deleteFolder(anime.id)
+        library.deleteFolder(anime.id)
+        assertEquals(listOf(File(root, "Anime").path), released)
     }
 
     @Test

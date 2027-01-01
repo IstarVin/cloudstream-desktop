@@ -226,8 +226,10 @@ class LocalLibrary(
     private fun named(name: String) = name.trim().also { require(it.length in 1..80) { "A section's name has 1 to 80 characters" } }
 
     fun deleteFolder(id: Long) {
+        val location = store.folders().firstOrNull { it.id == id }?.location
         store.deleteFolder(id)
         changed()
+        location?.let(storage::release)
         // Its files may belong to a folder around it.
         scan()
     }
