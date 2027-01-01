@@ -10,8 +10,11 @@ sealed interface DownloadRest {
     /** Something is downloading, waiting its turn or being moved. */
     data object Going : DownloadRest
 
-    /** Nothing goes, and nothing has since the process began. [paused] says whether the queue has any that could go on. */
-    data class Quiet(val paused: Boolean) : DownloadRest
+    /**
+     * Nothing goes, and there is nothing new to tell. [paused] says whether the queue has any that could go on, and [kept] whether
+     * what the last [Ended] told of is still there.
+     */
+    data class Quiet(val paused: Boolean, val kept: Boolean = false) : DownloadRest
 
     /** All that is left of the round is paused. */
     data class Paused(
@@ -54,6 +57,8 @@ class DownloadRound {
     val ids: StateFlow<Set<Long>> = _ids
     /** What the last round came to, until there is another. */
     private var last: DownloadRest.Ended? = null
+    /** What the last round that ended told of, also once there is another. */
+    private var told: Set<Long> = emptySet()
 
     /** Takes in the queue as it is now; the arguments are those of [DownloadWork.of]. */
     fun look(all: List<DownloadDto>, named: List<DownloadDto>, moving: Int): DownloadRest {
@@ -80,17 +85,18 @@ class DownloadRound {
         _ids.value = emptySet()
         val failed = round.filter { it.status == DownloadRow.FAILED }
         if (done.isNotEmpty() || failed.isNotEmpty()) {
-            val told = done.ifEmpty { failed }
-            val one = told.oneTitle(named)
+            val news = done.ifEmpty { failed }
+            val one = news.oneTitle(named)
+            told = news.mapTo(HashSet()) { it.id }
             last = DownloadRest.Ended(
-                one?.title, one?.let { told.episodes() }, one?.poster, done.size, failed.size, done.sumOf { it.bytesDone },
+                one?.title, one?.let { news.episodes() }, one?.poster, done.size, failed.size, done.sumOf { it.bytesDone },
                 error = failed.singleOrNull()?.error, first = done.takeIf { it.oneTitle(done) != null }?.minWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 })),
-                ids = told.mapTo(HashSet()) { it.id },
+                ids = told,
             )
         }
         // Deleted since.
-        if (last?.ids?.let { ended -> all.none { it.id in ended } } == true) last = null
-        return last ?: DownloadRest.Quiet(paused = all.any { it.status == DownloadRow.PAUSED })
+        if (all.none { it.id in told }) { last = null; told = emptySet() }
+        return last ?: DownloadRest.Quiet(paused = all.any { it.status == DownloadRow.PAUSED }, kept = told.isNotEmpty())
     }
 
     private companion object {

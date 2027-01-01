@@ -30,7 +30,6 @@ import com.istarvin.cloudstream.ui.pictureRequest
 import desktop.api.PlayRequest
 import desktop.device.DownloadRest
 import desktop.device.DownloadWork
-import desktop.device.OnDeviceServer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -45,6 +44,8 @@ private const val MAX_PARTS = 12
 private const val CHIP_CHARS = 6
 private const val POSTER_PX = 256
 private const val POSTER_MS = 5_000L
+/** Android takes an app that handles a broadcast for 10 seconds for one that hangs. */
+private const val RECEIVE_MS = 8_000L
 
 /** What a notification about downloads says. */
 internal data class DownloadWords(
@@ -118,8 +119,8 @@ internal class DownloadNotices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
     /** The last poster asked for, by its address. */
     private var poster: Pair<String, CompletableDeferred<Bitmap?>>? = null
-    /** This process showed how a round ended, and not one before it. */
-    private var endShown = false
+    /** How the last round ended that this process showed the end of. */
+    private var ended: DownloadRest.Ended? = null
 
     /** With no [work] yet, the server is starting, or it will be once there is what it is [waitingFor]. */
     fun progress(work: DownloadWork?, waitingFor: String? = null): Notification {
@@ -152,11 +153,15 @@ internal class DownloadNotices(private val context: Context) {
     /** Says what came of a round that is paused or over. */
     suspend fun show(rest: DownloadRest, canWatch: Boolean) {
         when (rest) {
-            DownloadRest.Going -> manager.cancel(PAUSED_ID)
+            DownloadRest.Going -> {
+                manager.cancel(PAUSED_ID)
+                // Most likely what failed is being tried again. What is ready stays so.
+                if (ended?.finished == 0) clearEnded()
+            }
             is DownloadRest.Quiet -> {
                 // One from a process before this stays as long as there is something to resume.
                 if (!rest.paused) manager.cancel(PAUSED_ID)
-                if (endShown) { manager.cancel(ENDED_ID); endShown = false }
+                if (ended != null && !rest.kept) clearEnded()
             }
             is DownloadRest.Paused -> manager.notify(PAUSED_ID, notification(rest.words(), rest.poster?.let { load(it) }).apply {
                 rest.fraction?.let { setProgress(100, (it * 100).roundToInt(), false) }
@@ -172,12 +177,24 @@ internal class DownloadNotices(private val context: Context) {
                         addAction(0, "Watch", PendingIntent.getActivity(context, ENDED_ID, play, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                     }
                 }.build())
-                endShown = true
+                ended = rest
             }
         }
     }
 
     fun clearPaused() = manager.cancel(PAUSED_ID)
+
+    private fun clearEnded() {
+        manager.cancel(ENDED_ID)
+        ended = null
+    }
+
+    /** The app has left its own server, and another can't play what was downloaded here. */
+    suspend fun withoutWatch() {
+        if (manager.activeNotifications.none { it.id == ENDED_ID }) return
+        // What a process before this one showed can't be told again.
+        ended?.let { show(it, canWatch = false) } ?: manager.cancel(ENDED_ID)
+    }
 
     private fun notification(words: DownloadWords, picture: Bitmap?): NotificationCompat.Builder {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW).apply {
@@ -239,15 +256,16 @@ class DownloadActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val ids = intent.getLongArrayExtra(IDS)?.toList().orEmpty()
         val keeper = context.app.downloadKeeper
-        when (intent.action) {
-            PAUSE -> {
-                val result = goAsync()
-                context.app.scope.launch { try { OnDeviceServer.pauseDownloads() } finally { result.finish() } }
-            }
+        val doing = when (intent.action) {
+            PAUSE -> keeper.pause()
             RESUME -> keeper.resume(ids)
             CANCEL -> keeper.cancel(ids)
-            DISMISSED -> keeper.dismissed = true
+            DISMISSED -> { keeper.dismissed = true; return }
+            else -> return
         }
+        // With the app closed the server has to start first, and without this the system may end or freeze the process before it has.
+        val result = goAsync()
+        context.app.scope.launch { try { withTimeoutOrNull(RECEIVE_MS) { doing.join() } } finally { result.finish() } }
     }
 
     internal companion object {

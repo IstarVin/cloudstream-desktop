@@ -24,6 +24,7 @@ import androidx.annotation.RequiresApi
 import com.istarvin.cloudstream.app
 import desktop.device.DownloadWork
 import desktop.device.OnDeviceServer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -100,10 +102,14 @@ class DownloadKeeper(private val context: Context, private val scope: CoroutineS
             }
         }
         scope.launch { OnDeviceServer.downloadRest.collectLatest { notices.show(it, canWatch = context.app.api.onDevice) } }
+        scope.launch { thisDevice.used.drop(1).collect { if (!it) notices.withoutWatch() } }
     }
 
+    /** "Pause" on the notification. */
+    fun pause(): Job = scope.launch { change { OnDeviceServer.pauseDownloads() } }
+
     /** "Resume" on a notification, which may be from a process before this one. */
-    fun resume(ids: List<Long>) {
+    fun resume(ids: List<Long>): Job {
         notices.clearPaused()
         dismissed = false
         // Asked for now, because in a moment the system no longer allows it; the job then waits for the server.
@@ -113,13 +119,25 @@ class DownloadKeeper(private val context: Context, private val scope: CoroutineS
         asked = asking
         check()
         scope.launch { asking.join(); if (work == null) left = false }
+        return asking
     }
 
     /** "Cancel" on a notification. */
-    fun cancel(ids: List<Long>) {
+    fun cancel(ids: List<Long>): Job {
         notices.clearPaused()
-        if (OnDeviceServer.hasQueue) scope.launch { OnDeviceServer.cancelDownloads(ids) }
+        return if (OnDeviceServer.hasQueue) scope.launch { change { OnDeviceServer.cancelDownloads(ids) } }
         else thisDevice.finishDownloads { OnDeviceServer.cancelDownloads(ids) }
+    }
+
+    /** Does [what] to the queue. Its database can't be written on a full disk, which is no reason to end the app. */
+    private suspend fun change(what: suspend () -> Unit) {
+        try {
+            what()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't change the downloads", e)
+        }
     }
 
     /** The notification for [work], with its picture if that has been loaded. */
@@ -263,7 +281,7 @@ class DownloadJob : JobService() {
         following?.cancel()
         // Someone who stops it in the system's list of running apps wants the downloads stopped, not started again.
         val byUser = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && params.stopReason == JobParameters.STOP_REASON_USER
-        if (byUser) app.scope.launch { OnDeviceServer.pauseDownloads() }
+        if (byUser) app.downloadKeeper.pause()
         app.downloadKeeper.job(again = true)
         return !byUser
     }
@@ -294,7 +312,7 @@ class DownloadService : Service() {
         }
         if (following?.isActive != true) following = app.scope.launch {
             app.downloadKeeper.goOn(wait = true)
-            getSystemService(NotificationManager::class.java).notify(WORK_ID, app.downloadKeeper.notification(null))
+            app.downloadKeeper.let { if (!it.dismissed) getSystemService(NotificationManager::class.java).notify(WORK_ID, it.notification(null)) }
             OnDeviceServer.downloading.follow(::show)
             // Not if it was asked for again meanwhile.
             if (stopSelfResult(latest)) app.downloadKeeper.ended()

@@ -79,6 +79,15 @@ class DownloadRoundTest {
         assertEquals(1, work(*all, episode(4, "downloading"))?.all)
     }
 
+    @Test fun whatIsReadyStaysSoWhenTheNextOneIsStopped() {
+        look(episode(1, "downloading"))
+        val ready = episode(1, "done", 100)
+        assertIs<DownloadRest.Ended>(look(ready))
+        look(ready, episode(2, "downloading"))
+        assertEquals(DownloadRest.Quiet(paused = false, kept = true), look(ready, episode(2, "stopped")))
+        assertEquals(DownloadRest.Quiet(paused = false), look(episode(2, "stopped")))
+    }
+
     @Test fun aStoppedOneLeavesNothingToSay() {
         look(episode(1, "downloading"))
         assertEquals(DownloadRest.Quiet(paused = false), look(episode(1, "stopped")))

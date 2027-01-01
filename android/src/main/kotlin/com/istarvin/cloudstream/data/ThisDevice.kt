@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -28,13 +30,16 @@ class DeviceAddress(val url: String, val token: String)
  * [ServerConfig.THIS_DEVICE], which never changes, so what is kept per server stays with it. It runs while it's in use.
  */
 class ThisDevice(private val context: Context, private val scope: CoroutineScope) {
-    @Volatile private var inUse = false
+    private val _used = MutableStateFlow(false)
+    /** Whether the app uses this server. */
+    val used: StateFlow<Boolean> = _used
+    private val inUse get() = _used.value
     private var stopping: Job? = null
 
     /** The app now uses this server, or has left it. Starting takes a moment, and requests made meanwhile wait for it. */
     fun use(on: Boolean) {
         stopping?.cancel()
-        inUse = on
+        _used.value = on
         if (on) scope.launch {
             try {
                 OnDeviceServer.start(context)
