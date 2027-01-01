@@ -159,7 +159,10 @@ class HlsEngineTest {
     }
 
     @Test fun goesOnWithTheSegmentsItHas() {
-        instead = { path -> MockResponse(code = 503).takeIf { path == "ts/3.ts" } }
+        // Refused only once the others are here: it would end the run before they are.
+        instead = { path ->
+            if (path == "ts/3.ts") { while (!File(dir, "ab12.v00001").exists() || !File(dir, "ab12.v00002").exists()) Thread.sleep(5); MockResponse(code = 503) } else null
+        }
         assertIs<Outcome.Partial>(download("ts"))
         assertTrue(DevicePartials.resumable(dir, "ab12") > 0)
         instead = { null }
@@ -178,10 +181,47 @@ class HlsEngineTest {
         assertEquals(setOf("ts/0.ts", "ts/1.ts", "ts/2.ts", "ts/3.ts"), asked.filter { it.endsWith(".ts") }.toSet())
     }
 
+    @Test fun fetchesThePictureWithItsSound() {
+        runBlocking { withTimeout(30_000) { assertIs<Outcome.Success>(engine.download(request("apart").copy(connections = 1)) {}) } }
+        assertEquals(listOf("v0", "a0", "v1", "a1", "v2", "a2", "v3", "a3"), asked.filter { it.endsWith(".m4s") }.map { it.substringAfter('/').substringBefore('.') })
+    }
+
+    @Test fun stopsEarlyWithoutRoomForTheVideoBesideItsSegments() = runBlocking<Unit> {
+        // The stream has 47 KB: they fit once, but not a second time.
+        var room = 60_000L
+        val tight = HlsEngine({ OkHttpClient() }, waitsMs = listOf(1), space = { room - dir.listFiles()!!.sumOf { it.length() } })
+        val outcome = withTimeout(30_000) { tight.download(request("ts")) {} }
+        assertTrue("Not enough disk space: " in assertIs<Outcome.NoSpace>(outcome).message, outcome.message)
+        assertEquals(listOf("ts/0.ts"), asked.filter { it.endsWith(".ts") }, "the first tells")
+        // With room for both it goes on.
+        room = 110_000
+        assertIs<Outcome.Success>(withTimeout(30_000) { tight.download(request("ts")) {} })
+    }
+
+    @Test fun goesOnWhenWhatIsHereAlreadyLeavesRoomForTheRest() = runBlocking<Unit> {
+        // Room for the stream twice, which is what it takes. What the first run left has its part of that already.
+        val whole = (0..3).sumOf { assets.open("hls/ts/$it.ts").use { s -> s.readBytes().size } }
+        val room = whole * 2L + 1_000
+        val tight = HlsEngine({ OkHttpClient() }, waitsMs = listOf(1), space = { room - dir.listFiles()!!.sumOf { it.length() } })
+        instead = { path -> MockResponse(code = 503).takeIf { path == "ts/3.ts" } }
+        val first = withTimeout(30_000) { tight.download(request("ts").copy(connections = 1)) {} }
+        assertIs<Outcome.Partial>(first, first.message)
+        instead = { null }
+        val again = withTimeout(30_000) { tight.download(request("ts").copy(connections = 1)) {} }
+        assertIs<Outcome.Success>(again, again.message)
+    }
+
+    @Test fun waitsForAProxyThatDecryptsAWholeSegmentFirst() = runBlocking {
+        instead = { path -> if (path.endsWith(".ts")) Thread.sleep(2_500); null }
+        val hasty = HlsEngine({ OkHttpClient.Builder().readTimeout(1, java.util.concurrent.TimeUnit.SECONDS).build() }, waitsMs = emptyList())
+        assertIs<Outcome.Success>(withTimeout(30_000) { hasty.download(request("ts")) {} })
+        assertEquals(4, asked.count { it.endsWith(".ts") }, "nothing is asked for twice")
+    }
+
     @Test fun aStopLeavesOnlyWholeSegments() = runBlocking {
         instead = { path -> if (path == "ts/2.ts") MockResponse.Builder().body("x".repeat(9000)).throttleBody(1000, 20, java.util.concurrent.TimeUnit.SECONDS).build() else null }
         val job = launch(Dispatchers.Default) { engine.download(request("ts")) {} }
-        withTimeout(10_000) { while ("ts/3.ts" !in asked || dir.list()!!.count { ".v0" in it } < 3) delay(20) }
+        withTimeout(10_000) { while ("ts/3.ts" !in asked || dir.list()!!.count { ".v0" in it && !it.endsWith(".tmp") } < 3) delay(20) }
         withTimeout(2_000) { job.cancelAndJoin() }
         assertEquals(setOf("ab12.hls", "ab12.v00000", "ab12.v00001", "ab12.v00003"), dir.list()!!.toSet())
     }

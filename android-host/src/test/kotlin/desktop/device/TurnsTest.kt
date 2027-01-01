@@ -43,6 +43,16 @@ class TurnsTest {
         assertEquals(1, together(5) { turns.segment(4, it) })
     }
 
+    @Test fun whileAVideoPlaysTheLongWorkRests() {
+        var rests = 0
+        fun work() = turns.pace { rests++ }.let { pace -> repeat(3) { pace(); pace(); Thread.sleep(Turns.WORK_MS + 10) }; pace() }
+        work()
+        assertEquals(0, rests)
+        playing = true
+        work()
+        assertEquals(3, rests, "once after each bit of work")
+    }
+
     @Test fun oneVideoIsPutTogetherAtATime() {
         assertEquals(1, together(4) { turns.join(it) })
     }

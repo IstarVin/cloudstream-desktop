@@ -312,7 +312,9 @@ needs no programs of its own, and a way to keep going in the background.
    was killed, also with the app on a desktop server.
    A TV box is slow and has little memory, so since 2026-12-30 the downloads share it (`Turns`): segments go straight to the disk and all
    downloads together have as many under way as "Connections per download" says (at least 4), one video is put together at a time, and
-   while the app plays a video they fetch one thing at a time between them. One that runs out of memory waits like after a lost connection.
+   while the app plays a video they fetch one thing at a time between them and put a video together at a quarter of the speed. One that runs
+   out of memory waits like after a lost connection. A stream takes up its size twice until its video is whole, so it stops early when that
+   won't fit.
    Downloads that only wait for their next try, or for room on the disk, keep nothing awake: the job ends after 10 seconds of that and
    the system starts it again after a minute, then two, four and so on. (The service before Android 14 has to stay, since it couldn't be
    started again from the background, but it lets the device sleep.) What a killed process left is no reason to load all plugins whenever
