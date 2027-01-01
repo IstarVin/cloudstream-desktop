@@ -57,6 +57,7 @@
   const dub = $derived(dubChoice?.title === titleKey ? dubChoice.value : null);
 
   const d = $derived(details.data);
+  const canDownload = $derived(downloadsEnabled && d?.downloadable !== false);
   // Sub first, whichever the source lists first.
   const dubs = $derived(
     [...new Set((d?.episodes ?? []).map((e) => e.dub).filter((x): x is string => !!x))].sort(
@@ -204,9 +205,7 @@
         details={d}
         {nothingToPlay}
         play={primary}
-        download={d.kind !== "live" && downloads.tools?.enabled
-          ? (d.movieData ?? undefined)
-          : undefined}
+        download={d.kind !== "live" && canDownload ? (d.movieData ?? undefined) : undefined}
         onbookmark={bookmark}
       />
     {/key}
@@ -265,7 +264,7 @@
           onplay={(episode, index) => play(d, episode.data, episodeLabel(episode, index))}
           onwatched={toggleWatched}
           isPlaying={playing}
-          downloadFrom={downloads.tools?.enabled
+          downloadFrom={canDownload
             ? { provider: d.provider, url: d.url, title: d.name }
             : undefined}
           background={d.background}

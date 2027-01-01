@@ -4,6 +4,7 @@ import type {
   BrowserMode,
   BrowserStatus,
   DownloadTools,
+  LocalLibrary,
   PluginInfo,
   PluginSource,
   Settings,
@@ -53,6 +54,19 @@ export function pluginsSummary(
       `${on} of ${plugins.length} on`,
       src.updates.length > 0 && count(src.updates.length, "update"),
       failed > 0 && `${failed} failed`,
+    ),
+  };
+}
+
+export function localSummary(l: LocalLibrary | undefined): Summary | null {
+  if (!l) return null;
+  if (!l.folders.length) return { text: "No folders yet" };
+  const away = l.folders.filter((f) => f.error).length;
+  if (away) return { text: `${count(away, "folder")} can't be read`, tone: "warning" };
+  return {
+    text: join(
+      count(l.folders.length, "folder"),
+      l.scanning ? "Reading" : l.tmdb.unsure > 0 && `${l.tmdb.unsure} to check`,
     ),
   };
 }

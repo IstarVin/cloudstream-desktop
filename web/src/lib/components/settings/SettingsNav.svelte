@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from "#lib/api";
   import { cast } from "#lib/cast.svelte";
+  import { LOCAL_KEY } from "#lib/local";
   import { prefs } from "#lib/player/prefs.svelte";
   import { sourceProfileChanges } from "#lib/settings/profile";
   import {
@@ -17,6 +18,7 @@
     devicesSummary,
     downloadsSummary,
     generalSummary,
+    localSummary,
     playerSummary,
     pluginsSummary,
     prioritySummary,
@@ -37,6 +39,7 @@
   const source = createQuery(() => ({ queryKey: ["plugin-source"], queryFn: api.pluginSource }));
   const browser = createQuery(() => ({ queryKey: ["browser"], queryFn: api.browser }));
   const sessions = createQuery(() => ({ queryKey: ["auth-sessions"], queryFn: api.sessions }));
+  const local = createQuery(() => ({ queryKey: LOCAL_KEY, queryFn: api.local }));
   const sync = createQuery(() => ({ queryKey: ["sync"], queryFn: api.sync }));
   const auth = createQuery(() => ({ queryKey: ["auth-info"], queryFn: api.authStatus }));
 
@@ -51,6 +54,7 @@
     player: playerSummary(prefs.value),
     subtitles: subtitleSummary(prefs.value),
     plugins: pluginsSummary(plugins.data, source.data),
+    local: localSummary(local.data),
     autoplay: s ? autoplaySummary(s) : null,
     priority: s ? prioritySummary(s, unsaved) : null,
     downloads: s ? downloadsSummary(s, store.status.data?.downloads) : null,

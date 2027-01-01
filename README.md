@@ -29,6 +29,7 @@ The server comes with no content of its own. Everything you browse comes from th
 
 **Browse and keep track**
 - Provider home pages, and search across providers with results arriving as they load.
+- [Your own movies and shows](#your-own-files) from folders on the server, with details from TMDB.
 - Continue watching, which moves on to the next episode when you finish one.
 - Watching, Planned, Completed, and Dropped lists, with history and watched episodes.
 - Titles open in the subbed or dubbed version you watched last.
@@ -93,6 +94,9 @@ docker logs cloudstream    # shows the sign-in link
   default (UTC) makes some sites reject the server's browser.
 - **The downloads folder must be writable for uid 1000.** If the log warns that it isn't, run
   `sudo chown 1000 ~/Downloads/Cloudstream`.
+
+To watch [movies and shows you already have](#your-own-files), add their folder to the command, read-only:
+`-v ~/Videos:/media:ro`.
 
 `latest` follows the main branch. To stay on a release, use its version as the tag, such as
 `ghcr.io/istarvin/cloudstream-desktop:0.1.0`.
@@ -278,6 +282,7 @@ These are the options people change most. The full lists, with comments, are the
 | `chromium.mode` | `"headless"` | `headless`, `xvfb` (needs Xvfb), or `headed` (a visible window) |
 | `chromium.auto_click` | `true` | Tick a Cloudflare checkbox that doesn't pass by itself |
 | `network.max_requests_per_host` | `2` | Parallel plugin requests to one site |
+| `local.roots` | Your home folder and where drives are mounted (Docker: `/media`, `/downloads`) | Folders that may be added in **Settings → Local files**, with everything in them |
 | `downloads.enabled` | `true` | Allow downloads on the server |
 | `downloads.path` | Your downloads folder + `/Cloudstream` (Docker: `/downloads`) | Where downloads are saved |
 | `downloads.yt_dlp_path`, `downloads.aria2c_path`, `downloads.ffmpeg_path` | `"yt-dlp"`, `"aria2c"`, `"ffmpeg"` | Program names or full paths. `ffprobe` must be beside `ffmpeg` |
@@ -326,6 +331,22 @@ loaded. Edit the profiles in **Settings → Source priority** or in the **Source
 - After a network, site, or disk problem, a download tries again after 1, 3, 10, 30, and 60 minutes. It
   fails only when none of those tries gets any further.
 - Unfinished files stay in hidden `.cs-<number>` folders, so a media library sees only complete videos.
+
+### Your own files
+
+Add folders in **Settings → Local files**. Their movies and shows make up the source **Local**, which you pick on Home
+like any other, with a section for each folder. Files are only read, never renamed or moved.
+
+- Names such as `Heat (1995).mkv` and `Dark/Season 1/Dark S01E02.mkv` work best. An id in the name settles which title it
+  is: `Solaris {tmdb-593}.mkv`.
+- Posters, descriptions and episode names come from [TMDB](https://www.themoviedb.org), which needs an API key. If your
+  server came without one, get your own [for free](https://www.themoviedb.org/settings/api) and enter it there. What
+  can't be told apart is listed under **Titles to check**.
+- Subtitle files beside a video are offered with it. mpv and the Android app play nearly every format; a browser plays
+  only those it knows.
+- New files are found at the start and every six hours, or with **Look now**.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Troubleshooting
 

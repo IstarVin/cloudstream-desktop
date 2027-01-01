@@ -167,6 +167,8 @@ export interface Details {
   malId?: number | null;
   aniListId?: number | null;
   imdbId?: string | null;
+  /** False for what is a file on the server already; left out by older servers. */
+  downloadable?: boolean;
   /** Put together from the downloads so it could be played at once; loaded without `play` it has the rest. */
   partial?: boolean;
 }
@@ -385,6 +387,85 @@ export interface Settings {
   download_concurrent: number;
   download_connections: number;
   download_subtitles: boolean;
+  /** A "Recently added" section for the source "Local". */
+  local_recent: boolean;
+  /** Look its titles up in TMDB. */
+  local_tmdb: boolean;
+  /** One's own API key for that, empty for the server's. */
+  local_tmdb_key: string;
+  /** Like `en-US`. */
+  local_tmdb_language: string;
+}
+
+export type LocalKind = "auto" | "movies" | "shows" | "other";
+export type LocalSort = "added" | "name" | "year";
+
+/** A folder on the server whose videos the source "Local" shows. */
+export interface LocalFolder {
+  id: number;
+  location: string;
+  /** What its section on Home is called. */
+  name: string;
+  kind: LocalKind;
+  onHome: boolean;
+  sort: LocalSort;
+  /** Landscape pictures instead of posters. */
+  wide: boolean;
+  titles: number;
+  /** When it was last read; 0 for not yet. */
+  scannedAt: number;
+  /** Why it couldn't be read last time. */
+  error?: string | null;
+}
+
+export type LocalFolderChange = Partial<
+  Pick<LocalFolder, "name" | "kind" | "onHome" | "sort" | "wide">
+>;
+
+export interface LocalLibrary {
+  folders: LocalFolder[];
+  scanning: boolean;
+  /** `browseLocal` can look for folders. */
+  browsable: boolean;
+  tmdb: {
+    /** Whose API key is used. */
+    key: "own" | "builtin" | "none";
+    /** Why it couldn't be asked last time. */
+    error?: string | null;
+    /** Titles that are still to be looked up. */
+    left: number;
+    matched: number;
+    /** Titles without an entry that somebody could pick one for. */
+    unsure: number;
+  };
+}
+
+/** The folders in one folder of the server; without a location the places to start from. */
+export interface LocalPlace {
+  location?: string | null;
+  parent?: string | null;
+  folders: { name: string; location: string }[];
+}
+
+/** An entry in TMDB that a title is or could be. */
+export interface LocalMatch {
+  tmdbId: number;
+  name: string;
+  year?: number | null;
+  poster?: string | null;
+  plot?: string | null;
+}
+
+/** A title by the name of its files, and what it was taken for. */
+export interface LocalTitle {
+  id: number;
+  name: string;
+  year?: number | null;
+  show: boolean;
+  /** One of its files, below the folder. */
+  file: string;
+  match: "new" | "auto" | "picked" | "unsure" | "none";
+  found?: LocalMatch | null;
 }
 
 export interface SourceProfile {

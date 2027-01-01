@@ -16,9 +16,11 @@
     Download,
     Shield,
     Ellipsis,
+    HardDrive,
     Puzzle,
   } from "@lucide/svelte";
   import { CONTENT_TYPES, contentTypeLabels, matchesContentType } from "../content-types";
+  import { LOCAL_SOURCE } from "../local";
   import type { Provider } from "../types";
 
   let {
@@ -74,7 +76,7 @@
   const visible = $derived(
     matching
       .filter((p) =>
-        `${p.name} ${p.plugin} ${language(p.lang)}`
+        `${p.name} ${p.plugin} ${origin(p)}`
           .toLocaleLowerCase()
           .includes(query.trim().toLocaleLowerCase()),
       )
@@ -90,6 +92,9 @@
       return code;
     }
   }
+
+  /** Files of one's own can be in any language. */
+  const origin = (p: Provider) => (p.name === LOCAL_SOURCE ? "On the server" : language(p.lang));
 
   function close() {
     open = false;
@@ -271,7 +276,7 @@
                 <span class="option-text">
                   <span class="option-name">{provider.name}</span>
                   <span class="option-meta"
-                    >{language(provider.lang)} · {contentTypeLabels(provider.types)}</span
+                    >{origin(provider)} · {contentTypeLabels(provider.types)}</span
                   >
                 </span>
                 {#if provider.name === current?.name}<Check
@@ -294,6 +299,14 @@
             <Puzzle size={20} strokeWidth={1.8} aria-hidden="true" />
           </span>
           Manage plugins
+        </a>
+        <a class="manage-row" href="/settings/local">
+          <span class="manage-icon">
+            <HardDrive size={20} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          {providers.some((p) => p.name === LOCAL_SOURCE)
+            ? "Manage local files"
+            : "Add local files"}
         </a>
       </div>
     </div>

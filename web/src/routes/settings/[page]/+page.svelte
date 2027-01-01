@@ -5,6 +5,7 @@
   import DevicesPage from "#lib/components/settings/pages/DevicesPage.svelte";
   import DownloadsPage from "#lib/components/settings/pages/DownloadsPage.svelte";
   import GeneralPage from "#lib/components/settings/pages/GeneralPage.svelte";
+  import LocalPage from "#lib/components/settings/pages/LocalPage.svelte";
   import PlayerPage from "#lib/components/settings/pages/PlayerPage.svelte";
   import PluginsPage from "#lib/components/settings/pages/PluginsPage.svelte";
   import PriorityPage from "#lib/components/settings/pages/PriorityPage.svelte";
@@ -21,6 +22,7 @@
     player: PlayerPage,
     subtitles: SubtitlesPage,
     plugins: PluginsPage,
+    local: LocalPage,
     autoplay: AutoplayPage,
     priority: PriorityPage,
     downloads: DownloadsPage,

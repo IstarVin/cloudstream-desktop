@@ -23,6 +23,8 @@ services:
       - data:/data
       # Server-side downloads; point it at a host folder to reach the files outside the container.
       - downloads:/downloads
+      # Movies and shows you already have, for Settings → Local files. Read-only is enough.
+      # - /path/to/videos:/media:ro
     restart: unless-stopped
 
 volumes:

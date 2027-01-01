@@ -172,6 +172,24 @@ class LocalLibrary(
         return file.toLongOrNull()?.let { now().files[it] }?.subtitles?.getOrNull(index.toIntOrNull() ?: return null)?.let { storage.file(it.location) }
     }
 
+    /** A folder somebody looks into for one to add, or without a location where to start. */
+    class Place(val location: String?, val parent: String?, val folders: List<LocalStorage.Item>)
+
+    val browsable get() = storage.places != null
+
+    /** The folders in the one at [location], by default the places where they can be. */
+    fun browse(location: String?): Place {
+        val places = storage.places ?: throw NotFound("Folders can't be looked through here")
+        // With one place there is nothing to choose yet.
+        val at = location?.let(storage::check) ?: places.singleOrNull()?.location ?: return Place(null, null, places)
+        val folders = try {
+            storage.children(at)
+        } catch (e: IOException) {
+            throw IllegalArgumentException("That folder can't be read", e)
+        }.filter { it.isFolder && !it.name.startsWith('.') }.sortedBy { it.name.lowercase() }
+        return Place(at, storage.parent(at), folders)
+    }
+
     // ---- the folders -----------------------------------------------------------------------------------------------
 
     fun addFolder(location: String, name: String?, kind: LocalKind): LocalFolder {
@@ -212,8 +230,8 @@ class LocalLibrary(
     private val wanted = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var reading = false
     @Volatile private var waiting = false
-    /** Whether the folders are being read, or are about to be. */
-    val scanning get() = reading || waiting
+    /** Whether the folders are being read or are about to be, or what was found is about to be looked up. */
+    val scanning get() = reading || waiting || toLookUp
 
     /** Reads the folders soon; one more time when that is going on already. */
     fun scan() {
@@ -267,10 +285,10 @@ class LocalLibrary(
             synchronized(this@LocalLibrary) { snapshot = null }
             if (different) onChanged()
             log.info("Read {} folders in {} ms: {} titles", folders.size, (System.nanoTime() - started) / 1_000_000, now().titles.size)
+            match()
         } finally {
             reading = false
         }
-        match()
     }
 
     // ---- TMDB ------------------------------------------------------------------------------------------------------
@@ -281,6 +299,7 @@ class LocalLibrary(
     private val toMatch = Channel<Unit>(Channel.CONFLATED)
     private val matching = Mutex()
     @Volatile private var offline = false
+    @Volatile private var toLookUp = false
 
     /** What the lookup is at. */
     class TmdbState(val key: String, val error: String?, val left: Int, val matched: Int, val unsure: Int)
@@ -293,6 +312,7 @@ class LocalLibrary(
 
     /** Looks up soon what there is to look up. */
     private fun match() {
+        toLookUp = true
         toMatch.trySend(Unit)
     }
 
@@ -300,12 +320,16 @@ class LocalLibrary(
     suspend fun matchNow() = matching.withLock {
         offline = false
         tmdbError = null
-        if (!settings.bool(Settings.LOCAL_TMDB) || !tmdb.hasKey) return@withLock
+        if (!settings.bool(Settings.LOCAL_TMDB) || !tmdb.hasKey) {
+            toLookUp = false
+            return@withLock
+        }
         var shown = System.nanoTime()
         var found = false
         try {
             matcher.run(System.currentTimeMillis()) { left ->
                 this.left = left
+                toLookUp = false
                 if (left > 0) found = true
                 // As they come in, but the whole library isn't put together anew for each.
                 if (System.nanoTime() - shown > SHOW_NS) {
@@ -321,6 +345,7 @@ class LocalLibrary(
             tmdbError = "TMDB can't be reached now"
         } finally {
             left = 0
+            toLookUp = false
             if (found) changed()
         }
     }

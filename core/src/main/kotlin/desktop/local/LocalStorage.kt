@@ -10,6 +10,12 @@ interface LocalStorage {
     /** [modified] is in milliseconds, 0 when nobody knows. */
     class Item(val name: String, val location: String, val isFolder: Boolean, val size: Long = 0, val modified: Long = 0)
 
+    /** Where somebody can start looking for a folder; null when folders are picked some other way. */
+    val places: List<Item>? get() = null
+
+    /** The folder around the one at [location], null for one of the [places]. */
+    fun parent(location: String): String? = null
+
     /** The location under which the folder [location] is kept. An [IllegalArgumentException] says why it can't be one. */
     fun check(location: String): String
 
@@ -29,6 +35,10 @@ interface LocalStorage {
 /** Folders that are reached by their paths. Only those in one of the [roots] can be used. */
 class PlainStorage(roots: List<File>) : LocalStorage {
     val roots: List<File> = roots.map { it.canonicalFile }.distinct()
+
+    override val places get() = roots.filter { it.isDirectory }.map { LocalStorage.Item(it.path, it.path, isFolder = true) }
+
+    override fun parent(location: String): String? = File(location).takeIf { it !in roots }?.parent
 
     override fun check(location: String): String {
         val folder = File(location)

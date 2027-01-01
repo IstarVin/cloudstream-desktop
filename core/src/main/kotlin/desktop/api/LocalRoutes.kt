@@ -17,6 +17,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The library of files on this server (desktop.local): its folders and the files themselves. Each change answers with what `GET /local` says after it. */
 internal fun Route.localRoutes(local: LocalLibrary) = route("/local") {
@@ -48,6 +50,10 @@ internal fun Route.localRoutes(local: LocalLibrary) = route("/local") {
         local.deleteFolder(call.id())
         call.respond(local.dto())
     }
+    get("/browse") {
+        val place = withContext(Dispatchers.IO) { local.browse(call.request.queryParameters["at"]) }
+        call.respond(LocalPlaceDto(place.location, place.parent, place.folders.map { LocalPlaceDto.LocalPlace(it.name, it.location) }))
+    }
     get("/titles") { call.respond(local.titles(call.request.queryParameters["match"] == "unsure")) }
     get("/titles/{id}/matches") {
         val query = call.request.queryParameters
@@ -66,7 +72,12 @@ internal fun Route.localRoutes(local: LocalLibrary) = route("/local") {
 
 private fun ApplicationCall.id(): Long = parameters["id"]?.toLongOrNull() ?: throw IllegalArgumentException("Bad id")
 
-private fun LocalLibrary.dto() = LocalLibraryDto(folders.map { dto(it) }, scanning, tmdbState.run { LocalTmdbDto(key, error, left, matched, unsure) })
+private fun LocalLibrary.dto(): LocalLibraryDto {
+    // First, so that what follows is no older than it: "done" has to come with what was found.
+    val busy = scanning
+    val tmdb = tmdbState.run { LocalTmdbDto(key, error, left, matched, unsure) }
+    return LocalLibraryDto(folders.map { dto(it) }, busy, tmdb, browsable)
+}
 
 private fun LocalLibrary.titles(unsure: Boolean): List<LocalTitleDto> {
     val files = examples()

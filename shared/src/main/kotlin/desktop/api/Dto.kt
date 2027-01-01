@@ -201,7 +201,14 @@ data class Details(
 
 /** The library of files on the server, for its settings. */
 @Serializable
-data class LocalLibraryDto(val folders: List<LocalFolderDto>, val scanning: Boolean, val tmdb: LocalTmdbDto)
+data class LocalLibraryDto(val folders: List<LocalFolderDto>, val scanning: Boolean, val tmdb: LocalTmdbDto, /** `GET /local/browse` can look for folders. */ val browsable: Boolean = false)
+
+/** The folders in one folder of the server; without a [location] the places to start from. */
+@Serializable
+data class LocalPlaceDto(val location: String?, /** The folder around it, null at a place to start from. */ val parent: String?, val folders: List<LocalPlace>) {
+    @Serializable
+    data class LocalPlace(val name: String, val location: String)
+}
 
 /** How looking titles up in TMDB goes. */
 @Serializable

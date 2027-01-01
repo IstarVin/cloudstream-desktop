@@ -15,6 +15,12 @@ import type {
   HomePage,
   HomeSection,
   Link,
+  LocalFolderChange,
+  LocalKind,
+  LocalLibrary,
+  LocalMatch,
+  LocalPlace,
+  LocalTitle,
   PlayRequest,
   PlayerCommand,
   PluginInfo,
@@ -259,6 +265,30 @@ export const api = {
       return (await get<Status>("/api/status")).downloads ?? { enabled: false };
     }
   },
+
+  local: () => get<LocalLibrary>("/api/local"),
+  scanLocal: () => post<LocalLibrary>("/api/local/scan"),
+  /** Looks for a folder on the server; without a place, where to start. */
+  browseLocal: (at: string | null) =>
+    get<LocalPlace>(`/api/local/browse${at === null ? "" : `?${q({ at })}`}`),
+  addLocalFolder: (location: string, kind: LocalKind) =>
+    post<LocalLibrary>("/api/local/folders", { location, kind }),
+  changeLocalFolder: (id: number, change: LocalFolderChange) =>
+    put<LocalLibrary>(`/api/local/folders/${id}`, change),
+  orderLocalFolders: (ids: number[]) => put<LocalLibrary>("/api/local/folders/order", ids),
+  removeLocalFolder: (id: number) => request<LocalLibrary>("DELETE", `/api/local/folders/${id}`),
+  localTitles: () => get<LocalTitle[]>("/api/local/titles"),
+  /** What TMDB has that a title could be, by its own name unless there is a query. */
+  localMatches: (id: number, query: string, signal?: AbortSignal) =>
+    get<LocalMatch[]>(
+      `/api/local/titles/${id}/matches${query ? `?${q({ q: query })}` : ""}`,
+      signal,
+    ),
+  /** Null says that TMDB doesn't have it. */
+  pickLocalMatch: (id: number, tmdbId: number | null) =>
+    put<LocalLibrary>(`/api/local/titles/${id}/match`, { tmdbId }),
+  matchLocalAgain: (id: number) =>
+    put<LocalLibrary>(`/api/local/titles/${id}/match`, { again: true }),
 
   settings: () => get<Settings>("/api/settings"),
   saveSettings: (s: Partial<Settings>) => put<Settings>("/api/settings", s),

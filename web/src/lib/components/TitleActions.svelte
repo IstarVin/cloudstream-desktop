@@ -1,9 +1,18 @@
 <script lang="ts">
-  import { Bookmark, Check, Ellipsis, ExternalLink, Play, Search } from "@lucide/svelte";
+  import {
+    Bookmark,
+    Check,
+    Ellipsis,
+    ExternalLink,
+    Play,
+    Search,
+    TextSearch,
+  } from "@lucide/svelte";
+  import { LOCAL_SOURCE } from "../local";
   import { BOOKMARK_LISTS, type Details } from "../types";
   import DownloadButton from "./DownloadButton.svelte";
 
-  /** Play, and beside it the circles for the library, a movie's download and the source's own page. */
+  /** Play, and beside it the circles for the library, a movie's download, a file's match and the source's own page. */
   let {
     details: d,
     nothingToPlay,
@@ -25,7 +34,13 @@
   let more = $state<HTMLButtonElement>();
 
   const web = $derived(/^https?:\/\//.test(d.url));
-  const count = $derived(1 + (download ? 1 : 0) + (web ? 1 : 0));
+  /** A title made of files can have been taken for another one. */
+  const match = $derived(
+    d.provider === LOCAL_SOURCE && d.type !== "Others"
+      ? `/settings/local?${new URLSearchParams({ titles: "all", find: d.name })}`
+      : null,
+  );
+  const count = $derived(1 + (download ? 1 : 0) + (web ? 1 : 0) + (match ? 1 : 0));
   const badge = $derived(
     !d.bookmarked ? "" : d.bookmarked === "completed" ? "completed" : "in your library",
   );
@@ -155,6 +170,11 @@
                 menu
               />
             </div>
+          {/if}
+          {#if match}
+            <a class="circle" href={match} aria-label="Change match" title="Change match">
+              <TextSearch size={22} strokeWidth={1.8} aria-hidden="true" />
+            </a>
           {/if}
           {#if web}
             <a

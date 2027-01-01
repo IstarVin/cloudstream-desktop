@@ -40,6 +40,6 @@ device". Files are only ever read, never renamed, moved or deleted.
 
 1. Done: scanner, provider and playback on the desktop, by file names alone.
 2. Done: TMDB. Tested against a stand-in only, so far without a real key.
-3. The settings page on the web, with the folder browser and fixing matches.
+3. Done: the settings page on the web, with the folder browser and fixing matches.
 4. Android: the settings page on phone and TV, and the phone's storage under "This device".
 5. Later: storage on a TV, `.nfo` files and pictures beside the videos, watching folders live, thumbnails for home videos.

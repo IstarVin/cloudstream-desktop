@@ -12,7 +12,7 @@
   import ProviderPicker from "#lib/components/ProviderPicker.svelte";
   import SearchField from "#lib/components/SearchField.svelte";
   import { recentSearches } from "#lib/recent-searches.svelte";
-  import { homeEmptyState, statusInterval, type HomeEmpty } from "#lib/home";
+  import { homeEmptyState, homeStaleTime, statusInterval, type HomeEmpty } from "#lib/home";
   import { readLastSource, saveLastSource } from "#lib/home-hero";
   import { player } from "#lib/player.svelte";
   import { sources } from "#lib/sources.svelte";
@@ -142,7 +142,7 @@
     queryKey: ["home-sections", current?.name],
     queryFn: () => api.homeSections(current!.name),
     enabled: !!current,
-    staleTime: 10 * 60_000,
+    staleTime: homeStaleTime(current?.name, 10),
   }));
 
   /** How each row turned out: its error, or null once loaded. Keyed by source and section. */

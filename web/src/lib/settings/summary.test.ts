@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { BrowserStatus, PluginInfo, PluginSource, Settings, SyncStatus } from "../types";
+import type {
+  BrowserStatus,
+  LocalLibrary,
+  PluginInfo,
+  PluginSource,
+  Settings,
+  SyncStatus,
+} from "../types";
 import {
   autoplaySummary,
   browserSummary,
@@ -12,6 +19,7 @@ import {
   subtitleSummary,
   syncCounts,
   syncSummary,
+  localSummary,
 } from "./summary";
 
 const repo = (over: Partial<PluginSource> = {}): PluginSource => ({
@@ -35,6 +43,42 @@ const sync = (change: Partial<SyncStatus>): SyncStatus => ({
   local: {},
   backups: [],
   ...change,
+});
+
+describe("local files", () => {
+  const library = (over: Partial<LocalLibrary> = {}): LocalLibrary => ({
+    folders: [
+      {
+        id: 1,
+        location: "/media/Films",
+        name: "Films",
+        kind: "auto",
+        onHome: true,
+        sort: "added",
+        wide: false,
+        titles: 3,
+        scannedAt: 1,
+      },
+    ],
+    scanning: false,
+    browsable: true,
+    tmdb: { key: "own", left: 0, matched: 3, unsure: 0 },
+    ...over,
+  });
+
+  it("says what the folders need", () => {
+    expect(localSummary(undefined)).toBeNull();
+    expect(localSummary(library({ folders: [] }))?.text).toBe("No folders yet");
+    expect(localSummary(library())?.text).toBe("1 folder");
+    expect(localSummary(library({ scanning: true }))?.text).toBe("1 folder · Reading");
+    const unsure = { ...library().tmdb, unsure: 2 };
+    expect(localSummary(library({ tmdb: unsure }))?.text).toBe("1 folder · 2 to check");
+    const away = library().folders.map((f) => ({ ...f, error: "Away" }));
+    expect(localSummary(library({ folders: away }))).toEqual({
+      text: "1 folder can't be read",
+      tone: "warning",
+    });
+  });
 });
 
 describe("sync", () => {

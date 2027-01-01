@@ -247,6 +247,22 @@ class LocalLibraryTest {
     }
 
     @Test
+    fun `folders to add are found by looking through the roots`() {
+        file("Media/Films/Heat (1995).mkv")
+        file("Media/.hidden/x.mkv")
+        file("Media/anime/x.mkv")
+        file("Media/note.txt")
+        val top = library.browse(null)
+        assertEquals(root.path to null, top.location to top.parent)
+        val media = library.browse(top.folders.single().location)
+        assertEquals(listOf("anime", "Films"), media.folders.map { it.name })
+        assertEquals(root.path, media.parent)
+        assertFailsWith<IllegalArgumentException> { library.browse(root.parent) }
+        val two = LocalLibrary(db, settings, PlainStorage(listOf(File(root, "Media/Films"), File(root, "Media/anime"), File(root, "gone")))) { LocalLibrary.Address("") }
+        assertEquals(null to 2, two.browse(null).run { location to folders.size })
+    }
+
+    @Test
     fun `a link back to a folder above is not followed forever`() {
         file("a/Heat (1995).mkv")
         Files.createSymbolicLink(File(root, "a/again").toPath(), root.toPath())

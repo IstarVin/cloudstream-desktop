@@ -6,6 +6,7 @@ import {
   type QueryClient,
 } from "@tanstack/svelte-query";
 import { api } from "./api";
+import { LOCAL_SOURCE } from "./local";
 import type {
   Details,
   HomePage,
@@ -83,13 +84,17 @@ export function nextHomePage(lastPage: HomePage, pages: HomePage[], lastPagePara
   return hasNewItems ? lastPageParam + 1 : undefined;
 }
 
+/** How long a source's Home is good for. Files on the server cost nothing to ask for, and change while folders are read. */
+export const homeStaleTime = (provider: string | undefined, minutes: number) =>
+  provider === LOCAL_SOURCE ? 0 : minutes * 60_000;
+
 export const homePagesOptions = (provider: string, section: number) =>
   infiniteQueryOptions({
     queryKey: ["home-pages", provider, section],
     queryFn: ({ pageParam }) => api.homeRow(provider, section, pageParam),
     initialPageParam: 1,
     getNextPageParam: nextHomePage,
-    staleTime: 5 * 60_000,
+    staleTime: homeStaleTime(provider, 5),
   });
 
 /** A title's details, as the title page and Home's hero ask for them, so that one's answer serves the other. */
