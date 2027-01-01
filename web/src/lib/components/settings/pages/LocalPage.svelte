@@ -366,14 +366,14 @@
         <Group label="Details from TMDB" note={credit}>
           <SwitchRow
             label="Look titles up"
-            help="Sends the names of your movies and shows to TMDB. Without it they keep the names of their files."
+            help="Sends the names of your movies and shows to TMDB, or to a mirror of it (db.wecollege.net) when TMDB can't be used. Without it they keep the names of their files."
             checked={s.local_tmdb}
             onchange={async (local_tmdb) => {
               if (await store.save({ local_tmdb })) void local.refetch();
             }}
           />
           {#if s.local_tmdb}
-            {#if l.folders.length && l.tmdb.key !== "none"}
+            {#if l.folders.length}
               <LinkRow
                 href="{base}?titles=check"
                 label="Titles to check"
@@ -402,22 +402,13 @@
             <TextRow
               label="API key"
               value={s.local_tmdb_key}
-              placeholder={l.tmdb.key === "builtin" ? "The server's own" : "Needed"}
+              placeholder="The server's own"
+              help="You can use your own, free from themoviedb.org/settings/api."
               spellcheck={false}
               onchange={async (key) => {
                 if (await store.save({ local_tmdb_key: key.trim() })) void local.refetch();
               }}
-            >
-              {#snippet help()}
-                {#if l.tmdb.key === "none"}<span class="unsure"
-                    >This server came without a key, so nothing is looked up yet.</span
-                  >{/if}
-                {l.tmdb.key === "builtin"
-                  ? "You can use your own, free from"
-                  : "Get one for free at"}
-                themoviedb.org/settings/api.
-              {/snippet}
-            </TextRow>
+            />
           {/if}
         </Group>
       {/if}

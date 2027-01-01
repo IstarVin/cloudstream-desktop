@@ -340,9 +340,10 @@ server, whichever device you add them from; in the Android app on **This device*
 
 - Names such as `Heat (1995).mkv` and `Dark/Season 1/Dark S01E02.mkv` work best. An id in the name settles which title it
   is: `Solaris {tmdb-593}.mkv`.
-- Posters, descriptions and episode names come from [TMDB](https://www.themoviedb.org), which needs an API key. If your
-  server came without one, get your own [for free](https://www.themoviedb.org/settings/api) and enter it there. What
-  can't be told apart is listed under **Titles to check**.
+- Posters, descriptions and episode names come from [TMDB](https://www.themoviedb.org). There is nothing to set up, but
+  you can enter an API key of your own there ([free](https://www.themoviedb.org/settings/api)). When TMDB takes no key
+  or can't be reached, the names of your titles go to `db.wecollege.net`, a third party's mirror of it. What can't be
+  told apart is listed under **Titles to check**.
 - Subtitle files beside a video are offered with it. mpv and the Android app play nearly every format; a browser plays
   only those it knows.
 - New files are found at the start and every six hours, or with **Look for changes**.

@@ -22,7 +22,7 @@ device". Files are only ever read, never renamed, moved or deleted.
 | An unplugged drive is "away", not empty | Or a scan without it would forget everything |
 | Files are served by id, never by path | Nothing outside of the folders can be asked for |
 | History and bookmarks of Local don't sync | Decided 2027-01-01. Another server doesn't have the files |
-| TMDB with a default key put in at build time, and a field for one's own | Decided 2027-01-01. Without a key titles keep the names of their files |
+| TMDB with a field for one's own key, then a default key, then a keyless mirror | Decided 2027-01-02, as the OmniStream plugin does it. Nobody has to get a key; see below |
 | On a TV without a folder picker, later | Decided 2027-01-01. A TV on the desktop server has the desktop's library already |
 | No transcoding | mpv and the app play nearly everything; a browser plays the formats it knows |
 
@@ -34,6 +34,9 @@ device". Files are only ever read, never renamed, moved or deleted.
   its file's name until somebody picks an entry, and is looked up again each week.
 - Titles that turn out to be the same entry are shown as one. Picking another entry for one of them splits them again.
 - Anime numbered through all seasons is shown in TMDB's seasons. The episode's data keeps the file's number, so progress survives.
+- TMDB is asked with one's own key, then the build's (`TMDB_API_KEY`), then the one dulo.mov's pages use. When it takes none of them,
+  is busy or can't be reached, `db.wecollege.net`, a third party's mirror of it, is asked, without a key. Pictures still come from
+  TMDB.
 - What TMDB said is kept in the database. Shows that are still running are asked about weekly, new episodes without a name daily.
 
 ## Pictures from the videos

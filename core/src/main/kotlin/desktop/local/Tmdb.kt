@@ -13,7 +13,9 @@ import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** One title TMDB gave for a search. */
@@ -88,40 +90,93 @@ data class LocalDetails(
     }
 }
 
-/** TMDB (themoviedb.org) as far as the library needs it. [key] is an API key or a read access token, empty for none. */
+/**
+ * TMDB (themoviedb.org) as far as the library needs it. [keys] are API keys or read access tokens, the one to use first; empty ones
+ * count for nothing. [mirror] answers like TMDB without a key, for when none of them is taken or TMDB can't be asked.
+ */
 class Tmdb(
     private val http: () -> OkHttpClient,
     private val api: String = API,
+    private val mirror: String? = MIRROR.takeIf { api == API },
     val language: () -> String,
-    private val key: () -> String,
+    private val keys: () -> List<String>,
 ) {
-    /** TMDB doesn't take the key. */
+    /** TMDB doesn't take any of the keys. */
     class KeyRefused : IOException("TMDB doesn't accept the API key")
 
-    val hasKey get() = key().isNotBlank()
+    private class Unreachable(cause: IOException) : IOException(cause.message, cause)
 
+    private val log = LoggerFactory.getLogger(Tmdb::class.java)
     private val client by lazy { http().newBuilder().callTimeout(20, TimeUnit.SECONDS).build() }
+    private val refused = ConcurrentHashMap.newKeySet<String>()
+    /** The mirror answered when TMDB itself couldn't be reached, which some networks block for good. */
+    @Volatile private var unreachable = false
 
-    /** The answer, null when TMDB has no such thing. Throws an [IOException] when it can't be asked. */
+    fun isRefused(key: String) = key.trim() in refused
+
+    /** Gives TMDB and the keys it refused another chance. */
+    fun retry() {
+        refused.clear()
+        unreachable = false
+    }
+
+    /**
+     * The answer, null when TMDB has no such thing. TMDB is asked with one key after the other, and the mirror when that doesn't work.
+     * Throws an [IOException] when neither can be asked.
+     */
     private suspend fun get(path: String, vararg query: Pair<String, String?>): JsonObject? = withContext(Dispatchers.IO) {
-        val key = key().trim()
-        val url = "$api/$path".toHttpUrl().newBuilder().apply {
+        var failure: IOException? = null
+        if (!unreachable) for (key in keys().map { it.trim() }.filter { it.isNotEmpty() && it !in refused }.distinct()) {
+            try {
+                return@withContext ask(api, path, query, key)
+            } catch (e: KeyRefused) {
+                if (refused.add(key)) log.info("TMDB refused an API key")
+                failure = e
+            } catch (e: IOException) {
+                // Another key wouldn't get further.
+                failure = e
+                break
+            }
+        }
+        if (mirror == null) throw failure ?: KeyRefused()
+        try {
+            ask(mirror, path, query, null).also {
+                if (failure is Unreachable) {
+                    unreachable = true
+                    log.info("TMDB can't be reached, using its mirror: {}", failure?.message)
+                }
+            }
+        } catch (e: KeyRefused) {
+            throw IOException("TMDB's mirror refused", e)
+        }
+    }
+
+    private suspend fun ask(base: String, path: String, query: Array<out Pair<String, String?>>, key: String?): JsonObject? {
+        val token = key?.takeIf(::isToken)
+        val url = "$base/$path".toHttpUrl().newBuilder().apply {
             addQueryParameter("language", language())
             for ((name, value) in query) if (value != null) addQueryParameter(name, value)
-            if (!isToken(key)) addQueryParameter("api_key", key)
+            if (key != null && token == null) addQueryParameter("api_key", key)
         }.build()
-        val request = Request.Builder().url(url).apply { if (isToken(key)) header("Authorization", "Bearer $key") }.build()
+        val request = Request.Builder().url(url).apply { if (token != null) header("Authorization", "Bearer $token") }.build()
         repeat(TRIES) { turn ->
-            val wait = client.newCall(request).execute().use { res ->
+            val response = try {
+                client.newCall(request).execute()
+            } catch (e: IOException) {
+                throw Unreachable(e)
+            }
+            val wait = response.use { res ->
                 when {
-                    res.isSuccessful -> return@withContext try {
+                    res.isSuccessful -> return try {
                         json.parseToJsonElement(res.body.string()).jsonObject
                     } catch (e: IllegalArgumentException) {
                         // A network that wants a login first answers in TMDB's place.
                         throw IOException("That wasn't TMDB", e)
                     }
-                    res.code == 404 -> return@withContext null
+                    res.code == 404 -> return null
                     res.code == 401 || res.code == 403 -> throw KeyRefused()
+                    // The mirror needn't be kept waiting.
+                    res.code == 429 && base == api && mirror != null -> throw IOException("TMDB is busy")
                     // Too much at once, or trouble of its own.
                     res.code == 429 || res.code >= 500 -> res.header("Retry-After")?.toLongOrNull()?.coerceIn(1, 30) ?: (turn + 1L)
                     else -> throw IOException("TMDB answered ${res.code}")
@@ -244,6 +299,9 @@ class Tmdb(
 
     companion object {
         const val API = "https://api.themoviedb.org/3"
+        const val MIRROR = "https://db.wecollege.net/3"
+        /** The key dulo.mov's own pages ask TMDB with, for a build that came without one. */
+        const val SITE_KEY = "1865f43a0549ca50d341dd9ab8b29f49"
         private const val IMAGES = "https://image.tmdb.org/t/p"
         /** TMDB appends no more requests than that to one. */
         private const val MAX_APPENDED = 20

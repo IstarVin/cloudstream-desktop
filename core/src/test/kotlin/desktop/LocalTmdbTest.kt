@@ -13,6 +13,7 @@ import desktop.local.LocalProvider
 import desktop.local.LocalSort
 import desktop.local.Match
 import desktop.local.PlainStorage
+import desktop.local.Tmdb
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -35,20 +36,33 @@ class LocalTmdbTest {
     private val movies = mutableListOf<Entry>()
     private val shows = mutableListOf<Entry>()
     private val asked = ConcurrentLinkedQueue<String>()
+    private val accepted = mutableSetOf("k")
+    /** The keys that came with the requests to each, null for none. */
+    private val sentToTmdb = ConcurrentLinkedQueue<String>()
+    private val sentToMirror = ConcurrentLinkedQueue<Map<String, String>>()
     /** Answers with this instead, and how often. */
     @Volatile private var trouble: Pair<Int, Int>? = null
 
     private val tmdb = LocalServer { ex ->
-        val query = ex.requestURI.rawQuery.orEmpty().split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+        val query = query(ex)
         val path = ex.requestURI.path
         asked += path + (query["append_to_response"]?.takeIf { "season/" in it }?.let { "?$it" } ?: "")
         trouble?.let { (code, times) ->
             trouble = if (times > 1) code to times - 1 else null
             return@LocalServer ex.respond(code, """{"status_message":"no"}""", "application/json", mapOf("Retry-After" to "1"))
         }
-        if (query["api_key"] != "k") return@LocalServer ex.respond(401, "{}")
+        query["api_key"]?.let { sentToTmdb += it }
+        if (query["api_key"] !in accepted) return@LocalServer ex.respond(401, "{}")
         answer(ex, path, query)
     }
+
+    private val mirror = LocalServer { ex ->
+        val query = query(ex)
+        sentToMirror += query
+        answer(ex, ex.requestURI.path, query)
+    }
+
+    private fun query(ex: HttpExchange) = ex.requestURI.rawQuery.orEmpty().split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8") }
 
     private fun answer(ex: HttpExchange, path: String, query: Map<String, String>) {
         val show = "/tv" in path
@@ -111,7 +125,10 @@ class LocalTmdbTest {
     private fun matches() = library.known(unsure = false).associate { it.name to (it.match to it.tmdbId) }
 
     @AfterTest
-    fun close() = tmdb.close()
+    fun close() {
+        tmdb.close()
+        mirror.close()
+    }
 
     @Test
     fun `a film gets everything TMDB knows about it`() {
@@ -371,5 +388,56 @@ class LocalTmdbTest {
         read()
         assertTrue(asked.isEmpty())
         assertTrue(library.known(unsure = false).isEmpty())
+    }
+
+    /** A library that has a mirror to turn to, with [api] for TMDB. */
+    private fun mirrored(api: String = tmdb.url) =
+        LocalLibrary(db, settings, PlainStorage(listOf(root)), api, tmdbMirror = mirror.url) { LocalLibrary.Address("/$it") }
+
+    private fun read(library: LocalLibrary) = runBlocking {
+        if (library.folders.isEmpty()) library.addFolder(root.path, null, LocalKind.AUTO)
+        library.scanNow()
+        library.matchNow()
+    }
+
+    @Test
+    fun `a refused key gives way to the next one`() {
+        movies += Entry(949, "Heat", 1995)
+        file("Heat (1995).mkv")
+        accepted += Tmdb.SITE_KEY
+        set(Settings.LOCAL_TMDB_KEY, "wrong")
+        val library = mirrored()
+        read(library)
+        assertEquals(1, library.tmdbState.matched)
+        assertTrue("your API key" in library.tmdbState.error!!)
+        assertEquals("wrong", sentToTmdb.first())
+        assertTrue(Tmdb.SITE_KEY in sentToTmdb)
+        assertTrue(sentToMirror.isEmpty())
+    }
+
+    @Test
+    fun `the mirror answers without a key when TMDB takes none`() {
+        movies += Entry(949, "Heat", 1995)
+        file("Heat (1995).mkv")
+        accepted.clear()
+        val library = mirrored()
+        read(library)
+        assertEquals(1, library.tmdbState.matched)
+        assertTrue(sentToMirror.isNotEmpty())
+        assertTrue(sentToMirror.none { "api_key" in it })
+        // Each key is tried, and not again for every request after it.
+        assertTrue(sentToTmdb.count { it == "k" } <= 4, "$sentToTmdb")
+    }
+
+    @Test
+    fun `the mirror answers when TMDB can't be reached`() {
+        movies += Entry(949, "Heat", 1995)
+        file("Heat (1995).mkv")
+        val gone = LocalServer { }.let { server -> server.url.also { server.close() } }
+        val library = mirrored(gone)
+        read(library)
+        assertEquals(1, library.tmdbState.matched)
+        assertNull(library.tmdbState.error)
+        assertTrue(sentToMirror.none { "api_key" in it })
     }
 }

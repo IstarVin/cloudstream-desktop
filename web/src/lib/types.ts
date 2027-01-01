@@ -431,7 +431,7 @@ export interface LocalLibrary {
   version: number;
   tmdb: {
     /** Whose API key is used. */
-    key: "own" | "builtin" | "none";
+    key: "own" | "builtin";
     /** Why it couldn't be asked last time. */
     error?: string | null;
     /** Titles that are still to be looked up. */

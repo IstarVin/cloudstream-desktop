@@ -35,6 +35,8 @@ class LocalLibrary(
     tmdb: String = Tmdb.API,
     /** For the videos that have no picture; null where none can be taken. */
     private val thumbnails: Thumbnails? = null,
+    /** Answers for TMDB when it can't be asked, see [Tmdb]. */
+    tmdbMirror: String? = Tmdb.MIRROR.takeIf { tmdb == Tmdb.API },
     /** Where a player gets the file with an id. */
     val address: (file: Long) -> Address,
 ) {
@@ -321,7 +323,7 @@ class LocalLibrary(
     // ---- TMDB ------------------------------------------------------------------------------------------------------
 
     private fun ownKey() = settings.string(Settings.LOCAL_TMDB_KEY).trim()
-    private val tmdb = Tmdb({ app.baseClient }, tmdb, { settings.string(Settings.LOCAL_TMDB_LANGUAGE) }, { ownKey().ifEmpty { Tmdb.builtInKey } })
+    private val tmdb = Tmdb({ app.baseClient }, tmdb, tmdbMirror, { settings.string(Settings.LOCAL_TMDB_LANGUAGE) }) { listOf(ownKey(), Tmdb.builtInKey, Tmdb.SITE_KEY) }
     private val matcher = LocalMatcher(store, this.tmdb)
     private val toMatch = Channel<Unit>(Channel.CONFLATED)
     private val matching = Mutex()
@@ -334,7 +336,9 @@ class LocalLibrary(
     @Volatile private var tmdbError: String? = null
     @Volatile private var left = 0
     val tmdbState get() = now().run {
-        TmdbState(if (ownKey().isNotEmpty()) "own" else if (Tmdb.builtInKey.isNotEmpty()) "builtin" else "none", tmdbError, left, known.count { it.tmdbId != null }, unsure)
+        val own = ownKey()
+        val error = tmdbError ?: "TMDB doesn't accept your API key, so titles are looked up without it".takeIf { tmdb.isRefused(own) }
+        TmdbState(if (own.isNotEmpty()) "own" else "builtin", error, left, known.count { it.tmdbId != null }, unsure)
     }
 
     /** Looks up soon what there is to look up. */
@@ -347,7 +351,8 @@ class LocalLibrary(
     suspend fun matchNow() = matching.withLock {
         offline = false
         tmdbError = null
-        if (!settings.bool(Settings.LOCAL_TMDB) || !tmdb.hasKey) {
+        tmdb.retry()
+        if (!settings.bool(Settings.LOCAL_TMDB)) {
             toLookUp = false
             return@withLock
         }
@@ -405,7 +410,6 @@ class LocalLibrary(
     }
 
     private suspend fun <T> asking(ask: suspend () -> T): T {
-        require(tmdb.hasKey) { "There is no API key for TMDB" }
         try {
             return ask()
         } catch (e: Tmdb.KeyRefused) {

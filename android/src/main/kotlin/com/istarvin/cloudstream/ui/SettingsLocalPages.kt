@@ -162,12 +162,12 @@ private fun TmdbGroup(l: LocalLibraryDto, s: ServerSettings, vm: SettingsViewMod
         note = "Posters, descriptions and episode names come from TMDB (themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB.",
     ) {
         row {
-            SwitchRow("Look titles up", s.localTmdb, help = "Sends the names of your movies and shows to TMDB. Without it they keep the names of their files.") { on ->
+            SwitchRow("Look titles up", s.localTmdb, help = "Sends the names of your movies and shows to TMDB, or to a mirror of it (db.wecollege.net) when TMDB can't be used. Without it they keep the names of their files.") { on ->
                 vm.save("local_tmdb", JsonPrimitive(on), reread) { it.copy(localTmdb = on) }
             }
         }
         if (!s.localTmdb) return@SettingsGroup
-        if (l.folders.isNotEmpty() && l.tmdb.key != "none") {
+        if (l.folders.isNotEmpty()) {
             row {
                 val t = l.tmdb
                 LinkRow(
@@ -189,12 +189,8 @@ private fun TmdbGroup(l: LocalLibraryDto, s: ServerSettings, vm: SettingsViewMod
         row {
             TextRow(
                 "API key", s.localTmdbKey, secret = true, maxLength = 400, accept = { true },
-                shown = when {
-                    s.localTmdbKey.isNotBlank() -> "Your own"
-                    l.tmdb.key == "none" -> "Needed. This $own came without a key, so nothing is looked up yet."
-                    else -> "The $own's own"
-                },
-                help = (if (l.tmdb.key == "none") "Get one for free at" else "You can use your own, free from") + " themoviedb.org/settings/api.",
+                shown = if (s.localTmdbKey.isNotBlank()) "Your own" else "The $own's own",
+                help = "You can use your own, free from themoviedb.org/settings/api.",
             ) { key -> vm.save("local_tmdb_key", JsonPrimitive(key.trim()), reread) { it.copy(localTmdbKey = key.trim()) } }
         }
     }

@@ -51,11 +51,11 @@ include the versioned Docker pull command and image digest. Main Docker builds d
 
 ## TMDB key
 
-The "Local" source looks titles up in TMDB with a key that gets into the builds. Register one at
+The "Local" source looks titles up in TMDB with a key that gets into the builds, and does without one too (see
+[LOCAL_SOURCE.md](LOCAL_SOURCE.md)). To give the builds a key of their own, register one at
 <https://www.themoviedb.org/settings/api> and save it as the repository Actions secret `TMDB_API_KEY`; the Android release and the
 Docker image both take it from there. For a build of your own, set the environment variable `TMDB_API_KEY` or pass
-`-PtmdbApiKey=…` to Gradle. Anyone can read the key out of a published build. Without one everything builds, and people enter their
-own key in the settings.
+`-PtmdbApiKey=…` to Gradle. Anyone can read the key out of a published build.
 
 ## Android signing and publishing
 

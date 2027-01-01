@@ -221,7 +221,7 @@ data class LocalPlaceDto(val location: String?, /** The folder around it, null a
 /** How looking titles up in TMDB goes. */
 @Serializable
 data class LocalTmdbDto(
-    /** own | builtin | none: whose API key is used. */
+    /** own | builtin: whose API key is used. */
     val key: String,
     /** Why it couldn't be asked last time. */
     val error: String? = null,

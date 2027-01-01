@@ -110,6 +110,8 @@ class PickedFoldersTest {
         assertFalse("Local" in providers())
         assertFalse(JSONObject(ok("/api/local")).getBoolean("browsable"))
         assertEquals(400, call("/api/local/folders", "POST", """{"location":"/sdcard","kind":"auto"}""").first)
+        // The titles stay as their files name them, and the test off the internet.
+        ok("/api/settings", "PUT", """{"local_tmdb":false}""")
         try {
             ok("/api/local/folders", "POST", """{"location":"${tree("/Shows")}","kind":"auto"}""")
             withTimeout(20_000) { while (JSONObject(ok("/api/local")).getBoolean("scanning")) delay(50) }
