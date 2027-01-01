@@ -79,9 +79,14 @@ class LocalScanner(private val store: LocalStore, private val storage: LocalStor
             val there = byKey[key]
             byKey.remove(old.key)
             if (there != null) {
-                store.moveHistory(old.shownAs, there.shownAs)
                 titles.remove(old.id)
-                store.replaceTitle(old.id, there.shownAs)
+                val under = titles.values.filter { it.sameAs == old.id }
+                // What was watched belongs to the title that people saw. That may be another one, which stays, or this one: then
+                // it goes to what was shown under it, and only without any to the title that the files go to.
+                val by = old.sameAs ?: (under.firstOrNull { it.id == there.id } ?: under.firstOrNull())?.id ?: there.shownAs
+                if (old.sameAs == null) store.moveHistory(old.id, by)
+                store.replaceTitle(old.id, by)
+                for (t in under) t.copy(sameAs = by.takeIf { it != t.id }).let { titles[it.id] = it; if (it.key != null) byKey[it.key] = it }
             } else {
                 // A better name may find what the old one didn't.
                 val again = old.match == Match.AUTO || old.match == Match.UNSURE
@@ -93,11 +98,21 @@ class LocalScanner(private val store: LocalStore, private val storage: LocalStor
             changed = true
         }
 
+        // Videos that stand for themselves and were gone, with what was watched of them.
+        val left = titles.values.filter { it.kind == TitleKind.VIDEO && it.key != null }.groupByTo(HashMap()) { LocalStore.withoutFolders(it.key!!) }
+        fun back(v: FoundVideo): LocalTitle? {
+            val same = left[LocalStore.leftKey(v.size, v.name)]?.ifEmpty { null } ?: return null
+            val t = LocalStore.leftKey(v.size, v.path).let { key -> same.firstOrNull { it.key == key } } ?: same.first()
+            same.remove(t)
+            byKey.remove(t.key)
+            return t.copy(key = null).also { store.saveTitle(it); titles[it.id] = it }
+        }
+
         for (f in found) {
             val before = f.known
             val n = f.name
             val wanted = LocalTitle(0, f.kind, f.key, n.title, n.year, n.tmdbId, n.imdbId)
-            val title = (if (f.key == null) before?.let { titles[it.title] }?.takeIf { it.kind == TitleKind.VIDEO } else byKey[f.key])
+            val title = (if (f.key == null) before?.let { titles[it.title] }?.takeIf { it.kind == TitleKind.VIDEO } ?: back(f.video) else byKey[f.key])
                 ?: wanted.copy(id = store.addTitle(wanted)).also { titles[it.id] = it; if (it.key != null) byKey[it.key] = it }
             val better = title.copy(
                 name = if (title.key == null) n.title else title.name, tmdbHint = n.tmdbId ?: title.tmdbHint, imdbHint = n.imdbId ?: title.imdbHint,
@@ -120,7 +135,7 @@ class LocalScanner(private val store: LocalStore, private val storage: LocalStor
             if (before == null) store.addFile(file) else store.saveFile(file)
             changed = true
         }
-        for (r in gone) store.deleteFile(r.id)
+        store.deleteFiles(gone)
         for (f in folders) {
             if (f.id in walks) store.folderRead(f.id, now) else failed[f.id]?.let { store.folderFailed(f.id, it) }
         }

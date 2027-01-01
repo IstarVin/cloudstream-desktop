@@ -257,6 +257,61 @@ class LocalLibraryTest {
     }
 
     @Test
+    fun `other videos keep what was watched of them when they come back`() {
+        // Two of the same name and size, told apart by where they are.
+        file("Home/2019/Beach.mov", 500)
+        val second = file("Home/2020/Beach.mov", 500)
+        file("Home/Party.mov", 600)
+        fun watched() = all().associate { t ->
+            t.files.single().path to runBlocking { catalog.details(LocalProvider.ID, LocalProvider.url(t.id), nsfw = false) }.movieProgress?.position
+        }
+        val home = add("Home", LocalKind.OTHER)
+        scan()
+        all().forEachIndexed { i, t -> LocalProvider.url(t.id).let { store.saveProgress(LocalProvider.ID, it, it, null, 100.0 + i, 1000.0, false) } }
+        val before = watched()
+        assertEquals(3, before.values.filterNotNull().distinct().size)
+
+        library.deleteFolder(home.id)
+        scan()
+        assertTrue(all().isEmpty())
+        // As part of the folder around it.
+        val around = add(".", LocalKind.OTHER)
+        scan()
+        assertEquals(before.values.filterNotNull().toSet(), watched().values.toSet())
+        library.deleteFolder(around.id)
+        add("Home", LocalKind.OTHER)
+        scan()
+        assertEquals(before.values.filterNotNull().toSet(), watched().values.toSet())
+
+        val now = watched()
+        second.delete()
+        scan()
+        assertEquals(2, all().size)
+        file("Home/2020/Beach.mov", 500)
+        scan()
+        assertEquals(now, watched())
+        // Another video under the same name is a new one.
+        second.delete()
+        scan()
+        file("Home/2020/Beach.mov", 700)
+        scan()
+        assertNull(watched().getValue("2020/Beach.mov"))
+    }
+
+    @Test
+    fun `other videos in a folder added back are the same titles`() {
+        file("Home/2019/Beach.mov", 500)
+        file("Home/2020/Beach.mov", 500)
+        val home = add("Home", LocalKind.OTHER)
+        scan()
+        val before = all().associate { it.files.single().path to it.id }
+        library.deleteFolder(home.id)
+        add("Home", LocalKind.OTHER)
+        scan()
+        assertEquals(before, all().associate { it.files.single().path to it.id })
+    }
+
+    @Test
     fun `a name without a year means the title of that name`() {
         file("The Matrix (1999).mkv")
         file("The.Matrix.1080p.mkv")

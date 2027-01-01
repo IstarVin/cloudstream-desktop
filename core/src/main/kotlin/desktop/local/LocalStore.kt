@@ -68,7 +68,7 @@ enum class Match {
 data class LocalTitle(
     val id: Long,
     val kind: TitleKind,
-    /** What its files are recognised by; null for a video that stands for itself. */
+    /** What its files are recognised by; null for a video that stands for itself, as long as it is there ([LocalStore.leftKey]). */
     val key: String?,
     /** From the names of its files. */
     val name: String,
@@ -154,7 +154,7 @@ class LocalStore(val db: Database) {
 
     /** Forgets a folder and its files. The titles stay, so that what was watched is known if it comes back. */
     fun deleteFolder(id: Long) = db.transaction {
-        db.update("DELETE FROM local_files WHERE folder_id = ?", id)
+        deleteFiles(files().filter { it.folder == id })
         db.update("DELETE FROM local_folders WHERE id = ?", id)
         Unit
     }
@@ -215,8 +215,15 @@ class LocalStore(val db: Database) {
         )
     }
 
-    fun deleteFile(id: Long) {
-        db.update("DELETE FROM local_files WHERE id = ?", id)
+    /** Forgets [files]. Their titles stay, and one that stands for itself is told by [leftKey] from now on. */
+    fun deleteFiles(files: List<LocalFile>) = db.transaction {
+        for (f in files) {
+            val key = leftKey(f.size, f.path)
+            // The one that went last is the one to come back.
+            db.update("UPDATE local_titles SET key = NULL WHERE key = ?", key)
+            db.update("UPDATE local_titles SET key = ? WHERE id = ? AND kind = ?", key, f.title, TitleKind.VIDEO.name)
+            db.update("DELETE FROM local_files WHERE id = ?", f.id)
+        }
     }
 
     /** What was watched and bookmarked of the title [from] goes to [to], as far as that has nothing of its own there. */
@@ -231,5 +238,13 @@ class LocalStore(val db: Database) {
         db.update("DELETE FROM progress WHERE provider = ? AND url = ?", LocalProvider.ID, old)
         db.update("DELETE FROM up_next WHERE provider = ? AND url IN (?, ?)", LocalProvider.ID, old, new)
         Unit
+    }
+
+    companion object {
+        /** What a video that stands for itself is known by once it is gone, for when it comes back. */
+        fun leftKey(size: Long, path: String) = "video:$size:$path"
+
+        /** The [leftKey] as if the video had been in no folder below the library's. */
+        fun withoutFolders(key: String) = key.split(':', limit = 3).let { (_, size, path) -> leftKey(size.toLong(), path.substringAfterLast('/')) }
     }
 }

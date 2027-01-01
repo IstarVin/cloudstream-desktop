@@ -218,6 +218,66 @@ class LocalTmdbTest {
         }
     }
 
+    /** Two copies of one film under different names, and what was watched of it: the title that is shown, and the one under it. */
+    private fun twoCopies(): Pair<Long, Long> {
+        movies += listOf(Entry(1, "Spirited Away", 2001, original = "Sen to Chihiro"), Entry(2, "Heat", 2001))
+        file("Spirited Away (2001).mkv")
+        file("Sen to Chihiro (2001).mkv")
+        read()
+        val shown = all().single().id
+        val url = LocalProvider.url(shown)
+        store.touchHistory(LocalProvider.ID, url, "Spirited Away", null, "Movie", false)
+        store.saveProgress(LocalProvider.ID, url, url, null, 100.0, 1000.0, false)
+        store.setBookmark(LocalProvider.ID, url, "Spirited Away", null, "Movie", false, "watching")
+        return shown to library.known(unsure = false).single { it.id != shown }.id
+    }
+    private fun nameOf(title: Long) = library.known(unsure = false).single { it.id == title }.name
+    private fun rename(from: String, to: String) = assertTrue(File(root, "$from (2001).mkv").renameTo(File(root, "$to (2001) 720p.mkv")))
+    private fun assertWatched(name: String) {
+        val film = details(name)
+        assertEquals(100.0, film.movieProgress?.position)
+        assertEquals("watching", film.bookmarked)
+        assertEquals(listOf(film.url), store.history().map { it.url })
+    }
+
+    @Test
+    fun `the shown copy of a film can get the name of the other one`() {
+        val (shown, under) = twoCopies()
+        rename(nameOf(shown), nameOf(under))
+        repeat(2) {
+            read()
+            assertEquals(2, all().single().files.size)
+            assertWatched("Spirited Away")
+        }
+    }
+
+    @Test
+    fun `the other copy of a film can get the name of the shown one`() {
+        val (shown, under) = twoCopies()
+        rename(nameOf(under), nameOf(shown))
+        repeat(2) {
+            read()
+            assertEquals(2, all().single().files.size)
+            assertWatched("Spirited Away")
+        }
+    }
+
+    private fun becomesAnotherFilm(copy: (Pair<Long, Long>) -> Long) {
+        val copies = twoCopies()
+        file("Heat (2001).mkv")
+        read()
+        rename(nameOf(copy(copies)), "Heat")
+        read()
+        assertEquals(mapOf("Heat" to 2, "Spirited Away" to 1), all().associate { it.name to it.files.size })
+        assertWatched("Spirited Away")
+    }
+
+    @Test
+    fun `the shown copy of a film leaves what was watched when it gets the name of another film`() = becomesAnotherFilm { it.first }
+
+    @Test
+    fun `the other copy of a film leaves what was watched when it gets the name of another film`() = becomesAnotherFilm { it.second }
+
     @Test
     fun `what somebody picked stays`() = runBlocking {
         movies += listOf(Entry(1, "Heat", 1995), Entry(2, "Heat", 1986))
