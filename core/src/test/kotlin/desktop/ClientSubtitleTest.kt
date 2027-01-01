@@ -1,6 +1,7 @@
 package desktop
 
 import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.newSubtitleFile
 import desktop.links.ResolvedSubtitle
 import desktop.links.readSubtitle
 import kotlinx.coroutines.async
@@ -23,7 +24,7 @@ class ClientSubtitleTest {
             else ex.respond(200, text, "text/vtt")
         }.use { upstream ->
             var interceptor: Interceptor? = null
-            val sub = ResolvedSubtitle("s1", SubtitleFile("English", "${upstream.url}/spent.vtt")) { interceptor }
+            val sub = ResolvedSubtitle("s1", newSubtitleFile("English", "${upstream.url}/spent.vtt")) { interceptor }
             // Video links may arrive after the subtitle callback.
             interceptor = Interceptor { chain ->
                 chain.proceed(chain.request().newBuilder().url("${upstream.url}/fresh.vtt").build())
@@ -42,7 +43,7 @@ class ClientSubtitleTest {
             if (hits.incrementAndGet() == 1) ex.respond(403, "")
             else ex.respond(200, "WEBVTT\n", "text/vtt")
         }.use { upstream ->
-            val sub = ResolvedSubtitle("s1", SubtitleFile("English", "${upstream.url}/sub.vtt"))
+            val sub = ResolvedSubtitle("s1", newSubtitleFile("English", "${upstream.url}/sub.vtt"))
             val client = OkHttpClient()
             assertFailsWith<IllegalStateException> { readSubtitle(sub, client) }
             assertEquals("WEBVTT\n", readSubtitle(sub, client).second.decodeToString())

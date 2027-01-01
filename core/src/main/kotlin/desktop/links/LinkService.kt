@@ -229,6 +229,8 @@ class LinkService(
         synchronized(set) {
             if (set.links.any { it.link.source == SourceProfile.DOWNLOADED_SOURCE }) return
             val media = runCatching { local(set.provider, set.data) }.getOrNull() ?: return
+            // newExtractorLink and newSubtitleFile suspend, and nothing here can.
+            @Suppress("DEPRECATION")
             val link = ExtractorLink(
                 SourceProfile.DOWNLOADED_SOURCE, "Downloaded copy", media.url, "", media.quality, media.headers, null, ExtractorLinkType.VIDEO, emptyList(),
             )
@@ -237,6 +239,7 @@ class LinkService(
             set.links.add(r)
             for ((lang, file) in media.subtitles) {
                 // Labelled with this link's source, so players take them for this copy before the provider's own (SubtitlePreference).
+                @Suppress("DEPRECATION")
                 val s = ResolvedSubtitle(newId("s"), SubtitleFile("$lang (${SourceProfile.DOWNLOADED_SOURCE})", file.name), file = file)
                 subtitles[s.id] = s
                 set.subtitles.add(s)

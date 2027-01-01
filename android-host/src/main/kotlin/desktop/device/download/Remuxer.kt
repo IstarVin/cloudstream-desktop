@@ -22,6 +22,7 @@ import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.Mp4Muxer
+import androidx.media3.muxer.SeekableMuxerOutput
 import desktop.download.Outcome
 import java.io.File
 import java.io.FileOutputStream
@@ -52,7 +53,7 @@ internal object Remuxer {
     /** Writes [runs] to [output], one after the other. [check] is called often, and throws to stop it. */
     fun remux(runs: List<Run>, output: File, check: () -> Unit) {
         FileOutputStream(output).use { stream ->
-            Mp4Muxer.Builder(stream).build().use { muxer ->
+            Mp4Muxer.Builder(SeekableMuxerOutput.of(stream)).build().use { muxer ->
                 /** The muxer's tracks: the picture, then each sound in the order they are found. */
                 val tracks = LinkedHashMap<String, Pair<Int, Format>>()
                 var written = -1L

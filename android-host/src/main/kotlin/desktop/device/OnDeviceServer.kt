@@ -7,6 +7,7 @@ import android.os.Environment
 import com.lagradost.api.setContext
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.insecureApp
+import com.lagradost.cloudstream3.UnsafeSSL
 import com.lagradost.cloudstream3.utils.Qualities
 import desktop.api.AuthStatus
 import desktop.api.Catalog
@@ -343,6 +344,8 @@ object OnDeviceServer {
         )
     }
 
+    // insecureApp is only given the same guard as app here; nothing is requested with it.
+    @OptIn(UnsafeSSL::class)
     private fun prepareLibrary(context: Context, prefs: DevicePrefs) {
         setContext(context)
         DesktopContext.app = PluginContext(context, prefs)

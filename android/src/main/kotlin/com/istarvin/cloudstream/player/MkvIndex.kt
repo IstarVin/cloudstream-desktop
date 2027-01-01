@@ -41,7 +41,7 @@ internal class MkvIndex(private val store: ChunkStore) {
 
     fun scan() {
         try {
-            while (!broken && step()) Unit
+            while (!broken && step()) {}
         } catch (_: IOException) {
             // The bytes it needed were already evicted; whatever was indexed stays.
             broken = true

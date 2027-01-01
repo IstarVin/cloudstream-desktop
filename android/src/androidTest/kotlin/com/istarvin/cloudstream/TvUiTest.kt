@@ -30,7 +30,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.activity.ComponentActivity
 import androidx.core.view.WindowCompat
 import android.view.WindowManager
@@ -74,6 +74,7 @@ class TvUiTest {
         compose.runOnUiThread {
             // Match MainActivity so IME insets are dispatched to Compose on older Android versions.
             WindowCompat.setDecorFitsSystemWindows(compose.activity.window, false)
+            @Suppress("DEPRECATION") // still what MainActivity's manifest asks for
             compose.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
     }

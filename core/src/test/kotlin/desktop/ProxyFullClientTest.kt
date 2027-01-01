@@ -39,7 +39,7 @@ class ProxyFullClientTest {
                         flush()
                     }
                     val input = DataInputStream(client.getInputStream().buffered())
-                    while (readLine(input).isNotEmpty()) Unit
+                    while (readLine(input).isNotEmpty()) {}
 
                     // Until everything between the host and the client is full.
                     Thread.sleep(1_000)

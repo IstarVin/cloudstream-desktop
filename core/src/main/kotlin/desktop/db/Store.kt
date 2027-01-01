@@ -91,7 +91,7 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
                 provider, episodeData, url, label, position, duration, if (watched) 1 else 0, now(), image,
             )
             journal?.mark(SyncKind.POSITION, syncKey(provider, episodeData))
-            if (marks) journal?.mark(SyncKind.WATCHED, syncKey(provider, episodeData))
+            if (marks) journal.mark(SyncKind.WATCHED, syncKey(provider, episodeData))
         }
         if (watched) onWatched()
     }

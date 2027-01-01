@@ -88,7 +88,7 @@ internal fun Timeline(
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     touched = true
                     try {
-                        while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) Unit
+                        while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) {}
                     } finally {
                         touched = false
                     }

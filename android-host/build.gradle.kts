@@ -17,7 +17,6 @@ android {
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        multiDexEnabled = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.toVersion(jvmVersion)
@@ -61,8 +60,8 @@ abstract class PackTestPlugin @Inject constructor(private val exec: ExecOperatio
     }
 }
 
-val testPlugin by configurations.creating { isTransitive = false }
-val d8 by configurations.creating
+val testPlugin = configurations.create("testPlugin") { isTransitive = false }
+val d8 = configurations.create("d8")
 
 val packTestPlugin = tasks.register<PackTestPlugin>("packTestPlugin") {
     plugin.from(testPlugin)

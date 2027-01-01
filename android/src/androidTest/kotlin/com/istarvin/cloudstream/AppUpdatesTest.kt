@@ -23,7 +23,7 @@ import com.istarvin.cloudstream.update.ReleaseAsset
 import com.istarvin.cloudstream.update.ReleaseNotes
 import com.istarvin.cloudstream.update.UpdateState
 import org.junit.Assert.assertEquals
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode

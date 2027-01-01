@@ -5,6 +5,7 @@ import android.provider.DocumentsContract
 import android.webkit.CookieManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.lagradost.cloudstream3.UnsafeSSL
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.insecureApp
 import com.lagradost.cloudstream3.network.CloudflareKiller
@@ -153,7 +154,7 @@ class OnDeviceServerTest {
                 flush()
             }
             val lines = client.getInputStream().bufferedReader()
-            while ("event: downloads" !in checkNotNull(lines.readLine())) Unit
+            while ("event: downloads" !in checkNotNull(lines.readLine())) {}
             client.shutdownOutput()
             lines.readText()
         }
@@ -322,6 +323,7 @@ class OnDeviceServerTest {
         }
     }
 
+    @OptIn(UnsafeSSL::class)
     @Test
     fun aFailingInterceptorFailsItsRequestOnly() = runBlocking {
         OnDeviceServer.start(context)

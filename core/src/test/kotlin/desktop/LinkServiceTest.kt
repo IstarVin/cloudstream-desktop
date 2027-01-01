@@ -2,6 +2,7 @@ package desktop
 
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.newSubtitleFile
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
@@ -65,7 +66,7 @@ class LinkServiceTest {
             data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit,
         ): Boolean {
             val n = calls.incrementAndGet()
-            subtitleCallback(SubtitleFile("en", "https://cdn.example/$n.vtt"))
+            subtitleCallback(newSubtitleFile("en", "https://cdn.example/$n.vtt"))
             callback(newExtractorLink("S", "S", "https://cdn.example/$n.m3u8", ExtractorLinkType.M3U8))
             if (n == 1) started.complete(Unit)
             gate(n).await()
@@ -261,7 +262,7 @@ class LinkServiceTest {
     fun subtitlesAreNotAskedForPackedTheWayABrowserDoes() {
         var asked: String? = null
         LocalServer { ex -> asked = ex.requestHeaders.getFirst("Accept-Encoding"); ex.respond(200, "WEBVTT\n", "text/vtt") }.use { host ->
-            val sub = ResolvedSubtitle("s", SubtitleFile("en", "${host.url}/en.vtt").apply { headers = mapOf("accept-encoding" to "gzip, br") })
+            val sub = ResolvedSubtitle("s", runBlocking { newSubtitleFile("en", "${host.url}/en.vtt") { headers = mapOf("accept-encoding" to "gzip, br") } })
             assertEquals("WEBVTT\n", runBlocking { readSubtitle(sub, OkHttpClient()) }.second.decodeToString())
         }
         assertEquals("gzip", asked)

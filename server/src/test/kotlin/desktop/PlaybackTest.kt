@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newLiveStreamLoadResponse
+import com.lagradost.cloudstream3.newSubtitleFile
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -182,7 +183,7 @@ class PlaybackTest {
         override var name = "Prov"
         override var mainUrl = "https://prov.example"
         /** Which `loadLinks` call this is, its episode, and what to call with a subtitle or a link. */
-        var links: suspend FakeApi.(call: Int, data: String, sub: (String) -> Unit, link: suspend (String) -> Unit) -> Unit =
+        var links: suspend FakeApi.(call: Int, data: String, sub: suspend (String) -> Unit, link: suspend (String) -> Unit) -> Unit =
             { _, _, _, link -> link("A"); link("B") }
         private var calls = 0
         /** Runs before a title is found. */
@@ -196,7 +197,7 @@ class PlaybackTest {
 
         override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
             val call = ++calls
-            links(call, data, { subtitleCallback(SubtitleFile(it, "https://cdn.example/$data/$call/$it.vtt")) }) { source ->
+            links(call, data, { subtitleCallback(newSubtitleFile(it, "https://cdn.example/$data/$call/$it.vtt")) }) { source ->
                 callback(newExtractorLink(source, source, if (source.startsWith("http")) source else "https://cdn.example/$data/$call/$source.mp4",
                     if (source.startsWith("http")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO))
             }

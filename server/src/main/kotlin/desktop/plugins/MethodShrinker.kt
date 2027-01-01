@@ -21,10 +21,10 @@ import java.util.BitSet
  */
 internal object MethodShrinker {
     fun shrink(method: MethodNode) {
-        while (dropDeadCopies(method)) Unit
+        while (dropDeadCopies(method)) {}
         split(method)
         share(method)
-        while (dropDeadCopies(method)) Unit
+        while (dropDeadCopies(method)) {}
         method.localVariables = null
         method.visibleLocalVariableAnnotations = null
         method.invisibleLocalVariableAnnotations = null

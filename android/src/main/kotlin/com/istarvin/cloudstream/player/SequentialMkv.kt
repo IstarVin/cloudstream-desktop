@@ -146,6 +146,8 @@ internal class SequentialSession(
     val store = ChunkStore(dir)
     val index = MkvIndex(store)
 
+    // Java's Object for its wait and notifyAll, which Any doesn't have.
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private val lock = Object()
     private var started = false
     private var closed = false

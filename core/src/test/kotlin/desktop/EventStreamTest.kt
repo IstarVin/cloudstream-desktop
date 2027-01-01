@@ -35,7 +35,7 @@ class EventStreamTest {
                 client.soTimeout = 5_000
                 client.getOutputStream().apply { write("GET /events HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); flush() }
                 val lines = client.getInputStream().bufferedReader()
-                while (checkNotNull(lines.readLine()) != "event: first") Unit
+                while (checkNotNull(lines.readLine()) != "event: first") {}
                 assertTrue(ended.count == 1L, "it goes on while the client is there")
 
                 client.shutdownOutput()

@@ -1,7 +1,7 @@
 package com.istarvin.cloudstream
 
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import com.istarvin.cloudstream.data.ServerConfig
 import com.istarvin.cloudstream.ui.AppTheme

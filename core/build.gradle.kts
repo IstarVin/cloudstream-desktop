@@ -23,6 +23,9 @@ dependencies {
 
     signature(variantOf(libs.android.api.min) { artifactType("signature") })
 
+    // The fixtures don't use the library, but the opt-ins below name its annotations.
+    testFixturesCompileOnly(libs.cloudstream.library)
+
     testImplementation(kotlin("test"))
     testImplementation(libs.cloudstream.library)
     testImplementation(libs.nicehttp)

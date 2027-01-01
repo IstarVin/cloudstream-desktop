@@ -21,7 +21,7 @@ internal class BundledSqlite(file: File) : SqlConnection {
     override fun update(sql: String, args: Array<out Any?>): Int = checked {
         db.prepare(sql).use {
             it.bind(args)
-            while (it.step()) Unit
+            while (it.step()) {}
         }
         db.prepare("SELECT changes()").use { it.step(); it.getLong(0).toInt() }
     }

@@ -27,7 +27,7 @@ class ApiCallTest {
         thread(isDaemon = true) {
             server.accept().use { socket ->
                 val reader = socket.getInputStream().bufferedReader()
-                while (!reader.readLine().isNullOrEmpty()) Unit
+                while (!reader.readLine().isNullOrEmpty()) {}
                 socket.getOutputStream().write(answer.toByteArray())
             }
         }

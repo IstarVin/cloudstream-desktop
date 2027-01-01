@@ -40,7 +40,7 @@ class ProxyCutOffTest {
                     thread(isDaemon = true) {
                         client.use {
                             val reader = it.getInputStream().bufferedReader()
-                            while (reader.readLine()?.isNotEmpty() == true) Unit
+                            while (reader.readLine()?.isNotEmpty() == true) {}
                             it.getOutputStream().apply { write(answers[asked.getAndIncrement().coerceAtMost(answers.size - 1)]); flush() }
                         }
                     }

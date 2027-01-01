@@ -356,7 +356,7 @@ class DownloadResumeTest {
         private fun answer(client: Socket, media: File, broken: String, how: String) {
             val reader = client.getInputStream().bufferedReader()
             val path = reader.readLine().split(' ')[1].removePrefix("/")
-            while (reader.readLine()?.isNotEmpty() == true) Unit
+            while (reader.readLine()?.isNotEmpty() == true) {}
             val body = File(media, path).readBytes()
             val drop = path == broken && left.getAndDecrement() > 0
             val sent = if (drop) body.copyOf(body.size / 2) else body

@@ -6,7 +6,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.istarvin.cloudstream.data.ServerConfig
 import com.istarvin.cloudstream.data.SessionVault
 import com.istarvin.cloudstream.ui.AppTheme
@@ -59,7 +59,7 @@ class AuthFlowTest {
                 captureTvScreen("phone-sign-in-code")
                 compose.waitUntil(10_000) { paired != null }
                 assertEquals("b".repeat(64), paired!!.token)
-                assertEquals(server.url("/").toString().trimEnd('/'), paired!!.baseUrl)
+                assertEquals(server.url("/").toString().trimEnd('/'), paired.baseUrl)
             }
         } finally { app.api.server = previous }
     }

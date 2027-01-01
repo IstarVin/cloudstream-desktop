@@ -8,6 +8,7 @@ import desktop.api.PlayerCommand
 import desktop.cast.DeviceHub
 import desktop.player.PlayerState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -193,12 +194,13 @@ class DeviceHubTest {
         assertEquals(listOf("phone"), last.devices.map { it.id })
     }
 
+    @OptIn(DelicateCoroutinesApi::class)
     @Test
     fun `reconnecting replaces the old socket, whose disconnect is then ignored`(): Unit = runBlocking {
         val hub = DeviceHub(scope, null)
         val old = hub.connect(hello("tv"))
         val new = hub.connect(hello("tv"))
-        while (old.outgoing.tryReceive().isSuccess) Unit
+        while (old.outgoing.tryReceive().isSuccess) {}
         assertTrue(old.outgoing.isClosedForReceive, "the old socket is closed")
         hub.disconnect(old)
         assertEquals(listOf("tv"), hub.devices.value.map { it.id })
@@ -262,6 +264,7 @@ class DeviceHubTest {
         assertEquals("c", hub.controllerOf("b"))
     }
 
+    @OptIn(DelicateCoroutinesApi::class)
     @Test
     fun `a target closing frees its controller`() {
         val hub = DeviceHub(scope, null)
