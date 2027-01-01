@@ -20,8 +20,8 @@ internal class DownloadNetwork(context: Context, private val wifiOnly: () -> Boo
     fun hold(): String? {
         val on = network
         return when {
-            on == null || blocked -> "No network"
-            wifiOnly() && WIFI.none(on::hasTransport) -> "No Wi-Fi"
+            on == null || blocked -> NO_NETWORK
+            wifiOnly() && WIFI.none(on::hasTransport) -> NO_WIFI
             else -> null
         }
     }
@@ -47,6 +47,9 @@ internal class DownloadNetwork(context: Context, private val wifiOnly: () -> Boo
     }.also(manager::registerDefaultNetworkCallback)
 
     companion object {
+        const val NO_NETWORK = "No network"
+        const val NO_WIFI = "No Wi-Fi"
+
         /** Whether downloads may use the network the device is on, first as it is now and then each time that changes. */
         fun fits(context: Context, wifiOnly: Boolean): Flow<Boolean> = callbackFlow {
             val network = DownloadNetwork(context, { wifiOnly }) {}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The colors Android gives the bar the marker is on. -->
+<resources>
+    <color name="download_marker">@android:color/system_accent1_600</color>
+    <color name="download_marker_ink">@android:color/system_accent1_0</color>
+</resources>

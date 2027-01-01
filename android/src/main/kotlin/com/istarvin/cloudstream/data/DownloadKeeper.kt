@@ -1,33 +1,27 @@
 package com.istarvin.cloudstream.data
 
 import android.Manifest
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.graphics.drawable.Icon
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
-import com.istarvin.cloudstream.R
 import com.istarvin.cloudstream.app
-import com.istarvin.cloudstream.ui.MainActivity
 import desktop.device.DownloadWork
 import desktop.device.OnDeviceServer
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +33,7 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -49,17 +44,17 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
-import kotlin.math.roundToInt
 
 private const val TAG = "DownloadKeeper"
 private const val WORK_ID = 41
-private const val CHANNEL = "downloads"
 /** How long the server may take to start in a process the system made for the downloads. */
 private const val START_MS = 60_000L
 /** How long downloads must only wait before the job for them ends: a try that is over may be followed by another right away. */
 private const val REST_MS = 10_000L
 /** When the system starts a job again that ended like this, doubled each time: about when the queue's own next try is due. */
 private const val AGAIN_MS = 60_000L
+/** For how long after a tap on a notification the system lets the app start work as if it were on screen: "a few seconds". */
+private const val TAP_MS = 5_000L
 
 /**
  * Keeps the process alive while the app's own server downloads, whichever server the app shows: a data transfer job from Android 14
@@ -78,6 +73,13 @@ class DownloadKeeper(private val context: Context, private val scope: CoroutineS
     private var askedWifiOnly: Boolean? = null
     /** The job runs, or is about to. Otherwise the system has it, for when there is the right network or it is time for another try. */
     private var going = false
+    /** When a button of a notification last asked for downloads to go on. */
+    private var tappedAt: Long? = null
+    /** What such a button asked for is being done. */
+    private var asked: Job? = null
+    /** Swiped away: what downloads now doesn't bring it back. */
+    var dismissed = false
+    private val notices = DownloadNotices(context)
 
     /** [inUse] says whether the app runs on its own server, which then starts anyway. */
     fun start(inUse: Boolean) {
@@ -88,6 +90,7 @@ class DownloadKeeper(private val context: Context, private val scope: CoroutineS
                 val before = work
                 work = now
                 left = false
+                if (now == null) dismissed = false
                 if (saved.getBoolean(UNFINISHED, false) != (now != null)) saved.edit().putBoolean(UNFINISHED, now != null).apply()
                 if (now == null) return@collect
                 if (saved.getBoolean(WIFI_ONLY, true) != now.wifiOnly) saved.edit().putBoolean(WIFI_ONLY, now.wifiOnly).apply()
@@ -96,10 +99,35 @@ class DownloadKeeper(private val context: Context, private val scope: CoroutineS
                 if (before == null || before.wifiOnly != now.wifiOnly || ahead) check()
             }
         }
+        scope.launch { OnDeviceServer.downloadRest.collectLatest { notices.show(it, canWatch = context.app.api.onDevice) } }
     }
+
+    /** "Resume" on a notification, which may be from a process before this one. */
+    fun resume(ids: List<Long>) {
+        notices.clearPaused()
+        dismissed = false
+        // Asked for now, because in a moment the system no longer allows it; the job then waits for the server.
+        tappedAt = SystemClock.elapsedRealtime()
+        left = true
+        val asking = thisDevice.finishDownloads { OnDeviceServer.resumeDownloads(ids) }
+        asked = asking
+        check()
+        scope.launch { asking.join(); if (work == null) left = false }
+    }
+
+    /** "Cancel" on a notification. */
+    fun cancel(ids: List<Long>) {
+        notices.clearPaused()
+        if (OnDeviceServer.hasQueue) scope.launch { OnDeviceServer.cancelDownloads(ids) }
+        else thisDevice.finishDownloads { OnDeviceServer.cancelDownloads(ids) }
+    }
+
+    /** The notification for [work], with its picture if that has been loaded. */
+    fun notification(work: DownloadWork?, waitingFor: String? = null) = notices.progress(work, waitingFor)
 
     /** Starts the server for what is [left], unless it has been started. With [wait], once there is the network the downloads need. */
     suspend fun goOn(wait: Boolean) {
+        asked?.join()
         if (wait && !OnDeviceServer.hasQueue) {
             // Or the app has turned to this server meanwhile.
             merge(OnDeviceServer.networkFits(context, saved.getBoolean(WIFI_ONLY, true)).filter { it }, OnDeviceServer.downloading).first()
@@ -108,7 +136,7 @@ class DownloadKeeper(private val context: Context, private val scope: CoroutineS
     }
 
     /** The network [goOn] may be waiting for, null when the server has been started. */
-    fun waitsFor(): String? = if (OnDeviceServer.hasQueue) null else if (saved.getBoolean(WIFI_ONLY, true)) "Waiting for Wi-Fi" else "Waiting for a network"
+    fun waitsFor(): String? = if (OnDeviceServer.hasQueue || asked?.isActive == true) null else if (saved.getBoolean(WIFI_ONLY, true)) "Waiting for Wi-Fi" else "Waiting for a network"
 
     /** A screen of the app shows, or none does any more. */
     fun setVisible(on: Boolean) {
@@ -132,7 +160,8 @@ class DownloadKeeper(private val context: Context, private val scope: CoroutineS
     }
 
     private fun check() {
-        if (!visible || work == null && !left) return
+        val tapped = tappedAt?.let { SystemClock.elapsedRealtime() - it < TAP_MS } == true
+        if (!visible && !tapped || work == null && !left) return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) schedule(work?.wifiOnly ?: saved.getBoolean(WIFI_ONLY, true))
             else context.startForegroundService(Intent(context, DownloadService::class.java))
@@ -206,9 +235,13 @@ class DownloadJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
-        fun show(work: DownloadWork?) = setNotification(params, WORK_ID, downloadNotification(this, work), JOB_END_NOTIFICATION_POLICY_REMOVE)
-        show(null)
         val keeper = app.downloadKeeper
+        fun show(work: DownloadWork?) {
+            if (!keeper.dismissed) setNotification(params, WORK_ID, keeper.notification(work), JOB_END_NOTIFICATION_POLICY_REMOVE)
+        }
+        // The system wants one at every start.
+        keeper.dismissed = false
+        show(null)
         keeper.job(again = false)
         following = app.scope.launch {
             // The network is there: the job asked for it.
@@ -248,8 +281,9 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latest = startId
+        app.downloadKeeper.dismissed = false
         try {
-            val notification = downloadNotification(this, null, app.downloadKeeper.waitsFor())
+            val notification = app.downloadKeeper.run { notification(null, waitsFor()) }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(WORK_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             else startForeground(WORK_ID, notification)
         } catch (e: RuntimeException) {
@@ -260,7 +294,7 @@ class DownloadService : Service() {
         }
         if (following?.isActive != true) following = app.scope.launch {
             app.downloadKeeper.goOn(wait = true)
-            getSystemService(NotificationManager::class.java).notify(WORK_ID, downloadNotification(this@DownloadService, null))
+            getSystemService(NotificationManager::class.java).notify(WORK_ID, app.downloadKeeper.notification(null))
             OnDeviceServer.downloading.follow(::show)
             // Not if it was asked for again meanwhile.
             if (stopSelfResult(latest)) app.downloadKeeper.ended()
@@ -274,7 +308,8 @@ class DownloadService : Service() {
             cpu.acquire(AWAKE_MS)
             wifi.acquire()
         } else sleep()
-        getSystemService(NotificationManager::class.java).notify(WORK_ID, downloadNotification(this, work))
+        val keeper = app.downloadKeeper
+        if (!keeper.dismissed) getSystemService(NotificationManager::class.java).notify(WORK_ID, keeper.notification(work))
     }
 
     private fun sleep() {
@@ -292,57 +327,4 @@ class DownloadService : Service() {
         /** Putting a large video together, or copying it to a slow USB drive, says nothing until it's done. */
         const val AWAKE_MS = 60 * 60_000L
     }
-}
-
-/** "Pause" on the notification. */
-class PauseDownloads : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val result = goAsync()
-        context.app.scope.launch { try { OnDeviceServer.pauseDownloads() } finally { result.finish() } }
-    }
-}
-
-/** [work] as a notification's title and text. */
-internal fun DownloadWork.words(): Pair<String, String> {
-    val title = when {
-        running == 0 && moving > 0 -> if (moving == 1) "Moving a video to your folder" else "Moving $moving videos to your folder"
-        running == 0 -> if (waiting == 1) "1 download is waiting" else "$waiting downloads are waiting"
-        title != null -> "Downloading $title"
-        running == 1 -> "Downloading a video"
-        else -> "Downloading $running videos"
-    }
-    val text = listOfNotNull(
-        when {
-            running == 0 -> why.takeIf { moving == 0 }
-            total > 0 -> "${formatBytes(done)} of ${formatBytes(total)}"
-            done > 0 -> formatBytes(done)
-            else -> null
-        },
-        "$waiting waiting".takeIf { (running > 0 || moving > 0) && waiting > 0 },
-    ).joinToString(" · ")
-    return title to text
-}
-
-/** With no [work] yet, the server is starting, or it will be once there is what it is [waitingFor]. */
-private fun downloadNotification(context: Context, work: DownloadWork?, waitingFor: String? = null): Notification {
-    val manager = context.getSystemService(NotificationManager::class.java)
-    manager.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW).apply {
-        description = "Progress of downloads to this device"
-        setShowBadge(false)
-    })
-    val open = PendingIntent.getActivity(context, WORK_ID, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
-    val pause = PendingIntent.getBroadcast(context, WORK_ID, Intent(context, PauseDownloads::class.java), PendingIntent.FLAG_IMMUTABLE)
-    val (title, text) = work?.words() ?: ("Downloads" to (waitingFor ?: "Starting…"))
-    return Notification.Builder(context, CHANNEL)
-        .setSmallIcon(R.drawable.ic_download)
-        .setContentTitle(title).setContentText(text)
-        .setContentIntent(open)
-        .setCategory(Notification.CATEGORY_PROGRESS)
-        .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
-        .apply {
-            if (work == null) return@apply
-            if (work.total > 0) setProgress(100, (work.done * 100.0 / work.total).roundToInt().coerceIn(0, 100), false)
-            else if (work.running > 0 || work.moving > 0) setProgress(0, 0, true)
-            if (work.running > 0 || work.waiting > 0) addAction(Notification.Action.Builder(null as Icon?, "Pause", pause).build())
-        }.build()
 }

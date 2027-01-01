@@ -51,11 +51,12 @@ class ThisDevice(private val context: Context, private val scope: CoroutineScope
         }
     }
 
-    /** Runs this server for the downloads left in its queue, and no longer than they take unless the app uses it. */
-    fun finishDownloads() {
+    /** Runs this server for the downloads left in its queue, and no longer than they take unless the app uses it. Does [first] to the queue before. */
+    fun finishDownloads(first: suspend () -> Unit = {}): Job =
         scope.launch {
             try {
                 OnDeviceServer.start(context)
+                first()
                 if (!inUse) OnDeviceServer.stop()
                 // The app turned to it just then.
                 if (inUse) OnDeviceServer.start(context)
@@ -65,7 +66,6 @@ class ThisDevice(private val context: Context, private val scope: CoroutineScope
                 Log.w("ThisDevice", "The server didn't start for its downloads", e)
             }
         }
-    }
 
     /** Puts the plugins' preference [files] in place of the ones here. */
     suspend fun replacePluginSettings(files: PluginSettingsDto) {

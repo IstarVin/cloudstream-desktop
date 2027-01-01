@@ -207,7 +207,8 @@ class PlayerActivity : ComponentActivity() {
             context.startActivity(intent(context, req).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
 
-        private fun intent(context: Context, req: PlayRequest) = Intent(context, PlayerActivity::class.java)
+        /** Opens the player with [req]. */
+        fun intent(context: Context, req: PlayRequest) = Intent(context, PlayerActivity::class.java)
             .putExtra(EXTRA_PROVIDER, req.provider)
             .putExtra(EXTRA_URL, req.url)
             .putExtra(EXTRA_DATA, req.data)

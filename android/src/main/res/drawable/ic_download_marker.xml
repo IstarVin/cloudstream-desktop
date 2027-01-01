@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lucide's "download" on a disc, for the place a download has got to on its notification's bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,0a12,12 0,1 1,0 24a12,12 0,1 1,0 -24z"
+        android:fillColor="@color/download_marker" />
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.58"
+        android:scaleY="0.58">
+        <path
+            android:pathData="M12,15V3M21,15v4a2,2 0,0 1,-2 2H5a2,2 0,0 1,-2 -2v-4M7,10l5,5l5,-5"
+            android:strokeColor="@color/download_marker_ink"
+            android:strokeWidth="3"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>
