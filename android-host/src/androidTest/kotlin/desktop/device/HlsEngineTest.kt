@@ -159,7 +159,10 @@ class HlsEngineTest {
     }
 
     @Test fun goesOnWithTheSegmentsItHas() {
-        instead = { path -> MockResponse(code = 503).takeIf { path == "ts/3.ts" } }
+        // Refused only once the others are here: it would end the run before they are.
+        instead = { path ->
+            if (path == "ts/3.ts") { while (!File(dir, "ab12.v00001").exists() || !File(dir, "ab12.v00002").exists()) Thread.sleep(5); MockResponse(code = 503) } else null
+        }
         assertIs<Outcome.Partial>(download("ts"))
         assertTrue(DevicePartials.resumable(dir, "ab12") > 0)
         instead = { null }
@@ -193,6 +196,19 @@ class HlsEngineTest {
         // With room for both it goes on.
         room = 110_000
         assertIs<Outcome.Success>(withTimeout(30_000) { tight.download(request("ts")) {} })
+    }
+
+    @Test fun goesOnWhenWhatIsHereAlreadyLeavesRoomForTheRest() = runBlocking<Unit> {
+        // Room for the stream twice, which is what it takes. What the first run left has its part of that already.
+        val whole = (0..3).sumOf { assets.open("hls/ts/$it.ts").use { s -> s.readBytes().size } }
+        val room = whole * 2L + 1_000
+        val tight = HlsEngine({ OkHttpClient() }, waitsMs = listOf(1), space = { room - dir.listFiles()!!.sumOf { it.length() } })
+        instead = { path -> MockResponse(code = 503).takeIf { path == "ts/3.ts" } }
+        val first = withTimeout(30_000) { tight.download(request("ts").copy(connections = 1)) {} }
+        assertIs<Outcome.Partial>(first, first.message)
+        instead = { null }
+        val again = withTimeout(30_000) { tight.download(request("ts").copy(connections = 1)) {} }
+        assertIs<Outcome.Success>(again, again.message)
     }
 
     @Test fun waitsForAProxyThatDecryptsAWholeSegmentFirst() = runBlocking {

@@ -94,12 +94,15 @@ class HlsEngine(
         private val meter = Meter(onProgress)
         private val done = AtomicLong()
         private val doneUs = AtomicLong()
+        /** Bytes of segments an earlier run left that [done] doesn't have yet: they already take up their room. */
+        private val waiting = AtomicLong()
 
         suspend fun run(): Outcome {
             val renditions = renditions()
             val shape = renditions.joinToString("\n") { r -> "${r.segments.size} ${r.segments.sumOf { it.durationUs }} ${r.segments.count { it.part.range != null }} ${r.segments.last().stretch}" }
             checkEarlier(renditions, shape)
             val totalUs = renditions.sumOf { r -> r.segments.sumOf { it.durationUs } }
+            waiting.set(renditions.sumOf { r -> r.segments.sumOf { it.part.file.length() } })
             // The start of each first: it says whether this device can save the stream at all.
             for (r in renditions) get(r.segments.first(), totalUs)
             val formats = renditions.flatMap { Remuxer.formats(it.stretch(it.segments.take(1))) }
@@ -235,12 +238,13 @@ class HlsEngine(
             val had = segment.part.file.isFile
             val size = store(segment.part).toLong()
             if (!had) fetched.incrementAndGet()
+            if (had) waiting.addAndGet(-size)
             val now = done.addAndGet(size)
             val us = doneUs.addAndGet(segment.durationUs)
             // How large the rest is can only be guessed, from what is here so far.
             val total = if (us > 0) (now.toDouble() / us * totalUs).toLong().coerceAtLeast(now) else 0
             meter.add(if (had) 0 else size, now, total)
-            if (us >= totalUs / 10) checkRoom(now, total)
+            if (us >= totalUs / 10) checkRoom(now + waiting.get(), total)
         }
 
         /**
@@ -250,7 +254,7 @@ class HlsEngine(
          */
         private fun checkRoom(done: Long, total: Long) {
             val room = space(req.dir) ?: return
-            if (done + (total - done) * 3 / 2 > room)
+            if (done + (total - done).coerceAtLeast(0) * 3 / 2 > room)
                 throw Stop(Outcome.NoSpace("Not enough disk space: %.1f GB needed until it is done, %.1f GB free".format(Locale.ROOT, (done + (total - done) * 2) / 1e9, room / 1e9)))
         }
 
