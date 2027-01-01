@@ -394,6 +394,5 @@ object OnDeviceServer {
         Settings.DOWNLOAD_SUBTITLES to true,
         Settings.DOWNLOAD_WIFI_ONLY to true,
         Settings.DOWNLOAD_FOLDER to "",
-        Settings.LOCAL_RECENT to true,
-    )
+    ) + Settings.localDefaults
 }

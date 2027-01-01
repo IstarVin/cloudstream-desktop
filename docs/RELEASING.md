@@ -49,6 +49,14 @@ the main push additionally builds a development image before the tag build.
 Both release workflows reject missing, empty, or TODO/TBD notes before building. Server release descriptions
 include the versioned Docker pull command and image digest. Main Docker builds do not require release notes.
 
+## TMDB key
+
+The "Local" source looks titles up in TMDB with a key that gets into the builds. Register one at
+<https://www.themoviedb.org/settings/api> and save it as the repository Actions secret `TMDB_API_KEY`; the Android release and the
+Docker image both take it from there. For a build of your own, set the environment variable `TMDB_API_KEY` or pass
+`-PtmdbApiKey=…` to Gradle. Anyone can read the key out of a published build. Without one everything builds, and people enter their
+own key in the settings.
+
 ## Android signing and publishing
 
 The `Android release` workflow builds, tests and lints a signed release APK, then publishes it and `SHA256SUMS`

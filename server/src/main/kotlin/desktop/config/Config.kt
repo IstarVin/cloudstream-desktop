@@ -60,8 +60,7 @@ data class Config(
                 Settings.DOWNLOAD_CONCURRENT to (long("downloads.concurrent") ?: 3L).coerceIn(Settings.ranges.getValue(Settings.DOWNLOAD_CONCURRENT)),
                 Settings.DOWNLOAD_CONNECTIONS to (long("downloads.connections") ?: 4L).coerceIn(Settings.ranges.getValue(Settings.DOWNLOAD_CONNECTIONS)),
                 Settings.DOWNLOAD_SUBTITLES to (bool("downloads.subtitles") ?: true),
-                Settings.LOCAL_RECENT to true,
-            )
+            ) + Settings.localDefaults
             return Config(
                 bindHost = host,
                 bindPort = port,

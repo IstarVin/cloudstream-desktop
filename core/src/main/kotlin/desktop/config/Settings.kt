@@ -155,7 +155,8 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
             is Number -> (value as? JsonPrimitive)?.longOrNull != null
             is List<*> -> value is JsonArray && value.all { it is JsonPrimitive && it.isString } &&
                 (key != PLUGIN_REPO_URLS || value.all { repoUrl((it as JsonPrimitive).content) != null })
-            else -> value is JsonPrimitive && value.isString && choices[key].let { it == null || value.content in it }
+            else -> value is JsonPrimitive && value.isString && choices[key].let { it == null || value.content in it } &&
+                (key != LOCAL_TMDB_LANGUAGE || value.content.matches(Regex("[a-z]{2}(-[A-Z]{2})?")))
         }
         require(ok) { "Setting $key has the wrong type or value" }
         ranges[key]?.let { range -> require((value as JsonPrimitive).longOrNull in range) { "Setting $key must be between ${range.first} and ${range.last}" } }
@@ -204,6 +205,12 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         const val SYNC_PLUGIN_SETTINGS = "sync_plugin_settings"
         /** A section on Home with what came last to any folder of the library (desktop.local). */
         const val LOCAL_RECENT = "local_recent"
+        /** Look the library's titles up in TMDB. */
+        const val LOCAL_TMDB = "local_tmdb"
+        /** A person's own key for TMDB, empty for the one the build came with. */
+        const val LOCAL_TMDB_KEY = "local_tmdb_key"
+        /** The language that TMDB's texts are in, like `en-US`. */
+        const val LOCAL_TMDB_LANGUAGE = "local_tmdb_language"
         const val AUTOPLAY_BEST = "autoplay_best"
         const val AUTOPLAY_NEXT = "autoplay_next"
         const val SHOW_NSFW = "show_nsfw"
@@ -219,6 +226,9 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         const val AUTO_UPDATE_PLUGINS = "auto_update_plugins"
         /** Pre-list setting; still read when [PLUGIN_REPO_URLS] was never saved. */
         const val PLUGIN_REPO_URL = "plugin_repo_url"
+
+        /** What the library of files starts out with. */
+        val localDefaults: Map<String, Any> = mapOf(LOCAL_RECENT to true, LOCAL_TMDB to true, LOCAL_TMDB_KEY to "", LOCAL_TMDB_LANGUAGE to "en-US")
 
         /** The allowed range of number settings that have one. */
         val ranges = mapOf(

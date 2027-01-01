@@ -201,7 +201,43 @@ data class Details(
 
 /** The library of files on the server, for its settings. */
 @Serializable
-data class LocalLibraryDto(val folders: List<LocalFolderDto>, val scanning: Boolean)
+data class LocalLibraryDto(val folders: List<LocalFolderDto>, val scanning: Boolean, val tmdb: LocalTmdbDto)
+
+/** How looking titles up in TMDB goes. */
+@Serializable
+data class LocalTmdbDto(
+    /** own | builtin | none: whose API key is used. */
+    val key: String,
+    /** Why it couldn't be asked last time. */
+    val error: String? = null,
+    /** Titles that are still to be looked up in the current run. */
+    val left: Int = 0,
+    val matched: Int = 0,
+    /** Titles without an entry that somebody could pick one for. */
+    val unsure: Int = 0,
+)
+
+/** A title by the name of its files, and what it was taken for in TMDB. */
+@Serializable
+data class LocalTitleDto(
+    val id: Long,
+    val name: String,
+    val year: Int? = null,
+    val show: Boolean,
+    /** One of its files, below the folder. */
+    val file: String,
+    /** new | auto | picked | unsure | none */
+    val match: String,
+    val found: LocalMatchDto? = null,
+)
+
+/** An entry in TMDB that a title is or could be. */
+@Serializable
+data class LocalMatchDto(val tmdbId: Int, val name: String, val year: Int? = null, val poster: String? = null, val plot: String? = null)
+
+/** What a title is: the entry with [tmdbId], or none; with [again] what looking it up once more finds. */
+@Serializable
+data class LocalMatchRequest(val tmdbId: Int? = null, val again: Boolean = false)
 
 @Serializable
 data class LocalFolderDto(

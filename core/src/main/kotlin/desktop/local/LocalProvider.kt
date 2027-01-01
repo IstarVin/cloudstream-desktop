@@ -1,16 +1,23 @@
 package desktop.local
 
+import com.lagradost.cloudstream3.Actor
+import com.lagradost.cloudstream3.ActorData
 import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.LoadResponse.Companion.addImdbId
+import com.lagradost.cloudstream3.LoadResponse.Companion.addTrailer
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageData
 import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SeasonData
+import com.lagradost.cloudstream3.ShowStatus
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.addDate
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
@@ -45,9 +52,11 @@ class LocalProvider(private val library: LocalLibrary) : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> = library.search(query).map { card(it, wide = false) }
 
     private fun card(t: LocalLibrary.Title, wide: Boolean): SearchResponse {
-        val picture = if (wide) t.backdrop ?: t.poster else t.poster
-        return if (t.kind == TitleKind.SHOW) newTvSeriesSearchResponse(t.name, url(t.id), TvType.TvSeries, fix = false) { posterUrl = picture; year = t.year }
-        else newMovieSearchResponse(t.name, url(t.id), type(t), fix = false) { posterUrl = picture; year = t.year }
+        val poster = Tmdb.image(t.details?.poster, "w500")
+        val picture = if (wide) Tmdb.image(t.details?.backdrop, "w780") ?: poster else poster
+        val rating = t.details?.score?.let(Score::from10)
+        return if (t.kind == TitleKind.SHOW) newTvSeriesSearchResponse(t.name, url(t.id), TvType.TvSeries, fix = false) { posterUrl = picture; year = t.year; score = rating }
+        else newMovieSearchResponse(t.name, url(t.id), type(t), fix = false) { posterUrl = picture; year = t.year; score = rating }
     }
 
     private fun type(t: LocalLibrary.Title) = when (t.kind) {
@@ -59,23 +68,47 @@ class LocalProvider(private val library: LocalLibrary) : MainAPI() {
     override suspend fun load(url: String): LoadResponse {
         val t = library.title(titleId(url) ?: throw IllegalArgumentException("Not a title of this library")) ?: throw IllegalStateException(GONE)
         val address = url(t.id)
-        if (t.kind != TitleKind.SHOW) return newMovieLoadResponse(t.name, address, type(t), address) { year = t.year }
+        if (t.kind != TitleKind.SHOW) return newMovieLoadResponse(t.name, address, type(t), address) { describe(t) }
         val episodes = t.episodes.map { e -> episode(t, e) }
         return newTvSeriesLoadResponse(t.name, address, TvType.TvSeries, episodes) {
-            year = t.year
+            describe(t)
+            showStatus = t.details?.let { if (it.ended) ShowStatus.Completed else if (it.running) ShowStatus.Ongoing else null }
             seasonNames = seasons(t)
         }
+    }
+
+    private suspend fun LoadResponse.describe(t: LocalLibrary.Title) {
+        year = t.year
+        val d = t.details ?: return
+        posterUrl = Tmdb.image(d.poster, "w500")
+        backgroundPosterUrl = Tmdb.image(d.backdrop, "original")
+        logoUrl = Tmdb.image(d.logo, "w500")
+        plot = d.plot
+        tags = d.tags
+        score = d.score?.let(Score::from10)
+        duration = d.minutes
+        contentRating = d.contentRating
+        actors = d.cast.map { ActorData(Actor(it.name, Tmdb.image(it.picture, "w185")), roleString = it.role) }
+        d.imdbId?.let { addImdbId(it) }
+        d.trailers.forEach { addTrailer("https://www.youtube.com/watch?v=$it") }
     }
 
     private fun episode(t: LocalLibrary.Title, e: LocalLibrary.Episode): Episode = newEpisode(url(t.id) + "/" + e.key, {
         season = e.season
         episode = e.number
         name = e.name
+        e.details?.let { d ->
+            posterUrl = Tmdb.image(d.picture, "w300")
+            description = d.plot
+            runTime = d.minutes
+            score = d.score?.let(Score::from10)
+            addDate(d.date)
+        }
     }, fix = false)
 
     private fun seasons(t: LocalLibrary.Title): List<SeasonData> {
         val numbers = t.episodes.map { it.season }.distinct().sorted()
-        return numbers.map { n -> SeasonData(n, if (n != 0) null else if (numbers.size == 1 && t.episodes.all { it.number == null }) "Episodes" else "Specials", n) }
+        return numbers.map { n -> SeasonData(n, if (n != 0) t.details?.seasonNames?.get(n)?.takeUnless { it.matches(NUMBERED) } else if (numbers.size == 1 && t.episodes.all { it.number == null }) "Episodes" else "Specials", n) }
     }
 
     override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
@@ -102,6 +135,8 @@ class LocalProvider(private val library: LocalLibrary) : MainAPI() {
         private const val TITLE = "local:"
         private const val RECENT = "recent"
         private const val PAGE = 40
+        /** A name that says no more than the number: `Season 2`. */
+        private val NUMBERED = Regex("""\S+ \d+""")
         private const val GONE = "It is no longer in your folders"
 
         fun url(title: Long) = "$TITLE$title"

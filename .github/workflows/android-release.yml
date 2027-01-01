@@ -85,6 +85,8 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
+          # The default key for the "Local" source's lookups; without the secret, people enter their own.
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           # AGP exposes this module's unit tests on the debug variant.
           ./gradlew --console=plain :android:assembleRelease :android:testDebugUnitTest :android-host:testDebugUnitTest :shared:test :core:animalsnifferMain :core:test :android:lintRelease \

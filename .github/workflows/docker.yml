@@ -96,6 +96,8 @@ jobs:
           pull: true
           build-args: |
             BROWSER_REFRESH=${{ steps.refresh.outputs.week }}
+          # The default key for the "Local" source's lookups; without the secret, people enter their own.
+          secrets: ${{ secrets.TMDB_API_KEY && format('tmdb_api_key={0}', secrets.TMDB_API_KEY) || '' }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

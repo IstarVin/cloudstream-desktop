@@ -159,12 +159,14 @@ class LocalStore(val db: Database) {
         Unit
     }
 
-    fun titles(): List<LocalTitle> = db.query("SELECT * FROM local_titles") {
-        LocalTitle(
-            it.long("id"), TitleKind.valueOf(it.text("kind")), it.textOrNull("key"), it.text("name"), it.intOrNull("year"), it.intOrNull("tmdb_hint"), it.textOrNull("imdb_hint"),
-            Match.valueOf(it.text("match")), it.intOrNull("tmdb_id"), it.textOrNull("details"), it.long("checked"), it.column("same_as").let { c -> if (it.isNull(c)) null else it.getLong(c) },
-        )
-    }
+    fun titles(): List<LocalTitle> = db.query("SELECT * FROM local_titles") { title(it) }
+
+    fun title(id: Long): LocalTitle? = db.query("SELECT * FROM local_titles WHERE id = ?", id) { title(it) }.singleOrNull()
+
+    private fun title(r: Row) = LocalTitle(
+        r.long("id"), TitleKind.valueOf(r.text("kind")), r.textOrNull("key"), r.text("name"), r.intOrNull("year"), r.intOrNull("tmdb_hint"), r.textOrNull("imdb_hint"),
+        Match.valueOf(r.text("match")), r.intOrNull("tmdb_id"), r.textOrNull("details"), r.long("checked"), r.column("same_as").let { c -> if (r.isNull(c)) null else r.getLong(c) },
+    )
 
     /** Adds [t] and returns its id. */
     fun addTitle(t: LocalTitle): Long = db.transaction {

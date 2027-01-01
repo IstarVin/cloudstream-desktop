@@ -27,8 +27,9 @@ RUN cd web && pnpm install --frozen-lockfile
 ENV PATH="/src/web/node_modules/.bin:${PATH}"
 COPY . .
 # No Android SDK here, so settings.gradle.kts leaves the :android module out.
-RUN --mount=type=cache,target=/root/.gradle \
-    ./gradlew --no-daemon --console=plain :server:shadowJar -x test \
+# The TMDB key is optional: docker build --secret id=tmdb_api_key,env=TMDB_API_KEY .
+RUN --mount=type=cache,target=/root/.gradle --mount=type=secret,id=tmdb_api_key \
+    TMDB_API_KEY="$(cat /run/secrets/tmdb_api_key 2>/dev/null || true)" ./gradlew --no-daemon --console=plain :server:shadowJar -x test \
     && cp server/build/libs/cloudstream-desktop.jar /cloudstream-desktop.jar
 
 # --- Runtime ----------------------------------------------------------------------------------------------------------

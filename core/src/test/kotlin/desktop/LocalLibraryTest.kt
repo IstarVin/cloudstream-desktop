@@ -36,7 +36,7 @@ import kotlin.test.assertTrue
 class LocalLibraryTest {
     private val root = createTempDirectory().toFile().canonicalFile
     private val db = Database(File(createTempDirectory().toFile(), "test.db"))
-    private val settings = Settings(db, mapOf(Settings.LOCAL_RECENT to true))
+    private val settings = Settings(db, Settings.localDefaults)
     private val library = LocalLibrary(db, settings, PlainStorage(listOf(root))) { LocalLibrary.Address("/api/local/files/$it") }
     private val journal = SyncJournal(db)
     private val store = Store(db, journal)

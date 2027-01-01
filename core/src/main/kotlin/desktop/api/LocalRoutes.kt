@@ -4,6 +4,8 @@ import desktop.local.LocalFolder
 import desktop.local.LocalKind
 import desktop.local.LocalLibrary
 import desktop.local.LocalSort
+import desktop.local.TitleKind
+import desktop.local.Tmdb
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.plugins.partialcontent.PartialContent
@@ -46,6 +48,16 @@ internal fun Route.localRoutes(local: LocalLibrary) = route("/local") {
         local.deleteFolder(call.id())
         call.respond(local.dto())
     }
+    get("/titles") { call.respond(local.titles(call.request.queryParameters["match"] == "unsure")) }
+    get("/titles/{id}/matches") {
+        val query = call.request.queryParameters
+        call.respond(local.candidates(call.id(), query["q"], query["year"]?.toIntOrNull()).map { LocalMatchDto(it.id, it.called, it.year, Tmdb.image(it.posterPath, "w185"), it.overview) })
+    }
+    put("/titles/{id}/match") {
+        val req = call.receive<LocalMatchRequest>()
+        if (req.again) local.lookUpAgain(call.id()) else local.pick(call.id(), req.tmdbId)
+        call.respond(local.dto())
+    }
     route("/files/{id}") {
         install(PartialContent)
         get { call.respondSaved(local.file(call.id()) ?: throw NotFound("That file is gone, or its drive isn't connected")) }
@@ -54,7 +66,16 @@ internal fun Route.localRoutes(local: LocalLibrary) = route("/local") {
 
 private fun ApplicationCall.id(): Long = parameters["id"]?.toLongOrNull() ?: throw IllegalArgumentException("Bad id")
 
-private fun LocalLibrary.dto() = LocalLibraryDto(folders.map { dto(it) }, scanning)
+private fun LocalLibrary.dto() = LocalLibraryDto(folders.map { dto(it) }, scanning, tmdbState.run { LocalTmdbDto(key, error, left, matched, unsure) })
+
+private fun LocalLibrary.titles(unsure: Boolean): List<LocalTitleDto> {
+    val files = examples()
+    return known(unsure).mapNotNull { t ->
+        val file = files[t.id] ?: return@mapNotNull null
+        val found = t.tmdbId?.let { id -> detailsOf(t.id)?.let { LocalMatchDto(id, it.name, it.year, Tmdb.image(it.poster, "w185")) } }
+        LocalTitleDto(t.id, t.name, t.year, t.kind == TitleKind.SHOW, file.path, t.match.name.lowercase(), found)
+    }
+}
 
 private fun LocalLibrary.dto(f: LocalFolder) =
     LocalFolderDto(f.id, f.location, f.name, f.kind.id, f.onHome, f.sort.id, f.wide, count(f.id), f.scanned, f.error)

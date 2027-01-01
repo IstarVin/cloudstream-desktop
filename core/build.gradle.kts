@@ -49,6 +49,18 @@ animalsniffer {
     ignore("java.lang.invoke.StringConcatFactory", "java.lang.invoke.LambdaMetafactory", "java.lang.invoke.MethodHandles", "java.lang.invoke.MethodHandles\$Lookup")
 }
 
+// The key for TMDB that the library of files uses until somebody enters their own: -PtmdbApiKey or TMDB_API_KEY. Builds work without one.
+val tmdbKey = tasks.register("tmdbKey") {
+    val key = providers.gradleProperty("tmdbApiKey").orElse(providers.environmentVariable("TMDB_API_KEY")).orElse("")
+    val out = layout.buildDirectory.dir("generated/tmdb")
+    inputs.property("key", key)
+    outputs.dir(out)
+    doLast {
+        out.get().file("desktop/local/tmdb.key").asFile.apply { parentFile.mkdirs() }.writeText(key.get().trim())
+    }
+}
+sourceSets.main { resources.srcDir(tmdbKey) }
+
 tasks.test {
     useJUnitPlatform()
 }

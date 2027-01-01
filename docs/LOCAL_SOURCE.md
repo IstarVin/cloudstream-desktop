@@ -26,10 +26,20 @@ device". Files are only ever read, never renamed, moved or deleted.
 | On a TV without a folder picker, later | Decided 2027-01-01. A TV on the desktop server has the desktop's library already |
 | No transcoding | mpv and the app play nearly everything; a browser plays the formats it knows |
 
+## Matching
+
+- An id in a file's or folder's name (`{tmdb-603}`, `[imdbid-tt0133093]`) counts first, then the exact name and year, then the name
+  within a year of it, then the year as part of the name ("Wonder Woman 1984").
+- Of several with the same name, one is taken only if it has five times the votes of the next. Otherwise the title is *unsure*: it keeps
+  its file's name until somebody picks an entry, and is looked up again each week.
+- Titles that turn out to be the same entry are shown as one. Picking another entry for one of them splits them again.
+- Anime numbered through all seasons is shown in TMDB's seasons. The episode's data keeps the file's number, so progress survives.
+- What TMDB said is kept in the database. Shows that are still running are asked about weekly, new episodes without a name daily.
+
 ## Steps
 
-1. Scanner, provider and playback on the desktop, by file names alone.
-2. TMDB.
+1. Done: scanner, provider and playback on the desktop, by file names alone.
+2. Done: TMDB. Tested against a stand-in only, so far without a real key.
 3. The settings page on the web, with the folder browser and fixing matches.
 4. Android: the settings page on phone and TV, and the phone's storage under "This device".
 5. Later: storage on a TV, `.nfo` files and pictures beside the videos, watching folders live, thumbnails for home videos.

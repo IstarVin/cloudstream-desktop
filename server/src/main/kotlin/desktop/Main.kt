@@ -8,6 +8,7 @@ import desktop.config.Settings
 import desktop.db.Database
 import desktop.local.LocalLibrary
 import desktop.local.PlainStorage
+import desktop.local.Tmdb
 import desktop.plugins.DesktopPackage
 import desktop.plugins.DevSource
 import desktop.plugins.JarPluginLoader
@@ -41,7 +42,7 @@ fun main(args: Array<String>) {
     val db = Database(File(Paths.dataDir, "cloudstream.db"))
     val settings = Settings(db, config.settingDefaults)
     PluginRuntime.configure(config, settings)
-    val local = LocalLibrary(db, settings, PlainStorage(config.localRoots)) { file ->
+    val local = LocalLibrary(db, settings, PlainStorage(config.localRoots), System.getProperty("cs.debug.tmdb") ?: Tmdb.API) { file ->
         LocalLibrary.Address("http://127.0.0.1:${config.bindPort}/api/local/files/$file", mapOf(Auth.INTERNAL_HEADER to Auth.INTERNAL_TOKEN))
     }
     val host = PluginHost(
