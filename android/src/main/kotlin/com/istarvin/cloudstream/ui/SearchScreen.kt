@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -199,6 +200,9 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
     var retried by remember { mutableStateOf<String?>(null) }
     var arrive by remember { mutableStateOf<String?>(null) }
     val field = remember { FocusRequester() }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    // Set once the recent searches are cleared, for the remote that was on their "Clear".
+    var focusField by remember { mutableStateOf(false) }
 
     /** For a control that goes when pressed: a remote would otherwise be thrown to the rail. */
     fun keepFocus() {
@@ -224,6 +228,14 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
             vm.reset()
             type = null
         }
+    }
+
+    LaunchedEffect(focusField) {
+        if (!focusField) return@LaunchedEffect
+        // After the dialog has gone, which holds the focus until then.
+        withFrameNanos { }
+        keepFocus()
+        focusField = false
     }
 
     LaunchedEffect(initial) { if (initial.isNotBlank() && initial == query && initial != vm.lastQuery) vm.search(initial, source) }
@@ -320,7 +332,7 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
                 item(key = "recents") {
                     Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         SectionTitle("Recent searches", Modifier.weight(1f))
-                        TextButton(shape = MaterialTheme.shapes.control, onClick = { keepFocus(); scope.launch { prefs.clearRecentSearches() } }, modifier = Modifier.tvFocusIndicator()) { Text("Clear") }
+                        TextButton(shape = MaterialTheme.shapes.control, onClick = { confirmClear = true }, modifier = Modifier.tvFocusIndicator()) { Text("Clear") }
                     }
                 }
                 itemsIndexed(recents, key = { _, it -> "recent-$it" }) { index, r ->
@@ -389,6 +401,16 @@ fun SearchScreen(initial: String, initialSource: String? = null, onTitle: (Strin
                 )
             }
         }
+    }
+    if (confirmClear) ConfirmDialog(
+        "Clear recent searches?",
+        "This removes every recent search saved on this device.",
+        "Clear searches",
+        onDismiss = { confirmClear = false },
+    ) {
+        confirmClear = false
+        focusField = true
+        scope.launch { prefs.clearRecentSearches() }
     }
 }
 

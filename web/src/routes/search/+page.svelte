@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
   import LoadError from "#lib/components/LoadError.svelte";
   import Poster from "#lib/components/Poster.svelte";
   import SearchField from "#lib/components/SearchField.svelte";
@@ -98,9 +99,17 @@
     else focusField();
   }
 
-  function clearRecent(e: MouseEvent) {
-    if (e.detail === 0) focusField();
+  // Open while asking about clearing them all, noting whether a keyboard asked.
+  let clearing = $state<{ keyboard: boolean }>();
+
+  async function clearRecent() {
+    const keyboard = clearing?.keyboard;
+    clearing = undefined;
     recentSearches.clear();
+    if (!keyboard) return;
+    // The field can't take focus until the dialog is gone.
+    await tick();
+    focusField();
   }
 
   /** Emptying the box starts over instead of leaving the last results under it. */
@@ -218,7 +227,11 @@
     {#if recentSearches.items.length}
       <div class="recent-heading">
         <h2 class="section-title" id="recent-searches">Recent searches</h2>
-        <button class="link-btn" type="button" onclick={clearRecent}>Clear</button>
+        <button
+          class="link-btn"
+          type="button"
+          onclick={(e) => (clearing = { keyboard: e.detail === 0 })}>Clear</button
+        >
       </div>
       <ul class="recent" aria-labelledby="recent-searches">
         {#each recentSearches.items as q, i (q)}
@@ -294,6 +307,17 @@
     </details>
   {/if}
 </div>
+
+{#if clearing}
+  <ConfirmDialog
+    title="Clear recent searches?"
+    confirm="Clear searches"
+    onconfirm={clearRecent}
+    oncancel={() => (clearing = undefined)}
+  >
+    <p>This removes every recent search saved in this browser.</p>
+  </ConfirmDialog>
+{/if}
 
 <style>
   .search-scope {
