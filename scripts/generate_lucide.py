@@ -21,14 +21,14 @@ LICENSE = ANDROID / "assets/licenses/lucide-ISC.txt"
 STROKE = 1.8
 
 ICONS = """
-app-window arrow-left arrow-right arrow-up bookmark captions cast check
+app-window arrow-down arrow-left arrow-right arrow-up bookmark captions cast check
 check-line chevron-down chevron-left chevron-right chevron-up circle-alert circle-arrow-up circle-check
-circle-play clapperboard cloud-off download drama ellipsis external-link eye eye-off
-fast-forward film gauge globe history house info layers library list-checks
+circle-play clapperboard cloud-off corner-left-up download drama ellipsis external-link eye eye-off
+fast-forward film gauge globe hard-drive history house info layers library list-checks
 layout-grid list-ordered list-video lock lock-open minus monitor monitor-play move-horizontal
 pause pencil play plus puzzle radio rectangle-horizontal refresh-cw folder rotate-ccw
 rotate-cw search server settings-2 shield skip-back skip-forward smartphone smile
-sparkles square star sun trash-2 triangle-alert tv user volume-1 volume-2 x zoom-in
+sparkles square star sun text-search trash-2 triangle-alert tv user volume-1 volume-2 x zoom-in
 """.split()
 
 # The web UI's fill="currentColor".

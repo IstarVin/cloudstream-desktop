@@ -37,7 +37,7 @@ class TestDocuments : DocumentsProvider() {
         @Volatile var away = false
     }
 
-    private val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_FLAGS)
+    private val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_FLAGS, Document.COLUMN_LAST_MODIFIED)
 
     private fun at(id: String): File = File(root, id.removePrefix("/")).also { if (away || !it.exists()) throw FileNotFoundException(id) }
     private fun id(file: File) = "/" + file.relativeTo(root).path
@@ -48,6 +48,7 @@ class TestDocuments : DocumentsProvider() {
             Document.COLUMN_DISPLAY_NAME -> file.name
             Document.COLUMN_MIME_TYPE -> if (file.isDirectory) Document.MIME_TYPE_DIR else "video/mp4"
             Document.COLUMN_SIZE -> file.length()
+            Document.COLUMN_LAST_MODIFIED -> file.lastModified()
             else -> if (plain) Document.FLAG_SUPPORTS_RENAME else 0
         }
     }.let { all -> columnNames.map { all[columns.indexOf(it)] } })

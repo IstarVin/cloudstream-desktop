@@ -188,7 +188,7 @@ private fun PluginsPage(place: SettingsPlace, vm: SettingsViewModel, actions: Se
     if (showingLog) BuildLogSheet { showingLog = false }
 }
 
-private fun ago(time: Long): String {
+internal fun ago(time: Long): String {
     val now = System.currentTimeMillis()
     // Also when the server's clock is a little ahead.
     if (now - time < DateUtils.MINUTE_IN_MILLIS) return "just now"

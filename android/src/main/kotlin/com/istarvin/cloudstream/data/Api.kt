@@ -23,6 +23,13 @@ import desktop.api.HomePage
 import desktop.api.HomeSection
 import desktop.api.LinkDto
 import desktop.api.LinkReport
+import desktop.api.LocalFolderChange
+import desktop.api.LocalFolderRequest
+import desktop.api.LocalLibraryDto
+import desktop.api.LocalMatchDto
+import desktop.api.LocalMatchRequest
+import desktop.api.LocalPlaceDto
+import desktop.api.LocalTitleDto
 import desktop.api.PluginDto
 import desktop.api.PluginSettingsDto
 import desktop.api.PluginSourceDto
@@ -141,6 +148,9 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
     var showNsfw: Boolean?
         get() = _showNsfw.value
         set(value) { _showNsfw.value = value }
+
+    /** Goes up when the titles or sections of the source "Local" have changed here. Screens watch it to reload. */
+    val localChanges = MutableStateFlow(0)
 
     private val _bookmarkChanges = MutableStateFlow(0)
     /** Counts the changes this device has made to the bookmark lists, for the screens that mark saved titles. */
@@ -437,6 +447,22 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
     /** `now`, `replace-hub` or `disconnect`. */
     suspend fun syncDo(what: String): SyncStatusDto = json.decodeFromString(post("/api/sync/$what"))
     private suspend inline fun <reified B> syncPost(what: String, value: B): SyncStatusDto = json.decodeFromString(send("POST", "/api/sync/$what", value))
+
+    // ---- the files on the server, for the source "Local" ---------------------------------------------------------
+
+    suspend fun local(): LocalLibraryDto = get("/api/local")
+    suspend fun scanLocal(): LocalLibraryDto = json.decodeFromString(post("/api/local/scan"))
+    suspend fun addLocalFolder(location: String, kind: String): LocalLibraryDto = json.decodeFromString(send("POST", "/api/local/folders", LocalFolderRequest(location, kind = kind)))
+    suspend fun changeLocalFolder(id: Long, change: LocalFolderChange): LocalLibraryDto = json.decodeFromString(send("PUT", "/api/local/folders/$id", change))
+    suspend fun orderLocalFolders(ids: List<Long>): LocalLibraryDto = json.decodeFromString(send("PUT", "/api/local/folders/order", ids))
+    suspend fun removeLocalFolder(id: Long): LocalLibraryDto =
+        json.decodeFromString(call(Request.Builder().url(url("/api/local/folders/$id")).delete().build()))
+    /** The folders in the one at [at], null for where to start. */
+    suspend fun browseLocal(at: String?): LocalPlaceDto = get("/api/local/browse", mapOf("at" to at))
+    suspend fun localTitles(): List<LocalTitleDto> = get("/api/local/titles")
+    /** What the title could be in TMDB; without a [query] by its own name. */
+    suspend fun localMatches(id: Long, query: String): List<LocalMatchDto> = get("/api/local/titles/$id/matches", mapOf("q" to query.ifBlank { null }))
+    suspend fun matchLocal(id: Long, match: LocalMatchRequest): LocalLibraryDto = json.decodeFromString(send("PUT", "/api/local/titles/$id/match", match))
 
     // ---- the desktop's background browser (Cloudflare checks) ----------------------------------------------------
 

@@ -87,6 +87,8 @@ internal fun TitleActions(
     onBookmark: (String?) -> Unit,
     downloadUi: DownloadUi?,
     onSearch: (() -> Unit)?,
+    /** Opens where its entry in TMDB can be changed; null when it isn't made of files. */
+    onMatch: (() -> Unit)?,
     /** Opens the title's page at its source; null when it has no web address. */
     onOpenPage: (() -> Unit)?,
 ) {
@@ -98,6 +100,7 @@ internal fun TitleActions(
     val extras = listOfNotNull<@Composable () -> Unit>(
         { LibraryCircle(d.bookmarked) { onOpen(false); onBookmark(it) } },
         if (downloadUi != null && movie != null) ({ DownloadCircle(rememberDownloadControl(d.provider, d.url, movie, d.name, downloadUi), d.name) }) else null,
+        onMatch?.let { { CircleButton(it) { Icon(Lucide.TextSearch, "Change match") } } },
         onOpenPage?.let { { CircleButton(it) { Icon(Lucide.ExternalLink, "Open source page") } } },
     )
     val shown by animateFloatAsState(if (open) 1f else 0f, tween(240), label = "actions")
@@ -161,6 +164,7 @@ internal fun TvTitleActions(
     onBookmark: (String?) -> Unit,
     downloadUi: DownloadUi?,
     onSearch: (() -> Unit)?,
+    onMatch: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val progress = if (episodes.isEmpty()) d.movieProgress else next?.progress
@@ -192,6 +196,7 @@ internal fun TvTitleActions(
                     DownloadMenu(control, choosing) { choosing = false }
                 }
             }
+            if (onMatch != null) NamedPill("Change match", onMatch) { Icon(Lucide.TextSearch, null, Modifier.size(20.dp)) }
         }
         if (progress != null && resumes(progress)) ResumeLine(progress, Modifier.widthIn(max = 640.dp))
     }

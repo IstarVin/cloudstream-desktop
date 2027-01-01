@@ -89,4 +89,4 @@ private fun LocalLibrary.titles(unsure: Boolean): List<LocalTitleDto> {
 }
 
 private fun LocalLibrary.dto(f: LocalFolder) =
-    LocalFolderDto(f.id, f.location, f.name, f.kind.id, f.onHome, f.sort.id, f.wide, count(f.id), f.scanned, f.error)
+    LocalFolderDto(f.id, storage.where(f.location), f.name, f.kind.id, f.onHome, f.sort.id, f.wide, count(f.id), f.scanned, f.error)

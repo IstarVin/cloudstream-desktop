@@ -1,6 +1,6 @@
 # "Local": a source made of the files on the server
 
-Status: in progress on `feat/local-source`, planned on 2027-01-01.
+Status: steps 1 to 4 are done on `feat/local-source`, planned on 2027-01-01.
 
 ## Goal
 
@@ -36,10 +36,20 @@ device". Files are only ever read, never renamed, moved or deleted.
 - Anime numbered through all seasons is shown in TMDB's seasons. The episode's data keeps the file's number, so progress survives.
 - What TMDB said is kept in the database. Shows that are still running are asked about weekly, new episodes without a name daily.
 
+## On Android
+
+- The app's settings page (`SettingsLocalPages.kt`) is the web's: folders, a page for each, and the titles with their entries. On a
+  desktop server it looks through the server's folders; under "This device" it opens Android's own folder picker.
+- There, a location is a document's address with its tree's (`PickedFolders` in `:android-host`), which the app may read for good once
+  it was picked. Any place an app offers there works, such as a card or a USB drive. Since Android 11 the
+  whole storage and the Download folder itself can't be picked, only folders in them.
+- Files are named by their path on the server alone (`/api/local/files/…`), since the address of the app's server changes at each start.
+- Home starts over when folders change, and once after a round of lookups rather than with each title (`Api.localChanges`).
+
 ## Steps
 
 1. Done: scanner, provider and playback on the desktop, by file names alone.
 2. Done: TMDB. Tested against a stand-in only, so far without a real key.
 3. Done: the settings page on the web, with the folder browser and fixing matches.
-4. Android: the settings page on phone and TV, and the phone's storage under "This device".
+4. Done: Android's settings page on phone and TV, and the phone's storage under "This device". Tested on an emulator only.
 5. Later: storage on a TV, `.nfo` files and pictures beside the videos, watching folders live, thumbnails for home videos.

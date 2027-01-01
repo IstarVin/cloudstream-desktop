@@ -343,6 +343,8 @@ needs no programs of its own, and a way to keep going in the background.
    - Changing the setting moves nothing that is already downloaded, and both places are still played from and deleted from.
    - For a moment a download takes up its size twice.
 
+The same kind of picked folder, read only, holds the files of the source "Local" on this server: see [LOCAL_SOURCE.md](LOCAL_SOURCE.md#on-android).
+
 ### Step 0: HLS without ffmpeg
 
 A throwaway test on 2026-12-27, on the Android 14 emulator (x86_64), with Media3 1.11.1 and streams made by ffmpeg (H.264 720p unless

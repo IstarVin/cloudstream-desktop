@@ -96,8 +96,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class SearchRoute(val q: String = "", val provider: String? = null)
 @Serializable data object LibraryRoute
 @Serializable data object DownloadsRoute
-/** The settings: the list of pages, or a [page] of it ([SettingsPage.id]) down to one [repo] or [plugin]. */
-@Serializable data class SettingsRoute(val page: String? = null, val repo: String? = null, val plugin: String? = null)
+/** The settings: the list of pages, or a [page] of it ([SettingsPage.id]) down to one [repo], [plugin] or [part] ([LocalPart]). */
+@Serializable data class SettingsRoute(val page: String? = null, val repo: String? = null, val plugin: String? = null, val part: String? = null)
 @Serializable data class SectionRoute(val provider: String, val section: Int, val row: String, val name: String, val horizontal: Boolean = false)
 @Serializable data class TitleRoute(val provider: String, val url: String)
 
@@ -449,6 +449,7 @@ private fun MainScaffold(
                                         onSection = { p, s, row, name, horizontal -> nav.navigate(SectionRoute(p, s, row, name, horizontal)) },
                                         // Over Home, so Back returns to it.
                                         onManage = { nav.navigate(SettingsRoute(SettingsPage.Plugins.id)) },
+                                        onLocal = { nav.navigate(SettingsRoute(SettingsPage.Local.id)) },
                                         onSwitchServer = onSwitchServer,
                                         onPickServer = onPickServer,
                                         onSearch = { query, source ->
@@ -495,6 +496,7 @@ private fun MainScaffold(
                                         onBack = { nav.popBackStack() },
                                         onDownloads = { nav.navigate(DownloadsRoute) { launchSingleTop = true } },
                                         onSearch = { query -> nav.navigate(SearchRoute(query)) { launchSingleTop = true } },
+                                        onMatch = { name -> nav.navigate(SettingsRoute(SettingsPage.Local.id, part = LocalPart.find(name))) { launchSingleTop = true } },
                                     )
                                 }
                             }

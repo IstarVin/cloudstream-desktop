@@ -21,28 +21,33 @@ class LocalScanner(private val store: LocalStore, private val storage: LocalStor
         val had = store.files().groupingBy { it.folder }.eachCount()
         val walks = HashMap<Long, Walk>()
         val failed = HashMap<Long, String>()
+        // Asked once: where folders are kept by another app, each answer takes a while.
+        val names = HashMap<Long, String>()
         for (f in folders) {
             if (!going()) return false
             try {
                 val walk = storage.walk(f.location, places.keys)
                 // A drive that isn't plugged in can leave its empty place behind.
-                if (walk.bare && (had[f.id] ?: 0) > 0) failed[f.id] = "The folder is empty. Is its drive connected?" else walks[f.id] = walk
+                if (walk.bare && (had[f.id] ?: 0) > 0) failed[f.id] = "The folder is empty. Is its drive connected?" else {
+                    names[f.id] = storage.name(f.location)
+                    walks[f.id] = walk
+                }
             } catch (e: IOException) {
                 log.info("{} can't be read: {}", f.location, e.message)
                 failed[f.id] = "The folder can't be read now. Is its drive connected?"
             }
         }
         if (!going()) return false
-        return store.db.transaction { save(now, walks, failed) }
+        return store.db.transaction { save(now, walks, names, failed) }
     }
 
-    private fun save(now: Long, walks: Map<Long, Walk>, failed: Map<Long, String>): Boolean {
+    private fun save(now: Long, walks: Map<Long, Walk>, names: Map<Long, String>, failed: Map<Long, String>): Boolean {
         // As they are now: one may have been removed or set up differently while they were read.
         val folders = store.folders()
         val rows = store.files()
         val found = folders.flatMap { f ->
             walks[f.id]?.videos.orEmpty().filter { f.kind == LocalKind.OTHER || !LocalNames.isExtra(it.folders, it.name) }
-                .map { Found(f, it, LocalNames.parse(storage.name(f.location), it.folders, it.name, f.kind)) }
+                .map { Found(f, it, LocalNames.parse(names.getValue(f.id), it.folders, it.name, f.kind)) }
         }
         shareYears(found)
 

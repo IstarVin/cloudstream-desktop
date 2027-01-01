@@ -335,7 +335,8 @@ loaded. Edit the profiles in **Settings → Source priority** or in the **Source
 ### Your own files
 
 Add folders in **Settings → Local files**. Their movies and shows make up the source **Local**, which you pick on Home
-like any other, with a section for each folder. Files are only read, never renamed or moved.
+like any other, with a section for each folder. Files are only read, never renamed or moved. They are the folders of the
+server, whichever device you add them from; in the Android app on **This device** they are the phone's own.
 
 - Names such as `Heat (1995).mkv` and `Dark/Season 1/Dark S01E02.mkv` work best. An id in the name settles which title it
   is: `Solaris {tmdb-593}.mkv`.
@@ -344,7 +345,7 @@ like any other, with a section for each folder. Files are only read, never renam
   can't be told apart is listed under **Titles to check**.
 - Subtitle files beside a video are offered with it. mpv and the Android app play nearly every format; a browser plays
   only those it knows.
-- New files are found at the start and every six hours, or with **Look now**.
+- New files are found at the start and every six hours, or with **Look for changes**.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 

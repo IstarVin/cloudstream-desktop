@@ -6,6 +6,7 @@ import com.istarvin.cloudstream.data.ServerSettings
 import com.istarvin.cloudstream.update.UpdateState
 import desktop.api.BrowserStatusDto
 import desktop.api.DownloadToolsDto
+import desktop.api.LocalLibraryDto
 import desktop.api.PluginDto
 import desktop.api.PluginSourceDto
 import desktop.api.StatusDto
@@ -26,6 +27,7 @@ internal enum class SettingsPage(
     Subtitles("subtitles", "Subtitles", SettingsArea.Device, Lucide.Captions),
     Updates("updates", "App updates", SettingsArea.Device, Lucide.CircleArrowUp),
     Plugins("plugins", "Plugins", SettingsArea.Server, Lucide.Puzzle),
+    Local("local", "Local files", SettingsArea.Server, Lucide.HardDrive),
     Autoplay("autoplay", "Auto-play and skipping", SettingsArea.Server, Lucide.SkipForward),
     Priority("priority", "Source priority", SettingsArea.Server, Lucide.ListOrdered),
     Downloads("downloads", "Downloads", SettingsArea.Server, Lucide.Download),
@@ -52,7 +54,7 @@ internal const val DEVICE_NOT_ANSWERING = "This device's server isn't answering"
 internal data class Summary(val text: String, val tone: Tone = Tone.Plain)
 
 private fun join(vararg parts: String?) = parts.filterNot { it.isNullOrEmpty() }.joinToString(" · ")
-private fun count(n: Int, one: String, many: String = "${one}s") = "$n ${if (n == 1) one else many}"
+internal fun count(n: Int, one: String, many: String = "${one}s") = "$n ${if (n == 1) one else many}"
 
 internal fun generalSummary(deviceName: String, castHere: Boolean) = Summary(join(deviceName, if (castHere) null else "Casting off"))
 
@@ -88,6 +90,16 @@ internal fun pluginsSummary(plugins: List<PluginDto>, source: PluginSourceDto): 
             "$failed failed".takeIf { failed > 0 },
         ),
     )
+}
+
+/** [library] is null on a server from before it had one. */
+internal fun localSummary(library: LocalLibraryDto?): Summary {
+    if (library == null) return Summary("Not available on this server")
+    if (library.folders.isEmpty()) return Summary("No folders yet")
+    val away = library.folders.count { it.error != null }
+    if (away > 0) return Summary("${count(away, "folder")} can't be read", Tone.Warning)
+    val state = if (library.scanning) "Reading" else "${library.tmdb.unsure} to check".takeIf { library.tmdb.unsure > 0 }
+    return Summary(join(count(library.folders.size, "folder"), state))
 }
 
 /** How the player treats openings and endings: the stored value, its name in the settings and what it says in the list. */

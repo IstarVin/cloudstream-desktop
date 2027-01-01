@@ -22,6 +22,9 @@ interface LocalStorage {
     /** What the folder at [location] is called. */
     fun name(location: String): String
 
+    /** Where the folder at [location] is, for people to read; empty when nobody can say. */
+    fun where(location: String): String = location
+
     /** What is in the folder at [location]. An [IOException] says that it can't be read now, which is not the same as empty. */
     fun children(location: String): List<Item>
 

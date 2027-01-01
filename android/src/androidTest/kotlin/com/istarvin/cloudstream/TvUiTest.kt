@@ -162,7 +162,7 @@ class TvUiTest {
                     providers = listOf(ProviderDto("Example source", "Example plugin", "https://example.com", "en",
                         listOf("Movie", "Anime", "TvSeries"), false, true, null)),
                     selected = "Example source", categories = setOf("movies"), onCategories = {}, onDismiss = {},
-                    onPick = { picked = it }, onManage = {},
+                    onPick = { picked = it }, onManage = {}, onLocal = {},
                 )
             }
         }
@@ -181,7 +181,7 @@ class TvUiTest {
             TestTheme {
                 ProviderPicker(
                     providers = (10..39).map { ProviderDto("Source $it", "Plugin", "https://example.com", "en", listOf("Movie"), false, true, null) },
-                    selected = "Source 30", categories = setOf("movies"), onCategories = {}, onDismiss = {}, onPick = {}, onManage = {},
+                    selected = "Source 30", categories = setOf("movies"), onCategories = {}, onDismiss = {}, onPick = {}, onManage = {}, onLocal = {},
                 )
             }
         }
@@ -195,7 +195,7 @@ class TvUiTest {
                 ProviderPicker(
                     providers = listOf(ProviderDto("Example source", "Plugin", "https://example.com", "en", listOf("Movie"), false, true, null)),
                     selected = "Example source", categories = categories.value, onCategories = { categories.value = it },
-                    onDismiss = {}, onPick = {}, onManage = {},
+                    onDismiss = {}, onPick = {}, onManage = {}, onLocal = {},
                 )
             }
         }

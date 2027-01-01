@@ -31,6 +31,7 @@ import desktop.device.download.FileEngine
 import desktop.device.download.HlsEngine
 import desktop.device.download.PickedFolder
 import desktop.device.download.Turns
+import desktop.device.local.PickedFolders
 import desktop.download.DownloadManager
 import desktop.download.DownloadStore
 import desktop.download.PluginDownloadLinks
@@ -39,6 +40,8 @@ import desktop.links.ClientStreams
 import desktop.links.LinkService
 import desktop.links.LocalMedia
 import desktop.links.StreamProxy
+import desktop.local.LocalLibrary
+import desktop.local.LocalProvider
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.plugins.PluginHost
@@ -276,7 +279,9 @@ object OnDeviceServer {
         val scope = background
         val db = Database(BundledSqlite(File(dir, "cloudstream.db")))
         val settings = Settings(db, DEFAULTS)
-        val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage, updatesAfterMs = UPDATES_AFTER_MS)
+        // Files go without the address too, like those of the downloads below.
+        val local = LocalLibrary(db, settings, PickedFolders(context)) { LocalLibrary.Address("/api/local/files/$it") }
+        val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage, updatesAfterMs = UPDATES_AFTER_MS, builtIn = local::providers)
         val journal = SyncJournal(db)
         val store = Store(db, journal)
         val catalog = Catalog(host, store, Slots(SEARCHES, SEARCH_SLOT_MS))
@@ -295,6 +300,9 @@ object OnDeviceServer {
                 LocalMedia("/api/downloads/${row.id}/file", row.linkQuality ?: row.pinnedQuality ?: Qualities.Unknown.value, emptyMap(), downloads.subtitles(row))
             }
         }
+        links.subtitleFile = local::subtitle
+        local.onChanged = { catalog.forget(LocalProvider.ID) }
+        local.start(scope)
         val upNext = UpNext(scope, catalog, store)
         store.onWatched = upNext::refresh
         val sync = SyncService(
@@ -315,7 +323,7 @@ object OnDeviceServer {
         scope.launch { host.ready.await(); upNext.refresh() }
         sync.start()
         return Services(
-            host, catalog, links, proxy, store, settings, clientStreams, SkipTimes(db), upNext, sync, local = null,
+            host, catalog, links, proxy, store, settings, clientStreams, SkipTimes(db), upNext, sync, local,
             hostStatus = { HostStatus(mpvRunning = false, mpvAvailable = false, loopback = false, downloads = DOWNLOADS) },
             nsfwGranted = { _, _ -> false },
             canChange = { _, _ -> false },

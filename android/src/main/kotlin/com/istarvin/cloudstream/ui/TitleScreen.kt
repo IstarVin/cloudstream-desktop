@@ -209,6 +209,8 @@ fun TitleScreen(
     onDownloads: () -> Unit = {},
     /** Searches every source for the name (empty when the title couldn't be loaded); without it there is no such button. */
     onSearch: ((String) -> Unit)? = null,
+    /** Opens where the title's entry in TMDB can be changed, by its name; for titles made of files. */
+    onMatch: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val api = context.app.api
@@ -286,9 +288,11 @@ fun TitleScreen(
                     onBack = onBack,
                     onDub = { dubChoice = it },
                     onPlay = { data -> play(d, data) },
-                    downloadUi = downloadUi?.takeIf { d.kind != "live" },
+                    downloadUi = downloadUi?.takeIf { d.kind != "live" && d.downloadable },
                     onTitle = onTitle,
                     onSearch = onSearch?.let { search -> { search(d.name) } },
+                    // A film or show that stands by itself as a video has no entry to change.
+                    onMatch = onMatch?.takeIf { d.provider == LOCAL_SOURCE && d.type != "Others" }?.let { match -> { match(d.name) } },
                     onOpenPage = d.url.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }?.let { page ->
                         {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, page.toUri())) }
@@ -389,6 +393,7 @@ private fun TitleContent(
     downloadUi: DownloadUi?,
     onTitle: (String, String) -> Unit,
     onSearch: (() -> Unit)?,
+    onMatch: (() -> Unit)?,
     onOpenPage: (() -> Unit)?,
     onBookmark: (String?) -> Unit,
     onWatched: (Episode) -> Unit,
@@ -495,11 +500,11 @@ private fun TitleContent(
                 if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0
             }
             Part.Actions -> if (tv) TvTitleActions(
-                d, episodes, next, onPlay, onBookmark, downloadUi, onSearch,
+                d, episodes, next, onPlay, onBookmark, downloadUi, onSearch, onMatch,
                 // Nothing above takes the remote's focus, so coming up here shows the top of the page again.
                 Modifier.onFocusChanged { if (it.hasFocus) coroutines.launch { listState.animateScrollToItem(0) } },
             ) else TitleActions(
-                d, episodes, next, actionsOpen, { actionsOpen = it }, actionsPress, onPlay, onBookmark, downloadUi, onSearch, onOpenPage,
+                d, episodes, next, actionsOpen, { actionsOpen = it }, actionsPress, onPlay, onBookmark, downloadUi, onSearch, onMatch, onOpenPage,
             )
             Part.Facts -> TitleFacts(d, source)
             Part.Cards -> EpisodeCards(shown, cardRow, d, next?.data, downloadUi, focusEpisode, { focusEpisode = null }, onPlay, onWatched)

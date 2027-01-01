@@ -139,6 +139,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         load()
         // A change to this device's NSFW choice changes which providers and titles show.
         viewModelScope.launch { api.showNsfwChoice.drop(1).collect { load() } }
+        // Titles of local files came, went or got their pictures, or the source itself did.
+        viewModelScope.launch { api.localChanges.drop(1).collect { if (provider.value == LOCAL_SOURCE) load() else syncProviders() } }
         // A setup was just copied to this device, so what was read before says nothing any more.
         viewModelScope.launch {
             application.app.setups.busy.drop(1).collect { busy ->
@@ -307,7 +309,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 @Composable
-fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String, Boolean) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onPickServer: (SavedServer) -> Unit = {}, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
+fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, String, String, Boolean) -> Unit, onManage: () -> Unit, onSwitchServer: () -> Unit, onLocal: () -> Unit = {}, onPickServer: (SavedServer) -> Unit = {}, onSearch: (query: String, source: String?) -> Unit = { _, _ -> }) {
     val vm: HomeViewModel = viewModel()
     val providers by vm.providers.collectAsState()
     val provider by vm.provider.collectAsState()
@@ -525,6 +527,7 @@ fun HomeScreen(onTitle: (String, String) -> Unit, onSection: (String, Int, Strin
             categories = categories,
             onCategories = vm::setCategories,
             onManage = { picking = false; onManage() },
+            onLocal = { picking = false; onLocal() },
             onDismiss = { picking = false },
             onPick = {
                 picking = false

@@ -45,6 +45,12 @@ data class ServerSettings(
     @SerialName("auto_update_plugins") val autoUpdatePlugins: Boolean = true,
     /** Whether what people set in plugins is shared through the hub. Null on a server from before sync. */
     @SerialName("sync_plugin_settings") val syncPluginSettings: Boolean? = null,
+    /** Whether the source "Local" starts its Home with what is new in any folder. */
+    @SerialName("local_recent") val localRecent: Boolean = true,
+    /** Whether the titles of local files are looked up in TMDB, in which language, and with whose key (empty for the server's own). */
+    @SerialName("local_tmdb") val localTmdb: Boolean = true,
+    @SerialName("local_tmdb_language") val localTmdbLanguage: String = "en-US",
+    @SerialName("local_tmdb_key") val localTmdbKey: String = "",
     /** Ids of the plugins that are turned on. */
     @SerialName("enabled_plugins") val enabledPlugins: List<String> = emptyList(),
 ) {

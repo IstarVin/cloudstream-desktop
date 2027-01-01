@@ -82,18 +82,18 @@ import com.istarvin.cloudstream.data.ServerSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** A place in the settings: a page, or a repository or plugin of the Plugins page. */
-internal data class SettingsPlace(val page: SettingsPage, val repo: String? = null, val plugin: String? = null) {
+/** A place in the settings: a page, a repository or plugin of the Plugins page, or a [LocalPart] of the one for local files. */
+internal data class SettingsPlace(val page: SettingsPage, val repo: String? = null, val plugin: String? = null, val part: String? = null) {
     /** Where Back leads within the page; null leaves it. */
     val parent: SettingsPlace?
-        get() = if (plugin != null) copy(plugin = null) else if (repo != null) copy(repo = null) else null
+        get() = if (part != null) copy(part = null) else if (plugin != null) copy(plugin = null) else if (repo != null) copy(repo = null) else null
 
     companion object {
-        fun of(route: SettingsRoute): SettingsPlace? = SettingsPage.of(route.page)?.let { SettingsPlace(it, route.repo, route.plugin) }
+        fun of(route: SettingsRoute): SettingsPlace? = SettingsPage.of(route.page)?.let { SettingsPlace(it, route.repo, route.plugin, route.part) }
 
         val Saver = listSaver<SettingsPlace?, String?>(
-            save = { if (it == null) emptyList() else listOf(it.page.id, it.repo, it.plugin) },
-            restore = { saved -> SettingsPage.of(saved.firstOrNull())?.let { SettingsPlace(it, saved[1], saved[2]) } },
+            save = { if (it == null) emptyList() else listOf(it.page.id, it.repo, it.plugin, it.part) },
+            restore = { saved -> SettingsPage.of(saved.firstOrNull())?.let { SettingsPlace(it, saved[1], saved[2], saved.getOrNull(3)) } },
         )
     }
 }
@@ -163,7 +163,7 @@ fun SettingsScreen(
         val beside = tv || maxWidth >= 760.dp
         val place = picked?.takeIf { it.page.listed(onDevice) } ?: routed
         fun open(next: SettingsPlace) {
-            if (beside || onOpen == null) picked = next else onOpen(SettingsRoute(next.page.id, next.repo, next.plugin))
+            if (beside || onOpen == null) picked = next else onOpen(SettingsRoute(next.page.id, next.repo, next.plugin, next.part))
         }
         fun back() {
             val from = picked
@@ -218,8 +218,11 @@ private fun ListAndPage(
         if (place.parent != null) { enter = true; actions.back() } else current.requestFocus()
     }
     // A failure takes its "Try again" with it once a try works, and that can be all there was to focus on the page.
-    // So does each step of connecting to a hub, which puts other rows on the page.
-    listOf(vm.problem != null, vm.plugins.plugins is Load.Failed, (vm.sync.status as? Load.Ok)?.value?.state).forEach { now ->
+    // So does each step of connecting to a hub, which puts other rows on the page, and a title that was set right among those to check.
+    listOf(
+        vm.problem != null, vm.plugins.plugins is Load.Failed, (vm.sync.status as? Load.Ok)?.value?.state,
+        vm.local.library is Load.Failed, (vm.local.titles as? Load.Ok)?.value?.count { it.match == LocalMatch.UNSURE },
+    ).forEach { now ->
         val stay = remember(now) { tv && now != true && inPage }
         if (stay) LaunchedEffect(now) {
             repeat(2) { withFrameNanos { } }
@@ -276,6 +279,7 @@ private fun SettingsPageContent(place: SettingsPlace, vm: SettingsViewModel, act
         SettingsPage.Subtitles -> SubtitlesPage(vm)
         SettingsPage.Updates -> UpdatesPage()
         SettingsPage.Plugins -> PluginPages(place, vm, actions)
+        SettingsPage.Local -> LocalPages(place, vm, actions)
         SettingsPage.Autoplay -> AutoplayPage(vm)
         SettingsPage.Priority -> PriorityPage(vm)
         SettingsPage.Downloads -> DownloadsPage(vm)
@@ -322,6 +326,7 @@ private fun SettingsList(
         SettingsPage.Subtitles -> player?.let(::subtitleSummary)
         SettingsPage.Updates -> updatesSummary(app.updater.installedVersion, update)
         SettingsPage.Plugins -> vm.plugins.source?.let { source -> (vm.plugins.plugins as? Load.Ok)?.let { pluginsSummary(it.value, source) } }
+        SettingsPage.Local -> (vm.local.library as? Load.Ok)?.let { localSummary(it.value) }
         SettingsPage.Autoplay -> settings?.let(::autoplaySummary)
         SettingsPage.Priority -> settings?.let { prioritySummary(it, vm.profiles.draft != null) }
         SettingsPage.Downloads -> settings?.let { downloadsSummary(it, vm.status?.downloads) }
@@ -353,7 +358,7 @@ private fun SettingsList(
                     when (area) {
                         SettingsArea.Device -> SettingsGroupLabel("This ${deviceNoun()}")
                         SettingsArea.Server ->
-                            if (onDevice) SettingsGroupLabel("Plugins, playback and sync")
+                            if (onDevice) SettingsGroupLabel("Plugins, files, playback and sync")
                             else SettingsGroupLabel("Server", if (beside) "Shared by every device" else "$server, shared by every device")
                         SettingsArea.Account -> SettingsGroupLabel(if (onDevice) "Connection" else "Account")
                     }

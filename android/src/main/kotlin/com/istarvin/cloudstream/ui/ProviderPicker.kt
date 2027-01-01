@@ -97,6 +97,7 @@ fun ProviderPicker(
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
     onManage: () -> Unit,
+    onLocal: () -> Unit,
 ) {
     val tv = LocalTv.current
     // How far the list's rows stay from the sheet's sides.
@@ -239,22 +240,34 @@ fun ProviderPicker(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                // Clear of the sheet's round corners.
-                Modifier.fillMaxWidth().padding(start = edge, end = edge, top = 4.dp, bottom = 8.dp).clip(MaterialTheme.shapes.medium)
-                    .tvFocusIndicator(MaterialTheme.shapes.medium).clickable(role = Role.Button, onClick = onManage)
-                    .heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Icon(Lucide.Puzzle, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
-                Text("Manage plugins", style = MaterialTheme.typography.labelLarge)
+            Column(Modifier.padding(start = edge, end = edge, top = 4.dp, bottom = 8.dp)) {
+                ManageRow(Lucide.Puzzle, "Manage plugins", onManage)
+                ManageRow(Lucide.HardDrive, if (providers.any { it.name == LOCAL_SOURCE }) "Manage local files" else "Add local files", onLocal)
             }
             // The sheet draws to the bottom edge on a phone.
             if (!tv) Spacer(Modifier.navigationBarsPadding())
         }
     }
 }
+
+@Composable
+private fun ManageRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        // Clear of the sheet's round corners.
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).tvFocusIndicator(MaterialTheme.shapes.medium).clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(icon, null, tint = Palette.muted, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** Where [provider] is from: a language, or for the files themselves where those are. */
+@Composable
+private fun sourceOrigin(provider: ProviderDto): String =
+    if (provider.name != LOCAL_SOURCE) sourceLanguage(provider.lang) else if (LocalOnDevice.current) "On this ${deviceNoun()}" else "On the server"
 
 @Composable
 private fun SourceRow(provider: ProviderDto, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -271,7 +284,7 @@ private fun SourceRow(provider: ProviderDto, selected: Boolean, modifier: Modifi
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(provider.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                "${sourceLanguage(provider.lang)} · ${ContentTypes.labels(provider.types)}",
+                "${sourceOrigin(provider)} · ${ContentTypes.labels(provider.types)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = Palette.muted,
                 maxLines = 2,

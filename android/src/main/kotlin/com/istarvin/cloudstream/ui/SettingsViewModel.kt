@@ -59,6 +59,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     internal val sync = SyncController(api, viewModelScope, ::tell, onReplaced = ::refresh)
 
+    internal val local = LocalController(api, viewModelScope, ::tell)
+
     fun tell(message: String) { messageQueue.trySend(message) }
 
     /** This device's own player settings; null until they are read. */
@@ -81,6 +83,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         plugins.refresh()
         viewModelScope.launch { loadSettings() }
         viewModelScope.launch { sync.refresh() }
+        viewModelScope.launch { local.refresh() }
         if (api.onDevice) return
         viewModelScope.launch { loadBrowser() }
         viewModelScope.launch { attempt { api.server?.let { api.authStatus(it) } }?.let { auth = it } }
@@ -124,12 +127,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         null
     }
 
-    fun save(key: String, value: JsonElement, change: (ServerSettings) -> ServerSettings) {
-        viewModelScope.launch { trySave { saver.save(key, value, change) } }
+    fun save(key: String, value: JsonElement, onSaved: () -> Unit = {}, change: (ServerSettings) -> ServerSettings) {
+        viewModelScope.launch { if (trySave { saver.save(key, value, change) }) onSaved() }
     }
 
-    fun save(key: String, value: Boolean, change: (ServerSettings) -> ServerSettings) = save(key, JsonPrimitive(value), change)
-    fun save(key: String, value: Int, change: (ServerSettings) -> ServerSettings) = save(key, JsonPrimitive(value), change)
+    fun save(key: String, value: Boolean, change: (ServerSettings) -> ServerSettings) = save(key, JsonPrimitive(value), change = change)
+    fun save(key: String, value: Int, change: (ServerSettings) -> ServerSettings) = save(key, JsonPrimitive(value), change = change)
 
     private suspend fun trySave(save: suspend () -> Unit): Boolean = try {
         save()
