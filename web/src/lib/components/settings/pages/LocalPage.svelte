@@ -48,18 +48,10 @@
   }));
   const l = $derived(local.data);
 
-  /** What is different once titles came, went or were matched. */
-  const contents = $derived(
-    l &&
-      JSON.stringify([
-        l.folders.map((f) => [f.id, f.name, f.onHome, f.sort, f.wide, f.titles]),
-        l.tmdb.matched,
-        l.tmdb.unsure,
-      ]),
-  );
-  let shown: string | undefined;
+  // Titles came, went or were matched, or a section is another one.
+  let shown: number | undefined;
   $effect(() => {
-    const now = contents;
+    const now = l?.version;
     untrack(() => {
       if (shown !== undefined && now !== undefined && shown !== now) refreshLibrary(client);
       if (now !== undefined) shown = now;

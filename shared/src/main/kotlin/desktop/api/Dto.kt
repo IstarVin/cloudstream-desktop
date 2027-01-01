@@ -201,7 +201,15 @@ data class Details(
 
 /** The library of files on the server, for its settings. */
 @Serializable
-data class LocalLibraryDto(val folders: List<LocalFolderDto>, val scanning: Boolean, val tmdb: LocalTmdbDto, /** `GET /local/browse` can look for folders. */ val browsable: Boolean = false)
+data class LocalLibraryDto(
+    val folders: List<LocalFolderDto>,
+    val scanning: Boolean,
+    val tmdb: LocalTmdbDto,
+    /** `GET /local/browse` can look for folders. */
+    val browsable: Boolean = false,
+    /** Another number whenever the source shows something else than before, which the counts don't always tell. */
+    val version: Long = 0,
+)
 
 /** The folders in one folder of the server; without a [location] the places to start from. */
 @Serializable

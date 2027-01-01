@@ -76,7 +76,7 @@ private fun LocalLibrary.dto(): LocalLibraryDto {
     // First, so that what follows is no older than it: "done" has to come with what was found.
     val busy = scanning
     val tmdb = tmdbState.run { LocalTmdbDto(key, error, left, matched, unsure) }
-    return LocalLibraryDto(folders.map { dto(it) }, busy, tmdb, browsable)
+    return LocalLibraryDto(folders.map { dto(it) }, busy, tmdb, browsable, version)
 }
 
 private fun LocalLibrary.titles(unsure: Boolean): List<LocalTitleDto> {

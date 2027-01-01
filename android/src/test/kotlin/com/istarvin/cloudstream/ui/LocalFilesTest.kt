@@ -8,6 +8,7 @@ import desktop.api.LocalPlaceDto
 import desktop.api.LocalTitleDto
 import desktop.api.LocalTmdbDto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +25,24 @@ class LocalFilesTest {
         assertEquals("2 folders · 4 to check", localSummary(library(folder(), folder(2), unsure = 4)).text)
         assertEquals("1 folder · Reading", localSummary(library(folder(), scanning = true, unsure = 4)).text)
         assertEquals(Summary("1 folder can't be read", Tone.Warning), localSummary(library(folder(), folder(2, error = "Away"))))
+    }
+
+    @Test
+    fun homeIsLoadedAgainForWhatIsNewAndNotForEachTitleLookedUp() {
+        val seen = LocalChanges()
+        val first = library(folder()).copy(version = 1)
+        assertFalse(seen.isNew(first))
+        assertFalse(seen.isNew(first))
+        // One film came and another one went, so there are as many as before.
+        assertFalse(seen.isNew(first.copy(version = 2, scanning = true)))
+        assertTrue(seen.isNew(first.copy(version = 2)))
+        assertFalse(seen.isNew(first.copy(version = 2)))
+
+        val more = library(folder().copy(titles = 9)).copy(version = 3)
+        val looking = more.copy(tmdb = more.tmdb.copy(left = 5))
+        assertTrue(seen.isNew(looking))
+        assertFalse(seen.isNew(looking.copy(version = 4)))
+        assertTrue(seen.isNew(more.copy(version = 5)))
     }
 
     @Test

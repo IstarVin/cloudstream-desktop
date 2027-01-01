@@ -427,6 +427,8 @@ export interface LocalLibrary {
   scanning: boolean;
   /** `browseLocal` can look for folders. */
   browsable: boolean;
+  /** Another number whenever the source shows something else than before. */
+  version: number;
   tmdb: {
     /** Whose API key is used. */
     key: "own" | "builtin" | "none";

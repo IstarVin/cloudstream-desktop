@@ -96,6 +96,21 @@ internal fun List<Long>.moved(from: Int, by: Int): List<Long> =
 
 private val LocalLibraryDto.working get() = scanning || tmdb.left > 0
 
+/** Tells from each answer about the library whether Home has to be loaded again. */
+internal class LocalChanges {
+    private var folders: Any? = null
+    private var version: Long? = null
+
+    fun isNew(now: LocalLibraryDto): Boolean {
+        val foldersNow = now.folders.map { listOf(it.id, it.name, it.onHome, it.sort, it.wide, it.titles) }
+        // Not while titles are still being looked up, or Home would start over with each of them.
+        val different = folders != null && folders != foldersNow || version != null && version != now.version && !now.working
+        if (different || version == null) version = now.version
+        folders = foldersNow
+        return different
+    }
+}
+
 /** The folders of the source "Local" and its titles, for its settings. The web UI's LocalPage.svelte shows the same. */
 internal class LocalController(private val api: Api, private val scope: CoroutineScope, private val tell: (String) -> Unit) {
     /** A value of null is a server from before it had a library. */
@@ -107,8 +122,7 @@ internal class LocalController(private val api: Api, private val scope: Coroutin
     private val changing = Mutex()
     /** Counts the changes made here: what was asked before one is older than its answer. */
     private var changes = 0
-    private var folders: Any? = null
-    private var matches: Any? = null
+    private val seen = LocalChanges()
     private var following: Job? = null
 
     /** Returns whether the server answered. */
@@ -130,13 +144,7 @@ internal class LocalController(private val api: Api, private val scope: Coroutin
 
     private fun show(now: LocalLibraryDto) {
         library = Load.Ok(now)
-        val foldersNow = now.folders.map { listOf(it.id, it.name, it.onHome, it.sort, it.wide, it.titles) }
-        // Not while titles are still being looked up, or Home would start over with each of them.
-        val matchesNow = if (now.working) matches else now.tmdb.matched to now.tmdb.unsure
-        val different = folders != null && folders != foldersNow || matches != null && matches != matchesNow
-        folders = foldersNow
-        matches = matchesNow
-        if (different) announce()
+        if (seen.isNew(now)) announce()
         if (now.working && following?.isActive != true) following = scope.launch { follow() }
     }
 

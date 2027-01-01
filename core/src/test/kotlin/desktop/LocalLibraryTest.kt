@@ -194,6 +194,23 @@ class LocalLibraryTest {
     }
 
     @Test
+    fun `a film in place of another one is a change, and reading the same again is none`() = runBlocking {
+        file("Heat (1995).mkv")
+        file("Twins (1988).mkv")
+        add(".")
+        scan()
+        val before = library.version
+        assertEquals(listOf("Heat", "Twins"), catalog.home(LocalProvider.ID, 0, 1, false).rows.single().items.map { it.name }.sorted())
+        scan()
+        assertEquals(before, library.version)
+        File(root, "Twins (1988).mkv").delete()
+        file("Alien (1979).mkv")
+        scan()
+        assertTrue(library.version != before)
+        assertEquals(listOf("Alien", "Heat"), catalog.home(LocalProvider.ID, 0, 1, false).rows.single().items.map { it.name }.sorted())
+    }
+
+    @Test
     fun `a folder inside another one takes its files`() {
         file("Media/Heat (1995).mkv")
         file("Media/Anime/Frieren/Frieren S01E01.mkv")

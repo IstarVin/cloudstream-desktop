@@ -62,6 +62,7 @@ describe("local files", () => {
     ],
     scanning: false,
     browsable: true,
+    version: 1,
     tmdb: { key: "own", left: 0, matched: 3, unsure: 0 },
     ...over,
   });

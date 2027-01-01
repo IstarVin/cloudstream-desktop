@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The films and shows in folders on this server. It keeps the tables up to date with the folders, and puts them together to what the
@@ -91,6 +92,11 @@ class LocalLibrary(
     /** Called when titles or sections are different from before. */
     @Volatile var onChanged: () -> Unit = {}
 
+    /** From the time, so that it is another one after a restart too. */
+    private val changes = AtomicLong(System.currentTimeMillis())
+    /** Another number whenever titles or sections are different from before. */
+    val version get() = changes.get()
+
     @Volatile private var snapshot: Snapshot? = null
     /** The one before, whose details needn't be read from JSON again. */
     private var last: Snapshot? = null
@@ -118,7 +124,13 @@ class LocalLibrary(
     /** What was read from the tables is out of date. */
     private fun changed() {
         synchronized(this) { snapshot = null }
+        announce()
+    }
+
+    private fun announce() {
         onChanged()
+        // Last, so that whoever sees the new number doesn't get what was kept from before.
+        changes.incrementAndGet()
     }
 
     /** The source, once there is a folder to show. */
@@ -283,7 +295,7 @@ class LocalLibrary(
             ensureActive()
             // Also when nothing is: the folders say when they were read.
             synchronized(this@LocalLibrary) { snapshot = null }
-            if (different) onChanged()
+            if (different) announce()
             log.info("Read {} folders in {} ms: {} titles", folders.size, (System.nanoTime() - started) / 1_000_000, now().titles.size)
             match()
         } finally {
