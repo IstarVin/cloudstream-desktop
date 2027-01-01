@@ -32,3 +32,7 @@ downloads.path = "/downloads"
 downloads.concurrent = 3         # (UI)
 downloads.connections = 4        # (UI)
 downloads.subtitles = true       # (UI)
+
+# The "Local" source: films and shows in folders of the container, picked in Settings. Mount yours under /media
+# (`-v /path/to/videos:/media:ro`); only folders inside these can be picked.
+local.roots = ["/media", "/downloads"]

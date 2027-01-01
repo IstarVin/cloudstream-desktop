@@ -4,6 +4,7 @@ import desktop.api.Bookmark
 import desktop.api.ContinueEntry
 import desktop.api.HistoryEntry
 import desktop.api.Progress
+import desktop.local.LocalProvider
 import desktop.sync.SyncJournal
 import desktop.sync.SyncKind
 import desktop.sync.syncKey
@@ -11,6 +12,11 @@ import desktop.sync.syncKey
 /** History, progress, bookmarks and link stats on top of [Database]. What other servers share is noted in the [journal]. */
 class Store(private val db: Database, private val journal: SyncJournal? = null) {
     private fun now() = System.currentTimeMillis()
+
+    /** Notes a change for the other servers, unless it is about files that only this one has. */
+    private fun note(kind: String, provider: String, id: String, deleted: Boolean = false) {
+        if (provider != LocalProvider.ID) journal?.mark(kind, syncKey(provider, id), deleted)
+    }
 
     /** Called after an episode was saved as watched or its mark changed, so that what follows it can be looked up. */
     @Volatile var onWatched: () -> Unit = {}
@@ -29,7 +35,7 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
                    background=COALESCE(excluded.background, history.background)""",
                 provider, url, title, poster, type, if (nsfw) 1 else 0, now(), background,
             )
-            journal?.mark(SyncKind.HISTORY, syncKey(provider, url))
+            note(SyncKind.HISTORY, provider, url)
         }
     }
 
@@ -61,10 +67,10 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
     private fun noteDeleted(provider: String, url: String) {
         if (journal?.active != true) return
         for (data in db.query("SELECT episode_data FROM progress WHERE provider = ? AND url = ?", provider, url) { it.getString(1) }) {
-            journal.mark(SyncKind.POSITION, syncKey(provider, data), deleted = true)
-            journal.mark(SyncKind.WATCHED, syncKey(provider, data), deleted = true)
+            note(SyncKind.POSITION, provider, data, deleted = true)
+            note(SyncKind.WATCHED, provider, data, deleted = true)
         }
-        journal.mark(SyncKind.HISTORY, syncKey(provider, url), deleted = true)
+        note(SyncKind.HISTORY, provider, url, deleted = true)
     }
 
     fun clearHistory() = db.transaction {
@@ -90,8 +96,8 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
                    image=COALESCE(excluded.image, progress.image)""",
                 provider, episodeData, url, label, position, duration, if (watched) 1 else 0, now(), image,
             )
-            journal?.mark(SyncKind.POSITION, syncKey(provider, episodeData))
-            if (marks) journal.mark(SyncKind.WATCHED, syncKey(provider, episodeData))
+            note(SyncKind.POSITION, provider, episodeData)
+            if (marks) note(SyncKind.WATCHED, provider, episodeData)
         }
         if (watched) onWatched()
     }
@@ -111,7 +117,7 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
     fun setBackground(provider: String, url: String, background: String) {
         db.transaction {
             val found = db.update("UPDATE history SET background = ? WHERE provider = ? AND url = ? AND background IS NOT ?", background, provider, url, background)
-            if (found > 0) journal?.mark(SyncKind.HISTORY, syncKey(provider, url))
+            if (found > 0) note(SyncKind.HISTORY, provider, url)
         }
     }
 
@@ -124,7 +130,7 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
             )
             // The mark may be on the very episode that was next, or on one skipped for being watched.
             db.update("DELETE FROM up_next WHERE provider = ? AND url = ?", provider, url)
-            journal?.mark(SyncKind.WATCHED, syncKey(provider, episodeData))
+            note(SyncKind.WATCHED, provider, episodeData)
         }
         onWatched()
     }
@@ -206,7 +212,7 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
         db.query("SELECT list FROM bookmarks WHERE provider = ? AND url = ?", provider, url) { it.getString(1) }.firstOrNull()
 
     fun setBookmark(provider: String, url: String, title: String, poster: String?, type: String?, nsfw: Boolean, list: String?) = db.transaction {
-        journal?.mark(SyncKind.BOOKMARK, syncKey(provider, url), deleted = list == null)
+        note(SyncKind.BOOKMARK, provider, url, deleted = list == null)
         if (list == null) {
             db.update("DELETE FROM bookmarks WHERE provider = ? AND url = ?", provider, url)
             return@transaction

@@ -27,7 +27,6 @@ import kotlinx.serialization.encodeToString
 import java.io.FilterInputStream
 import java.io.InputStream
 
-/** Extensions a finished download is served as; the `.ts` entry is explicit because MIME tables often say TypeScript. */
 /** A file that isn't reached by a path, for [PartialContent] to take parts of. */
 private class SavedContent(private val file: SavedFile, override val contentType: ContentType) : OutgoingContent.ReadChannelContent() {
     override val contentLength = file.length
@@ -43,7 +42,8 @@ private class SavedContent(private val file: SavedFile, override val contentType
     }
 }
 
-private val DOWNLOAD_TYPES: Map<String, ContentType> = mapOf(
+/** Extensions a file is served as; the `.ts` entry is explicit because MIME tables often say TypeScript. */
+private val VIDEO_TYPES: Map<String, ContentType> = mapOf(
     "mp4" to ContentType("video", "mp4"), "m4v" to ContentType("video", "mp4"),
     "mkv" to ContentType("video", "x-matroska"), "webm" to ContentType("video", "webm"),
     "mov" to ContentType("video", "quicktime"), "avi" to ContentType("video", "x-msvideo"),
@@ -64,6 +64,16 @@ private fun contentDisposition(kind: String, name: String): String {
         }
     }
     return "$kind; filename=\"$ascii\"; filename*=UTF-8''$encoded"
+}
+
+/** Answers with [file], or the part of it that was asked for where [PartialContent] is installed. */
+internal suspend fun ApplicationCall.respondSaved(file: SavedFile, disposition: String = "inline") {
+    // Only known video/audio types are served as themselves; anything else (a plugin-chosen extension, say .html)
+    // can't be rendered by the browser from this origin.
+    val type = VIDEO_TYPES[file.name.substringAfterLast('.', "").lowercase()] ?: ContentType.Application.OctetStream
+    response.header("X-Content-Type-Options", "nosniff")
+    response.header(HttpHeaders.ContentDisposition, contentDisposition(disposition, file.name))
+    respond(if (file is PlainFile) LocalFileContent(file.file, type) else SavedContent(file, type))
 }
 
 /** What turns the list [before] into [now]. */
@@ -158,13 +168,7 @@ fun Route.downloadRoutes(
         get {
             val row = call.visibleDownload()
             val file = downloads.file(row.id) ?: throw NotFound("That download hasn't finished or its file is gone")
-            // Only known video/audio types are served as themselves; anything else (a plugin-chosen extension, say .html)
-            // can't be rendered by the browser from this origin.
-            val type = DOWNLOAD_TYPES[file.name.substringAfterLast('.', "").lowercase()] ?: ContentType.Application.OctetStream
-            val disposition = if (call.request.queryParameters["download"] == "1") "attachment" else "inline"
-            call.response.header("X-Content-Type-Options", "nosniff")
-            call.response.header(HttpHeaders.ContentDisposition, contentDisposition(disposition, file.name))
-            call.respond(if (file is PlainFile) LocalFileContent(file.file, type) else SavedContent(file, type))
+            call.respondSaved(file, if (call.request.queryParameters["download"] == "1") "attachment" else "inline")
         }
     }
 }

@@ -20,6 +20,8 @@ data class Config(
     /** Defaults for the UI-editable settings, by [Settings] key. */
     val settingDefaults: Map<String, Any>,
     val downloads: DownloadConfig = DownloadConfig(),
+    /** Folders that the library's may be in, so that not every signed-in device can have the server read all it can. */
+    val localRoots: List<File> = emptyList(),
 ) {
     companion object {
         const val DEFAULT_REPO_URL = "https://raw.githubusercontent.com/NropVox/cloudstream-extensions-nropvox/builds/repo.json"
@@ -58,6 +60,7 @@ data class Config(
                 Settings.DOWNLOAD_CONCURRENT to (long("downloads.concurrent") ?: 3L).coerceIn(Settings.ranges.getValue(Settings.DOWNLOAD_CONCURRENT)),
                 Settings.DOWNLOAD_CONNECTIONS to (long("downloads.connections") ?: 4L).coerceIn(Settings.ranges.getValue(Settings.DOWNLOAD_CONNECTIONS)),
                 Settings.DOWNLOAD_SUBTITLES to (bool("downloads.subtitles") ?: true),
+                Settings.LOCAL_RECENT to true,
             )
             return Config(
                 bindHost = host,
@@ -74,13 +77,22 @@ data class Config(
                 settingDefaults = defaults,
                 downloads = DownloadConfig(
                     enabled = bool("downloads.enabled") ?: true,
-                    dir = str("downloads.path")?.takeIf { it.isNotBlank() }?.let { File(it.replaceFirst(Regex("^~(?=/|$)"), System.getProperty("user.home"))) }
+                    dir = str("downloads.path")?.takeIf { it.isNotBlank() }?.let(::path)
                         ?: Paths.defaultDownloadDir,
                     ytDlpPath = str("downloads.yt_dlp_path") ?: "yt-dlp",
                     aria2cPath = str("downloads.aria2c_path") ?: "aria2c",
                     ffmpegPath = str("downloads.ffmpeg_path") ?: "ffmpeg",
                 ),
+                localRoots = (t["local.roots"] as? List<*>)?.map { path(it.toString()) } ?: defaultLocalRoots(),
             )
+        }
+
+        private fun path(text: String) = File(text.replaceFirst(Regex("^~(?=/|$)"), Regex.escapeReplacement(System.getProperty("user.home"))))
+
+        /** The home folder and wherever drives are mounted, on Windows every drive. */
+        private fun defaultLocalRoots(): List<File> = buildList {
+            add(File(System.getProperty("user.home")))
+            if (File.separatorChar == '\\') addAll(File.listRoots()) else for (at in listOf("/media", "/mnt", "/run/media", "/Volumes")) add(File(at))
         }
     }
 }

@@ -1,22 +1,25 @@
 package desktop
 
+import desktop.auth.Auth
 import desktop.compat.DesktopContext
 import desktop.config.Config
 import desktop.config.Paths
 import desktop.config.Settings
 import desktop.db.Database
+import desktop.local.LocalLibrary
+import desktop.local.PlainStorage
 import desktop.plugins.DesktopPackage
 import desktop.plugins.DevSource
 import desktop.plugins.JarPluginLoader
 import desktop.plugins.PluginHost
 import desktop.plugins.PluginRuntime
+import java.io.File
+import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.slf4j.bridge.SLF4JBridgeHandler
-import java.io.File
-import kotlin.system.exitProcess
 
 /** Held until the process ends; see [ServerLock]. */
 private var serverLock: ServerLock? = null
@@ -38,8 +41,12 @@ fun main(args: Array<String>) {
     val db = Database(File(Paths.dataDir, "cloudstream.db"))
     val settings = Settings(db, config.settingDefaults)
     PluginRuntime.configure(config, settings)
+    val local = LocalLibrary(db, settings, PlainStorage(config.localRoots)) { file ->
+        LocalLibrary.Address("http://127.0.0.1:${config.bindPort}/api/local/files/$file", mapOf(Auth.INTERNAL_HEADER to Auth.INTERNAL_TOKEN))
+    }
     val host = PluginHost(
         settings, Paths.dataDir, JarPluginLoader(config.androidSdk, config.devPath), DesktopPackage, DevSource(config.devPath, config.buildOnStart),
+        builtIn = local::providers,
     )
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -53,7 +60,7 @@ fun main(args: Array<String>) {
             spike(host, plugin, query)
             exitProcess(0)
         }
-        "serve" -> serve(config, db, settings, host, scope)
+        "serve" -> serve(config, db, settings, host, local, scope)
         else -> {
             System.err.println("usage: cloudstream-desktop [serve | spike <Plugin> <query>]")
             exitProcess(2)

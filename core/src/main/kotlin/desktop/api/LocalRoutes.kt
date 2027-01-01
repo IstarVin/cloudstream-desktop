@@ -1,0 +1,60 @@
+package desktop.api
+
+import desktop.local.LocalFolder
+import desktop.local.LocalKind
+import desktop.local.LocalLibrary
+import desktop.local.LocalSort
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.install
+import io.ktor.server.plugins.partialcontent.PartialContent
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.put
+import io.ktor.server.routing.route
+
+/** The library of files on this server (desktop.local): its folders and the files themselves. Each change answers with what `GET /local` says after it. */
+internal fun Route.localRoutes(local: LocalLibrary) = route("/local") {
+    get { call.respond(local.dto()) }
+    post("/scan") {
+        local.scan()
+        call.respond(local.dto())
+    }
+    post("/folders") {
+        val req = call.receive<LocalFolderRequest>()
+        local.addFolder(req.location, req.name, LocalKind.of(req.kind))
+        call.respond(local.dto())
+    }
+    put("/folders/order") {
+        local.orderFolders(call.receive<List<Long>>())
+        call.respond(local.dto())
+    }
+    put("/folders/{id}") {
+        val change = call.receive<LocalFolderChange>()
+        local.saveFolder(call.id()) { f ->
+            f.copy(
+                name = change.name ?: f.name, kind = change.kind?.let(LocalKind::of) ?: f.kind, onHome = change.onHome ?: f.onHome,
+                sort = change.sort?.let(LocalSort::of) ?: f.sort, wide = change.wide ?: f.wide,
+            )
+        }
+        call.respond(local.dto())
+    }
+    delete("/folders/{id}") {
+        local.deleteFolder(call.id())
+        call.respond(local.dto())
+    }
+    route("/files/{id}") {
+        install(PartialContent)
+        get { call.respondSaved(local.file(call.id()) ?: throw NotFound("That file is gone, or its drive isn't connected")) }
+    }
+}
+
+private fun ApplicationCall.id(): Long = parameters["id"]?.toLongOrNull() ?: throw IllegalArgumentException("Bad id")
+
+private fun LocalLibrary.dto() = LocalLibraryDto(folders.map { dto(it) }, scanning)
+
+private fun LocalLibrary.dto(f: LocalFolder) =
+    LocalFolderDto(f.id, f.location, f.name, f.kind.id, f.onHome, f.sort.id, f.wide, count(f.id), f.scanned, f.error)

@@ -44,3 +44,6 @@ downloads.enabled = true
 downloads.concurrent = 3         # (UI) downloads at once
 downloads.connections = 4        # (UI) connections per download (aria2c -x, yt-dlp -N); hosts often ban many more
 downloads.subtitles = true       # (UI) save preferred-language subtitles next to the video
+
+# The "Local" source: films and shows in folders on this server, picked in Settings. Only folders inside these can be picked.
+# local.roots = ["~", "/media", "/mnt", "/run/media", "/Volumes"]

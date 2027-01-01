@@ -195,6 +195,41 @@ data class Details(
     val imdbId: String? = null,
     /** Put together from the downloads so it could be played at once: `/load` without `play` has the rest. */
     val partial: Boolean = false,
+    /** False for what is a file on the server already. */
+    val downloadable: Boolean = true,
+)
+
+/** The library of files on the server, for its settings. */
+@Serializable
+data class LocalLibraryDto(val folders: List<LocalFolderDto>, val scanning: Boolean)
+
+@Serializable
+data class LocalFolderDto(
+    val id: Long,
+    val location: String,
+    /** What its section on Home is called. */
+    val name: String,
+    /** auto | movies | shows | other */
+    val kind: String,
+    val onHome: Boolean,
+    /** added | name | year */
+    val sort: String,
+    /** Landscape pictures instead of posters. */
+    val wide: Boolean,
+    val titles: Int,
+    /** When it was last read, in milliseconds; 0 for not yet. */
+    val scannedAt: Long,
+    /** Why it couldn't be read last time. */
+    val error: String? = null,
+)
+
+@Serializable
+data class LocalFolderRequest(val location: String, val name: String? = null, val kind: String = "auto")
+
+/** What to change about a folder; the rest stays. */
+@Serializable
+data class LocalFolderChange(
+    val name: String? = null, val kind: String? = null, val onHome: Boolean? = null, val sort: String? = null, val wide: Boolean? = null,
 )
 
 @Serializable

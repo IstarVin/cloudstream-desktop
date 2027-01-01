@@ -5,6 +5,7 @@ import desktop.db.Store
 import desktop.links.ClientStreams
 import desktop.links.LinkService
 import desktop.links.StreamProxy
+import desktop.local.LocalLibrary
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.player.Watched
@@ -57,6 +58,8 @@ class Services(
     val skipTimes: SkipTimes,
     val upNext: UpNext,
     val sync: SyncService,
+    /** The library of files on this server, null for a host without one. */
+    val local: LocalLibrary?,
     /** What this host adds to `/status`. */
     val hostStatus: (ApplicationCall) -> HostStatus,
     /** Whether the caller may see titles from [provider] although it hides NSFW: a device that shows them cast it one. */
@@ -374,6 +377,7 @@ fun Route.apiRoutes(s: Services) {
             call.respond(mapOf("ok" to true))
         }
         syncRoutes(s.sync)
+        s.local?.let { localRoutes(it) }
         get("/plugins/{name}/settings") { call.respond(pluginSettings(s, call.parameters["name"]!!)) }
         put("/plugins/{name}/settings") {
             val name = call.parameters["name"]!!

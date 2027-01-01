@@ -151,6 +151,23 @@ class Database(private val sql: SqlConnection) {
                 "CREATE INDEX sync_items_dirty ON sync_items(changed) WHERE dirty = 1",
                 "CREATE TABLE sync_state(name TEXT PRIMARY KEY, value TEXT NOT NULL)",
             ),
+            // The library of files on this server (desktop.local): its folders, what was found in them, and what the files are. The ids
+            // of titles are in the history, so none may be given out twice.
+            listOf(
+                """CREATE TABLE local_folders(
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, location TEXT NOT NULL UNIQUE, name TEXT NOT NULL, kind TEXT NOT NULL,
+                        on_home INTEGER NOT NULL DEFAULT 1, sort TEXT NOT NULL DEFAULT 'added', wide INTEGER NOT NULL DEFAULT 0,
+                        position INTEGER NOT NULL, scanned INTEGER NOT NULL DEFAULT 0, error TEXT)""",
+                """CREATE TABLE local_titles(
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT UNIQUE, name TEXT NOT NULL, year INTEGER,
+                        tmdb_hint INTEGER, imdb_hint TEXT, match TEXT NOT NULL DEFAULT 'NEW', tmdb_id INTEGER, details TEXT,
+                        checked INTEGER NOT NULL DEFAULT 0, same_as INTEGER)""",
+                """CREATE TABLE local_files(
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, folder_id INTEGER NOT NULL, path TEXT NOT NULL, location TEXT NOT NULL,
+                        size INTEGER NOT NULL, modified INTEGER NOT NULL, title_id INTEGER NOT NULL, season INTEGER, episode INTEGER,
+                        last_episode INTEGER, episode_name TEXT, quality INTEGER, subtitles TEXT NOT NULL, added INTEGER NOT NULL)""",
+                "CREATE INDEX local_files_by_folder ON local_files(folder_id, path)",
+            ),
         )
 
         /** The schema version of a fully migrated database. */

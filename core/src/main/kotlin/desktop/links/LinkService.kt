@@ -14,6 +14,7 @@ import desktop.api.describe
 import desktop.db.LinkStat
 import desktop.db.Store
 import desktop.download.SavedFile
+import desktop.local.LocalProvider
 import desktop.plugins.PluginHost
 import desktop.player.LinkExpiry
 import desktop.player.SourceProfile
@@ -52,8 +53,8 @@ class ResolvedLink(
 
     /** For a ClearKey DASH link with one key, the key in hex: mpv's DASH demuxer decrypts with it. */
     val clearKey: String? = (link as? DrmExtractorLink)?.let { ClearKey.hexKey(it, served = interceptor != null) }
-    /** A finished download that this server names by its path alone ([LocalMedia]). */
-    val ownFile = link.source == SourceProfile.DOWNLOADED_SOURCE && link.url.startsWith("/")
+    /** A file of this server that it names by its path alone: a finished download ([LocalMedia]) or one of the library. */
+    val ownFile = (link.source == SourceProfile.DOWNLOADED_SOURCE || provider == LocalProvider.ID) && link.url.startsWith("/")
 
     val playable = (link !is DrmExtractorLink || clearKey != null) && (link.url.startsWith("http") || ownFile) &&
         link.type in setOf(ExtractorLinkType.VIDEO, ExtractorLinkType.M3U8, ExtractorLinkType.DASH)
@@ -165,6 +166,9 @@ class LinkService(
      */
     @Volatile var local: (provider: String, data: String) -> LocalMedia? = { _, _ -> null }
 
+    /** The file behind a subtitle's address, for a source that keeps them on this server; null for an address to be fetched. */
+    @Volatile var subtitleFile: (url: String) -> SavedFile? = { null }
+
     private fun newId(prefix: String) = prefix + Integer.toString(counter.incrementAndGet(), 36)
 
     fun link(id: String) = links[id]
@@ -258,7 +262,7 @@ class LinkService(
 
     private fun addSubtitle(set: LinkSet, sub: SubtitleFile) {
         if (set.subtitles.any { it.sub.url == sub.url }) return
-        val r = ResolvedSubtitle(newId("s"), sub) { set.links.firstOrNull { it.interceptor != null }?.interceptor }
+        val r = ResolvedSubtitle(newId("s"), sub, if (set.provider == LocalProvider.ID) subtitleFile(sub.url) else null) { set.links.firstOrNull { it.interceptor != null }?.interceptor }
         subtitles[r.id] = r
         set.subtitles.add(r)
         set.bump()

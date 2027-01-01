@@ -136,7 +136,7 @@ class Auth(
 
     /**
      * The server's own mpv process fetches `/proxy/…` and subtitle URLs over loopback and holds no user session, so it
-     * presents a per-process secret instead; so does a link to a downloaded file (`/api/downloads/{id}/file`), which
+     * presents a per-process secret instead; so does a link to a downloaded file (`/api/downloads/{id}/file`) or one of the library (`/api/local/files/{id}`), which
      * mpv plays directly and the proxy fetches for the other clients. It is never sent anywhere but 127.0.0.1 and is
      * not valid elsewhere. Tools whose command line other users of the machine can read (ffmpeg, also when yt-dlp runs it)
      * get a ticket instead (see [StreamTickets]).
@@ -144,7 +144,7 @@ class Auth(
     fun isInternal(call: ApplicationCall): Boolean {
         if (!isLoopback(call)) return false
         val path = call.request.path()
-        val presented = call.request.headers[INTERNAL_HEADER]?.takeIf { path.startsWith("/proxy/") || DOWNLOAD_FILE.matches(path) }
+        val presented = call.request.headers[INTERNAL_HEADER]?.takeIf { path.startsWith("/proxy/") || DOWNLOAD_FILE.matches(path) || LOCAL_FILE.matches(path) }
             ?: call.request.queryParameters["internal"]?.takeIf { path == "/api/subtitle" }
         if (presented != null) return Secrets.equal(presented, INTERNAL_TOKEN)
         val ticket = call.request.queryParameters["ticket"]?.takeIf { path.startsWith("/proxy/") } ?: return false
@@ -242,6 +242,7 @@ class Auth(
         private const val MODE = "local"
         private val json = Json { encodeDefaults = true }
         private val DOWNLOAD_FILE = Regex("/api/downloads/\\d+/file")
+        private val LOCAL_FILE = Regex("/api/local/files/\\d+")
         const val INTERNAL_HEADER = "X-Cloudstream-Internal"
         val INTERNAL_TOKEN: String = Secrets.random()
         private val PUBLIC_API = setOf("/api/auth/status", "/api/auth/device", "/api/auth/device/poll", "/api/auth/login", "/api/auth/claim")

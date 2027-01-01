@@ -36,6 +36,8 @@ import desktop.links.ClientStreams
 import desktop.links.LinkService
 import desktop.links.LocalMedia
 import desktop.links.StreamProxy
+import desktop.local.LocalLibrary
+import desktop.local.LocalProvider
 import desktop.player.MpvManager
 import desktop.player.MpvUnavailableException
 import desktop.player.NoDisplayException
@@ -102,7 +104,7 @@ internal fun CompressionConfig.configureCompression() {
     condition { !request.uri.startsWith("/proxy/") && !request.uri.startsWith("/api/auth/") }
 }
 
-fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, scope: CoroutineScope) {
+fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, local: LocalLibrary, scope: CoroutineScope) {
     val log = LoggerFactory.getLogger("desktop.Server")
     val journal = SyncJournal(db)
     val store = Store(db, journal)
@@ -162,6 +164,9 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
             )
         }
     }
+    links.subtitleFile = local::subtitle
+    local.onChanged = { catalog.forget(LocalProvider.ID) }
+    local.start(scope)
     // Looked up at startup and whenever a client asks, so installing a missing tool needs no restart.
     val detecting = Mutex()
     suspend fun detectTools(): DownloadToolsDto = detecting.withLock {
@@ -176,7 +181,7 @@ fun serve(config: Config, db: Database, settings: Settings, host: PluginHost, sc
     )
     val services = DesktopServices(
         Services(
-            host, catalog, links, proxy, store, settings, clientStreams, skipTimes, upNext, sync,
+            host, catalog, links, proxy, store, settings, clientStreams, skipTimes, upNext, sync, local,
             hostStatus = { call -> HostStatus(playback.state.value.mpvRunning, playback.mpvAvailable, auth.isLoopback(call), currentTools()) },
             nsfwGranted = { call, provider -> cast.nsfwGranted(auth.token(call), provider) },
             canChange = { call, _ -> auth.isLoopback(call) },

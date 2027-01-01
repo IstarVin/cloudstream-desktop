@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.TvSeriesSearchResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.Qualities
+import desktop.local.LocalProvider
 import com.lagradost.cloudstream3.Episode as CsEpisode
 
 /** Cloudstream types → DTOs. */
@@ -104,6 +105,7 @@ object Mapper {
             episodes = episodes,
             movieData = movieData,
             nsfw = providerNsfw || r.type == TvType.NSFW,
+            downloadable = provider != LocalProvider.ID,
             malId = runCatching { r.getMalId()?.toIntOrNull() }.getOrNull(),
             aniListId = runCatching { r.getAniListId()?.toIntOrNull() }.getOrNull(),
             imdbId = runCatching { r.getImdbId() }.getOrNull()?.takeIf { it.matches(Regex("tt\\d+")) },

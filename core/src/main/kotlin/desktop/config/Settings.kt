@@ -202,6 +202,8 @@ class Settings(private val db: Database, private val defaults: Map<String, Any>)
         const val DOWNLOAD_FOLDER = "download_folder"
         /** Whether what a person sets in plugins is shared with the other servers of a hub. It can hold logins. */
         const val SYNC_PLUGIN_SETTINGS = "sync_plugin_settings"
+        /** A section on Home with what came last to any folder of the library (desktop.local). */
+        const val LOCAL_RECENT = "local_recent"
         const val AUTOPLAY_BEST = "autoplay_best"
         const val AUTOPLAY_NEXT = "autoplay_next"
         const val SHOW_NSFW = "show_nsfw"

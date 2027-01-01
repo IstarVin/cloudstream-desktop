@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.utils.extractorApis
 import desktop.api.PluginSettingsDto
 import desktop.api.replace
 import desktop.config.Settings
+import desktop.local.LocalProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -41,6 +42,8 @@ class PluginHost(
      * much later, once the first screen has had its turn. Null checks and updates at every start.
      */
     private val updatesAfterMs: Long? = null,
+    /** Sources that are part of the server. They come before those of the plugins. */
+    private val builtIn: () -> List<Provider> = { emptyList() },
 ) {
 
     private val log = LoggerFactory.getLogger(PluginHost::class.java)
@@ -111,8 +114,8 @@ class PluginHost(
         val ranked = found.sortedWith(compareBy({ rank(it.second) }, { it.second.id }))
         val ids = providerIds(ranked.map { (api, r) ->
             api.name to (r.info.repo?.let { u -> repos[u]?.name ?: runCatching { java.net.URI(u).host }.getOrNull() } ?: r.id)
-        })
-        return ranked.mapIndexed { i, (api, r) -> Provider(api, r, ids[i]) }
+        }, reserved = setOf(LocalProvider.ID))
+        return builtIn() + ranked.mapIndexed { i, (api, r) -> Provider(api, r, ids[i]) }
     }
 
     /** The plugin with id [ref], or with that bare name (the earliest repo's copy). */
@@ -541,10 +544,10 @@ class PluginHost(
     companion object {
         /**
          * Provider ids for (provider name, repo label) pairs, ranked earliest repo first: the first of each name keeps
-         * it, later ones become `Name (Repo label)` (numbered if that's taken too).
+         * it, later ones become `Name (Repo label)` (numbered if that's taken too). Nobody gets a [reserved] one.
          */
-        fun providerIds(ranked: List<Pair<String, String>>): List<String> {
-            val taken = HashSet<String>()
+        fun providerIds(ranked: List<Pair<String, String>>, reserved: Set<String> = emptySet()): List<String> {
+            val taken = HashSet(reserved)
             return ranked.map { (name, label) ->
                 if (taken.add(name)) return@map name
                 val base = "$name ($label)"

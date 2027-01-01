@@ -315,7 +315,7 @@ object OnDeviceServer {
         scope.launch { host.ready.await(); upNext.refresh() }
         sync.start()
         return Services(
-            host, catalog, links, proxy, store, settings, clientStreams, SkipTimes(db), upNext, sync,
+            host, catalog, links, proxy, store, settings, clientStreams, SkipTimes(db), upNext, sync, local = null,
             hostStatus = { HostStatus(mpvRunning = false, mpvAvailable = false, loopback = false, downloads = DOWNLOADS) },
             nsfwGranted = { _, _ -> false },
             canChange = { _, _ -> false },
@@ -394,5 +394,6 @@ object OnDeviceServer {
         Settings.DOWNLOAD_SUBTITLES to true,
         Settings.DOWNLOAD_WIFI_ONLY to true,
         Settings.DOWNLOAD_FOLDER to "",
+        Settings.LOCAL_RECENT to true,
     )
 }

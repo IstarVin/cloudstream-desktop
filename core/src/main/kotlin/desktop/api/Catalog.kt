@@ -176,6 +176,11 @@ class Catalog(
         return p to call.await()
     }
 
+    /** Forgets what [name] answered, which isn't so any more. */
+    fun forget(name: String) {
+        loadCache.keys.removeIf { it.first == name }
+    }
+
     /** The title as its source gave it in the last 10 minutes, or null; never asks the source. */
     fun cachedDetails(name: String, url: String, nsfw: Boolean): Details? {
         val p = runCatching { provider(name, nsfw) }.getOrNull() ?: return null

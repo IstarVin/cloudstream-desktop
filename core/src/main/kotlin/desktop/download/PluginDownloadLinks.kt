@@ -54,6 +54,7 @@ class PluginDownloadLinks(
         // Not the stand-in made from the downloads themselves: with the provider gone nothing could be downloaded, and
         // replacing a finished download would only delete it.
         val details = catalog.details(provider, url, showNsfw, offline = false)
+        require(details.downloadable) { "It is a file on the server already" }
         require(details.kind != "live") { "Live streams can't be downloaded" }
         val base = DownloadRow(provider = details.provider, url = details.url, data = data, title = details.name, poster = details.poster,
             type = details.type, nsfw = details.nsfw)

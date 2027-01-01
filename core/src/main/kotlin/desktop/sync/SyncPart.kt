@@ -1,6 +1,7 @@
 package desktop.sync
 
 import desktop.db.Database
+import desktop.local.LocalProvider
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -38,6 +39,9 @@ interface SyncPart {
 /** Lenient, as the servers of one hub may be of different versions. */
 internal val syncJson = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
+/** What was watched of this server's own files stays here: the others don't have them. */
+private const val SHARED = "provider != '${LocalProvider.ID}'"
+
 /** The history with where each episode was left and which are watched. */
 class WatchPart(private val db: Database, private val onWatched: () -> Unit) : SyncPart {
     @Serializable
@@ -52,9 +56,9 @@ class WatchPart(private val db: Database, private val onWatched: () -> Unit) : S
     override val kinds = setOf(SyncKind.HISTORY, SyncKind.POSITION, SyncKind.WATCHED)
 
     override fun all(): List<LocalItem> = db.transaction {
-        db.query("SELECT provider, url, title, last_watched, poster, type, background FROM history WHERE $NOT_NSFW") {
+        db.query("SELECT provider, url, title, last_watched, poster, type, background FROM history WHERE $NOT_NSFW AND $SHARED") {
             LocalItem(SyncKind.HISTORY, syncKey(it.getString(1), it.getString(2)), syncJson.encodeToString(history(it, 3)), it.getLong(4))
-        } + db.query("SELECT provider, episode_data, url, position, duration, label, image, watched, updated FROM progress") {
+        } + db.query("SELECT provider, episode_data, url, position, duration, label, image, watched, updated FROM progress WHERE $SHARED") {
             val key = syncKey(it.getString(1), it.getString(2))
             val position = position(it, 3)
             val watched = it.getInt(8) == 1
@@ -142,7 +146,7 @@ class WatchPart(private val db: Database, private val onWatched: () -> Unit) : S
     }
 
     override fun clear(coming: List<Change>) {
-        for (table in listOf("history", "progress", "up_next")) db.update("DELETE FROM $table")
+        for (table in listOf("history", "progress", "up_next")) db.update("DELETE FROM $table WHERE $SHARED")
     }
 
     override fun applied(kinds: Set<String>) {
@@ -169,7 +173,7 @@ class LibraryPart(private val db: Database) : SyncPart {
 
     override val kinds = setOf(SyncKind.BOOKMARK)
 
-    override fun all(): List<LocalItem> = db.query("SELECT title, list, added, poster, type, nsfw, provider, url FROM bookmarks") {
+    override fun all(): List<LocalItem> = db.query("SELECT title, list, added, poster, type, nsfw, provider, url FROM bookmarks WHERE $SHARED") {
         LocalItem(SyncKind.BOOKMARK, syncKey(it.getString(7), it.getString(8)), syncJson.encodeToString(bookmark(it)), it.getLong(3))
     }
 
@@ -191,7 +195,7 @@ class LibraryPart(private val db: Database) : SyncPart {
     }
 
     override fun clear(coming: List<Change>) {
-        db.update("DELETE FROM bookmarks")
+        db.update("DELETE FROM bookmarks WHERE $SHARED")
     }
 
     private fun bookmark(row: desktop.db.Row) =
