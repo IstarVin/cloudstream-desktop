@@ -123,6 +123,8 @@ object OnDeviceServer {
     /** The app has left this server, but its downloads may still need it. */
     private var leaving: Job? = null
     private val wifiOnly = MutableStateFlow(true)
+    private val round = DownloadRound()
+    private val rest = MutableStateFlow<DownloadRest?>(null)
 
     /** The network transports that count as Wi-Fi for downloads, see [NetworkCapabilities]. */
     val WIFI: List<Int> get() = DownloadNetwork.WIFI
@@ -133,8 +135,11 @@ object OnDeviceServer {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val downloading: Flow<DownloadWork?> = queue.filterNotNull()
-        .flatMapLatest { q -> combine(q.items, q.moving, wifiOnly, q.resting) { all, moving, wifi, resting -> DownloadWork.of(all, q.list(showNsfw = false), wifi, moving, resting) } }
+        .flatMapLatest { q -> combine(q.items, q.moving, wifiOnly, q.resting, round.ids) { all, moving, wifi, resting, ids -> DownloadWork.of(all, q.list(showNsfw = false), wifi, moving, resting, ids) } }
         .distinctUntilChanged()
+
+    /** What came of the downloads when [downloading] has nothing more to say. Says nothing before the server has been started either. */
+    val downloadRest: Flow<DownloadRest> = rest.filterNotNull()
 
     /** The app's players that show a video now, from this server or another. */
     private val players: MutableSet<Any> = ConcurrentHashMap.newKeySet()
@@ -161,6 +166,16 @@ object OnDeviceServer {
     suspend fun pauseDownloads() {
         val downloads = queue.value ?: return
         downloads.bulk(DownloadManager.PAUSE, downloads.items.value.map { it.id })
+    }
+
+    /** Puts those of [ids] that are paused back in the queue. */
+    suspend fun resumeDownloads(ids: List<Long>) {
+        queue.value?.bulk(DownloadManager.RESUME, ids)
+    }
+
+    /** Stops [ids] and deletes what they have so far. */
+    suspend fun cancelDownloads(ids: List<Long>) {
+        queue.value?.bulk(DownloadManager.CANCEL, ids)
     }
 
     /**
@@ -287,6 +302,8 @@ object OnDeviceServer {
         )
         queue.value = downloads
         downloads.start()
+        // Not before the start, which reads what the last process left.
+        scope.launch { combine(downloads.items, downloads.moving) { all, moving -> round.look(all, downloads.list(showNsfw = false), moving) }.collect { rest.value = it } }
         wifiOnly.value = settings.bool(Settings.DOWNLOAD_WIFI_ONLY)
         settings.onChange { key ->
             if (key == Settings.DOWNLOAD_WIFI_ONLY) wifiOnly.value = settings.bool(key)

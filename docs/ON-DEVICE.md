@@ -320,6 +320,13 @@ needs no programs of its own, and a way to keep going in the background.
    started again from the background, but it lets the device sleep.) What a killed process left is no reason to load all plugins whenever
    the app opens on a desktop server: the server starts for it once there is the network it needs, through the job or the service. Tried
    on 2026-12-30 on Android 14 (no Wi-Fi, a full disk, killed while waiting) and on an Android 11 TV image (no Wi-Fi).
+   Since 2027-01-01 the notification (`DownloadNotices`) is a Live Update from Android 16 on while something downloads: pinned at the top,
+   with a chip in the status bar and a bar with a part for each download of the round. Waiting ones, and all of them before Android 16, get
+   an ordinary silent notification with the same words. (The first release of Android 16 only promoted colorized
+   notifications, which later ones refuse, so there it has the bar but isn't pinned.) A round (`DownloadRound`) is all that has been in the queue since it last had
+   nothing to do; it is kept in memory. Once one is paused or over, a notification that isn't the job's says so, with "Resume" or "Watch".
+   "Resume" may have to start the process and the server, and asks for the job at once: the system allows that only for a few seconds
+   after the tap. Titles from NSFW plugins are never named and have no poster there.
 5. **The app** (done 2026-12-27). The tab, the buttons and the settings page show on "This device" too, with "Download only on Wi-Fi"
    there alone. `DownloadToolsDto.builtIn` says that no tools are needed. "Save to Downloads" copies the file itself (`SavedCopy.kt`):
    the system's downloader can't reach `this-device.invalid`. Deleting always deletes the files, which nothing else would list. With the

@@ -87,6 +87,7 @@ import com.istarvin.cloudstream.data.SavedServer
 import com.istarvin.cloudstream.data.ServerConfig
 import com.istarvin.cloudstream.data.SharedLinks
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -103,17 +104,19 @@ import kotlinx.serialization.Serializable
 class MainActivity : ComponentActivity() {
     /** A link shared to the app, waiting to be opened once the app is paired. */
     private var sharedLink by mutableStateOf<String?>(null)
+    /** A notification about downloads was pressed. */
+    private var openDownloads by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // A recreated activity (rotation) gets the same intent again; only a fresh launch carries a new share.
-        if (savedInstanceState == null) takeSharedLink(intent)
+        if (savedInstanceState == null) take(intent)
         // The app is always dark: light status and navigation bar icons.
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         setContent {
             AppTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Root(sharedLink, onSharedLinkHandled = { sharedLink = null })
+                    Root(sharedLink, onSharedLinkHandled = { sharedLink = null }, openDownloads, onDownloadsOpened = { openDownloads = false })
                 }
             }
         }
@@ -122,13 +125,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        takeSharedLink(intent)
+        take(intent)
     }
 
-    private fun takeSharedLink(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
+    private fun take(intent: Intent?) {
         // Reopening from Recents replays the original share; it was already handled.
-        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == OPEN_DOWNLOADS) openDownloads = true
+        if (intent.action != Intent.ACTION_SEND) return
         val link = SharedLinks.extractUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
         if (link == null) Toast.makeText(this, "No web link in what was shared", Toast.LENGTH_SHORT).show() else sharedLink = link
     }
@@ -155,10 +159,15 @@ class MainActivity : ComponentActivity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
         if ((keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && app.media.remote != null) true
         else super.onKeyUp(keyCode, event)
+
+    companion object {
+        /** Opens the Downloads page, when the app is on the server those of a notification are on: its own. */
+        const val OPEN_DOWNLOADS = "com.istarvin.cloudstream.OPEN_DOWNLOADS"
+    }
 }
 
 @Composable
-private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
+private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit, openDownloads: Boolean, onDownloadsOpened: () -> Unit) {
     val context = LocalContext.current
     val api = context.app.api
     val servers = context.app.servers
@@ -215,7 +224,7 @@ private fun Root(sharedLink: String?, onSharedLinkHandled: () -> Unit) {
     CompositionLocalProvider(LocalOnDevice provides onDevice, LocalUseThisDevice provides if (onDevice) null else ::useThisDevice) {
         ServerScope(server) {
             MainScaffold(
-                sharedLink, onSharedLinkHandled,
+                sharedLink, onSharedLinkHandled, openDownloads, onDownloadsOpened,
                 onUnpair = {
                     api.server?.let(servers::forget)
                     current = null
@@ -270,6 +279,8 @@ internal fun tabDescription(tab: Tab, active: Int): String? =
 private fun MainScaffold(
     sharedLink: String?,
     onSharedLinkHandled: () -> Unit,
+    openDownloads: Boolean,
+    onDownloadsOpened: () -> Unit,
     onUnpair: () -> Unit,
     onSwitchServer: () -> Unit,
     onPickServer: (SavedServer) -> Unit,
@@ -328,6 +339,13 @@ private fun MainScaffold(
             // Home always returns to the catalog, even when its saved stack contains a title.
             restoreState = restore
         }
+    }
+    LaunchedEffect(openDownloads) {
+        if (!openDownloads) return@LaunchedEffect
+        // Until the first screen is there, there is nothing to navigate.
+        nav.currentBackStackEntryFlow.first()
+        if (onDevice) open(tabs.first { it.route == DownloadsRoute }, restore = false)
+        onDownloadsOpened()
     }
     /** Choosing the open tab goes back to its first screen. */
     fun choose(target: Tab) {

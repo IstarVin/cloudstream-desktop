@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="download_marker">#3F4A76</color>
+    <color name="download_marker_ink">#FFFFFF</color>
+</resources>
