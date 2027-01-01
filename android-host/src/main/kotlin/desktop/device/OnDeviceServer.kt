@@ -32,6 +32,7 @@ import desktop.device.download.HlsEngine
 import desktop.device.download.PickedFolder
 import desktop.device.download.Turns
 import desktop.device.local.PickedFolders
+import desktop.device.local.VideoFrames
 import desktop.download.DownloadManager
 import desktop.download.DownloadStore
 import desktop.download.PluginDownloadLinks
@@ -42,6 +43,7 @@ import desktop.links.LocalMedia
 import desktop.links.StreamProxy
 import desktop.local.LocalLibrary
 import desktop.local.LocalProvider
+import desktop.local.Thumbnails
 import desktop.player.SkipTimes
 import desktop.player.UpNext
 import desktop.plugins.PluginHost
@@ -280,7 +282,9 @@ object OnDeviceServer {
         val db = Database(BundledSqlite(File(dir, "cloudstream.db")))
         val settings = Settings(db, DEFAULTS)
         // Files go without the address too, like those of the downloads below.
-        val local = LocalLibrary(db, settings, PickedFolders(context)) { LocalLibrary.Address("/api/local/files/$it") }
+        // In the cache, which Android may empty: they are made again.
+        val thumbnails = Thumbnails(File(context.cacheDir, "thumbnails"), VideoFrames(context))
+        val local = LocalLibrary(db, settings, PickedFolders(context), thumbnails = thumbnails) { LocalLibrary.Address("/api/local/files/$it") }
         val host = PluginHost(settings, dir, DexPluginLoader(context, prefs, File(dir, "loading")), DexPackage, updatesAfterMs = UPDATES_AFTER_MS, builtIn = local::providers)
         val journal = SyncJournal(db)
         val store = Store(db, journal)

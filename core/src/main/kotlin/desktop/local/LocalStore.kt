@@ -125,8 +125,10 @@ class LocalStore(val db: Database) {
     }
 
     fun addFolder(location: String, name: String, kind: LocalKind): LocalFolder = db.transaction {
+        // Other videos have no posters, only landscape pictures taken from them.
+        val wide = if (kind == LocalKind.OTHER) 1 else 0
         db.update(
-            "INSERT INTO local_folders(location, name, kind, position) VALUES(?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM local_folders))", location, name, kind.id,
+            "INSERT INTO local_folders(location, name, kind, wide, position) VALUES(?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM local_folders))", location, name, kind.id, wide,
         )
         folders().first { it.location == location }
     }

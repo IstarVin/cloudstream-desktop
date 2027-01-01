@@ -1,6 +1,6 @@
 # "Local": a source made of the files on the server
 
-Status: steps 1 to 4 are done on `feat/local-source`, planned on 2027-01-01.
+Status: steps 1 to 4 are done on `feat/local-source`, planned on 2027-01-01, and pictures from the videos since 2027-01-02.
 
 ## Goal
 
@@ -36,6 +36,13 @@ device". Files are only ever read, never renamed, moved or deleted.
 - Anime numbered through all seasons is shown in TMDB's seasons. The episode's data keeps the file's number, so progress survives.
 - What TMDB said is kept in the database. Shows that are still running are asked about weekly, new episodes without a name daily.
 
+## Pictures from the videos
+
+- What TMDB has no picture for gets a frame of the video instead: a title's card and page, and an episode.
+- It is taken a fifth of the way in, when first asked for, and kept on disk until the video changes or goes.
+- The desktop server needs ffmpeg for it (`downloads.ffmpeg_path`, in the Docker image already). "This device" uses Android's decoders.
+- A new folder of other videos starts with "Wide pictures" on. A poster's shape shows only the middle of a frame.
+
 ## On Android
 
 - The app's settings page (`SettingsLocalPages.kt`) is the web's: folders, a page for each, and the titles with their entries. On a
@@ -52,4 +59,4 @@ device". Files are only ever read, never renamed, moved or deleted.
 2. Done: TMDB. Tested against a stand-in only, so far without a real key.
 3. Done: the settings page on the web, with the folder browser and fixing matches.
 4. Done: Android's settings page on phone and TV, and the phone's storage under "This device". Tested on an emulator only.
-5. Later: storage on a TV, `.nfo` files and pictures beside the videos, watching folders live, thumbnails for home videos.
+5. Later: storage on a TV, `.nfo` files and pictures beside the videos, watching folders live.

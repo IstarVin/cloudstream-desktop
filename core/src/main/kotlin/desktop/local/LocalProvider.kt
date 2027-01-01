@@ -52,7 +52,7 @@ class LocalProvider(private val library: LocalLibrary) : MainAPI() {
     override suspend fun search(query: String): List<SearchResponse> = library.search(query).map { card(it, wide = false) }
 
     private fun card(t: LocalLibrary.Title, wide: Boolean): SearchResponse {
-        val poster = Tmdb.image(t.details?.poster, "w500")
+        val poster = Tmdb.image(t.details?.poster, "w500") ?: library.thumbnailUrl(t.pictured)
         val picture = if (wide) Tmdb.image(t.details?.backdrop, "w780") ?: poster else poster
         val rating = t.details?.score?.let(Score::from10)
         return if (t.kind == TitleKind.SHOW) newTvSeriesSearchResponse(t.name, url(t.id), TvType.TvSeries, fix = false) { posterUrl = picture; year = t.year; score = rating }
@@ -79,9 +79,11 @@ class LocalProvider(private val library: LocalLibrary) : MainAPI() {
 
     private suspend fun LoadResponse.describe(t: LocalLibrary.Title) {
         year = t.year
-        val d = t.details ?: return
-        posterUrl = Tmdb.image(d.poster, "w500")
-        backgroundPosterUrl = Tmdb.image(d.backdrop, "original")
+        val d = t.details
+        val frame = if (d?.poster == null) library.thumbnailUrl(t.pictured) else null
+        posterUrl = Tmdb.image(d?.poster, "w500") ?: frame
+        backgroundPosterUrl = Tmdb.image(d?.backdrop, "original") ?: frame
+        if (d == null) return
         logoUrl = Tmdb.image(d.logo, "w500")
         plot = d.plot
         tags = d.tags
@@ -97,8 +99,8 @@ class LocalProvider(private val library: LocalLibrary) : MainAPI() {
         season = e.season
         episode = e.number
         name = e.name
+        posterUrl = Tmdb.image(e.details?.picture, "w300") ?: library.thumbnailUrl(e.files.first())
         e.details?.let { d ->
-            posterUrl = Tmdb.image(d.picture, "w300")
             description = d.plot
             runTime = d.minutes
             score = d.score?.let(Score::from10)

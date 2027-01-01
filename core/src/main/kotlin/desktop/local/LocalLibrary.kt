@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 
@@ -32,6 +33,8 @@ class LocalLibrary(
     val storage: LocalStorage,
     /** Where TMDB is, for tests. */
     tmdb: String = Tmdb.API,
+    /** For the videos that have no picture; null where none can be taken. */
+    private val thumbnails: Thumbnails? = null,
     /** Where a player gets the file with an id. */
     val address: (file: Long) -> Address,
 ) {
@@ -51,6 +54,8 @@ class LocalLibrary(
         val folders = files.mapTo(HashSet()) { it.folder }
         /** Every name it can be searched by. */
         val searched = setOfNotNull(name, called, details?.originalName).map(LocalNames::key)
+        /** The file to take a picture from: of a show its first episode's, and not that of something extra. */
+        val pictured get() = (episodes.firstOrNull { it.season > 0 } ?: episodes.firstOrNull())?.files?.first() ?: files.first()
         /** Without the article, which nobody looks for a name under. */
         val sortedAs = name.lowercase().replace(Regex("^(?:the|an?) (?=.)"), "")
 
@@ -177,6 +182,12 @@ class LocalLibrary(
     /** The video with [id] to read from, null when it isn't there (now). */
     fun file(id: Long): SavedFile? = now().files[id]?.let { storage.file(it.location) }
 
+    /** The address of the picture taken from [file], null where none are. It may turn out that none can be. */
+    fun thumbnailUrl(file: LocalFile): String? = thumbnails?.let { "/api/local/thumbnails/${file.id}?v=${Thumbnails.version(file)}" }
+
+    /** That picture of the video with [id], made now if it wasn't before. */
+    suspend fun thumbnail(id: Long): File? = now().files[id]?.let { f -> thumbnails?.of(f) { isThere(f) } }
+
     /** The subtitle file that [LocalProvider] named [url], null when it isn't one of its. */
     fun subtitle(url: String): SavedFile? {
         if (!url.startsWith(LocalProvider.SUBTITLE)) return null
@@ -289,7 +300,8 @@ class LocalLibrary(
     /** Reads the folders once, and returns when that is done. */
     suspend fun scanNow() = withContext(Dispatchers.IO) {
         waiting = false
-        if (store.folders().isEmpty()) return@withContext
+        // Here, so that those of the last folder to be removed go too.
+        if (store.folders().isEmpty()) return@withContext thumbnails?.keepOnly(emptyList()) ?: Unit
         reading = true
         try {
             val started = System.nanoTime()
@@ -298,6 +310,7 @@ class LocalLibrary(
             // Also when nothing is: the folders say when they were read.
             synchronized(this@LocalLibrary) { snapshot = null }
             if (different) announce()
+            thumbnails?.keepOnly(store.files())
             log.info("Read {} folders in {} ms: {} titles", folders.size, (System.nanoTime() - started) / 1_000_000, now().titles.size)
             match()
         } finally {

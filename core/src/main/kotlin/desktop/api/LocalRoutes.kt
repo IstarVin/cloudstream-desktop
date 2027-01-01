@@ -6,11 +6,14 @@ import desktop.local.LocalLibrary
 import desktop.local.LocalSort
 import desktop.local.TitleKind
 import desktop.local.Tmdb
+import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondFile
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -63,6 +66,12 @@ internal fun Route.localRoutes(local: LocalLibrary) = route("/local") {
         val req = call.receive<LocalMatchRequest>()
         if (req.again) local.lookUpAgain(call.id()) else local.pick(call.id(), req.tmdbId)
         call.respond(local.dto())
+    }
+    get("/thumbnails/{id}") {
+        val picture = local.thumbnail(call.id()) ?: throw NotFound("There is no picture of that video")
+        // Another video has another address.
+        call.response.header(HttpHeaders.CacheControl, "private, max-age=31536000, immutable")
+        call.respondFile(picture)
     }
     route("/files/{id}") {
         install(PartialContent)
