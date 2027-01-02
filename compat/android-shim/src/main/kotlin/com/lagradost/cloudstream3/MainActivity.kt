@@ -6,5 +6,6 @@ import com.lagradost.cloudstream3.utils.Event
 class MainActivity {
     companion object {
         val afterPluginsLoadedEvent = Event<Boolean>()
+        val reloadHomeEvent = Event<Boolean>()
     }
 }
