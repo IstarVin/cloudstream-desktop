@@ -553,6 +553,10 @@ data class ProgressRequest(
     val label: String? = null,
 )
 
+/** Marks several episodes of a title watched or not, such as a season. [data] is in play order. */
+@Serializable
+data class MarksRequest(val provider: String, val url: String, val data: List<String>, val watched: Boolean)
+
 @Serializable
 data class ResumeDto(val position: Double?)
 

@@ -21,7 +21,7 @@ LICENSE = ANDROID / "assets/licenses/lucide-ISC.txt"
 STROKE = 1.8
 
 ICONS = """
-app-window arrow-down arrow-left arrow-right arrow-up bookmark captions cast check
+app-window arrow-down arrow-left arrow-right arrow-up bookmark captions cast check check-check
 check-line chevron-down chevron-left chevron-right chevron-up circle-alert circle-arrow-up circle-check
 circle-play clapperboard cloud-off corner-left-up download drama ellipsis external-link eye eye-off
 fast-forward film gauge globe hard-drive history house info layers library list-checks

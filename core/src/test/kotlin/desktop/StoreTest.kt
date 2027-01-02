@@ -41,6 +41,35 @@ class StoreTest {
     }
 
     @Test
+    fun aMarkedSeasonCountsAsWatchedUpToItsLastEpisode() {
+        store.touchHistory("P", "show", "Show", null, "TvSeries", false)
+        store.saveProgress("P", "show", "s1e1", null, 300.0, 1400.0, false)
+        Thread.sleep(5)
+        var told = 0
+        store.onWatched = { told++ }
+        store.setWatched("P", "show", listOf("s1e1", "s1e2", "s1e3"), true, later = listOf("s2e1"))
+
+        assertEquals(1, told, "once for the lot")
+        assertTrue(listOf("s1e1", "s1e2", "s1e3").all { store.progress("P", it)!!.watched })
+        assertEquals(300.0, store.progress("P", "s1e1")!!.position, "where it was left is kept")
+        assertEquals(listOf(Finished("P", "show", "s1e3")), store.wantingUpNext(1000))
+    }
+
+    @Test
+    fun markingAnEarlierSeasonKeepsTheViewersPlace() {
+        store.touchHistory("P", "show", "Show", null, "TvSeries", false)
+        store.saveProgress("P", "show", "s2e4", null, 300.0, 1400.0, false)
+        Thread.sleep(5)
+        store.setWatched("P", "show", listOf("s1e1", "s1e2"), true, later = listOf("s2e1", "s2e4"))
+        assertEquals("s2e4", store.continueWatching().single().episodeData)
+
+        Thread.sleep(5)
+        store.setWatched("P", "show", listOf("s1e1", "s1e2"), false, later = listOf("s2e1", "s2e4"))
+        assertFalse(store.progress("P", "s1e1")!!.watched)
+        assertEquals("s2e4", store.continueWatching().single().episodeData)
+    }
+
+    @Test
     fun continueWatchingShowsTheLatestUnfinishedEpisodePerTitle() {
         store.touchHistory("P", "show", "Show", null, "TvSeries", false)
         store.touchHistory("P", "film", "Film", null, "Movie", false)

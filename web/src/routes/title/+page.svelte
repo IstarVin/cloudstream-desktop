@@ -140,6 +140,12 @@
     client.invalidateQueries({ queryKey: ["details", provider, url] });
   }
 
+  async function markAll(data: string[], watched: boolean) {
+    if (!d) return;
+    await api.setWatchedAll(d.provider, d.url, data, watched).catch(toasts.error);
+    client.invalidateQueries({ queryKey: ["details", provider, url] });
+  }
+
   /** Some providers return plots with HTML in them; show them as text with line breaks. */
   const plainText = (html: string) =>
     new DOMParser()
@@ -263,6 +269,7 @@
           nextEpisode={resumeEp}
           onplay={(episode, index) => play(d, episode.data, episodeLabel(episode, index))}
           onwatched={toggleWatched}
+          onmark={markAll}
           isPlaying={playing}
           downloadFrom={canDownload
             ? { provider: d.provider, url: d.url, title: d.name }

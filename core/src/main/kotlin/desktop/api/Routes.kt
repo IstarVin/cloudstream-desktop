@@ -33,6 +33,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -243,6 +244,19 @@ fun Route.apiRoutes(s: Services) {
             }
             call.respond(mapOf("ok" to true))
         }
+        post("/progress/marks") {
+            val req = call.receive<MarksRequest>()
+            // For the order of the episodes. A source that doesn't answer mustn't keep them from being marked.
+            val episodes = try {
+                s.catalog.details(req.provider, req.url, call.showNsfwFor(s, req.provider)).episodes
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            s.store.setWatched(req.provider, req.url, req.data, req.watched, episodesAfter(episodes, req.data))
+            call.respond(mapOf("ok" to true))
+        }
         get("/resume") {
             s.sync.fresh()
             call.respond(ResumeDto(s.store.resumePosition(call.param("provider"), call.param("data"))))
@@ -448,3 +462,12 @@ private fun pluginSettings(s: Services, name: String): PluginSettingsDto {
 }
 
 private fun Details.episodeImage(data: String): String? = episodes.firstOrNull { it.data == data }?.poster
+
+/** The episodes that play after all of [marked], in their audio version. */
+internal fun episodesAfter(episodes: List<Episode>, marked: List<String>): List<String> {
+    val set = marked.toSet()
+    val dub = episodes.firstOrNull { it.data == marked.lastOrNull() }?.dub
+    val version = episodes.filter { it.dub == dub }
+    val last = version.indexOfLast { it.data in set }
+    return if (last < 0) emptyList() else version.drop(last + 1).map { it.data }.filter { it !in set }
+}

@@ -22,3 +22,13 @@ export function runtimeText(minutes: number): string {
     .filter(Boolean)
     .join(" ");
 }
+
+/**
+ * What "Mark season watched" does: the episodes that have aired and aren't watched yet, or, with none left, takes the
+ * marks back. Null when there is nothing to mark, as in a season that hasn't aired.
+ */
+export function seasonMark(season: Episode[], now = Date.now()) {
+  const left = season.filter((e) => !e.progress?.watched && (e.date ?? 0) <= now);
+  const marked = left.length ? left : season.filter((e) => e.progress?.watched);
+  return marked.length ? { watched: left.length > 0, data: marked.map((e) => e.data) } : null;
+}

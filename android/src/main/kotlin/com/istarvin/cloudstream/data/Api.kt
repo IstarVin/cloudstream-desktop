@@ -33,6 +33,7 @@ import desktop.api.LocalTitleDto
 import desktop.api.PluginDto
 import desktop.api.PluginSettingsDto
 import desktop.api.PluginSourceDto
+import desktop.api.MarksRequest
 import desktop.api.ProgressRequest
 import desktop.api.ProviderDto
 import desktop.api.ResumeDto
@@ -364,6 +365,11 @@ class Api(initial: ServerConfig?, thisDevice: () -> DeviceAddress = { throw IOEx
     suspend fun saveProgress(req: ProgressRequest, to: ServerConfig? = server) {
         val target = to ?: throw IOException("Not paired with a server")
         call(Request.Builder().url(target.baseUrl + "/api/progress").tag(ServerConfig::class.java, target).post(body(json.encodeToString(req))).build())
+    }
+
+    /** Several episodes of a title at once, such as a season. */
+    suspend fun saveMarks(req: MarksRequest) {
+        send("POST", "/api/progress/marks", req)
     }
 
     suspend fun skips(malId: Int?, aniListId: Int?, episode: Int, duration: Double, imdbId: String? = null, season: Int? = null): List<SkipRange> =

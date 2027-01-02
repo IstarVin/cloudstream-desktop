@@ -2,6 +2,7 @@
   import {
     ArrowRight,
     Check,
+    CheckCheck,
     ChevronLeft,
     ChevronRight,
     Clock3,
@@ -15,7 +16,7 @@
   import { formatTime, seasonName } from "../api";
   import { downloads } from "../downloads.svelte";
   import { ScrollRow } from "../scroll-row.svelte";
-  import { offersFind, offersJump, showsCards } from "../title-rules";
+  import { offersFind, offersJump, seasonMark, showsCards } from "../title-rules";
   import type { Details, Episode } from "../types";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import DownloadButton from "./DownloadButton.svelte";
@@ -29,6 +30,7 @@
     nextEpisode,
     onplay,
     onwatched,
+    onmark,
     isPlaying,
     audio,
     downloadFrom,
@@ -41,6 +43,8 @@
     nextEpisode?: Episode;
     onplay: (episode: Episode, index: number) => void;
     onwatched: (episode: Episode) => void;
+    /** Marks several episodes at once, in play order. */
+    onmark: (data: string[], watched: boolean) => void;
     isPlaying: (data: string) => boolean;
     audio?: Snippet<[resetFilters: () => void]>;
     /** The title to download episodes from, when the server can download; no download buttons without it. */
@@ -186,6 +190,35 @@
     const a = asking;
     asking = null;
     if (a) void downloads.startMany(a.from, a.data);
+  }
+
+  // Like "download", this covers the whole season, whatever the search box shows.
+  const toMark = $derived(seasonMark(inSeason.map(({ episode }) => episode)));
+  const markLabel = $derived(
+    `Mark ${seasonNumbers.length > 1 ? "season" : "all"} ${toMark?.watched === false ? "unwatched" : "watched"}`,
+  );
+  let askingMark = $state<{ data: string[]; watched: boolean; season: string | null } | null>(null);
+  const markCount = $derived(
+    askingMark ? `${askingMark.data.length} episode${askingMark.data.length === 1 ? "" : "s"}` : "",
+  );
+
+  function askMark() {
+    if (!toMark) return;
+    askingMark = {
+      ...toMark,
+      season: seasonNumbers.length > 1 ? seasonName(seasons, activeSeason) : null,
+    };
+  }
+
+  function markAsked() {
+    const a = askingMark;
+    askingMark = null;
+    if (!a) return;
+    // The season on screen and its page follow what was played last, which this changes.
+    selectedSeason = activeSeason;
+    navigation = { scope, page: currentPage };
+    settled = true;
+    onmark(a.data, a.watched);
   }
 
   let track = $state<HTMLElement | null>(null);
@@ -396,6 +429,13 @@
           <span class="short">{seasonNumbers.length > 1 ? "Season" : "All"}</span>
         </button>
       {/if}
+      {#if toMark}
+        <button class="tool" onclick={askMark} aria-label={markLabel} title={markLabel}>
+          {#if toMark.watched}<CheckCheck size={18} strokeWidth={1.8} aria-hidden="true" />{:else}
+            <WatchedIcon size={18} />{/if}
+          <span class="full">{markLabel}</span>
+        </button>
+      {/if}
     </div>
     {#if audio}<div class="audio">{@render audio(resetFilters)}</div>{/if}
   </div>
@@ -584,6 +624,23 @@
       {asking.season
         ? `Every episode of ${asking.season} that isn't downloaded or queued yet is saved on the server.`
         : "Every episode that isn't downloaded or queued yet is saved on the server."}
+    </p>
+  </ConfirmDialog>
+{/if}
+
+{#if askingMark}
+  {@const state = askingMark.watched ? "watched" : "unwatched"}
+  <ConfirmDialog
+    title="Mark {markCount} as {state}?"
+    confirm="Mark as {state}"
+    danger={!askingMark.watched}
+    onconfirm={markAsked}
+    oncancel={() => (askingMark = null)}
+  >
+    <p>
+      {askingMark.watched
+        ? `Every episode of ${askingMark.season ?? "this title"} that has aired will count as watched.`
+        : `The watched marks of ${askingMark.season ?? "this title"} are removed.`}
     </p>
   </ConfirmDialog>
 {/if}

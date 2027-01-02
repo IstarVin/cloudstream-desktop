@@ -230,6 +230,9 @@ export const api = {
   continueWatching: () => get<ContinueEntry[]>("/api/continue"),
   setWatched: (provider: string, url: string, data: string, watched: boolean) =>
     post("/api/progress", { provider, url, data, watched }),
+  /** Several episodes of a title at once, in play order. */
+  setWatchedAll: (provider: string, url: string, data: string[], watched: boolean) =>
+    post("/api/progress/marks", { provider, url, data, watched }),
   bookmarks: () => get<Bookmark[]>("/api/bookmarks"),
   setBookmark: (b: {
     provider: string;

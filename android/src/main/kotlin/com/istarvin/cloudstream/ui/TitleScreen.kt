@@ -115,6 +115,7 @@ import desktop.api.BookmarkRequest
 import desktop.api.Details
 import desktop.api.Episode
 import desktop.api.Progress
+import desktop.api.MarksRequest
 import desktop.api.ProgressRequest
 import desktop.api.ProviderDto
 import desktop.player.NextUp
@@ -305,6 +306,9 @@ fun TitleScreen(
                     onWatched = { e ->
                         change("mark the episode") { api.saveProgress(ProgressRequest(d.provider, d.url, e.data, watched = e.progress?.watched != true)) }
                     },
+                    onMarkAll = { mark ->
+                        change("mark the episodes") { api.saveMarks(MarksRequest(d.provider, d.url, mark.data, mark.watched)) }
+                    },
                 )
             }
         }
@@ -397,6 +401,7 @@ private fun TitleContent(
     onOpenPage: (() -> Unit)?,
     onBookmark: (String?) -> Unit,
     onWatched: (Episode) -> Unit,
+    onMarkAll: (SeasonMark) -> Unit,
 ) {
     // For the source's logo; the page does without it if the list can't be had.
     val api = LocalContext.current.app.api
@@ -516,6 +521,7 @@ private fun TitleContent(
                 // Nothing to jump to while the next episode is still the first one.
                 canJump = episodes.size > 12 && episodes.indexOf(next) > 0,
                 onDub = onDub,
+                onMarkAll = onMarkAll,
                 onSeason = { season = it },
                 onFilter = { find(it) },
                 onPage = { changePage(it) },
@@ -733,6 +739,7 @@ private fun EpisodesHeader(
     wide: Boolean,
     canJump: Boolean,
     onDub: (String) -> Unit,
+    onMarkAll: (SeasonMark) -> Unit,
     onSeason: (Int?) -> Unit,
     onFilter: (String) -> Unit,
     onPage: (Int) -> Unit,
@@ -850,6 +857,7 @@ private fun EpisodesHeader(
                     }
                 }
                 if (downloadUi != null) DownloadSeason(d, inSeason, seasons.size > 1, words = wide, downloadUi)
+                MarkSeason(inSeason, seasons.size > 1, words = wide, onMarkAll)
                 if (wide && !tv && dubs.size > 1) versions()
             }
         }
@@ -1175,6 +1183,43 @@ internal fun BulkResult.summary(onDevice: Boolean): String? = when {
     queued < wanted -> "Queued $queued of $wanted episodes before stopping"
     queued > 0 -> "Queued $queued episode${if (queued == 1) "" else "s"} to download" + if (onDevice) "" else " on the server"
     else -> null
+}
+
+/** The episodes of a season to mark, and which way. */
+internal data class SeasonMark(val data: List<String>, val watched: Boolean)
+
+/**
+ * What "Mark season watched" does: the episodes that have aired and aren't watched yet, or, with none left, takes the
+ * marks back. Null when there is nothing to mark, as in a season that hasn't aired.
+ */
+internal fun seasonMark(season: List<Episode>, now: Long = System.currentTimeMillis()): SeasonMark? {
+    val left = season.filter { it.progress?.watched != true && (it.date ?: 0) <= now }
+    val marked = left.ifEmpty { season.filter { it.progress?.watched == true } }
+    return if (marked.isEmpty()) null else SeasonMark(marked.map { it.data }, left.isNotEmpty())
+}
+
+/** "Mark season watched" / "Mark all watched", and back once it all is. */
+@Composable
+private fun MarkSeason(inSeason: List<Episode>, multipleSeasons: Boolean, words: Boolean, onMark: (SeasonMark) -> Unit) {
+    val mark = seasonMark(inSeason) ?: return
+    val state = if (mark.watched) "watched" else "unwatched"
+    var asked by remember { mutableStateOf<SeasonMark?>(null) }
+    val label = "Mark ${if (multipleSeasons) "season" else "all"} $state"
+    HeaderButton(if (mark.watched) Lucide.CheckCheck else Lucide.Watched, label, words = words) { asked = mark }
+    asked?.let { a ->
+        val to = if (a.watched) "watched" else "unwatched"
+        val count = "${a.data.size} ${if (a.data.size == 1) "episode" else "episodes"}"
+        val what = if (multipleSeasons) "this season" else "this title"
+        // Cancel has the remote's focus: pressing OK again, or holding it, must never change a whole season.
+        val cancel = remember { FocusRequester() }
+        AppDialog(
+            { asked = null }, "Mark $count as $to?",
+            answer = DialogButton("Mark as $to", { asked = null; onMark(a) }),
+            dismiss = DialogButton("Cancel", { asked = null }, modifier = Modifier.focusRequester(cancel)),
+            look = if (a.watched) AnswerLook.Primary else AnswerLook.Danger,
+            tvFocus = cancel,
+        ) { Text(if (a.watched) "Every episode of $what that has aired will count as watched." else "The watched marks of $what are removed.") }
+    }
 }
 
 /**

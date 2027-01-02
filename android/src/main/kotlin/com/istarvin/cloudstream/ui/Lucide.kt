@@ -24,6 +24,7 @@ object Lucide {
     val Cast by icon("cast", "M2 8V6a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-6", "M2 12a9 9 0 0 1 8 8", "M2 16a5 5 0 0 1 4 4", "M2 20L2.01 20")
     val Check by icon("check", "M20 6 9 17l-5-5")
     val CheckBold by icon("check", "M20 6 9 17l-5-5", stroke = 3f)
+    val CheckCheck by icon("check-check", "M18 6 7 17l-5-5", "m22 10-7.5 7.5L13 16")
     val CheckLine by icon("check-line", "M20 4L9 15", "M21 19L3 19", "M9 15L4 10")
     val ChevronDown by icon("chevron-down", "m6 9 6 6 6-6")
     val ChevronLeft by icon("chevron-left", "m15 18-6-6 6-6", mirrored = true)

@@ -121,18 +121,47 @@ class Store(private val db: Database, private val journal: SyncJournal? = null) 
         }
     }
 
-    fun setWatched(provider: String, url: String, episodeData: String, watched: Boolean) {
+    fun setWatched(provider: String, url: String, episodeData: String, watched: Boolean) =
+        setWatched(provider, url, listOf(episodeData), watched)
+
+    /**
+     * Marks [episodes] of a title, given in play order: the last of them counts as the one watched last. Unless the viewer
+     * is further on, in one of [later] (the episodes after these), which then stays where Continue watching is.
+     */
+    fun setWatched(provider: String, url: String, episodes: List<String>, watched: Boolean, later: List<String> = emptyList()) {
+        if (episodes.isEmpty()) return
         db.transaction {
-            db.update(
-                """INSERT INTO progress(provider, episode_data, url, position, duration, watched, updated) VALUES(?,?,?,0,0,?,?)
-                   ON CONFLICT(provider, episode_data) DO UPDATE SET watched=excluded.watched, updated=excluded.updated""",
-                provider, episodeData, url, if (watched) 1 else 0, now(),
-            )
-            // The mark may be on the very episode that was next, or on one skipped for being watched.
+            val reached = latestPlayed(provider, url, later.toSet())
+            val now = now()
+            episodes.forEachIndexed { i, data ->
+                db.update(
+                    """INSERT INTO progress(provider, episode_data, url, position, duration, watched, updated) VALUES(?,?,?,0,0,?,?)
+                       ON CONFLICT(provider, episode_data) DO UPDATE SET watched=excluded.watched, updated=excluded.updated""",
+                    provider, data, url, if (watched) 1 else 0, now - (episodes.lastIndex - i),
+                )
+                note(SyncKind.WATCHED, provider, data)
+            }
+            if (reached != null) {
+                db.update("UPDATE progress SET updated = ? WHERE provider = ? AND episode_data = ?", now + 1, provider, reached.data)
+                // Noted after the marks, so that it is the latest on the other servers too.
+                note(if (reached.watched) SyncKind.WATCHED else SyncKind.POSITION, provider, reached.data)
+            }
+            // A mark may be on the very episode that was next, or on one skipped for being watched.
             db.update("DELETE FROM up_next WHERE provider = ? AND url = ?", provider, url)
-            note(SyncKind.WATCHED, provider, episodeData)
         }
         onWatched()
+    }
+
+    private class Played(val data: String, val watched: Boolean)
+
+    /** Which of [among] was watched, or left part-way, last. */
+    private fun latestPlayed(provider: String, url: String, among: Set<String>): Played? {
+        if (among.isEmpty()) return null
+        return db.query(
+            """SELECT episode_data, watched FROM progress WHERE provider = ? AND url = ?
+               AND (watched = 1 OR position > $STARTED_AFTER) ORDER BY updated DESC, rowid DESC""",
+            provider, url,
+        ) { Played(it.getString(1), it.getInt(2) == 1) }.firstOrNull { it.data in among }
     }
 
     fun progress(provider: String, episodeData: String): Progress? =
